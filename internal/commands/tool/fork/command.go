@@ -160,10 +160,11 @@ func forkDescriptor(createAPI apicli.APIDescriptor) apicli.APIDescriptor {
 			{Name: "source-tool-id", Required: true, Description: "Source sandbox tool ID."},
 		},
 		Output: command.OutputSpec{
-			DataType:    "CreateSandboxToolResponse",
+			DataType:    "Tool",
 			Description: "Sandbox tool create response.",
 			Effects:     []string{"create:tool"},
 		},
+		Failures: []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"},
 	}
 	createAPI.DisableRequestFlag = true
 	return createAPI

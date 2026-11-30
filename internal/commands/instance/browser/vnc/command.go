@@ -36,7 +36,8 @@ Examples:
 			{Name: "port", Shorthand: "p", Usage: "VNC service port", Type: command.FlagInt, Default: 9000},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "BrowserURLs"},
+		Output:       command.OutputSpec{DataType: "BrowserUrls"},
+		Failures:     []string{"INVALID_PORT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

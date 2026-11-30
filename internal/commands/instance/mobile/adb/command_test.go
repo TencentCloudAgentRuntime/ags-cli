@@ -16,8 +16,14 @@ import (
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
 	spec := module.Descriptor.Spec
-	if spec.ID != "instance.mobile.adb" || spec.Args[0].Name != "args" || !spec.Args[0].Repeatable || !spec.SupportsJSON {
+	if spec.ID != "instance.mobile.adb" || !spec.SupportsJSON {
 		t.Fatalf("spec = %#v", spec)
+	}
+	if spec.Args[0].Name != "instance-id" || !spec.Args[0].Required {
+		t.Fatalf("args = %#v", spec.Args)
+	}
+	if spec.Args[1].Name != "adb-args" || !spec.Args[1].Required || !spec.Args[1].Repeatable || !spec.Args[1].AfterDash {
+		t.Fatalf("args = %#v", spec.Args)
 	}
 }
 

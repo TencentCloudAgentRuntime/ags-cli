@@ -23,11 +23,25 @@ func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
+	for i := range spec.Flags {
+		switch spec.Flags[i].Name {
+		case "tool-name", "tool-id", "source-instance-id":
+			spec.Flags[i].IncompatibleWith = []string{"snapshot-id"}
+		case "snapshot-id":
+			spec.Flags[i].IncompatibleWith = []string{"source-instance-id", "tool-id", "tool-name"}
+		case "auth-mode":
+			spec.Flags[i].SchemaType = "enum"
+		}
+	}
 	spec.Output = command.OutputSpec{
-		DataType:    "InstanceCreateData",
+		DataType:    "Instance",
 		Description: "Instance create result with normalized instance data.",
 		Effects:     []string{"create:instance"},
 	}
+	spec.Failures = []string{"INVALID_TOOL", "CLIENT_TOKEN_CONFLICT", "CONFLICTING_FLAGS", "MISSING_REQUIRED_FLAG"}
+	spec.Idempotency = "client_token_cloud_only"
+	spec.RequestAnyOf = [][]string{{"ToolName"}, {"ToolId"}, {"SourceInstanceId"}, {"SnapshotId"}}
+	spec.RequestPropertyEnums = map[string][]string{"AuthMode": {"DEFAULT", "TOKEN", "NONE", "PUBLIC"}}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

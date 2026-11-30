@@ -23,7 +23,7 @@ func TestRequestSchemaRetainsFieldsWithoutFlags(t *testing.T) {
 		"fixture": {API: apicli.APISpec{RequestType: "StartSandboxInstanceRequest"}},
 	}
 	schemas := []CommandSchema{{Name: "fixture", SupportsRequest: true, Flags: []FlagSchema{{Name: "client-token", Type: "string"}, {Name: "wait", Type: "bool"}}}}
-	refreshAPIRequestSchemas(schemas)
+	enrichAPISchemas(schemas)
 	if slices.ContainsFunc(schemas[0].Flags, func(flag FlagSchema) bool { return flag.Name == "client-token" }) {
 		t.Fatal("excluded flag retained in schema")
 	}
@@ -45,7 +45,7 @@ func TestRequestSchemaRetainsFieldsWithoutFlags(t *testing.T) {
 	api := registryAPIDescriptors["fixture"]
 	api.DisableRequestFlag = true
 	registryAPIDescriptors["fixture"] = api
-	refreshAPIRequestSchemas(schemas)
+	enrichAPISchemas(schemas)
 	if len(schemas[0].RequestSchema.Properties) != 0 {
 		t.Fatal("wrapper without --request exposed fields it cannot accept")
 	}

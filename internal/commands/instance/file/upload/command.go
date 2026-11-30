@@ -30,7 +30,11 @@ func Module() command.Module {
 			{Name: "user", Usage: "User for file operations", Type: command.FlagString},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "FileTransferResult"},
+		Output: command.OutputSpec{
+			DataType: "FileUploadResult",
+			Effects:  []string{"update:instance"},
+		},
+		Failures: []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH"},
 	}
 	return module(spec)
 }

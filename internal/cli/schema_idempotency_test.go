@@ -1,49 +1,122 @@
-package cli
+package cli_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
+	toolfork "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/fork"
+	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // TestRequestAcceptsClientToken pins the derivation that keeps reported
 // idempotency tied to the request contract instead of a hand-edited list.
 func TestRequestAcceptsClientToken(t *testing.T) {
-	if requestAcceptsClientToken(nil) {
+	if cli.RequestAcceptsClientTokenForTest(nil) {
 		t.Fatal("nil request schema must not claim client-token support")
 	}
-	request := &RequestSchema{Type: "object", Properties: map[string]PropertySchema{
-		"VolumeName": {Type: "string", CliFlag: cliFlag("volume-name")},
+	flag := "volume-name"
+	request := &cli.RequestSchema{Type: "object", Properties: map[string]cli.PropertySchema{
+		"VolumeName": {Type: "string", CliFlag: &flag},
 	}}
-	if requestAcceptsClientToken(request) {
+	if cli.RequestAcceptsClientTokenForTest(request) {
 		t.Fatal("request without ClientToken must not claim client-token support")
 	}
-	request.Properties[clientTokenProperty] = PropertySchema{Type: "string", CliFlag: cliFlag("client-token")}
-	if !requestAcceptsClientToken(request) {
+	tokenFlag := "client-token"
+	request.Properties["ClientToken"] = cli.PropertySchema{Type: "string", CliFlag: &tokenFlag}
+	if !cli.RequestAcceptsClientTokenForTest(request) {
 		t.Fatal("ClientToken request member not recognised")
 	}
 }
 
-// TestIdempotencyHintFollowsSchema pins the user-visible consequence: the retry
-// hint is driven by the declared idempotency, on retryable failures only.
-func TestIdempotencyHintFollowsSchema(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		command   string
-		retryable bool
-		want      bool
-	}{
-		{name: "client token command", command: "tool.create", retryable: true, want: true},
-		{name: "plain command", command: "tool.get", retryable: true, want: false},
-		{name: "non retryable", command: "tool.create", retryable: false, want: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			failure := &output.Failure{Code: "INTERNAL_ERROR", Retryable: tc.retryable, Hint: "Try again."}
-			hinted := withIdempotencyHint(tc.command, failure)
-			if got := strings.Contains(hinted.Hint, "--client-token"); got != tc.want {
-				t.Errorf("client-token hint = %v, want %v (hint=%q)", got, tc.want, hinted.Hint)
-			}
-		})
+// TestIdempotencyFollowsDeclaredDescriptor covers the three idempotency states
+// against production descriptors, so the derivation cannot drift from the real
+// commands: a ClientToken request derives client_token, a command without one
+// stays at none, and an explicit declaration wins over derivation.
+func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
+	forkDescriptor := toolfork.Module().Descriptor
+	if forkDescriptor.Spec.Idempotency != "" {
+		t.Fatalf("tool.fork must derive idempotency from its request contract, spec declares %q", forkDescriptor.Spec.Idempotency)
 	}
+
+	t.Run("client token request derives client_token", func(t *testing.T) {
+		registerTestSchemas(t, forkDescriptor)
+		requireIdempotency(t, "tool.fork", "client_token")
+		requireClientTokenHint(t, "tool.fork", true, true)
+		requireClientTokenHint(t, "tool.fork", false, false)
+	})
+
+	t.Run("request without client token stays none", func(t *testing.T) {
+		registerTestSchemas(t, withoutClientToken(forkDescriptor), toolget.Module().Descriptor)
+		requireIdempotency(t, "tool.fork", "none")
+		requireIdempotency(t, "tool.get", "none")
+		requireClientTokenHint(t, "tool.fork", true, false)
+	})
+
+	t.Run("explicit idempotency wins over derivation", func(t *testing.T) {
+		// tool.create is a mapped API command whose request carries ClientToken,
+		// so it only stays at none when the declaration overrides derivation.
+		mapped := toolcreate.Module().Descriptor
+		registerTestSchemas(t, mapped)
+		requireIdempotency(t, "tool.create", "client_token")
+
+		explicit := forkDescriptor
+		explicit.Spec.Idempotency = "none"
+		mapped.Spec.Idempotency = "none"
+		registerTestSchemas(t, explicit, mapped)
+		requireIdempotency(t, "tool.fork", "none")
+		requireIdempotency(t, "tool.create", "none")
+		requireClientTokenHint(t, "tool.fork", true, false)
+		requireClientTokenHint(t, "tool.create", true, false)
+	})
+}
+
+func registerTestSchemas(t *testing.T, descriptors ...command.Descriptor) {
+	t.Helper()
+	restore := cli.RegisterRegistrySchemaDescriptorsForTest(descriptors)
+	t.Cleanup(restore)
+}
+
+func requireIdempotency(t *testing.T, commandID, want string) {
+	t.Helper()
+	for _, schema := range cli.GetAllSchemasForTest() {
+		if schema.Name == commandID {
+			if schema.Idempotency != want {
+				t.Fatalf("%s idempotency = %q, want %q", commandID, schema.Idempotency, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("schema for %q not found", commandID)
+}
+
+func requireClientTokenHint(t *testing.T, commandID string, retryable, want bool) {
+	t.Helper()
+	failure := &output.Failure{Code: "INTERNAL_ERROR", Retryable: retryable, Hint: "Try again."}
+	hint := cli.WithIdempotencyHintForTest(commandID, failure).Hint
+	if got := strings.Contains(hint, "--client-token"); got != want {
+		t.Fatalf("%s retryable=%t client-token hint = %t, want %t (hint=%q)", commandID, retryable, got, want, hint)
+	}
+}
+
+// withoutClientToken strips the ClientToken contract from a production
+// descriptor, which is the shape of a command that cannot dedupe retries.
+func withoutClientToken(desc command.Descriptor) command.Descriptor {
+	desc.Spec.Flags = slices.DeleteFunc(slices.Clone(desc.Spec.Flags), func(flag command.FlagSpec) bool {
+		return flag.Name == "client-token"
+	})
+	api, ok := desc.API.(apicli.APIDescriptor)
+	if !ok {
+		panic("descriptor has no API metadata")
+	}
+	api.Fields = slices.DeleteFunc(slices.Clone(api.Fields), func(field apicli.FieldSpec) bool {
+		return field.Name == "ClientToken"
+	})
+	desc.API = api
+	return desc
 }

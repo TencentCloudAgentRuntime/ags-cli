@@ -796,6 +796,46 @@ func TestCharacterization_LeafHelpIncludesGroupedExamples(t *testing.T) {
 	}
 }
 
+func TestCharacterization_FlagDefaultsStayOnHelpDescriptionLine(t *testing.T) {
+	root := contractRoot()
+	cases := []struct {
+		command string
+		flag    string
+		want    string
+	}{
+		{command: "instance.code.run", flag: "--language string", want: `(default "python")`},
+		{command: "instance.code.run", flag: "--cleanup string", want: `(default "always")`},
+		{command: "instance.exec", flag: "--cleanup string", want: `(default "always")`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.command+tc.flag, func(t *testing.T) {
+			cmd, ok := findCobraCommand(root, tc.command)
+			if !ok {
+				t.Fatalf("command %q not found", tc.command)
+			}
+			help := commandHelp(t, cmd)
+			line := ""
+			for _, candidate := range strings.Split(help, "\n") {
+				if strings.Contains(candidate, tc.flag) {
+					line = candidate
+					break
+				}
+			}
+			if line == "" {
+				t.Fatalf("help for %s has no %s flag line\n%s", tc.command, tc.flag, help)
+			}
+			if !strings.Contains(line, tc.want) {
+				t.Fatalf("help for %s %s line missing %q: %q", tc.command, tc.flag, tc.want, line)
+			}
+			// The default belongs to that line alone; no enum value or
+			// example line may repeat it.
+			if got := strings.Count(help, tc.want); got != 1 {
+				t.Fatalf("help for %s renders %q %d times\n%s", tc.command, tc.want, got, help)
+			}
+		})
+	}
+}
+
 func TestCharacterization_DeploymentHelpIsEnglish(t *testing.T) {
 	root := contractRoot()
 	for _, commandID := range []string{

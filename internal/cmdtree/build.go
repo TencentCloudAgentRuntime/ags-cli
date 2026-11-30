@@ -17,6 +17,10 @@ import (
 // NDJSONAnnotation marks Cobra commands whose Spec opts into -o ndjson.
 const NDJSONAnnotation = "agr.command.ndjson"
 
+func init() {
+	cobra.AddTemplateFunc("formatFlagUsages", FormatFlagUsages)
+}
+
 // Options controls how a command registry is projected into Cobra commands.
 type Options struct {
 	RootUse   string
@@ -41,6 +45,7 @@ func Build(registry *command.Registry, deps command.Deps, opts Options) (*cobra.
 	if err := AddTo(root, registry, deps, opts); err != nil {
 		return nil, err
 	}
+	ApplyUsageTemplate(root)
 	return root, nil
 }
 
@@ -274,6 +279,7 @@ func BuildModuleCommand(module command.Module, deps command.Deps) (*cobra.Comman
 	if err := registerFlags(cmd.Flags(), spec.Flags); err != nil {
 		return nil, err
 	}
+	ApplyUsageTemplate(cmd)
 	return cmd, nil
 }
 
@@ -353,6 +359,10 @@ func indentExample(example string) string {
 func defaultExample(spec command.Spec) string {
 	parts := append([]string{"agr"}, spec.Path...)
 	for _, arg := range spec.Args {
+		// Forwarded arguments after "--" have no fixed placeholder.
+		if arg.AfterDash {
+			continue
+		}
 		if arg.Required {
 			parts = append(parts, placeholderForArg(arg.Name))
 		}
@@ -591,6 +601,87 @@ func flagUsage(spec command.FlagSpec) string {
 	return usage + "\n\n" + strings.Join(sections, "\n\n")
 }
 
+// ApplyUsageTemplate points a command's usage template at FormatFlagUsages so
+// --help keeps "(default ...)" on the flag's description line. Child commands
+// inherit the template from their parent.
+func ApplyUsageTemplate(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
+	tmpl := cmd.UsageTemplate()
+	tmpl = strings.ReplaceAll(tmpl, ".LocalFlags.FlagUsages", "formatFlagUsages .LocalFlags")
+	tmpl = strings.ReplaceAll(tmpl, ".InheritedFlags.FlagUsages", "formatFlagUsages .InheritedFlags")
+	cmd.SetUsageTemplate(tmpl)
+}
+
+// FormatFlagUsages renders flag usages like pflag, except that a flag whose
+// usage carries multi-line sections reports its default on the description
+// line. pflag appends the default after the whole usage string, which would
+// otherwise land below the last example. It renders from a copy of the flag
+// set, so the command's flags keep their original DefValue and Usage.
+func FormatFlagUsages(fs *pflag.FlagSet) string {
+	if fs == nil {
+		return ""
+	}
+	clone := pflag.NewFlagSet(fs.Name(), pflag.ContinueOnError)
+	clone.SortFlags = fs.SortFlags
+	fs.VisitAll(func(f *pflag.Flag) {
+		cp := *f
+		if idx := strings.IndexByte(cp.Usage, '\n'); idx >= 0 {
+			if suffix, zero, ok := flagDefaultForHelp(f); ok {
+				cp.Usage = cp.Usage[:idx] + suffix + cp.Usage[idx:]
+				cp.DefValue = zero
+			}
+		}
+		clone.AddFlag(&cp)
+	})
+	return clone.FlagUsages()
+}
+
+// flagDefaultForHelp mirrors pflag's defaultIsZeroValue so the default suffix
+// is exactly what pflag would have appended, plus the zero value that keeps
+// pflag from appending it a second time below the flag usage.
+func flagDefaultForHelp(f *pflag.Flag) (suffix, zero string, ok bool) {
+	if f == nil || f.Value == nil {
+		return "", "", false
+	}
+	switch f.Value.Type() {
+	case "string":
+		if f.DefValue != "" {
+			return fmt.Sprintf(" (default %q)", f.DefValue), "", true
+		}
+	case "bool":
+		if f.DefValue != "false" && f.DefValue != "" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "false", true
+		}
+	case "duration":
+		if f.DefValue != "0" && f.DefValue != "0s" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "0s", true
+		}
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "count",
+		"float32", "float64":
+		if f.DefValue != "0" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "0", true
+		}
+	case "ip", "ipMask", "ipNet":
+		if f.DefValue != "<nil>" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "<nil>", true
+		}
+	case "intSlice", "int32Slice", "int64Slice", "uintSlice", "stringSlice",
+		"stringArray", "boolSlice", "float32Slice", "float64Slice",
+		"durationSlice", "ipSlice":
+		if f.DefValue != "[]" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "[]", true
+		}
+	default:
+		if f.DefValue != "false" && f.DefValue != "<nil>" && f.DefValue != "" && f.DefValue != "0" {
+			return fmt.Sprintf(" (default %s)", f.DefValue), "", true
+		}
+	}
+	return "", "", false
+}
+
 // BuildRequest converts Cobra args and flags into the normalized command
 // request consumed by command handlers. It records canonical flag values under
 // their declared names while also tracking changed aliases for conflict checks.
@@ -606,10 +697,23 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps com
 		DashPos:      cmd.ArgsLenAtDash(),
 		Stdin:        deps.Stdin,
 	}
-	for i, arg := range spec.Args {
-		if i < len(args) {
-			req.ArgValues[arg.Name] = args[i]
+	positional := args
+	if hasAfterDashArg(spec) {
+		if dash := cmd.ArgsLenAtDash(); dash >= 0 && dash <= len(args) {
+			positional = args[:dash]
 		}
+	}
+	slot := 0
+	for _, arg := range spec.Args {
+		// Passed after "--" means the value is part of the forwarded tail, which
+		// the command handler validates itself.
+		if arg.AfterDash {
+			continue
+		}
+		if slot < len(positional) {
+			req.ArgValues[arg.Name] = positional[slot]
+		}
+		slot++
 	}
 	for _, flag := range spec.Flags {
 		value, err := readFlagValue(cmd.Flags(), flag)
@@ -682,28 +786,50 @@ func readFlagValue(flags *pflag.FlagSet, spec command.FlagSpec) (command.FlagVal
 	}
 }
 
+func hasAfterDashArg(spec command.Spec) bool {
+	for _, arg := range spec.Args {
+		if arg.AfterDash {
+			return true
+		}
+	}
+	return false
+}
+
 func argsValidator(spec command.Spec) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
+		// Commands with an AfterDash tail (instance.exec, instance.mobile.adb)
+		// validate "--" placement and pre/post-dash splitting themselves, so
+		// Cobra must not cap positional count (which would turn a forgotten "--"
+		// into INVALID_USAGE instead of MISSING_COMMAND_SEPARATOR / MISSING_SEPARATOR)
+		// or reject "-- <tail>" before the handler can report the separator error.
+		afterDash := hasAfterDashArg(spec)
+		maxPositional := 0
 		required := 0
-		repeatable := false
+		repeatable := afterDash
 		var missing []string
-		for i, arg := range spec.Args {
+		slot := 0
+		for _, arg := range spec.Args {
+			if arg.AfterDash {
+				continue
+			}
+			maxPositional++
 			if arg.Required {
 				required++
-				if i >= len(args) {
+				if slot >= len(args) {
 					missing = append(missing, arg.Name)
 				}
 			}
 			if arg.Repeatable {
 				repeatable = true
 			}
+			slot++
 		}
 		// --request may supply required values, but cannot add positional slots.
 		if len(args) < required && !cmd.Flags().Changed("request") {
 			return missingRequiredArgsError(spec, missing, required, len(args))
 		}
-		if !repeatable && len(args) > len(spec.Args) {
-			return fmt.Errorf("%s accepts at most %d arg(s), got %d", spec.ID, len(spec.Args), len(args))
+		if !repeatable && len(args) > maxPositional {
+			return fmt.Errorf("%s accepts at most %d arg(s), got %d", spec.ID, maxPositional, len(args))
 		}
 		return nil
 	}

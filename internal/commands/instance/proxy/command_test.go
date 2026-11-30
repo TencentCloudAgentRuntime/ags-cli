@@ -41,7 +41,7 @@ func TestRunProxyStartsAndStops(t *testing.T) {
 	}
 	result, err := runtime.Handler.Run(context.Background(), command.Request{
 		Args:      []string{"ins-1", "3000:8080"},
-		ArgValues: map[string]string{"instance-id": "ins-1", "port": "3000:8080"},
+		ArgValues: map[string]string{"instance-id": "ins-1", "port-spec": "3000:8080"},
 		Flags: map[string]command.FlagValue{
 			"address": {Name: "address", Type: command.FlagString, String: "0.0.0.0"},
 			"verbose": {Name: "verbose", Type: command.FlagBool, Bool: true, Changed: true},

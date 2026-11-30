@@ -54,8 +54,9 @@ Connects a terminal session directly in your current console.
 Examples:
   agr instance login ins-xxxx
   agr instance login ins-xxxx --user root`,
-		Args:  []command.ArgSpec{{Name: "instance-id", Required: true}},
-		Flags: []command.FlagSpec{{Name: "user", Usage: "User to run terminal as (default: \"user\")", Type: command.FlagString}},
+		Args:     []command.ArgSpec{{Name: "instance-id", Required: true}},
+		Flags:    []command.FlagSpec{{Name: "user", Usage: "User to run terminal as (default: \"user\")", Type: command.FlagString}},
+		Failures: []string{"TTY_REQUIRED"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

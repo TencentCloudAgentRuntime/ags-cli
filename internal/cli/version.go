@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -32,6 +33,16 @@ var versionCmd = &cobra.Command{
 func init() {
 	versionCmd.RunE = Wrap("version", versionFn)
 	rootCmd.AddCommand(versionCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "version",
+			Path:         []string{"version"},
+			Use:          "version",
+			Short:        "Print version information",
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func versionFn(cmd *cobra.Command, args []string) (*CmdResult, error) {

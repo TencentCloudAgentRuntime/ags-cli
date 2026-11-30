@@ -21,7 +21,10 @@ func TestModuleDescriptor(t *testing.T) {
 	if spec.ID != "instance.exec" || !spec.SupportsJSON || !spec.SupportsNDJSON {
 		t.Fatalf("spec = %#v", spec)
 	}
-	if spec.Args[0].Name != "args" || !spec.Args[0].Repeatable {
+	if spec.Args[0].Name != "instance-id" || spec.Args[0].Required {
+		t.Fatalf("args = %#v", spec.Args)
+	}
+	if spec.Args[1].Name != "command" || !spec.Args[1].Required || !spec.Args[1].Repeatable || !spec.Args[1].AfterDash {
 		t.Fatalf("args = %#v", spec.Args)
 	}
 }

@@ -54,6 +54,10 @@ func Module() command.Module {
 		Flags:        []command.FlagSpec{{Name: "port", Shorthand: "p", Usage: "Local port to listen on (0 = auto-assign)", Type: command.FlagInt, Default: 0}},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "MobileConnection"},
+		Failures: []string{
+			"ADB_NOT_FOUND", "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR",
+			"TUNNEL_READY_TIMEOUT", "TUNNEL_AUTH_FAILED", "PORT_IN_USE", "TUNNEL_ERROR",
+		},
 	})
 }
 

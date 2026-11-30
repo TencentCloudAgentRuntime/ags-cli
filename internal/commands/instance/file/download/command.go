@@ -30,7 +30,8 @@ func Module() command.Module {
 			{Name: "user", Usage: "User for file operations", Type: command.FlagString},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "FileTransferResult"},
+		Output:       command.OutputSpec{DataType: "FileDownloadResult"},
+		Failures:     []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

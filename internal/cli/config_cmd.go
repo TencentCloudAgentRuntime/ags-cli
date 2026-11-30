@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	toml "github.com/pelletier/go-toml/v2"
@@ -43,6 +44,48 @@ func init() {
 	configPathCmd.RunE = Wrap("config.path", configPathFn)
 	configCmd.AddCommand(configShowCmd, configSetCmd, configPathCmd)
 	rootCmd.AddCommand(configCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "config.path",
+			Path:         []string{"config", "path"},
+			Use:          "path",
+			Short:        "Print the configuration file path",
+			SupportsJSON: true,
+			Output:       command.OutputSpec{DataType: "ConfigPath"},
+			Failures:     []string{"INVALID_JQ_EXPRESSION"},
+		},
+		Source: command.SourceBuiltin,
+	})
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "config.show",
+			Path:         []string{"config", "show"},
+			Use:          "show",
+			Short:        "Show current configuration values and sources",
+			SupportsJSON: true,
+			Output:       command.OutputSpec{DataType: "ConfigStatus"},
+			Failures:     []string{"INVALID_JQ_EXPRESSION"},
+		},
+		Source: command.SourceBuiltin,
+	})
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:   "config.set",
+			Path: []string{"config", "set"},
+			Use:  "set <key> <value>",
+			Args: []command.ArgSpec{
+				{Name: "key", Required: true},
+				{Name: "value", Required: true},
+			},
+			Short:         "Set a configuration value",
+			SupportsJSON:  true,
+			Idempotency:   "local_config",
+			LocalMutation: true,
+			Output:        command.OutputSpec{DataType: "ConfigWriteResult"},
+			Failures:      []string{"INVALID_CONFIG_KEY", "INVALID_CONFIG", "CONFIG_WRITE_FAILED", "INVALID_JQ_EXPRESSION"},
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func configPathFn(cmd *cobra.Command, args []string) (*CmdResult, error) {

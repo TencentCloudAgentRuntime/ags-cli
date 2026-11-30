@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -25,6 +26,22 @@ func init() {
 	initCmd.RunE = Wrap("init", initFn)
 	initCmd.Flags().BoolVar(&initOverwrite, "overwrite", false, "overwrite existing config file")
 	rootCmd.AddCommand(initCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:    "init",
+			Path:  []string{"init"},
+			Use:   "init",
+			Short: "Initialize local AGR CLI configuration",
+			Flags: []command.FlagSpec{
+				{Name: "secret-id", Type: command.FlagString},
+				{Name: "secret-key", Type: command.FlagString},
+				{Name: "overwrite", Type: command.FlagBool},
+			},
+			SupportsJSON: true,
+			Idempotency:  "local_config",
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func initFn(cmd *cobra.Command, args []string) (*CmdResult, error) {

@@ -20,6 +20,17 @@ const clientTokenProperty = "ClientToken"
 func init() {
 	schemaCmd.RunE = Wrap("schema", schemaFn)
 	rootCmd.AddCommand(schemaCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "schema",
+			Path:         []string{"schema"},
+			Use:          "schema [command-name]",
+			Short:        "Show command schema for machine consumption",
+			Args:         []command.ArgSpec{{Name: "command-name"}},
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 // CommandSchema describes a command's interface for machine consumption.
@@ -305,9 +316,8 @@ func cliFlag(name string) *string { return &name }
 
 func getAllSchemas() []CommandSchema {
 	schemas := registeredSchemaSeeds()
-	schemas = mergeSchemaOverrides(schemas, buildHandwrittenSchemas())
-	enrichSchemasFromGenerator(schemas)
-	refreshAPIRequestSchemas(schemas)
+	schemas = append(schemas, builtinSchemaSeeds()...)
+	enrichAPISchemas(schemas)
 	for i := range schemas {
 		schemas[i] = finalizeSchema(schemas[i])
 	}
@@ -370,6 +380,11 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 			schema.Kind = "command"
 		}
 	}
+	// A command that declared no idempotency contract is not idempotent, and
+	// derivation from the request properties has already run by now.
+	if schema.Idempotency == "" {
+		schema.Idempotency = "none"
+	}
 	// --dry-run exists only to preview a mutation, so its presence defines the
 	// capability; a hand-written SupportsDryRun=true without the flag would be
 	// just as wrong as the reverse.
@@ -425,9 +440,10 @@ func isPublicCommand(cmd *cobra.Command) bool {
 }
 
 var (
-	registrySchemaSeedOrder []string
-	registryAPIDescriptors  = map[string]apicli.APIDescriptor{}
-	registrySchemaSeedsByID = map[string]CommandSchema{}
+	registrySchemaSeedOrder  []string
+	registryAPIDescriptors   = map[string]apicli.APIDescriptor{}
+	registrySchemaSeedsByID  = map[string]CommandSchema{}
+	builtinSchemaDescriptors []command.Descriptor
 )
 
 func registerRegistrySchemaDescriptors(descriptors []command.Descriptor) {
@@ -455,6 +471,21 @@ func registeredSchemaSeeds() []CommandSchema {
 	return out
 }
 
+// registerBuiltinSchemaDescriptor registers schema metadata for a command that
+// internal/cli builds by hand, so built-in commands and registry commands flow
+// through the same schemaFromDescriptor derivation.
+func registerBuiltinSchemaDescriptor(desc command.Descriptor) {
+	builtinSchemaDescriptors = append(builtinSchemaDescriptors, desc)
+}
+
+func builtinSchemaSeeds() []CommandSchema {
+	out := make([]CommandSchema, 0, len(builtinSchemaDescriptors))
+	for _, desc := range builtinSchemaDescriptors {
+		out = append(out, schemaFromDescriptor(desc))
+	}
+	return out
+}
+
 func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 	spec := desc.Spec
 	mutation, createsResource, requiresAuth := schemaEffects(spec.Output.Effects)
@@ -468,21 +499,49 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Kind:            "command",
 		Summary:         spec.Short,
 		Aliases:         append([]string(nil), spec.Aliases...),
-		Mutation:        mutation,
+		Mutation:        mutation || spec.LocalMutation,
 		CreatesResource: createsResource,
-		Idempotency:     "none",
+		Idempotency:     spec.Idempotency,
 		SupportsDryRun:  false,
-		Interactive:     !spec.SupportsJSON && !spec.SupportsNDJSON,
+		Interactive:     schemaInteractive(spec),
 		RequiresAuth:    requiresAuth,
 		SupportsJson:    spec.SupportsJSON,
 		SupportsNdjson:  spec.SupportsNDJSON,
 		SupportsJq:      spec.SupportsJSON || spec.SupportsNDJSON,
 		SupportsRequest: false,
+		RequestSchema:   descriptorRequestSchema(spec),
 		Args:            commandArgsToSchema(spec.Args),
 		Flags:           commandFlagsToSchema(spec.Flags),
 		Examples:        append([]string(nil), spec.Examples...),
 		Output:          spec.Output.DataType,
+		Failures:        append([]string(nil), spec.Failures...),
 	}
+}
+
+// schemaInteractive mirrors the output contract: a command that cannot emit
+// JSON or NDJSON normally needs a terminal, unless it is declared unattended.
+func schemaInteractive(spec command.Spec) bool {
+	return !spec.SupportsJSON && !spec.SupportsNDJSON && !spec.Unattended
+}
+
+// descriptorRequestSchema carries the --request members a descriptor declares
+// on its own. Generator- and API-owned properties are filled in later by
+// enrichAPISchemas.
+func descriptorRequestSchema(spec command.Spec) *RequestSchema {
+	if len(spec.RequestAnyOf) == 0 && len(spec.RequestPropertyEnums) == 0 {
+		return nil
+	}
+	schema := &RequestSchema{Type: "object", AdditionalProperties: false}
+	for _, required := range spec.RequestAnyOf {
+		schema.AnyOf = append(schema.AnyOf, RequirementSchema{Required: append([]string(nil), required...)})
+	}
+	if len(spec.RequestPropertyEnums) > 0 {
+		schema.Properties = map[string]PropertySchema{}
+		for name, values := range spec.RequestPropertyEnums {
+			schema.Properties[name] = PropertySchema{Type: "enum", Values: append([]string(nil), values...)}
+		}
+	}
+	return schema
 }
 
 func schemaEffects(effects []string) (mutation, createsResource, requiresAuth bool) {
@@ -508,10 +567,11 @@ func commandArgsToSchema(args []command.ArgSpec) []ArgSchema {
 	out := make([]ArgSchema, 0, len(args))
 	for _, arg := range args {
 		out = append(out, ArgSchema{
-			Name:     commandArgSchemaName(arg.Name),
-			Type:     "string",
-			Required: arg.Required,
-			Variadic: arg.Repeatable,
+			Name:      commandArgSchemaName(arg.Name),
+			Type:      "string",
+			Required:  arg.Required,
+			Variadic:  arg.Repeatable,
+			AfterDash: arg.AfterDash,
 		})
 	}
 	return out
@@ -539,15 +599,21 @@ func commandFlagsToSchema(flags []command.FlagSpec) []FlagSchema {
 		if flag.Hidden {
 			continue
 		}
+		typ := flag.SchemaType
+		if typ == "" {
+			typ = schemaFlagType(flag.Type)
+		}
 		schema := FlagSchema{
-			Name:        flag.Name,
-			Shorthand:   flag.Shorthand,
-			Type:        schemaFlagType(flag.Type),
-			Description: flag.Usage,
-			Format:      flag.Format,
-			Fields:      append([]string(nil), flag.Fields...),
-			Examples:    append([]string(nil), flag.Examples...),
-			Values:      append([]string(nil), flag.Values...),
+			Name:             flag.Name,
+			Shorthand:        flag.Shorthand,
+			Type:             typ,
+			Description:      flag.Usage,
+			Format:           flag.Format,
+			Fields:           append([]string(nil), flag.Fields...),
+			Examples:         append([]string(nil), flag.Examples...),
+			Values:           append([]string(nil), flag.Values...),
+			IncompatibleWith: append([]string(nil), flag.IncompatibleWith...),
+			AllowsOutput:     append([]string(nil), flag.AllowsOutput...),
 		}
 		if flag.Default != nil {
 			schema.Default = fmt.Sprint(flag.Default)
@@ -566,126 +632,6 @@ func schemaFlagType(flagType command.FlagType) string {
 	default:
 		return string(flagType)
 	}
-}
-
-func mergeSchemaOverrides(base, overrides []CommandSchema) []CommandSchema {
-	order := make([]string, 0, len(base)+len(overrides))
-	merged := map[string]CommandSchema{}
-	for _, schema := range base {
-		order = append(order, schema.Name)
-		merged[schema.Name] = cloneCommandSchema(schema)
-	}
-	for _, override := range overrides {
-		current, ok := merged[override.Name]
-		if ok {
-			merged[override.Name] = mergeCommandSchema(current, override)
-			continue
-		}
-		order = append(order, override.Name)
-		merged[override.Name] = cloneCommandSchema(override)
-	}
-	out := make([]CommandSchema, 0, len(order))
-	for _, name := range order {
-		out = append(out, merged[name])
-	}
-	return out
-}
-
-func mergeCommandSchema(base, override CommandSchema) CommandSchema {
-	merged := cloneCommandSchema(base)
-	if override.Kind != "" {
-		merged.Kind = override.Kind
-	}
-	if override.Summary != "" {
-		merged.Summary = override.Summary
-	}
-	if len(override.Aliases) > 0 {
-		merged.Aliases = appendUniqueStrings(merged.Aliases, override.Aliases...)
-	}
-	if len(override.Subcommands) > 0 {
-		merged.Subcommands = append([]string(nil), override.Subcommands...)
-	}
-	merged.Mutation = merged.Mutation || override.Mutation
-	merged.CreatesResource = merged.CreatesResource || override.CreatesResource
-	if override.Idempotency != "" {
-		merged.Idempotency = override.Idempotency
-	}
-	merged.SupportsDryRun = merged.SupportsDryRun || override.SupportsDryRun
-	merged.Interactive = merged.Interactive || override.Interactive
-	merged.RequiresAuth = merged.RequiresAuth || override.RequiresAuth
-	merged.SupportsJson = merged.SupportsJson || override.SupportsJson
-	merged.SupportsNdjson = merged.SupportsNdjson || override.SupportsNdjson
-	merged.SupportsJq = merged.SupportsJq || override.SupportsJq
-	merged.SupportsRequest = merged.SupportsRequest || override.SupportsRequest
-	if override.RequestSchema != nil {
-		merged.RequestSchema = cloneRequestSchema(override.RequestSchema)
-	}
-	if len(override.Args) > 0 {
-		merged.Args = cloneArgSchemas(override.Args)
-	}
-	if len(override.Flags) > 0 {
-		merged.Flags = mergeFlagSchemas(merged.Flags, override.Flags)
-	}
-	if len(override.Examples) > 0 {
-		merged.Examples = append([]string(nil), override.Examples...)
-	}
-	if override.Output != "" {
-		merged.Output = override.Output
-	}
-	merged.Failures = appendUniqueStrings(merged.Failures, override.Failures...)
-	return merged
-}
-
-func mergeFlagSchemas(base, overrides []FlagSchema) []FlagSchema {
-	merged := append([]FlagSchema(nil), base...)
-	index := map[string]int{}
-	for i, flag := range merged {
-		index[flag.Name] = i
-	}
-	for _, override := range overrides {
-		if idx, ok := index[override.Name]; ok {
-			merged[idx] = mergeFlagSchema(merged[idx], override)
-			continue
-		}
-		index[override.Name] = len(merged)
-		merged = append(merged, override)
-	}
-	return merged
-}
-
-func mergeFlagSchema(base, override FlagSchema) FlagSchema {
-	merged := base
-	if override.Shorthand != "" {
-		merged.Shorthand = override.Shorthand
-	}
-	if override.Type != "" {
-		merged.Type = override.Type
-	}
-	if override.Description != "" {
-		merged.Description = override.Description
-	}
-	if override.Format != "" {
-		merged.Format = override.Format
-	}
-	if len(override.Fields) > 0 {
-		merged.Fields = append([]string(nil), override.Fields...)
-	}
-	if override.Default != "" {
-		merged.Default = override.Default
-	}
-	if len(override.Examples) > 0 {
-		merged.Examples = append([]string(nil), override.Examples...)
-	}
-	if len(override.Values) > 0 {
-		merged.Values = append([]string(nil), override.Values...)
-	}
-	if len(override.IncompatibleWith) > 0 {
-		merged.IncompatibleWith = append([]string(nil), override.IncompatibleWith...)
-	}
-	if len(override.AllowsOutput) > 0 {
-		merged.AllowsOutput = append([]string(nil), override.AllowsOutput...)
-	}
-	return merged
 }
 
 func cloneCommandSchema(in CommandSchema) CommandSchema {
@@ -719,7 +665,12 @@ func cloneRequestSchema(in *RequestSchema) *RequestSchema {
 	}
 	out := *in
 	out.Required = append([]string(nil), in.Required...)
-	out.AnyOf = append([]RequirementSchema(nil), in.AnyOf...)
+	if in.AnyOf != nil {
+		out.AnyOf = make([]RequirementSchema, len(in.AnyOf))
+		for i, req := range in.AnyOf {
+			out.AnyOf[i] = RequirementSchema{Required: append([]string(nil), req.Required...)}
+		}
+	}
 	if in.Properties != nil {
 		out.Properties = map[string]PropertySchema{}
 		for key, prop := range in.Properties {
@@ -732,13 +683,13 @@ func cloneRequestSchema(in *RequestSchema) *RequestSchema {
 	return &out
 }
 
-// enrichSchemasFromGenerator overlays generator-derived flag and
-// request-schema metadata onto the hand-written `agr schema` table so
-// the schema output for a resource command reflects mapping.yaml +
-// api.json instead of going stale. Hand-written aliases / shorthand
-// stay authoritative; canonical long flag, api documentation, and the
-// request schema's Required list are pulled in from the apimeta.
-func enrichSchemasFromGenerator(schemas []CommandSchema) {
+// enrichAPISchemas overlays the API-derived half of every seeded schema: the
+// flags mapping.yaml generates plus the --request contract of the active API
+// descriptor. Descriptor declarations stay authoritative for summaries,
+// failures, enums, anyOf and idempotency, while the generator owns flag
+// names, documentation and required members, so `agr schema` cannot drift
+// from mapping.yaml + api.json.
+func enrichAPISchemas(schemas []CommandSchema) {
 	cat, err := apimeta.Get()
 	if err != nil {
 		return
@@ -768,6 +719,9 @@ func enrichSchemasFromGenerator(schemas []CommandSchema) {
 	}
 	for i := range schemas {
 		schema := &schemas[i]
+
+		// Mapped commands get the generator's flag surface and request
+		// members so a newly generated field shows up without an edit here.
 		generated, ok := flagsByCommand[schema.Name]
 		if ok {
 			existing := map[string]int{}
@@ -820,7 +774,7 @@ func enrichSchemasFromGenerator(schemas []CommandSchema) {
 		}
 		// Mark every mapped command with a non-empty request object as
 		// `SupportsRequest=true` and synthesise a RequestSchema from
-		// the apimeta. Hand-written entries still win when present.
+		// the apimeta. Declared properties still win when present.
 		for _, action := range cat.Mapping.MappedActionNames() {
 			a := cat.Mapping.Actions[action]
 			if a.Command != schema.Name {
@@ -874,14 +828,102 @@ func enrichSchemasFromGenerator(schemas []CommandSchema) {
 		if req, ok := requiredByCommand[schema.Name]; ok && schema.RequestSchema != nil {
 			schema.RequestSchema.Required = req
 		}
-		if schema.Idempotency == "none" && requestAcceptsClientToken(schema.RequestSchema) {
-			schema.Idempotency = "client_token"
-		}
 		if schema.SupportsRequest {
 			ensureSchemaFlag(schema, FlagSchema{Name: "request", Type: "string"})
 			if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
 				ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
 			}
+		}
+
+		// API-backed wrappers are refreshed from their own descriptor last, so
+		// wrapper flags, channel exclusions and the request contract all match
+		// the API this binary was generated against.
+		if api, isAPICommand := registryAPIDescriptors[schema.Name]; isAPICommand {
+			if object := cat.Spec.Object(api.API.RequestType); object != nil {
+				// Channel exclusions cannot be resurrected by wrapper or editor flags.
+				if seed, ok := registrySchemaSeedsByID[schema.Name]; ok {
+					flags := make([]FlagSchema, 0, len(seed.Flags))
+					for _, current := range seed.Flags {
+						for _, editorial := range schema.Flags {
+							if editorial.Name == current.Name {
+								typ := current.Type
+								if editorial.Type == "enum" && typ == "string" {
+									typ = "enum"
+								}
+								editorial.Type = typ
+								editorial.Shorthand = current.Shorthand
+								editorial.Default = current.Default
+								current = editorial
+								break
+							}
+						}
+						flags = append(flags, current)
+					}
+					schema.Flags = flags
+					if !api.DisableRequestFlag {
+						if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
+							ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
+						}
+					}
+				}
+				schema.SupportsRequest = !api.DisableRequestFlag
+				fields := map[string]apicli.FieldSpec{}
+				for _, field := range api.Fields {
+					fields[field.Name] = field
+				}
+				if schema.RequestSchema == nil {
+					schema.RequestSchema = &RequestSchema{Type: "object"}
+				}
+				properties := map[string]PropertySchema{}
+				required := []string{}
+				for _, member := range object.Members {
+					field, hasField := fields[member.Name]
+					if member.Disabled || (api.DisableRequestFlag && !hasField) {
+						continue
+					}
+					// JSON is carried by string Cobra flags, including inherited wrapper inputs.
+					if field.Parser == "common.default_json" {
+						for _, input := range field.Inputs {
+							for j := range schema.Flags {
+								if !input.Positional && schema.Flags[j].Name == input.Flag {
+									schema.Flags[j].Type = "json"
+								}
+							}
+						}
+					}
+					property := schema.RequestSchema.Properties[member.Name]
+					kind := requestPropertyType(member.Type)
+					if property.Type != "enum" || kind != "string" {
+						property.Type = kind
+					}
+					property.CliFlag = nil
+					property.Aliases = nil
+					for _, input := range field.Inputs {
+						if !input.Positional && input.Flag != "" {
+							property.CliFlag = cliFlag(input.Flag)
+							property.Aliases = append([]string(nil), input.Aliases...)
+							break
+						}
+					}
+					properties[member.Name] = property
+					isRequired := member.Required
+					if api.DisableRequestFlag {
+						isRequired = field.Required
+					}
+					if isRequired {
+						required = append(required, member.Name)
+					}
+				}
+				schema.RequestSchema.Properties = properties
+				schema.RequestSchema.Required = required
+			}
+		}
+
+		// Derive default client-token idempotency only for commands that did not
+		// declare one, after the final request properties are settled, so even
+		// unmapped API-backed wrappers inherit it. An explicit declaration wins.
+		if schema.Idempotency == "" && requestAcceptsClientToken(schema.RequestSchema) {
+			schema.Idempotency = "client_token"
 		}
 	}
 }
@@ -990,577 +1032,6 @@ func hasValidatedRequiredArg(args []ArgSchema) bool {
 	return false
 }
 
-func buildHandwrittenSchemas() []CommandSchema {
-	schemas := []CommandSchema{
-		{Name: "instance.lookup", Failures: []string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "INVALID_REQUEST_INPUT", "INTERNAL_ERROR"}},
-		{Name: "instance.snapshot.create", Failures: []string{"INTERNAL_ERROR"}},
-		{Name: "instance.snapshot.list", Failures: []string{"INVALID_PAGINATION"}},
-		{Name: "instance.snapshot.delete", Failures: []string{"MISSING_REQUIRED_ARG"}},
-		{Name: "pre-cache-image-cleanup-policy.create", Failures: []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "INTERNAL_ERROR"}},
-		{Name: "pre-cache-image-cleanup-policy.update", Failures: []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}},
-		{Name: "pre-cache-image-cleanup-policy.list", Failures: []string{"CONFLICTING_FLAGS", "INTERNAL_ERROR"}},
-		{Name: "pre-cache-image-cleanup-policy.delete", Failures: []string{"MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}},
-		{
-			Name: "instance.create", Summary: "Create a new sandbox instance",
-			Mutation: true, CreatesResource: true,
-			Idempotency: "client_token_cloud_only", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{
-				Type: "object", AdditionalProperties: false,
-				AnyOf: []RequirementSchema{
-					{Required: []string{"ToolName"}},
-					{Required: []string{"ToolId"}},
-					{Required: []string{"SourceInstanceId"}},
-					{Required: []string{"SnapshotId"}},
-				},
-				Properties: map[string]PropertySchema{
-					"ToolName":            {Type: "string", CliFlag: cliFlag("tool-name")},
-					"ToolId":              {Type: "string", CliFlag: cliFlag("tool-id")},
-					"Timeout":             {Type: "string", CliFlag: cliFlag("timeout")},
-					"AuthMode":            {Type: "enum", Values: []string{"DEFAULT", "TOKEN", "NONE", "PUBLIC"}, CliFlag: cliFlag("auth-mode")},
-					"MountOptions":        {Type: "array", CliFlag: cliFlag("mount-options")},
-					"CustomConfiguration": {Type: "object", CliFlag: cliFlag("custom-configuration")},
-					"Metadata":            {Type: "array", CliFlag: cliFlag("metadata")},
-					"ClientToken":         {Type: "string", CliFlag: cliFlag("client-token")},
-				},
-			},
-			Args: []ArgSchema{},
-			Flags: []FlagSchema{
-				{Name: "tool-name", Shorthand: "t", Type: "string", IncompatibleWith: []string{"snapshot-id"}},
-				{Name: "tool-id", Type: "string", IncompatibleWith: []string{"snapshot-id"}},
-				{Name: "source-instance-id", Type: "string", IncompatibleWith: []string{"snapshot-id"}},
-				{Name: "snapshot-id", Type: "string", IncompatibleWith: []string{"source-instance-id", "tool-id", "tool-name"}},
-				{Name: "timeout", Type: "string"},
-				{Name: "mount-options", Type: "json"},
-				{Name: "custom-configuration", Type: "json"},
-				{Name: "metadata", Type: "json"},
-				{Name: "auth-mode", Type: "enum", Values: []string{"DEFAULT", "TOKEN", "NONE", "PUBLIC"}},
-				{Name: "client-token", Type: "string"},
-				{Name: "request", Type: "string"},
-				{Name: "generate-skeleton", Type: "bool"},
-			},
-			Output: "Instance", Failures: []string{"INVALID_TOOL", "CLIENT_TOKEN_CONFLICT", "CONFLICTING_FLAGS", "MISSING_REQUIRED_FLAG"},
-		},
-		{
-			Name: "instance.list", Summary: "List sandbox instances",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{},
-			Flags: []FlagSchema{
-				{Name: "tool-id", Type: "string"},
-				{Name: "filters", Type: "json"},
-				{Name: "offset", Type: "integer"},
-				{Name: "limit", Type: "integer"},
-			},
-			Output: "InstanceList", Failures: []string{"AUTH_FAILED", "INVALID_PAGINATION"},
-		},
-		{
-			Name: "instance.get", Summary: "Get instance details",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Output:          "Instance", Failures: []string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG"},
-		},
-		{
-			Name: "instance.update", Summary: "Update a sandbox instance",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{Type: "object", AdditionalProperties: false, Properties: map[string]PropertySchema{
-				"InstanceId": {Type: "string", CliFlag: nil},
-				"Timeout":    {Type: "string", CliFlag: cliFlag("timeout")},
-				"Metadata":   {Type: "array", CliFlag: cliFlag("metadata")},
-			}},
-			Args:     []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Flags:    []FlagSchema{{Name: "timeout", Type: "string"}, {Name: "metadata", Type: "json"}, {Name: "request", Type: "string"}, {Name: "generate-skeleton", Type: "bool"}},
-			Failures: []string{"MISSING_REQUIRED_ARG"},
-		},
-		{
-			Name: "instance.pause", Summary: "Pause a sandbox instance",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Failures:        []string{"MISSING_REQUIRED_ARG"},
-		},
-		{
-			Name: "instance.resume", Summary: "Resume a sandbox instance",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Failures:        []string{"MISSING_REQUIRED_ARG"},
-		},
-		{
-			Name: "instance.delete", Summary: "Delete sandbox instances",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true, Variadic: true}},
-			Flags:           []FlagSchema{{Name: "ignore-not-found", Type: "bool"}},
-			Output:          "DeleteResult", Failures: []string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"},
-		},
-		{
-			Name: "instance.code.run", Summary: "Execute code in an existing or temporary sandbox instance",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: true, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: false}},
-			Flags: []FlagSchema{
-				{Name: "code", Shorthand: "c", Type: "string"},
-				{Name: "file", Shorthand: "f", Type: "string_array"},
-				{Name: "language", Shorthand: "l", Type: "enum", Values: []string{"python", "javascript", "typescript", "r", "java", "bash"}},
-				{Name: "stream", Shorthand: "s", Type: "bool", IncompatibleWith: []string{"output=json"}, AllowsOutput: []string{"text", "ndjson"}},
-				{Name: "create-temp-instance", Type: "bool"},
-				{Name: "cleanup", Type: "enum", Values: []string{"always", "success", "never"}, Default: "always"},
-				{Name: "tool-name", Shorthand: "t", Type: "string"},
-				{Name: "tool-id", Type: "string"},
-			},
-			Output: "RunResult", Failures: []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG"},
-		},
-		{
-			Name: "instance.exec", Summary: "Execute command in an existing or temporary sandbox instance",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: true, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "InstanceId", Type: "string", Required: false},
-				{Name: "Command", Type: "string", Required: true, Variadic: true, AfterDash: true},
-			},
-			Flags: []FlagSchema{
-				{Name: "stream", Shorthand: "s", Type: "bool", IncompatibleWith: []string{"output=json"}, AllowsOutput: []string{"text", "ndjson"}},
-				{Name: "cwd", Type: "string"},
-				{Name: "env", Type: "string_array"},
-				{Name: "user", Type: "string"},
-				{Name: "create-temp-instance", Type: "bool"},
-				{Name: "cleanup", Type: "enum", Values: []string{"always", "success", "never"}, Default: "always"},
-				{Name: "tool-name", Shorthand: "t", Type: "string"},
-				{Name: "tool-id", Type: "string"},
-			},
-			Output: "ExecResult", Failures: []string{"MISSING_INSTANCE", "REMOTE_COMMAND_FAILED", "INVALID_ENV", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "MISSING_COMMAND_SEPARATOR"},
-		},
-		{
-			Name: "instance.file.upload", Summary: "Upload file to sandbox instance",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "InstanceId", Type: "string", Required: true},
-				{Name: "LocalPath", Type: "string", Required: true},
-				{Name: "RemotePath", Type: "string", Required: true},
-			},
-			Flags:  []FlagSchema{{Name: "user", Type: "string"}},
-			Output: "FileUploadResult", Failures: []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH"},
-		},
-		{
-			Name: "instance.file.download", Summary: "Download file from sandbox instance",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "InstanceId", Type: "string", Required: true},
-				{Name: "RemotePath", Type: "string", Required: true},
-				{Name: "LocalPath", Type: "string", Required: true},
-			},
-			Flags:  []FlagSchema{{Name: "user", Type: "string"}},
-			Output: "FileDownloadResult", Failures: []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
-		},
-		{
-			Name: "instance.login", Summary: "Login to instance via terminal",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: true,
-			RequiresAuth: true, SupportsJson: false, SupportsNdjson: false, SupportsJq: false,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Failures:        []string{"TTY_REQUIRED"},
-		},
-		{
-			Name: "instance.browser.vnc", Summary: "Show VNC URL for browser sandbox",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Flags:           []FlagSchema{{Name: "port", Type: "integer"}},
-			Output:          "BrowserUrls",
-			Failures:        []string{"INVALID_PORT"},
-		},
-		{
-			Name: "instance.proxy", Summary: "Forward a sandbox port to localhost",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: true,
-			RequiresAuth: true, SupportsJson: false, SupportsNdjson: false, SupportsJq: false,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "InstanceId", Type: "string", Required: true},
-				{Name: "PortSpec", Type: "string", Required: true},
-			},
-			Flags: []FlagSchema{
-				{Name: "address", Type: "string"},
-				{Name: "verbose", Type: "bool"},
-			},
-			Failures: []string{"INVALID_ADDRESS", "INVALID_PORT"},
-		},
-		{
-			Name: "instance.mobile.connect", Summary: "Connect to mobile sandbox",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: true}},
-			Failures:        []string{"ADB_NOT_FOUND", "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR", "TUNNEL_READY_TIMEOUT", "TUNNEL_AUTH_FAILED", "PORT_IN_USE", "TUNNEL_ERROR"},
-		},
-		{
-			Name: "instance.mobile.disconnect", Summary: "Disconnect from mobile sandbox",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "InstanceId", Type: "string", Required: false}},
-			Flags:           []FlagSchema{{Name: "all", Type: "bool"}},
-			Failures:        []string{"NO_ACTIVE_TUNNEL"},
-		},
-		{
-			Name: "instance.mobile.list", Summary: "List active mobile sandbox connections",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-		},
-		{
-			Name: "instance.mobile.adb", Summary: "Execute adb command on mobile sandbox",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "InstanceId", Type: "string", Required: true},
-				{Name: "AdbArgs", Type: "string", Required: true, Variadic: true, AfterDash: true},
-			},
-			Failures: []string{"NO_ACTIVE_TUNNEL", "REMOTE_COMMAND_FAILED", "MISSING_SEPARATOR"},
-		},
-		{
-			Name: "tool.create", Summary: "Create a new sandbox tool",
-			Mutation: true, CreatesResource: true,
-			Idempotency: "client_token", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{
-				Type: "object", AdditionalProperties: false,
-				Required: []string{"ToolName", "ToolType"},
-				Properties: map[string]PropertySchema{
-					"ToolName":             {Type: "string", CliFlag: cliFlag("tool-name")},
-					"ToolType":             {Type: "string", CliFlag: cliFlag("tool-type")},
-					"Description":          {Type: "string", CliFlag: cliFlag("description")},
-					"NetworkConfiguration": {Type: "object", CliFlag: cliFlag("network-configuration")},
-					"Tags":                 {Type: "array", CliFlag: cliFlag("tags")},
-					"StorageMounts":        {Type: "array", CliFlag: cliFlag("storage-mounts")},
-					"CustomConfiguration":  {Type: "object", CliFlag: cliFlag("custom-configuration")},
-					"LogConfiguration":     {Type: "object", CliFlag: cliFlag("log-configuration")},
-					"Persistent":           {Type: "bool", CliFlag: cliFlag("persistent")},
-					"ClientToken":          {Type: "string", CliFlag: cliFlag("client-token")},
-					"DefaultTimeout":       {Type: "string", CliFlag: cliFlag("default-timeout")},
-					"RoleArn":              {Type: "string", CliFlag: cliFlag("role-arn")},
-				},
-			},
-			Flags: []FlagSchema{
-				{Name: "tool-name", Shorthand: "n", Type: "string"},
-				{Name: "tool-type", Shorthand: "t", Type: "string"},
-				{Name: "description", Shorthand: "d", Type: "string"},
-				{Name: "default-timeout", Type: "string"},
-				{Name: "network-configuration", Type: "json"},
-				{Name: "tags", Type: "json"},
-				{Name: "role-arn", Type: "string"},
-				{Name: "storage-mounts", Type: "json"},
-				{Name: "custom-configuration", Type: "json"},
-				{Name: "log-configuration", Type: "json"},
-				{Name: "persistent", Type: "bool"},
-				{Name: "client-token", Type: "string"},
-				{Name: "request", Type: "string"},
-				{Name: "generate-skeleton", Type: "bool"},
-			},
-			Output: "Tool", Failures: []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_FLAG"},
-		},
-		{
-			Name: "tool.fork", Summary: "Fork a sandbox tool",
-			Mutation: true, CreatesResource: true,
-			Idempotency: "client_token", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			RequestSchema: &RequestSchema{
-				Type: "object", AdditionalProperties: false,
-				Required: []string{"ToolName"},
-				Properties: map[string]PropertySchema{
-					"ToolName":              {Type: "string", CliFlag: cliFlag("tool-name")},
-					"ToolType":              {Type: "string", CliFlag: cliFlag("tool-type")},
-					"Description":           {Type: "string", CliFlag: cliFlag("description")},
-					"NetworkConfiguration":  {Type: "object", CliFlag: cliFlag("network-configuration")},
-					"Tags":                  {Type: "array", CliFlag: cliFlag("tags")},
-					"StorageMounts":         {Type: "array", CliFlag: cliFlag("storage-mounts")},
-					"CustomConfiguration":   {Type: "object", CliFlag: cliFlag("custom-configuration")},
-					"ComputerConfiguration": {Type: "object", CliFlag: cliFlag("computer-configuration")},
-					"LogConfiguration":      {Type: "object", CliFlag: cliFlag("log-configuration")},
-					"Persistent":            {Type: "bool", CliFlag: cliFlag("persistent")},
-					"ClientToken":           {Type: "string", CliFlag: cliFlag("client-token")},
-					"DefaultTimeout":        {Type: "string", CliFlag: cliFlag("default-timeout")},
-					"RoleArn":               {Type: "string", CliFlag: cliFlag("role-arn")},
-				},
-			},
-			Args: []ArgSchema{{Name: "SourceToolId", Type: "string", Required: true}},
-			Flags: []FlagSchema{
-				{Name: "tool-name", Shorthand: "n", Type: "string"},
-				{Name: "tool-type", Shorthand: "t", Type: "string"},
-				{Name: "description", Shorthand: "d", Type: "string"},
-				{Name: "default-timeout", Type: "string"},
-				{Name: "network-configuration", Type: "json"},
-				{Name: "tags", Type: "json"},
-				{Name: "role-arn", Type: "string"},
-				{Name: "storage-mounts", Type: "json"},
-				{Name: "custom-configuration", Type: "json"},
-				{Name: "computer-configuration", Type: "json"},
-				{Name: "log-configuration", Type: "json"},
-				{Name: "persistent", Type: "bool"},
-				{Name: "client-token", Type: "string"},
-			},
-			Output:   "Tool",
-			Failures: []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"},
-		},
-		{
-			Name: "tool.list", Summary: "List sandbox tools",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Flags: []FlagSchema{
-				{Name: "tool-ids", Type: "string_array"},
-				{Name: "filters", Type: "json"},
-				{Name: "offset", Type: "integer"},
-				{Name: "limit", Type: "integer"},
-			},
-			Output:   "ToolList",
-			Failures: []string{"INVALID_PAGINATION"},
-		},
-		{
-			Name: "tool.get", Summary: "Get tool details",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "ToolId", Type: "string", Required: true}},
-			Failures:        []string{"MISSING_REQUIRED_ARG", "TOOL_NOT_FOUND"},
-		},
-		{
-			Name: "tool.update", Summary: "Update a sandbox tool",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{
-				Type: "object", AdditionalProperties: false,
-				Properties: map[string]PropertySchema{
-					"ToolId":               {Type: "string", CliFlag: nil},
-					"Description":          {Type: "string", CliFlag: cliFlag("description")},
-					"NetworkConfiguration": {Type: "object", CliFlag: cliFlag("network-configuration")},
-					"Tags":                 {Type: "array", CliFlag: cliFlag("tags")},
-					"CustomConfiguration":  {Type: "object", CliFlag: cliFlag("custom-configuration")},
-				},
-			},
-			Args: []ArgSchema{{Name: "ToolId", Type: "string", Required: true}},
-			Flags: []FlagSchema{
-				{Name: "description", Shorthand: "d", Type: "string"},
-				{Name: "network-configuration", Type: "json"},
-				{Name: "tags", Type: "json"},
-				{Name: "custom-configuration", Type: "json"},
-				{Name: "request", Type: "string"},
-				{Name: "generate-skeleton", Type: "bool"},
-			},
-			Failures: []string{"MISSING_REQUIRED_FLAG"},
-		},
-		{
-			Name: "tool.delete", Summary: "Delete sandbox tools",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "ToolId", Type: "string", Required: true, Variadic: true}},
-			Failures:        []string{"MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"},
-		},
-		{
-			Name: "apikey.create", Summary: "Create a new API key",
-			Mutation: true, CreatesResource: true,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Flags:           []FlagSchema{{Name: "name", Shorthand: "n", Type: "string"}},
-			Failures:        []string{"MISSING_REQUIRED_FLAG"},
-		},
-		{
-			Name: "apikey.list", Summary: "List API keys",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-		},
-		{
-			Name: "apikey.delete", Summary: "Delete an API key",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "KeyId", Type: "string", Required: true}},
-			Failures:        []string{"MISSING_REQUIRED_ARG"},
-		},
-		{
-			Name: "pre-cache-image-task.create", Summary: "Create an image pre-cache task",
-			Mutation: true, CreatesResource: true,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{Type: "object", AdditionalProperties: false, Required: []string{"Image"}, Properties: map[string]PropertySchema{
-				"Image":             {Type: "string", CliFlag: nil},
-				"ImageRegistryType": {Type: "enum", Values: []string{"enterprise", "personal", "custom"}, CliFlag: nil},
-			}},
-			Flags: []FlagSchema{{Name: "request", Type: "string"}, {Name: "generate-skeleton", Type: "bool"}},
-		},
-		{
-			Name: "pre-cache-image-task.get", Summary: "Describe an image pre-cache task",
-			Failures: []string{"MISSING_REQUIRED_INPUT", "CONFLICTING_INPUTS"},
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: true,
-			RequestSchema: &RequestSchema{Type: "object", AdditionalProperties: false, Properties: map[string]PropertySchema{
-				"Image":             {Type: "string", CliFlag: nil},
-				"ImageDigest":       {Type: "string", CliFlag: nil},
-				"ImageRegistryType": {Type: "enum", Values: []string{"enterprise", "personal", "custom"}, CliFlag: nil},
-			}},
-			Args:  []ArgSchema{{Name: "ImageDigest", Type: "string"}},
-			Flags: []FlagSchema{{Name: "request", Type: "string"}, {Name: "generate-skeleton", Type: "bool"}},
-		},
-		{
-			Name: "api.call", Summary: "Send a raw API request",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: true, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "Action", Type: "string", Required: true},
-			},
-			Flags: []FlagSchema{
-				{Name: "request", Type: "string", Description: "Raw API request body as JSON, @file, or - for stdin (required)"},
-			},
-			Output:   "RawAPIResponse",
-			Failures: []string{"MISSING_ACTION", "MISSING_REQUIRED_FLAG", "INVALID_REQUEST_JSON"},
-		},
-		{
-			Name: "config.path", Summary: "Print the configuration file path",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Output:          "ConfigPath",
-			Failures:        []string{"INVALID_JQ_EXPRESSION"},
-		},
-		{
-			Name: "config.show", Summary: "Show current configuration values and sources",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Output:          "ConfigStatus",
-			Failures:        []string{"INVALID_JQ_EXPRESSION"},
-		},
-		{
-			Name: "config.set", Summary: "Set a configuration value",
-			Mutation: true, CreatesResource: false,
-			Idempotency: "local_config", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args: []ArgSchema{
-				{Name: "Key", Type: "string", Required: true},
-				{Name: "Value", Type: "string", Required: true},
-			},
-			Output:   "ConfigWriteResult",
-			Failures: []string{"INVALID_CONFIG_KEY", "INVALID_CONFIG", "CONFIG_WRITE_FAILED", "INVALID_JQ_EXPRESSION"},
-		},
-		{
-			Name: "init", Summary: "Initialize local CLI configuration",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "local_config", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Flags:           []FlagSchema{{Name: "secret-id", Type: "string"}, {Name: "secret-key", Type: "string"}, {Name: "overwrite", Type: "bool"}},
-		},
-		{
-			Name: "explain", Summary: "Explain error codes and exit codes",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "Code", Type: "string", Required: true}},
-		},
-		{
-			Name: "status", Summary: "Show current CLI configuration status",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-		},
-		{
-			Name: "help", Summary: "Help about any command",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "Command", Type: "string", Required: false, Variadic: true}},
-		},
-		{
-			Name: "schema", Summary: "Show command schema for machine consumption",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "CommandName", Type: "string", Required: false}},
-		},
-		{
-			Name: "doctor", Summary: "Diagnose CLI configuration issues",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-		},
-		{
-			Name: "version", Summary: "Print version information",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: true, SupportsNdjson: false, SupportsJq: true,
-			SupportsRequest: false,
-		},
-		{
-			Name: "completion", Summary: "Generate shell completion script",
-			Mutation: false, CreatesResource: false,
-			Idempotency: "none", SupportsDryRun: false, Interactive: false,
-			RequiresAuth: false, SupportsJson: false, SupportsNdjson: false, SupportsJq: false,
-			SupportsRequest: false,
-			Args:            []ArgSchema{{Name: "Shell", Type: "string", Required: true}},
-		},
-	}
-	return schemas
-}
-
 func appendUniqueStrings(items []string, values ...string) []string {
 	for _, value := range values {
 		if !containsString(items, value) {
@@ -1568,100 +1039,4 @@ func appendUniqueStrings(items []string, values ...string) []string {
 		}
 	}
 	return items
-}
-
-// Refresh every API-backed wrapper from its active descriptor after editorial
-// overrides. This includes workflows such as fork that are absent from mapping.
-func refreshAPIRequestSchemas(schemas []CommandSchema) {
-	catalog, err := apimeta.Get()
-	if err != nil {
-		return
-	}
-	for i := range schemas {
-		schema := &schemas[i]
-		api, ok := registryAPIDescriptors[schema.Name]
-		if !ok {
-			continue
-		}
-		object := catalog.Spec.Object(api.API.RequestType)
-		if object == nil {
-			continue
-		}
-		// Editorial overrides cannot resurrect flags excluded by this channel.
-		if seed, ok := registrySchemaSeedsByID[schema.Name]; ok {
-			flags := make([]FlagSchema, 0, len(seed.Flags))
-			for _, current := range seed.Flags {
-				for _, editorial := range schema.Flags {
-					if editorial.Name == current.Name {
-						typ := current.Type
-						if editorial.Type == "enum" && typ == "string" {
-							typ = "enum"
-						}
-						editorial.Type = typ
-						editorial.Shorthand = current.Shorthand
-						editorial.Default = current.Default
-						current = editorial
-						break
-					}
-				}
-				flags = append(flags, current)
-			}
-			schema.Flags = flags
-			if !api.DisableRequestFlag {
-				if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
-					ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
-				}
-			}
-		}
-		schema.SupportsRequest = !api.DisableRequestFlag
-		fields := map[string]apicli.FieldSpec{}
-		for _, field := range api.Fields {
-			fields[field.Name] = field
-		}
-		if schema.RequestSchema == nil {
-			schema.RequestSchema = &RequestSchema{Type: "object"}
-		}
-		properties := map[string]PropertySchema{}
-		required := []string{}
-		for _, member := range object.Members {
-			field, hasField := fields[member.Name]
-			if member.Disabled || (api.DisableRequestFlag && !hasField) {
-				continue
-			}
-			// JSON is carried by string Cobra flags, including inherited wrapper inputs.
-			if field.Parser == "common.default_json" {
-				for _, input := range field.Inputs {
-					for j := range schema.Flags {
-						if !input.Positional && schema.Flags[j].Name == input.Flag {
-							schema.Flags[j].Type = "json"
-						}
-					}
-				}
-			}
-			property := schema.RequestSchema.Properties[member.Name]
-			kind := requestPropertyType(member.Type)
-			if property.Type != "enum" || kind != "string" {
-				property.Type = kind
-			}
-			property.CliFlag = nil
-			property.Aliases = nil
-			for _, input := range field.Inputs {
-				if !input.Positional && input.Flag != "" {
-					property.CliFlag = cliFlag(input.Flag)
-					property.Aliases = append([]string(nil), input.Aliases...)
-					break
-				}
-			}
-			properties[member.Name] = property
-			isRequired := member.Required
-			if api.DisableRequestFlag {
-				isRequired = field.Required
-			}
-			if isRequired {
-				required = append(required, member.Name)
-			}
-		}
-		schema.RequestSchema.Properties = properties
-		schema.RequestSchema.Required = required
-	}
 }

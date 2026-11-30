@@ -50,12 +50,13 @@ Examples:
   agr instance proxy ins-xxxx 3000:8080 --address 0.0.0.0`,
 		Args: []command.ArgSpec{
 			{Name: "instance-id", Required: true},
-			{Name: "port", Required: true},
+			{Name: "port-spec", Required: true},
 		},
 		Flags: []command.FlagSpec{
 			{Name: "address", Usage: "Local address to bind to", Type: command.FlagString, Default: "127.0.0.1"},
 			{Name: "verbose", Usage: "Enable verbose request logging", Type: command.FlagBool},
 		},
+		Failures: []string{"INVALID_ADDRESS", "INVALID_PORT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -101,7 +102,7 @@ func runtimeDeps(injected any) RuntimeDeps {
 
 func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt RuntimeDeps) (*command.Result, error) {
 	instanceID := req.ArgValues["instance-id"]
-	portSpec := req.ArgValues["port"]
+	portSpec := req.ArgValues["port-spec"]
 	if instanceID == "" && len(req.Args) > 0 {
 		instanceID = req.Args[0]
 	}

@@ -244,6 +244,94 @@ func TestBuildRequestCapturesDashPosition(t *testing.T) {
 	}
 }
 
+func TestArgsValidatorIgnoresAfterDashArgs(t *testing.T) {
+	spec := command.Spec{
+		ID:   "instance.mobile.adb",
+		Path: []string{"instance", "mobile", "adb"},
+		Args: []command.ArgSpec{
+			{Name: "instance-id", Required: true},
+			{Name: "adb-args", Required: true, Repeatable: true, AfterDash: true},
+		},
+	}
+	newCmd := func() *cobra.Command {
+		return &cobra.Command{
+			Use:           "adb",
+			Args:          argsValidator(spec),
+			SilenceErrors: true,
+			SilenceUsage:  true,
+			RunE:          func(*cobra.Command, []string) error { return nil },
+		}
+	}
+
+	t.Run("forwarded args are not excess positionals", func(t *testing.T) {
+		cmd := newCmd()
+		cmd.SetArgs([]string{"ins-1", "--", "shell", "ls", "/sdcard"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+	})
+
+	t.Run("zero args enforces required positional", func(t *testing.T) {
+		cmd := newCmd()
+		cmd.SetArgs([]string{})
+		err := cmd.Execute()
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "MISSING_REQUIRED_ARG" {
+			t.Fatalf("error = %v, want MISSING_REQUIRED_ARG", err)
+		}
+		if !strings.Contains(cliErr.Failure.Message, "<instance-id>") {
+			t.Errorf("message = %q", cliErr.Failure.Message)
+		}
+	})
+
+	t.Run("dash-delimited edge forms reach handler for separator errors", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"ins-1"},
+			{"--", "shell", "ls"},
+			{"ins-1", "extra", "--", "shell", "ls"},
+		} {
+			cmd := newCmd()
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("args %v returned error: %v", args, err)
+			}
+		}
+	})
+
+	t.Run("BuildRequest does not bind after-dash tail to optional pre-dash arg", func(t *testing.T) {
+		execSpec := command.Spec{
+			ID:   "instance.exec",
+			Path: []string{"instance", "exec"},
+			Args: []command.ArgSpec{
+				{Name: "instance-id", Required: false},
+				{Name: "command", Required: true, Repeatable: true, AfterDash: true},
+			},
+		}
+		var req command.Request
+		cmd := &cobra.Command{
+			Use:           "exec",
+			Args:          argsValidator(execSpec),
+			SilenceErrors: true,
+			SilenceUsage:  true,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				var err error
+				req, err = BuildRequest(cmd, execSpec, args, command.Deps{})
+				return err
+			},
+		}
+		cmd.SetArgs([]string{"--", "echo", "hi"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if got := req.ArgValues["instance-id"]; got != "" {
+			t.Fatalf("ArgValues[instance-id] = %q, want empty when omitted before --", got)
+		}
+		if req.DashPos != 0 || strings.Join(req.Args, " ") != "echo hi" {
+			t.Fatalf("DashPos=%d Args=%v, want DashPos=0 Args=[echo hi]", req.DashPos, req.Args)
+		}
+	})
+}
+
 func TestBuildAcceptsValidMixedModule(t *testing.T) {
 	if err := buildSingle(mixedAPIModule()); err != nil {
 		t.Fatalf("valid mixed module rejected: %v", err)
@@ -401,6 +489,86 @@ func TestBuildModuleCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
 	}
 	if f2.Usage != "Offset" {
 		t.Fatalf("--offset usage = %q, want Offset", f2.Usage)
+	}
+}
+
+func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T) {
+	module := command.Module{
+		Descriptor: command.Descriptor{Spec: command.Spec{
+			ID:   "test.defaults",
+			Path: []string{"test", "defaults"},
+			Flags: []command.FlagSpec{
+				{
+					Name:    "language",
+					Type:    command.FlagString,
+					Usage:   "Programming language",
+					Default: "python",
+					Values:  []string{"python", "bash"},
+				},
+				{
+					Name:     "offset",
+					Type:     command.FlagInt,
+					Usage:    "Offset",
+					Default:  10,
+					Examples: []string{"agr test defaults --offset 5"},
+				},
+				{Name: "stream", Type: command.FlagBool, Usage: "Stream output"},
+			},
+		}},
+		Build: func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{
+				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+					return &command.Result{}, nil
+				}),
+			}, nil
+		},
+	}
+
+	cmd, err := BuildModuleCommand(module, command.Deps{})
+	if err != nil {
+		t.Fatalf("BuildModuleCommand: %v", err)
+	}
+
+	usages := cmd.UsageString()
+	lines := strings.Split(usages, "\n")
+	lineWith := func(marker string) string {
+		for _, line := range lines {
+			if strings.Contains(line, marker) {
+				return line
+			}
+		}
+		t.Fatalf("usage has no line containing %q:\n%s", marker, usages)
+		return ""
+	}
+	for _, tc := range []struct{ flag, want string }{
+		{"--language string", `(default "python")`},
+		{"--offset int", "(default 10)"},
+	} {
+		if line := lineWith(tc.flag); !strings.Contains(line, tc.want) {
+			t.Fatalf("%s line missing %q: %q", tc.flag, tc.want, line)
+		}
+	}
+	if line := lineWith("--stream"); strings.Contains(line, "(default") {
+		t.Fatalf("zero-value bool must not render a default: %q", line)
+	}
+	if line := lineWith("bash"); strings.Contains(line, "(default") {
+		t.Fatalf("enum value line must not carry the default: %q", line)
+	}
+	if strings.Contains(usages, "agr test defaults --offset 5\n (default") {
+		t.Fatalf("default must not follow the example block:\n%s", usages)
+	}
+
+	// The rendered default must not rewrite the flag the schema and
+	// characterization tests read.
+	f := cmd.Flags().Lookup("language")
+	if f == nil {
+		t.Fatal("--language flag not found")
+	}
+	if f.DefValue != "python" {
+		t.Fatalf("--language DefValue = %q, want python", f.DefValue)
+	}
+	if strings.Contains(f.Usage, "(default") {
+		t.Fatalf("--language usage must stay unmodified, got %q", f.Usage)
 	}
 }
 

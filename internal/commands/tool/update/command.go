@@ -22,6 +22,12 @@ func Module() command.Module {
 	waitFlag := resourcewait.Flag()
 	waitFlag.Usage = "Wait for tool status ACTIVE or ISOLATED. Read back updated fields to verify the update."
 	spec.Flags = append(spec.Flags, waitFlag)
+	spec.Output = command.OutputSpec{
+		DataType:    "UpdateSandboxToolResponse",
+		Description: "Sandbox tool update response.",
+		Effects:     []string{"update:tool"},
+	}
+	spec.Failures = []string{"MISSING_REQUIRED_FLAG"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

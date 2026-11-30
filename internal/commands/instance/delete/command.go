@@ -79,9 +79,11 @@ func Module() command.Module {
 		},
 	)
 	spec.Output = command.OutputSpec{
-		DataType:    "DeleteData",
+		DataType:    "DeleteResult",
 		Description: "Delete result with workflow-level handling.",
+		Effects:     []string{"delete:instance"},
 	}
+	spec.Failures = []string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"}
 
 	return command.Module{
 		Descriptor: command.Descriptor{

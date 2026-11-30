@@ -39,6 +39,7 @@ func Module() command.Module {
 			DataType:    "RawAPIResponse",
 			Description: "Raw control-plane API response.",
 		},
+		Failures: []string{"MISSING_ACTION", "MISSING_REQUIRED_FLAG", "INVALID_REQUEST_JSON"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

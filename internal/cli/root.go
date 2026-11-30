@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
@@ -72,6 +73,7 @@ agr tool delete "$tool_id"`,
 
 func init() {
 	cobra.OnInitialize(initConfig)
+	cmdtree.ApplyUsageTemplate(rootCmd)
 	rootCmd.SetHelpCommand(newHelpCommand())
 
 	defaultHelp := rootCmd.HelpFunc()
@@ -152,6 +154,17 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Write bounded diagnostics to stderr and full redacted logs to $HOME/.agr/logs/agr-*.log")
 	rootCmd.PersistentFlags().StringVar(&debugLogFlag, "debug-log", "", "Append full redacted debug logs to this file (enables --debug)")
 	rootCmd.PersistentFlags().BoolVar(&generateSkeleton, "generate-skeleton", false, "print an empty JSON request skeleton for request-based commands")
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "help",
+			Path:         []string{"help"},
+			Use:          "help [command]",
+			Short:        "Help about any command",
+			Args:         []command.ArgSpec{{Name: "command", Repeatable: true}},
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func newHelpCommand() *cobra.Command {

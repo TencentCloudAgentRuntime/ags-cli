@@ -66,6 +66,26 @@ type Spec struct {
 	Output         OutputSpec
 	SupportsJSON   bool
 	SupportsNDJSON bool
+	// Failures lists command-specific failure codes in schema order. Codes
+	// derived from the surface (INVALID_USAGE, MISSING_REQUIRED_ARG, auth and
+	// request codes) are appended automatically, so they are listed here only
+	// when their position must precede a command-specific code.
+	Failures []string
+	// Idempotency overrides the derived retry semantics. Empty means derive:
+	// "client_token" when the request accepts ClientToken, otherwise "none".
+	Idempotency string
+	// LocalMutation marks a command that changes local state, such as the CLI
+	// configuration file, without cloud credentials. Cloud-backed mutations
+	// declare Output.Effects instead, which also requires authentication.
+	LocalMutation bool
+	// Unattended marks a command that runs without a terminal even though it
+	// cannot emit JSON or NDJSON, such as `completion` writing a shell script.
+	Unattended bool
+	// RequestAnyOf lists alternative required-property sets for the --request
+	// schema, mirroring JSON Schema anyOf requirements.
+	RequestAnyOf [][]string
+	// RequestPropertyEnums declares enum values for --request properties.
+	RequestPropertyEnums map[string][]string
 }
 
 // GroupSpec describes an intermediate command group in the command tree.
@@ -84,6 +104,10 @@ type ArgSpec struct {
 	Description string
 	Required    bool
 	Repeatable  bool
+	// AfterDash marks a positional forwarded after "--". Cobra's positional
+	// validator only sees pre-dash slots; the command handler validates the
+	// forwarded tail itself and reports a separator-specific failure code.
+	AfterDash bool
 }
 
 // FlagType identifies the supported flag value kinds for generated wiring.
@@ -105,6 +129,9 @@ const (
 	SourceAPICli   = "apicli"
 	SourceWorkflow = "workflow"
 	SourceMixedAPI = "mixed-api"
+	// SourceBuiltin identifies metadata-only descriptors for commands the CLI
+	// package builds itself rather than loading from the registry.
+	SourceBuiltin = "builtin"
 )
 
 // FlagSpec describes one CLI flag attached to a command.
@@ -140,6 +167,14 @@ type FlagSpec struct {
 	Examples []string
 	// Values lists supported values for enum-like flags.
 	Values []string
+	// SchemaType overrides the value kind published in `agr schema`, for flags
+	// whose Cobra value is a string but whose contract is an enum.
+	SchemaType string
+	// IncompatibleWith lists flags or output modes this flag cannot be combined
+	// with, spelled as "name" or "output=value".
+	IncompatibleWith []string
+	// AllowsOutput lists the -o values this flag requires when it is set.
+	AllowsOutput []string
 }
 
 // OutputSpec describes the canonical data shape and effects a command returns.
