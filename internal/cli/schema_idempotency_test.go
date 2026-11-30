@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
 	toolfork "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/fork"
 	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -58,18 +59,27 @@ func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
 	})
 
 	t.Run("explicit idempotency wins over derivation", func(t *testing.T) {
+		// tool.create is a mapped API command whose request carries ClientToken,
+		// so it only stays at none when the declaration overrides derivation.
+		mapped := toolcreate.Module().Descriptor
+		registerTestSchemas(t, mapped)
+		requireIdempotency(t, "tool.create", "client_token")
+
 		explicit := forkDescriptor
 		explicit.Spec.Idempotency = "none"
-		registerTestSchemas(t, explicit)
+		mapped.Spec.Idempotency = "none"
+		registerTestSchemas(t, explicit, mapped)
 		requireIdempotency(t, "tool.fork", "none")
+		requireIdempotency(t, "tool.create", "none")
 		requireClientTokenHint(t, "tool.fork", true, false)
+		requireClientTokenHint(t, "tool.create", true, false)
 	})
 }
 
 func registerTestSchemas(t *testing.T, descriptors ...command.Descriptor) {
 	t.Helper()
-	cli.RegisterRegistrySchemaDescriptorsForTest(descriptors)
-	t.Cleanup(func() { cli.RegisterRegistrySchemaDescriptorsForTest(nil) })
+	restore := cli.RegisterRegistrySchemaDescriptorsForTest(descriptors)
+	t.Cleanup(restore)
 }
 
 func requireIdempotency(t *testing.T, commandID, want string) {
