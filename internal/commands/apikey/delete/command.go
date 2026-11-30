@@ -19,6 +19,7 @@ func Module() command.Module {
 		Description: "API key delete result.",
 		Effects:     []string{"delete:apikey"},
 	}
+	spec.Failures = []string{"MISSING_REQUIRED_ARG"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

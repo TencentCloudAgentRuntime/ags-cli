@@ -298,6 +298,7 @@ func TestInstanceExecSeparatorContract(t *testing.T) {
 		{"instance", "exec"},
 		{"instance", "exec", "--"},
 		{"instance", "exec", "ins-a"},
+		{"instance", "exec", "ins-a", "echo", "hi"},
 		{"instance", "exec", "ins-a", "--"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -313,9 +314,35 @@ func TestInstanceExecSeparatorContract(t *testing.T) {
 
 	// With a separator and a command the CLI proceeds past argument validation
 	// and only stops at the missing credentials of this test environment.
-	result := runSchemaCLI(t, jsonArgs("instance", "exec", "--", "echo", "hi")...)
-	if code := decodeFailure(t, result).Failure.Code; code == "MISSING_REQUIRED_ARG" || code == "MISSING_COMMAND_SEPARATOR" {
-		t.Fatalf("instance exec -- echo hi hit %s, want a runtime (auth) failure", code)
+	for _, args := range [][]string{
+		{"instance", "exec", "--", "echo", "hi"},
+		{"instance", "exec", "ins-a", "extra", "--", "echo", "hi"},
+	} {
+		result := runSchemaCLI(t, jsonArgs(args...)...)
+		if code := decodeFailure(t, result).Failure.Code; code != "MISSING_CLOUD_CREDENTIALS" {
+			t.Fatalf("%v hit %s (exit=%d), want MISSING_CLOUD_CREDENTIALS", args, code, result.exitCode)
+		}
+	}
+
+	// instance.mobile.adb preserves MISSING_SEPARATOR for dash/extra-arg forms
+	// and MISSING_REQUIRED_ARG for zero arguments.
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{args: []string{"instance", "mobile", "adb"}, code: "MISSING_REQUIRED_ARG"},
+		{args: []string{"instance", "mobile", "adb", "--", "devices"}, code: "MISSING_SEPARATOR"},
+		{args: []string{"instance", "mobile", "adb", "ins-a", "extra", "--", "devices"}, code: "MISSING_SEPARATOR"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			result := runSchemaCLI(t, jsonArgs(tc.args...)...)
+			if result.exitCode != 2 {
+				t.Fatalf("exit = %d, want 2; stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
+			}
+			if failure := decodeFailure(t, result); failure.Failure.Code != tc.code || failure.Failure.Kind != "usage" {
+				t.Fatalf("failure = %+v, want %s/usage", failure.Failure, tc.code)
+			}
+		})
 	}
 }
 

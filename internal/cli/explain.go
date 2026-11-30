@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -33,6 +34,17 @@ var explainCmd = &cobra.Command{
 func init() {
 	explainCmd.RunE = Wrap("explain", explainFn)
 	rootCmd.AddCommand(explainCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "explain",
+			Path:         []string{"explain"},
+			Use:          "explain <CODE|exit-codes>",
+			Short:        "Explain an AGR error code or exit codes",
+			Args:         []command.ArgSpec{{Name: "code", Required: true}},
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func explainFn(cmd *cobra.Command, args []string) (*CmdResult, error) {

@@ -23,9 +23,10 @@ func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
 	spec.Output = command.OutputSpec{
-		DataType:    "ToolListData",
+		DataType:    "ToolList",
 		Description: "Tool list with normalized items and pagination metadata.",
 	}
+	spec.Failures = []string{"INVALID_PAGINATION"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

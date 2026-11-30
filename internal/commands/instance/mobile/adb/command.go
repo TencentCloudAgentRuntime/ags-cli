@@ -42,7 +42,11 @@ Examples:
   agr instance mobile adb ins-xxxx -- shell ls /sdcard
   agr instance mobile adb ins-xxxx -- install app.apk
   agr instance mobile adb ins-xxxx -- logcat`,
-		Args: []command.ArgSpec{{Name: "args", Required: true, Repeatable: true}},
+		Args: []command.ArgSpec{
+			{Name: "instance-id", Required: true},
+			{Name: "adb-args", Required: true, Repeatable: true, AfterDash: true},
+		},
+		Failures: []string{"NO_ACTIVE_TUNNEL", "REMOTE_COMMAND_FAILED", "MISSING_SEPARATOR"},
 		Output: command.OutputSpec{
 			DataType: "MobileADBResult",
 		},

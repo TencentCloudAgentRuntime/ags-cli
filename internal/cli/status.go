@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -12,6 +13,16 @@ import (
 func init() {
 	statusCmd.RunE = Wrap("status", statusFn)
 	rootCmd.AddCommand(statusCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "status",
+			Path:         []string{"status"},
+			Use:          "status",
+			Short:        "Show current CLI configuration status",
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 var statusCmd = &cobra.Command{

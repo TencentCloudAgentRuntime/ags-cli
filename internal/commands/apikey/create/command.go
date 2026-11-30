@@ -21,6 +21,7 @@ func Module() command.Module {
 		Description: "API key create result.",
 		Effects:     []string{"create:apikey"},
 	}
+	spec.Failures = []string{"MISSING_REQUIRED_FLAG"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

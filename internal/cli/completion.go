@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -37,4 +38,16 @@ func init() {
 		}
 	})
 	rootCmd.AddCommand(completionCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "completion",
+			Path:         []string{"completion"},
+			Use:          "completion [bash|zsh|fish|powershell]",
+			Short:        "Generate shell completion script",
+			Args:         []command.ArgSpec{{Name: "shell", Required: true}},
+			SupportsJSON: false,
+			Unattended:   true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }

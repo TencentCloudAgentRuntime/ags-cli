@@ -15,6 +15,8 @@ import (
 func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
+	spec.RequestPropertyEnums = map[string][]string{"ImageRegistryType": {"enterprise", "personal", "custom"}}
+	spec.Failures = []string{"MISSING_REQUIRED_INPUT", "CONFLICTING_INPUTS"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

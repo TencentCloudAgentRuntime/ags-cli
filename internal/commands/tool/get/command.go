@@ -37,6 +37,7 @@ func Module() command.Module {
 			DataType:    "SandboxTool",
 			Description: "Sandbox tool details.",
 		},
+		Failures: []string{"MISSING_REQUIRED_ARG", "TOOL_NOT_FOUND"},
 	}
 	groups := []command.GroupSpec{
 		{

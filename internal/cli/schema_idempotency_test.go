@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -28,15 +30,40 @@ func TestRequestAcceptsClientToken(t *testing.T) {
 // TestIdempotencyHintFollowsSchema pins the user-visible consequence: the retry
 // hint is driven by the declared idempotency, on retryable failures only.
 func TestIdempotencyHintFollowsSchema(t *testing.T) {
+	// Register an unmapped API-backed wrapper (no explicit Idempotency) plus a
+	// plain command without ClientToken, so the test verifies real derivation
+	// from the final API request properties rather than a hardcoded fixture value.
+	registerRegistrySchemaDescriptors([]command.Descriptor{
+		{
+			Spec: command.Spec{
+				ID:           "tool.fork",
+				Path:         []string{"tool", "fork"},
+				Use:          "fork",
+				SupportsJSON: true,
+				Flags:        []command.FlagSpec{{Name: "client-token", Type: command.FlagString}},
+			},
+			API: apicli.APIDescriptor{
+				API:                apicli.APISpec{Action: "CreateSandboxTool", RequestType: "CreateSandboxToolRequest"},
+				DisableRequestFlag: true,
+				Fields: []apicli.FieldSpec{
+					{Name: "ClientToken", Inputs: []apicli.InputSpec{{Flag: "client-token"}}},
+				},
+			},
+		},
+		{
+			Spec: command.Spec{ID: "tool.get", Path: []string{"tool", "get"}, Use: "get", SupportsJSON: true},
+		},
+	})
+	t.Cleanup(func() { registerRegistrySchemaDescriptors(nil) })
 	for _, tc := range []struct {
 		name      string
 		command   string
 		retryable bool
 		want      bool
 	}{
-		{name: "client token command", command: "tool.create", retryable: true, want: true},
-		{name: "plain command", command: "tool.get", retryable: true, want: false},
-		{name: "non retryable", command: "tool.create", retryable: false, want: false},
+		{name: "derived client token command", command: "tool.fork", retryable: true, want: true},
+		{name: "plain registered command", command: "tool.get", retryable: true, want: false},
+		{name: "non retryable", command: "tool.fork", retryable: false, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			failure := &output.Failure{Code: "INTERNAL_ERROR", Retryable: tc.retryable, Hint: "Try again."}

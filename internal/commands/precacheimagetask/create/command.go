@@ -13,6 +13,8 @@ import (
 func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
+	spec.Output.Effects = []string{"create:pre-cache-image-task"}
+	spec.RequestPropertyEnums = map[string][]string{"ImageRegistryType": {"enterprise", "personal", "custom"}}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

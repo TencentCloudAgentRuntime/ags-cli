@@ -36,22 +36,24 @@ Examples:
   agr instance exec --create-temp-instance --tool-name my-tool -- python -V
   agr instance exec --create-temp-instance --tool-id sdt-xxxx --cleanup never -- bash`,
 		Args: []cmdcore.ArgSpec{
-			{Name: "args", Repeatable: true, Description: "Optional instance id followed by remote command arguments."},
+			{Name: "instance-id", Description: "Optional instance id."},
+			{Name: "command", Required: true, Repeatable: true, AfterDash: true, Description: "Remote command and its arguments, forwarded after --."},
 		},
 		Flags: []cmdcore.FlagSpec{
-			{Name: "stream", Shorthand: "s", Usage: "Stream output in real-time", Type: cmdcore.FlagBool},
+			{Name: "stream", Shorthand: "s", Usage: "Stream output in real-time", Type: cmdcore.FlagBool, IncompatibleWith: []string{"output=json"}, AllowsOutput: []string{"text", "ndjson"}},
 			{Name: "cwd", Usage: "Working directory", Type: cmdcore.FlagString},
 			{Name: "env", Usage: "Environment variables (KEY=VALUE format)", Type: cmdcore.FlagStringArray},
 			{Name: "user", Usage: "User to run commands as (default: \"user\")", Type: cmdcore.FlagString},
 			{Name: "create-temp-instance", Usage: "Create a temporary sandbox instance, run, then clean up per --cleanup", Type: cmdcore.FlagBool, Workflow: true},
-			{Name: "cleanup", Usage: "Cleanup policy for temporary instance: always|success|never", Type: cmdcore.FlagString, Default: "always", Workflow: true},
+			{Name: "cleanup", Usage: "Cleanup policy for temporary instance: always|success|never", Type: cmdcore.FlagString, Default: "always", SchemaType: "enum", Values: []string{"always", "success", "never"}, Workflow: true},
 			{Name: "tool-name", Shorthand: "t", Usage: "Tool name for temporary instance", Type: cmdcore.FlagString, Workflow: true},
 			{Name: "tool-id", Usage: "Tool ID for temporary instance", Type: cmdcore.FlagString, Workflow: true},
 		},
 		SupportsJSON:   true,
 		SupportsNDJSON: true,
+		Failures:       []string{"MISSING_INSTANCE", "REMOTE_COMMAND_FAILED", "INVALID_ENV", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "MISSING_COMMAND_SEPARATOR"},
 		Output: cmdcore.OutputSpec{
-			DataType:    "CommandExecutionResult",
+			DataType:    "ExecResult",
 			Description: "Shell command execution result.",
 		},
 	}

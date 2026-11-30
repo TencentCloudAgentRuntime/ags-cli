@@ -27,6 +27,9 @@ func Module() command.Module {
 		Name: "instance-ids", Required: true, Repeatable: true,
 		Description: "Sandbox instance IDs to look up (1 to 100).",
 	}}
+	// INVALID_USAGE and MISSING_REQUIRED_ARG are derived, but they precede the
+	// lookup-specific codes in the published failure list.
+	module.Descriptor.Spec.Failures = []string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "INVALID_REQUEST_INPUT", "INTERNAL_ERROR"}
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
 		builder := apicli.NewRequestBuilder(api)
 		executor := apicli.NewExecutor(api, deps.ControlPlane)

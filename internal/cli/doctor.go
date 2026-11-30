@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -16,6 +17,16 @@ import (
 func init() {
 	doctorCmd.RunE = Wrap("doctor", doctorFn)
 	rootCmd.AddCommand(doctorCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "doctor",
+			Path:         []string{"doctor"},
+			Use:          "doctor",
+			Short:        "Diagnose CLI configuration issues",
+			SupportsJSON: true,
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 // DoctorCheck is one diagnostic row emitted by "agr doctor".

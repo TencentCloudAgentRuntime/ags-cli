@@ -22,6 +22,12 @@ func Module() command.Module {
 	generatedSpec := api.CommandSpec()
 	spec := generatedSpec
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
+	spec.Output = command.OutputSpec{
+		DataType:    "Tool",
+		Description: "Sandbox tool create result.",
+		Effects:     []string{"create:tool"},
+	}
+	spec.Failures = []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_FLAG"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

@@ -193,6 +193,8 @@ func cloneSpec(in Spec) Spec {
 		out.Flags[i].Fields = append([]string(nil), flag.Fields...)
 		out.Flags[i].Examples = append([]string(nil), flag.Examples...)
 		out.Flags[i].Values = append([]string(nil), flag.Values...)
+		out.Flags[i].IncompatibleWith = append([]string(nil), flag.IncompatibleWith...)
+		out.Flags[i].AllowsOutput = append([]string(nil), flag.AllowsOutput...)
 		if flag.Annotations != nil {
 			out.Flags[i].Annotations = map[string][]string{}
 			for key, values := range flag.Annotations {
@@ -201,6 +203,19 @@ func cloneSpec(in Spec) Spec {
 		}
 	}
 	out.Output.Effects = append([]string(nil), in.Output.Effects...)
+	out.Failures = append([]string(nil), in.Failures...)
+	if in.RequestAnyOf != nil {
+		out.RequestAnyOf = make([][]string, len(in.RequestAnyOf))
+		for i, anyOf := range in.RequestAnyOf {
+			out.RequestAnyOf[i] = append([]string(nil), anyOf...)
+		}
+	}
+	if in.RequestPropertyEnums != nil {
+		out.RequestPropertyEnums = make(map[string][]string, len(in.RequestPropertyEnums))
+		for name, values := range in.RequestPropertyEnums {
+			out.RequestPropertyEnums[name] = append([]string(nil), values...)
+		}
+	}
 	return out
 }
 

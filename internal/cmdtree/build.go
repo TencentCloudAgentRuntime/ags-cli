@@ -353,6 +353,10 @@ func indentExample(example string) string {
 func defaultExample(spec command.Spec) string {
 	parts := append([]string{"agr"}, spec.Path...)
 	for _, arg := range spec.Args {
+		// Forwarded arguments after "--" have no fixed placeholder.
+		if arg.AfterDash {
+			continue
+		}
 		if arg.Required {
 			parts = append(parts, placeholderForArg(arg.Name))
 		}
@@ -606,10 +610,23 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps com
 		DashPos:      cmd.ArgsLenAtDash(),
 		Stdin:        deps.Stdin,
 	}
-	for i, arg := range spec.Args {
-		if i < len(args) {
-			req.ArgValues[arg.Name] = args[i]
+	positional := args
+	if hasAfterDashArg(spec) {
+		if dash := cmd.ArgsLenAtDash(); dash >= 0 && dash <= len(args) {
+			positional = args[:dash]
 		}
+	}
+	slot := 0
+	for _, arg := range spec.Args {
+		// Passed after "--" means the value is part of the forwarded tail, which
+		// the command handler validates itself.
+		if arg.AfterDash {
+			continue
+		}
+		if slot < len(positional) {
+			req.ArgValues[arg.Name] = positional[slot]
+		}
+		slot++
 	}
 	for _, flag := range spec.Flags {
 		value, err := readFlagValue(cmd.Flags(), flag)
@@ -682,28 +699,50 @@ func readFlagValue(flags *pflag.FlagSet, spec command.FlagSpec) (command.FlagVal
 	}
 }
 
+func hasAfterDashArg(spec command.Spec) bool {
+	for _, arg := range spec.Args {
+		if arg.AfterDash {
+			return true
+		}
+	}
+	return false
+}
+
 func argsValidator(spec command.Spec) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
+		// Commands with an AfterDash tail (instance.exec, instance.mobile.adb)
+		// validate "--" placement and pre/post-dash splitting themselves, so
+		// Cobra must not cap positional count (which would turn a forgotten "--"
+		// into INVALID_USAGE instead of MISSING_COMMAND_SEPARATOR / MISSING_SEPARATOR)
+		// or reject "-- <tail>" before the handler can report the separator error.
+		afterDash := hasAfterDashArg(spec)
+		maxPositional := 0
 		required := 0
-		repeatable := false
+		repeatable := afterDash
 		var missing []string
-		for i, arg := range spec.Args {
+		slot := 0
+		for _, arg := range spec.Args {
+			if arg.AfterDash {
+				continue
+			}
+			maxPositional++
 			if arg.Required {
 				required++
-				if i >= len(args) {
+				if slot >= len(args) {
 					missing = append(missing, arg.Name)
 				}
 			}
 			if arg.Repeatable {
 				repeatable = true
 			}
+			slot++
 		}
 		// --request may supply required values, but cannot add positional slots.
 		if len(args) < required && !cmd.Flags().Changed("request") {
 			return missingRequiredArgsError(spec, missing, required, len(args))
 		}
-		if !repeatable && len(args) > len(spec.Args) {
-			return fmt.Errorf("%s accepts at most %d arg(s), got %d", spec.ID, len(spec.Args), len(args))
+		if !repeatable && len(args) > maxPositional {
+			return fmt.Errorf("%s accepts at most %d arg(s), got %d", spec.ID, maxPositional, len(args))
 		}
 		return nil
 	}

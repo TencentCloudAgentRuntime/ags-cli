@@ -24,9 +24,10 @@ func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
 	spec.Output = command.OutputSpec{
-		DataType:    "InstanceListData",
+		DataType:    "InstanceList",
 		Description: "Instance list with normalized items and pagination metadata.",
 	}
+	spec.Failures = []string{"AUTH_FAILED", "INVALID_PAGINATION"}
 	spec.Long = "List sandbox instances with optional filters.\n\nUse --all to fetch every page in the current configured region instead of a single paginated response."
 	spec.Examples = append(spec.Examples, "agr instance list --all")
 	spec.Flags = append(spec.Flags, command.FlagSpec{

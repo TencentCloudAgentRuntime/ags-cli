@@ -244,6 +244,94 @@ func TestBuildRequestCapturesDashPosition(t *testing.T) {
 	}
 }
 
+func TestArgsValidatorIgnoresAfterDashArgs(t *testing.T) {
+	spec := command.Spec{
+		ID:   "instance.mobile.adb",
+		Path: []string{"instance", "mobile", "adb"},
+		Args: []command.ArgSpec{
+			{Name: "instance-id", Required: true},
+			{Name: "adb-args", Required: true, Repeatable: true, AfterDash: true},
+		},
+	}
+	newCmd := func() *cobra.Command {
+		return &cobra.Command{
+			Use:           "adb",
+			Args:          argsValidator(spec),
+			SilenceErrors: true,
+			SilenceUsage:  true,
+			RunE:          func(*cobra.Command, []string) error { return nil },
+		}
+	}
+
+	t.Run("forwarded args are not excess positionals", func(t *testing.T) {
+		cmd := newCmd()
+		cmd.SetArgs([]string{"ins-1", "--", "shell", "ls", "/sdcard"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+	})
+
+	t.Run("zero args enforces required positional", func(t *testing.T) {
+		cmd := newCmd()
+		cmd.SetArgs([]string{})
+		err := cmd.Execute()
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "MISSING_REQUIRED_ARG" {
+			t.Fatalf("error = %v, want MISSING_REQUIRED_ARG", err)
+		}
+		if !strings.Contains(cliErr.Failure.Message, "<instance-id>") {
+			t.Errorf("message = %q", cliErr.Failure.Message)
+		}
+	})
+
+	t.Run("dash-delimited edge forms reach handler for separator errors", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"ins-1"},
+			{"--", "shell", "ls"},
+			{"ins-1", "extra", "--", "shell", "ls"},
+		} {
+			cmd := newCmd()
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("args %v returned error: %v", args, err)
+			}
+		}
+	})
+
+	t.Run("BuildRequest does not bind after-dash tail to optional pre-dash arg", func(t *testing.T) {
+		execSpec := command.Spec{
+			ID:   "instance.exec",
+			Path: []string{"instance", "exec"},
+			Args: []command.ArgSpec{
+				{Name: "instance-id", Required: false},
+				{Name: "command", Required: true, Repeatable: true, AfterDash: true},
+			},
+		}
+		var req command.Request
+		cmd := &cobra.Command{
+			Use:           "exec",
+			Args:          argsValidator(execSpec),
+			SilenceErrors: true,
+			SilenceUsage:  true,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				var err error
+				req, err = BuildRequest(cmd, execSpec, args, command.Deps{})
+				return err
+			},
+		}
+		cmd.SetArgs([]string{"--", "echo", "hi"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if got := req.ArgValues["instance-id"]; got != "" {
+			t.Fatalf("ArgValues[instance-id] = %q, want empty when omitted before --", got)
+		}
+		if req.DashPos != 0 || strings.Join(req.Args, " ") != "echo hi" {
+			t.Fatalf("DashPos=%d Args=%v, want DashPos=0 Args=[echo hi]", req.DashPos, req.Args)
+		}
+	})
+}
+
 func TestBuildAcceptsValidMixedModule(t *testing.T) {
 	if err := buildSingle(mixedAPIModule()); err != nil {
 		t.Fatalf("valid mixed module rejected: %v", err)
