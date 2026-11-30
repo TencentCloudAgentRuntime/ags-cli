@@ -42,11 +42,8 @@ func TestSchemaLeafCommandsDeclareUsageFailures(t *testing.T) {
 func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	catalog := schemaCatalog(t)
 	for name, schema := range catalog {
-		if schema.Kind != "command" {
-			continue
-		}
-		if schema.hasFlag("dry-run") && !schema.SupportsDryRun {
-			t.Errorf("%s exposes --dry-run but reports SupportsDryRun=false", name)
+		if hasFlag := schema.hasFlag("dry-run"); schema.SupportsDryRun != hasFlag {
+			t.Errorf("%s SupportsDryRun=%t does not match --dry-run flag presence (%t)", name, schema.SupportsDryRun, hasFlag)
 		}
 	}
 
@@ -400,23 +397,25 @@ func TestUpdateAppearsInSchemaExplainAndRuntime(t *testing.T) {
 		t.Fatal("update does not declare INVALID_USAGE")
 	}
 
-	result := runSchemaCLI(t, "explain", "INVALID_USAGE", "-o", "json")
-	if result.exitCode != 0 {
-		t.Fatalf("explain INVALID_USAGE failed: exit=%d stderr=%s", result.exitCode, result.stderr)
-	}
-	var envelope struct {
-		Data struct {
-			AffectedCommands []string `json:"AffectedCommands"`
-		} `json:"Data"`
-	}
-	if err := decodeEnvelope(t, result, &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(envelope.Data.AffectedCommands, "update") {
-		t.Fatalf("AffectedCommands = %v, want update", envelope.Data.AffectedCommands)
+	for _, code := range []string{"INVALID_USAGE", "USAGE"} {
+		result := runSchemaCLI(t, "explain", code, "-o", "json")
+		if result.exitCode != 0 {
+			t.Fatalf("explain %s failed: exit=%d stderr=%s", code, result.exitCode, result.stderr)
+		}
+		var envelope struct {
+			Data struct {
+				AffectedCommands []string `json:"AffectedCommands"`
+			} `json:"Data"`
+		}
+		if err := decodeEnvelope(t, result, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(envelope.Data.AffectedCommands, "update") {
+			t.Fatalf("explain %s AffectedCommands = %v, want update", code, envelope.Data.AffectedCommands)
+		}
 	}
 
-	result = runSchemaCLI(t, jsonArgs("update", "--unknown-flag")...)
+	result := runSchemaCLI(t, jsonArgs("update", "--unknown-flag")...)
 	if result.exitCode != 2 || decodeFailure(t, result).Failure.Code != "INVALID_USAGE" {
 		t.Fatalf("update --unknown-flag: exit=%d %s", result.exitCode, result.stdout)
 	}

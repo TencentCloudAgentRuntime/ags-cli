@@ -570,3 +570,126 @@ func TestFlagAliasesKeepFirstSpellingWithoutConflictCheck(t *testing.T) {
 		t.Fatalf("value = %+v, want the canonical spelling to win", value)
 	}
 }
+
+func TestArgsValidatorMissingRequiredArg(t *testing.T) {
+	newCmd := func(withRequestFlag bool) *cobra.Command {
+		cmd := &cobra.Command{Use: "test"}
+		if withRequestFlag {
+			cmd.Flags().String("request", "", "")
+		}
+		return cmd
+	}
+
+	t.Run("single missing required arg", func(t *testing.T) {
+		spec := command.Spec{
+			ID:   "instance.get",
+			Path: []string{"instance", "get"},
+			Args: []command.ArgSpec{{Name: "instance-id", Required: true}},
+		}
+		err := argsValidator(spec)(newCmd(false), nil)
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) {
+			t.Fatalf("error = %v, want *output.CLIError", err)
+		}
+		if cliErr.Failure.Code != "MISSING_REQUIRED_ARG" || cliErr.Failure.Kind != output.KindUsage || cliErr.ExitCode != output.ExitUsage {
+			t.Fatalf("failure = %+v exit=%d", cliErr.Failure, cliErr.ExitCode)
+		}
+		if cliErr.Failure.Message != "missing required argument <instance-id>" {
+			t.Errorf("message = %q", cliErr.Failure.Message)
+		}
+		if cliErr.Failure.Hint != "Run 'agr instance get --help' to see the required arguments." {
+			t.Errorf("hint = %q", cliErr.Failure.Hint)
+		}
+	})
+
+	t.Run("multiple and partially missing required args", func(t *testing.T) {
+		spec := command.Spec{
+			ID:   "instance.file.upload",
+			Path: []string{"instance", "file", "upload"},
+			Args: []command.ArgSpec{
+				{Name: "instance-id", Required: true},
+				{Name: "local-path", Required: true},
+				{Name: "remote-path", Required: true},
+			},
+		}
+		validate := argsValidator(spec)
+
+		var cliErr *output.CLIError
+		if err := validate(newCmd(false), []string{"ins-1"}); !errors.As(err, &cliErr) {
+			t.Fatalf("error = %v, want *output.CLIError", err)
+		}
+		if cliErr.Failure.Code != "MISSING_REQUIRED_ARG" || cliErr.Failure.Message != "missing required arguments <local-path>, <remote-path>" {
+			t.Fatalf("failure = %+v", cliErr.Failure)
+		}
+
+		cliErr = nil
+		if err := validate(newCmd(false), []string{"ins-1", "a.txt"}); !errors.As(err, &cliErr) {
+			t.Fatalf("error = %v, want *output.CLIError", err)
+		}
+		if cliErr.Failure.Code != "MISSING_REQUIRED_ARG" || cliErr.Failure.Message != "missing required argument <remote-path>" {
+			t.Fatalf("failure = %+v", cliErr.Failure)
+		}
+	})
+
+	t.Run("placeholder args name falls back to count message", func(t *testing.T) {
+		spec := command.Spec{
+			ID:   "instance.mobile.adb",
+			Path: []string{"instance", "mobile", "adb"},
+			Args: []command.ArgSpec{{Name: "args", Required: true, Repeatable: true}},
+		}
+		err := argsValidator(spec)(newCmd(false), nil)
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) {
+			t.Fatalf("error = %v, want *output.CLIError", err)
+		}
+		if cliErr.Failure.Code != "MISSING_REQUIRED_ARG" || cliErr.Failure.Kind != output.KindUsage || cliErr.ExitCode != output.ExitUsage {
+			t.Fatalf("failure = %+v exit=%d", cliErr.Failure, cliErr.ExitCode)
+		}
+		if cliErr.Failure.Message != "instance.mobile.adb requires at least 1 arg(s), got 0" {
+			t.Errorf("message = %q", cliErr.Failure.Message)
+		}
+	})
+
+	t.Run("request flag bypasses missing required positional", func(t *testing.T) {
+		spec := command.Spec{
+			ID:   "instance.snapshot.delete",
+			Path: []string{"instance", "snapshot", "delete"},
+			Args: []command.ArgSpec{{Name: "snapshot-id", Required: true}},
+		}
+		cmd := newCmd(true)
+		if err := cmd.Flags().Set("request", `{"SnapshotId":"snap-1"}`); err != nil {
+			t.Fatalf("set --request: %v", err)
+		}
+		if err := argsValidator(spec)(cmd, nil); err != nil {
+			t.Fatalf("argsValidator with --request = %v, want nil", err)
+		}
+	})
+
+	t.Run("excess args stay non-CLIError unless repeatable", func(t *testing.T) {
+		single := command.Spec{
+			ID:   "instance.pause",
+			Path: []string{"instance", "pause"},
+			Args: []command.ArgSpec{{Name: "instance-id", Required: true}},
+		}
+		err := argsValidator(single)(newCmd(false), []string{"ins-1", "ins-2"})
+		if err == nil {
+			t.Fatal("expected excess-arg error")
+		}
+		var cliErr *output.CLIError
+		if errors.As(err, &cliErr) {
+			t.Fatalf("excess args should stay plain error for INVALID_USAGE classification, got %+v", cliErr.Failure)
+		}
+		if !strings.Contains(err.Error(), "accepts at most 1 arg(s), got 2") {
+			t.Errorf("error = %q", err.Error())
+		}
+
+		repeatable := command.Spec{
+			ID:   "instance.delete",
+			Path: []string{"instance", "delete"},
+			Args: []command.ArgSpec{{Name: "instance-id", Required: true, Repeatable: true}},
+		}
+		if err := argsValidator(repeatable)(newCmd(false), []string{"ins-1", "ins-2"}); err != nil {
+			t.Fatalf("repeatable args rejected 2 ids: %v", err)
+		}
+	})
+}

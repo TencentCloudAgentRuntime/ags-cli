@@ -299,9 +299,12 @@ func affectedCommands(code string) []string {
 }
 
 func allCommandNames() []string {
-	schemas := getAllSchemas()
+	schemas := buildSchemaCatalog(rootCmd).Ordered
 	out := make([]string, 0, len(schemas))
 	for _, s := range schemas {
+		if s.Kind != "command" {
+			continue
+		}
 		out = append(out, s.Name)
 	}
 	return uniqueSorted(out)

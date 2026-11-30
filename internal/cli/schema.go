@@ -373,9 +373,7 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	// --dry-run exists only to preview a mutation, so its presence defines the
 	// capability; a hand-written SupportsDryRun=true without the flag would be
 	// just as wrong as the reverse.
-	if hasFlagName(schema.Flags, "dry-run") {
-		schema.SupportsDryRun = true
-	}
+	schema.SupportsDryRun = hasFlagName(schema.Flags, "dry-run")
 	if schema.Kind == "command" {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
 		if hasValidatedRequiredArg(schema.Args) {
