@@ -380,6 +380,11 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 			schema.Kind = "command"
 		}
 	}
+	// A command that declared no idempotency contract is not idempotent, and
+	// derivation from the request properties has already run by now.
+	if schema.Idempotency == "" {
+		schema.Idempotency = "none"
+	}
 	// --dry-run exists only to preview a mutation, so its presence defines the
 	// capability; a hand-written SupportsDryRun=true without the flag would be
 	// just as wrong as the reverse.
@@ -496,7 +501,7 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Aliases:         append([]string(nil), spec.Aliases...),
 		Mutation:        mutation || spec.LocalMutation,
 		CreatesResource: createsResource,
-		Idempotency:     schemaIdempotency(spec),
+		Idempotency:     spec.Idempotency,
 		SupportsDryRun:  false,
 		Interactive:     schemaInteractive(spec),
 		RequiresAuth:    requiresAuth,
@@ -511,13 +516,6 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Output:          spec.Output.DataType,
 		Failures:        append([]string(nil), spec.Failures...),
 	}
-}
-
-func schemaIdempotency(spec command.Spec) string {
-	if spec.Idempotency != "" {
-		return spec.Idempotency
-	}
-	return "none"
 }
 
 // schemaInteractive mirrors the output contract: a command that cannot emit
@@ -921,9 +919,10 @@ func enrichAPISchemas(schemas []CommandSchema) {
 			}
 		}
 
-		// Derive default client-token idempotency after the final request
-		// properties are settled, so even unmapped API-backed wrappers inherit it.
-		if schema.Idempotency == "none" && requestAcceptsClientToken(schema.RequestSchema) {
+		// Derive default client-token idempotency only for commands that did not
+		// declare one, after the final request properties are settled, so even
+		// unmapped API-backed wrappers inherit it. An explicit declaration wins.
+		if schema.Idempotency == "" && requestAcceptsClientToken(schema.RequestSchema) {
 			schema.Idempotency = "client_token"
 		}
 	}

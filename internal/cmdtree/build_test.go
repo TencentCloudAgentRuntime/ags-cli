@@ -492,6 +492,86 @@ func TestBuildModuleCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
 	}
 }
 
+func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T) {
+	module := command.Module{
+		Descriptor: command.Descriptor{Spec: command.Spec{
+			ID:   "test.defaults",
+			Path: []string{"test", "defaults"},
+			Flags: []command.FlagSpec{
+				{
+					Name:    "language",
+					Type:    command.FlagString,
+					Usage:   "Programming language",
+					Default: "python",
+					Values:  []string{"python", "bash"},
+				},
+				{
+					Name:     "offset",
+					Type:     command.FlagInt,
+					Usage:    "Offset",
+					Default:  10,
+					Examples: []string{"agr test defaults --offset 5"},
+				},
+				{Name: "stream", Type: command.FlagBool, Usage: "Stream output"},
+			},
+		}},
+		Build: func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{
+				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+					return &command.Result{}, nil
+				}),
+			}, nil
+		},
+	}
+
+	cmd, err := BuildModuleCommand(module, command.Deps{})
+	if err != nil {
+		t.Fatalf("BuildModuleCommand: %v", err)
+	}
+
+	usages := cmd.UsageString()
+	lines := strings.Split(usages, "\n")
+	lineWith := func(marker string) string {
+		for _, line := range lines {
+			if strings.Contains(line, marker) {
+				return line
+			}
+		}
+		t.Fatalf("usage has no line containing %q:\n%s", marker, usages)
+		return ""
+	}
+	for _, tc := range []struct{ flag, want string }{
+		{"--language string", `(default "python")`},
+		{"--offset int", "(default 10)"},
+	} {
+		if line := lineWith(tc.flag); !strings.Contains(line, tc.want) {
+			t.Fatalf("%s line missing %q: %q", tc.flag, tc.want, line)
+		}
+	}
+	if line := lineWith("--stream"); strings.Contains(line, "(default") {
+		t.Fatalf("zero-value bool must not render a default: %q", line)
+	}
+	if line := lineWith("bash"); strings.Contains(line, "(default") {
+		t.Fatalf("enum value line must not carry the default: %q", line)
+	}
+	if strings.Contains(usages, "agr test defaults --offset 5\n (default") {
+		t.Fatalf("default must not follow the example block:\n%s", usages)
+	}
+
+	// The rendered default must not rewrite the flag the schema and
+	// characterization tests read.
+	f := cmd.Flags().Lookup("language")
+	if f == nil {
+		t.Fatal("--language flag not found")
+	}
+	if f.DefValue != "python" {
+		t.Fatalf("--language DefValue = %q, want python", f.DefValue)
+	}
+	if strings.Contains(f.Usage, "(default") {
+		t.Fatalf("--language usage must stay unmodified, got %q", f.Usage)
+	}
+}
+
 func TestBuildModuleCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T) {
 	module := command.Module{
 		Descriptor: command.Descriptor{Spec: command.Spec{

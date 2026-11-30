@@ -164,8 +164,7 @@ func forkDescriptor(createAPI apicli.APIDescriptor) apicli.APIDescriptor {
 			Description: "Sandbox tool create response.",
 			Effects:     []string{"create:tool"},
 		},
-		Failures:    []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"},
-		Idempotency: "client_token",
+		Failures: []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"},
 	}
 	createAPI.DisableRequestFlag = true
 	return createAPI

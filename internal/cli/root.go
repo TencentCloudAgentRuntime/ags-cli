@@ -73,6 +73,7 @@ agr tool delete "$tool_id"`,
 
 func init() {
 	cobra.OnInitialize(initConfig)
+	cmdtree.ApplyUsageTemplate(rootCmd)
 	rootCmd.SetHelpCommand(newHelpCommand())
 
 	defaultHelp := rootCmd.HelpFunc()
