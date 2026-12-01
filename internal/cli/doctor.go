@@ -24,7 +24,11 @@ func init() {
 			Use:          "doctor",
 			Short:        "Diagnose CLI configuration issues",
 			SupportsJSON: true,
-			Failures:     []string{"DOCTOR_CHECKS_FAILED", "MISSING_CLOUD_CREDENTIALS", "NETWORK_ERROR"},
+			// doctor stores the per-check MISSING_CLOUD_CREDENTIALS and
+			// NETWORK_ERROR failures in DoctorCheck.Failure and always returns
+			// DOCTOR_CHECKS_FAILED as the envelope Failure.Code; the check's kind
+			// and retryability carry that classification.
+			Failures: []string{"DOCTOR_CHECKS_FAILED"},
 		},
 		Source: command.SourceBuiltin,
 	})

@@ -184,7 +184,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "MISSING_CLOUD_CREDENTIALS", "AUTH_FAILED":
 		base.Kind = output.KindAuthOrPermission
 		base.ExitCode = output.ExitAuthOrPermission
-		base.Meaning = "Tencent Cloud credentials are missing, invalid, or unauthorized."
+		base.Meaning = "Tencent Cloud credentials are missing, invalid, or unauthorized. Authenticated commands report missing credentials as kind=auth (exit 4), while 'agr init' reports them as kind=usage (exit 2)."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"agr init --secret-id <id> --secret-key <key>", "agr doctor"}
 	case "INVALID_USAGE", "JQ_REQUIRES_JSON", "SKELETON_UNSUPPORTED", "CONFLICTING_FLAGS", "CONFLICTING_INPUTS",
@@ -248,7 +248,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Retryable = true
 		base.Meaning = "The command deadline expired before the operation finished. Classified from context.DeadlineExceeded, so the outcome of an interrupted business operation may be unknown."
 		base.AffectedCommands = allCommandNames()
-		base.Fix = []string{"Safe to retry: run the same command again after a brief wait.", "Raise the documented timeout flags if the operation legitimately needs longer."}
+		base.Fix = []string{"Check the operation outcome first: list or get the target resource, because a retry may repeat a mutation that already applied.", "If the operation did not finish, rerun the same command after a brief wait.", "Raise the documented timeout flags if the operation legitimately needs longer."}
 	case "WAIT_TIMEOUT", "PROMPT_TIMEOUT", "WEB_READY_TIMEOUT":
 		base.Kind = output.KindTimeout
 		base.ExitCode = output.ExitTimeout
@@ -265,7 +265,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "COMMAND_FAILED":
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
-		base.Meaning = "A streaming command process exited non-zero and the CLI reported the exit without a more specific classified failure."
+		base.Meaning = "The standalone command-tree builder reported a non-zero handler exit that carried no classified failure, preserving the original exit code; a streaming command process that exits non-zero also reports this code."
 		base.AffectedCommands = allCommandNames()
 		base.Fix = []string{"Inspect the command stderr and ExitCode.", "Rerun with --debug to inspect the redacted error chain."}
 	case "UPDATE_CHECK_FAILED", "WAIT_FAILED", "EMPTY_DEPLOYMENT_TOKEN", "BROWSER_OPEN_FAILED",
@@ -291,7 +291,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "WEB_READY_FAILED":
 		base.Kind = output.KindNetwork
 		base.ExitCode = output.ExitNetwork
-		base.Meaning = "The native Web console did not answer readiness with HTTP 200, or the readiness request failed. Failure.Details carries the observed HTTPStatus when one was received."
+		base.Meaning = "The native Web console did not answer readiness with HTTP 200, or the readiness request failed. Failure.Details carries the observed HTTPStatus when one was received. HTTP 401 or 403 reports kind=auth (exit 4); every other readiness failure reports kind=network (exit 1)."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Check Deployment and instance health, then retry 'agr harness web'.", "Use --no-open to print the URL without the readiness wait."}
 	case "PROVIDER_NOT_FOUND", "IDENTITY_NOT_FOUND", "REVISION_NOT_FOUND":
@@ -304,7 +304,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Kind = output.KindUsage
 		base.ExitCode = output.ExitUsage
 		base.Meaning = "The requested output mode is not supported by this command."
-		base.AffectedCommands = allCommandNames()
+		base.AffectedCommands = commandsWithoutJSONOutput()
 		base.Fix = []string{"Use -o text, or -o ndjson/--stream where the command streams events.", "Run: agr schema <command> -o json"}
 	case "INVALID_POSITIONAL_ARG", "INVALID_FILE_INPUT", "INVALID_FILTER", "DUPLICATE_FILTER",
 		"INVALID_TAG", "DUPLICATE_TAG", "FLAG_CONFLICT", "STDIN_CONFLICT", "PROXY_BIND_FAILED",
@@ -414,6 +414,20 @@ func allCommandNames() []string {
 	return uniqueSorted(out)
 }
 
+// commandsWithoutJSONOutput lists the commands the shared output wrapper rejects
+// for -o json and -o ndjson, which is the only way UNSUPPORTED_OUTPUT arises.
+func commandsWithoutJSONOutput() []string {
+	schemas := buildSchemaCatalog(rootCmd).Ordered
+	out := make([]string, 0, len(schemas))
+	for _, s := range schemas {
+		if s.Kind != "command" || s.SupportsJson || s.SupportsNdjson {
+			continue
+		}
+		out = append(out, s.Name)
+	}
+	return uniqueSorted(out)
+}
+
 func yesNo(v bool) string {
 	if v {
 		return "yes"
@@ -448,7 +462,7 @@ func meaningForCLIUsageCode(code string) string {
 	case "CONFIG_INIT_FAILED":
 		return "The CLI could not determine, create, read, or write the local configuration file."
 	case "DOCTOR_CHECKS_FAILED":
-		return "One or more doctor checks failed, so the CLI environment is not healthy."
+		return "One or more doctor checks failed, so the CLI environment is not healthy. The kind follows the first failing check: a configuration error reports kind=usage (exit 2), missing credentials report kind=auth (exit 4, not retryable), and a failed connectivity probe reports kind=network (exit 1, retryable). Failure.Details.Check names the check."
 	case "INVALID_SHELL":
 		return "The requested shell is not supported for completion generation."
 	case "JQ_REQUIRES_JSON":
@@ -711,7 +725,7 @@ func meaningForLocalFailure(code string) string {
 func fixForLocalFailure(code string) []string {
 	switch code {
 	case "WAIT_TIMEOUT":
-		return []string{"Read the reported status with the matching get command.", "Continue waiting by rerunning the command with --wait."}
+		return []string{"Check the operation outcome first: read the resource status with the matching get command, because the awaited change may still apply on the server.", "Continue waiting by rerunning the command with --wait only when the resource has not reached the expected state."}
 	case "PROMPT_TIMEOUT":
 		return []string{"Raise --timeout, or continue with --session-id and --affinity-id."}
 	case "WEB_READY_TIMEOUT":
@@ -725,7 +739,7 @@ func fixForLocalFailure(code string) []string {
 	case "EMPTY_DEPLOYMENT_TOKEN":
 		return []string{"Retry the command; if it persists, check Deployment token permissions.", "Run: agr doctor"}
 	case "BROWSER_OPEN_FAILED":
-		return []string{"Open the printed URL manually, or rerun with --no-open."}
+		return []string{"Rerun with --no-open --show-token to print the credential-bearing AccessURL, then open it manually; the failed launch printed no URL."}
 	case "PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
 		return []string{"Run: agr harness endpoint <id> --check", "Rerun with --debug to inspect the redacted ACP error chain."}
 	case "DEPLOYMENT_NOT_ACTIVE":

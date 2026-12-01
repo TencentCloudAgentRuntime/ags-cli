@@ -32,7 +32,7 @@ func Module() command.Module {
 		Flags:        []command.FlagSpec{resourcewait.Flag()},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "Instance"},
-		Failures:     append([]string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG"}, resourcewait.FailureCodes()...),
+		Failures:     append([]string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG"}, resourcewait.StatusFailureCodes()...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

@@ -77,6 +77,31 @@ var previewFailureTriggers = map[string]failureTrigger{}
 // between invocations (see runDeclaredFailureCLI).
 const declaredFailuresHelperEnv = "AGR_DECLARED_FAILURES_HELPER"
 
+// closedLoopbackEndpoint is a port nothing listens on, so a case that escapes
+// its validation step fails on a refused connection instead of a real request.
+const closedLoopbackEndpoint = "127.0.0.1:1"
+
+// isolatedSubprocessEnv pins the properties every isolated CLI invocation must
+// have, whichever lane it runs in:
+//
+//   - AGR_NON_INTERACTIVE=1 keeps the cold-cache background CDN update check
+//     from starting, so no case depends on (or races with) it.
+//   - AGR_CLOUD_ENDPOINT=127.0.0.1:1 routes any escaped control-plane call to a
+//     closed loopback port, so no case can reach the real cloud API.
+//
+// Each caller appends its own credential overrides on top, so a lane that
+// deliberately withholds credentials still runs against the closed endpoint.
+func isolatedSubprocessEnv(home string) []string {
+	return []string{
+		"HOME=" + home,
+		"USERPROFILE=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"GORACE=atexit_sleep_ms=0",
+		"AGR_NON_INTERACTIVE=1",
+		"AGR_CLOUD_ENDPOINT=" + closedLoopbackEndpoint,
+	}
+}
+
 // TestDeclaredFailuresHelper is the child process for runDeclaredFailureCLI.
 func TestDeclaredFailuresHelper(t *testing.T) {
 	if os.Getenv(declaredFailuresHelperEnv) != "1" {
@@ -119,14 +144,8 @@ func runObservedFailureCode(t *testing.T, inv cliInvocation) string {
 		stdin = strings.NewReader("")
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestDeclaredFailuresHelper$", "--"}, inv.args...)...)
-	cmd.Env = append([]string{
-		"HOME=" + home,
-		"USERPROFILE=" + home,
-		"PATH=" + os.Getenv("PATH"),
-		"GORACE=atexit_sleep_ms=0",
-		"GOCOVERDIR=" + t.TempDir(),
-		declaredFailuresHelperEnv + "=1",
-	}, inv.env...)
+	cmd.Env = append(isolatedSubprocessEnv(home), inv.env...)
+	cmd.Env = append(cmd.Env, "GOCOVERDIR="+t.TempDir(), declaredFailuresHelperEnv+"=1")
 	cmd.Stdin = stdin
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -233,16 +252,11 @@ func loadFailureCatalog(t *testing.T) []failureCatalogCommand {
 // runSchemaOnly re-executes the CLI once to print `schema -o json`.
 func runSchemaOnly(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDeclaredFailuresHelper$", "--", "schema", "-o", "json")
-	cmd.Env = []string{
-		"HOME=" + home,
-		"USERPROFILE=" + home,
-		"PATH=" + os.Getenv("PATH"),
-		"GORACE=atexit_sleep_ms=0",
-		"GOCOVERDIR=" + t.TempDir(),
-		declaredFailuresHelperEnv + "=1",
-	}
+	cmd.Env = append(isolatedSubprocessEnv(t.TempDir()),
+		"GOCOVERDIR="+t.TempDir(),
+		declaredFailuresHelperEnv+"=1",
+	)
 	cmd.Stdin = strings.NewReader("")
 	out, err := cmd.Output()
 	if err != nil {
@@ -353,14 +367,11 @@ type declaredFailuresRuleLane struct {
 }
 
 // fakeCloudCredentials separates "this input is invalid" from "no credentials
-// configured" without reaching any control plane.
+// configured" without reaching any control plane. The closed loopback endpoint
+// comes from isolatedSubprocessEnv, so this lane only adds credentials.
 var fakeCloudCredentials = []string{
 	"TENCENTCLOUD_SECRET_ID=invariant-secret-id",
 	"TENCENTCLOUD_SECRET_KEY=invariant-secret-key",
-	// Fake credentials must never reach the public endpoint: a case that
-	// escapes its validation step fails fast on a closed loopback port instead
-	// of signing a request to Tencent Cloud.
-	"AGR_CLOUD_ENDPOINT=127.0.0.1:9",
 }
 
 const missingInputPath = "/nonexistent/agr-declared-failures-missing.json"
@@ -459,22 +470,32 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			},
 		},
 		{
-			code:               "MISSING_CLOUD_CREDENTIALS",
-			label:              "no cloud credentials",
-			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth && c.requiredPositionalCount() == 0 },
+			code:  "MISSING_CLOUD_CREDENTIALS",
+			label: "no cloud credentials",
+			// Every authenticated command is covered. Validated positionals and
+			// request members are supplied so the command reaches its credential
+			// preflight instead of reporting a missing input first; the only
+			// exemptions are the two commands that never consult credentials.
+			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth },
 			missingCredentials: true,
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				key := ruleLaneKey("MISSING_CLOUD_CREDENTIALS", command.Name)
 				invocation := cliInvocation{args: commandArgs(command.Name)}
-				// Satisfy the required inputs so the command reaches its
-				// credential preflight instead of reporting a missing input.
-				// --request already carries flag-mapped members, so combining it
-				// with the equivalent flags would report REQUEST_FLAG_CONFLICT.
-				if payload, ok := command.satisfyingRequestJSON(); ok {
-					invocation.args = append(invocation.args, "--request", payload)
-				} else {
-					invocation.args = append(invocation.args, ruleLaneExtraArgs(key)...)
+				extra := ruleLaneExtraArgs(key)
+				// A positional, a mapped flag and --request cannot all carry the
+				// same member (that reports REQUEST_ARG_CONFLICT / REQUEST_FLAG_CONFLICT),
+				// so supply exactly one input mode per command.
+				switch {
+				case command.requiredPositionalCount() > 0:
+					invocation.args = append(invocation.args, ruleLanePositionalArgs(key, command)...)
+				case len(extra) > 0:
+					// The pinned inputs already satisfy the required members.
+				case true:
+					if payload, ok := command.satisfyingRequestJSON(); ok {
+						invocation.args = append(invocation.args, "--request", payload)
+					}
 				}
+				invocation.args = append(invocation.args, extra...)
 				if stdin, ok := ruleLaneStdin[key]; ok {
 					invocation.stdin = strings.NewReader(stdin)
 				}
@@ -615,6 +636,35 @@ func dummyPositionalArgs(c failureCatalogCommand) []string {
 	return args
 }
 
+// ruleLanePositionalArgs supplies plausible values for every validated
+// positional. A few members are also parsed before the credential preflight, so
+// the map below pins values that survive that parsing.
+func ruleLanePositionalArgs(key string, c failureCatalogCommand) []string {
+	if overrides, ok := ruleLanePositionalValues[key]; ok {
+		return overrides
+	}
+	return dummyPositionalArgs(c)
+}
+
+// ruleLanePositionalValues pins positional values for commands whose positional
+// is parsed before the credential preflight (a port spec, a file input, and so
+// on), so the case reaches the credential check instead of the parser.
+var ruleLanePositionalValues = map[string][]string{
+	"MISSING_CLOUD_CREDENTIALS/deployment.proxy":     {"dep-invariant", "8080"},
+	"MISSING_CLOUD_CREDENTIALS/instance.proxy":       {"ins-invariant", "8080"},
+	"MISSING_CLOUD_CREDENTIALS/instance.file.upload": {"ins-invariant", "-", "/remote/invariant.txt"},
+	"MISSING_CLOUD_CREDENTIALS/deployment.delete":    {"dep-invariant"},
+	"MISSING_CLOUD_CREDENTIALS/apikey.delete":        {"key-invariant"},
+	"MISSING_CLOUD_CREDENTIALS/instance.lookup":      {"ins-invariant"},
+
+	// Preview-only revision commands parse the revision positional as an integer
+	// (and reject 0) before the credential preflight.
+	"MISSING_CLOUD_CREDENTIALS/harness.revision.get":        {"hns-invariant", "1"},
+	"MISSING_CLOUD_CREDENTIALS/harness.revision.publish":    {"hns-invariant", "1"},
+	"MISSING_CLOUD_CREDENTIALS/model-provider.revision.get": {"mp-invariant", "1"},
+	"MISSING_CLOUD_CREDENTIALS/harness.revision.diff":       {"hns-invariant", "live", "draft"},
+}
+
 // ruleLaneExtraArgs supplies inputs a command needs before it reaches the
 // validation step a lane exercises, for example a required selection flag that
 // is checked ahead of JSON flag parsing. These are inputs, not exclusions: the
@@ -641,10 +691,24 @@ var ruleLaneExtraArgsInputs = map[string][]string{
 
 	// Commands whose required selection flags are validated before the
 	// credential preflight. Supplied so the case reaches the credential check.
-	"MISSING_CLOUD_CREDENTIALS/apikey.create":              {"--name", "invariant-key"},
-	"MISSING_CLOUD_CREDENTIALS/deployment.create":          {"--deployment-name", "invariant-deployment"},
-	"MISSING_CLOUD_CREDENTIALS/instance.create":            {"--tool-name", "invariant-tool"},
-	"MISSING_CLOUD_CREDENTIALS/instance.debug":             {"--tool-name", "invariant-tool"},
+	"MISSING_CLOUD_CREDENTIALS/apikey.create":                         {"--name", "invariant-key"},
+	"MISSING_CLOUD_CREDENTIALS/api.call":                              {"--request", "{}"},
+	"MISSING_CLOUD_CREDENTIALS/deployment.create":                     {"--deployment-name", "invariant-deployment"},
+	"MISSING_CLOUD_CREDENTIALS/gpu.group.rename":                      {"--name", "invariant-group"},
+	"MISSING_CLOUD_CREDENTIALS/credential.provider.update":            {"--name", "invariant-provider"},
+	"MISSING_CLOUD_CREDENTIALS/identity.update":                       {"--name", "invariant-identity"},
+	"MISSING_CLOUD_CREDENTIALS/instance.create":                       {"--tool-name", "invariant-tool"},
+	"MISSING_CLOUD_CREDENTIALS/instance.debug":                        {"--tool-name", "invariant-tool"},
+	"MISSING_CLOUD_CREDENTIALS/instance.mobile.adb":                   {"--", "logcat"},
+	"MISSING_CLOUD_CREDENTIALS/pre-cache-image-cleanup-policy.update": {"--idle-ttl", "24h"},
+	"MISSING_CLOUD_CREDENTIALS/tool.fork":                             {"--tool-name", "invariant-tool"},
+	"MISSING_CLOUD_CREDENTIALS/tool.update":                           {"--description", "invariant-description"},
+	// Destructive preview commands need --yes in a non-interactive child.
+	"MISSING_CLOUD_CREDENTIALS/harness.delete":        {"--yes"},
+	"MISSING_CLOUD_CREDENTIALS/model-provider.delete": {"--yes"},
+	// Patch-style updates reject an empty change set before the preflight.
+	"MISSING_CLOUD_CREDENTIALS/harness.update":             {"--system-prompt", "invariant"},
+	"MISSING_CLOUD_CREDENTIALS/model-provider.update":      {"--name", "invariant-provider"},
 	"MISSING_CLOUD_CREDENTIALS/credential.secret.set":      {"--credential-provider-id", "p", "--user-id", "u", "--secret", "s"},
 	"MISSING_CLOUD_CREDENTIALS/credential.secret.get":      {"--credential-provider-id", "p", "--workload-identity-token", "t"},
 	"MISSING_CLOUD_CREDENTIALS/credential.secret.delete":   {"--credential-provider-id", "p", "--user-id", "u"},
@@ -679,14 +743,22 @@ func ruleLaneKey(code, command string) string { return code + "/" + command }
 // an earlier validation step legitimately reports a different code first. Each
 // entry needs a reason; the test fails when an entry goes stale.
 var ruleLaneExclusions = map[string]string{
-	// agr help renders its JSON schema envelope inside the Cobra help hook,
-	// which discards the render error, so a malformed --jq exits without a
-	// failure envelope. Every other JSON command reports the code.
-	"INVALID_JQ_EXPRESSION/help": "the help hook discards the schema-envelope render error",
-	// Mobile commands read the local tunnel registry and never consult cloud
-	// credentials, so "no credentials" is not an observable state for them.
+	// Mobile list/disconnect read the local tunnel registry and never consult
+	// cloud credentials, so "no credentials" is not an observable state for
+	// them even though the shared descriptor marks them authenticated.
 	"MISSING_CLOUD_CREDENTIALS/instance.mobile.list":       "reads the local tunnel registry only; it never validates cloud credentials",
 	"MISSING_CLOUD_CREDENTIALS/instance.mobile.disconnect": "reads the local tunnel registry only; it never validates cloud credentials",
+	// Bulk delete resolves each ID through the control plane and reports a single
+	// item's failure as PARTIAL_DELETE_FAILED, so a refused connection surfaces
+	// there rather than at a credential preflight.
+	"MISSING_CLOUD_CREDENTIALS/instance.delete": "reports a per-item delete failure as PARTIAL_DELETE_FAILED before any credential preflight",
+	"MISSING_CLOUD_CREDENTIALS/tool.delete":     "reports a per-item delete failure as PARTIAL_DELETE_FAILED before any credential preflight",
+	// instance.login requires an interactive terminal; TTY_REQUIRED is checked
+	// before credentials by design (a non-TTY invocation can never log in).
+	"MISSING_CLOUD_CREDENTIALS/instance.login": "checks TTY_REQUIRED before the credential preflight, because a non-TTY invocation can never log in",
+	// instance.mobile.adb resolves an existing local ADB tunnel entry and only
+	// then runs the local adb binary; it never builds a cloud client.
+	"MISSING_CLOUD_CREDENTIALS/instance.mobile.adb": "reads the local tunnel registry only; it never validates cloud credentials",
 }
 
 func ruleLaneExclusionKey(lane declaredFailuresRuleLane, command string) string {
@@ -864,14 +936,17 @@ var stableFailureTriggers = map[string]failureTrigger{
 	}),
 	"CONFIG_WRITE_FAILED": {command: "config.set", run: func(t *testing.T) string {
 		home := t.TempDir()
-		writeInvariantHomeFile(t, home, ".agr/config.toml", "")
-		// A write-protected file makes the persist step fail.
-		path := filepath.Join(home, ".agr/config.toml")
-		if err := os.Chmod(path, 0o400); err != nil {
-			t.Fatalf("chmod %s: %v", path, err)
+		// A regular file where the config directory must be makes the persist
+		// step fail deterministically, including as root (chmod 0400 does not
+		// stop a privileged writer).
+		if err := os.WriteFile(filepath.Join(home, ".agr"), []byte("not a directory\n"), 0o600); err != nil {
+			t.Fatalf("create blocking ~/.agr file: %v", err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
-		return runObservedFailureCode(t, cliInvocation{home: &home, args: commandArgs("config.set", "output", "json")})
+		code := runObservedFailureCode(t, cliInvocation{home: &home, args: commandArgs("config.set", "output", "json")})
+		if code != "CONFIG_WRITE_FAILED" {
+			t.Fatalf("config.set against a non-directory ~/.agr observed %s, want CONFIG_WRITE_FAILED", code)
+		}
+		return code
 	}},
 	"CONFLICTING_FLAGS": {command: "instance.code.run", run: func(t *testing.T) string {
 		return runCodeRunFailure(t, []string{"ins-invariant"}, map[string]command.FlagValue{
@@ -1117,7 +1192,6 @@ var stableFailureExemptions = map[string]failureExemption{
 	"AUTH_FAILED":        {reason: "declared for authenticated commands, but an API auth rejection keeps its SDK code (for example AuthFailure.SignatureFailure)", emitters: 0},
 	"INVALID_TOOL":       {reason: "declared by instance.create, whose tool validation emits MISSING_REQUIRED_FLAG, CONFLICTING_FLAGS, or a classified cloud error instead", emitters: 0},
 	"REMOTE_CODE_FAILED": {reason: "the canonical remote-code payload is never attached to a result; instance.code.run reports remote failures as exit 255", emitters: 1},
-	"NETWORK_ERROR":      {reason: "doctor declares it but reports DOCTOR_CHECKS_FAILED with Kind=network", emitters: 3},
 }
 
 // testDeclaredFailuresExemptionsStayHonest re-derives each exemption's claim
@@ -1510,15 +1584,19 @@ func boolFlagValue(name string, value bool) command.FlagValue {
 }
 
 // withFakeCloudCredentials lets an in-process module reach code that validates
-// credentials without contacting any control plane.
+// credentials without contacting any control plane. The cleanup restores the
+// original values *and* their provenance, so a later test that reads
+// config.GetSource("secret_id") does not see a leftover "flag" source.
 func withFakeCloudCredentials(t *testing.T) {
 	t.Helper()
 	cfg := config.Get()
 	previousID, previousKey := cfg.Auth.SecretID, cfg.Auth.SecretKey
+	previousIDSource, previousKeySource := config.GetSource("secret_id"), config.GetSource("secret_key")
 	config.SetSecretID("invariant-secret-id")
 	config.SetSecretKey("invariant-secret-key")
 	t.Cleanup(func() {
-		config.SetSecretID(previousID)
-		config.SetSecretKey(previousKey)
+		cfg.Auth.SecretID, cfg.Auth.SecretKey = previousID, previousKey
+		config.SetSource("secret_id", previousIDSource)
+		config.SetSource("secret_key", previousKeySource)
 	})
 }

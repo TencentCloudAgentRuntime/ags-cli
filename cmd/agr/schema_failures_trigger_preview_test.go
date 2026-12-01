@@ -127,6 +127,12 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			stdin: strings.NewReader("   \n"),
 			env:   fakeCloudCredentials,
 		}),
+		"INVALID_POSITIONAL_ARG": declaredFailureCLITrigger("harness.revision.get", cliInvocation{
+			// A non-integer revision positional is rejected by the generated
+			// integer parser before any control-plane call.
+			args: commandArgs("harness.revision.get", "hns-invariant", "not-a-number"),
+			env:  fakeCloudCredentials,
+		}),
 		"INVALID_REGISTRY_REFERENCE": declaredFailureCLITrigger("harness.create", previewHarnessCreate(
 			"--skill", "MARKETPLACE/rec-1")),
 		"INVALID_REVISION": declaredFailureCLITrigger("harness.revision.get", cliInvocation{
@@ -245,7 +251,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			t.Setenv("PATH", t.TempDir())
 		}, previewReadiness(http.StatusOK)),
 		"WEB_READY_FAILED":  previewWebTrigger(nil, nil, previewReadiness(http.StatusUnauthorized)),
-		"WEB_READY_TIMEOUT": previewWebTrigger(nil, nil, previewReadiness(http.StatusBadGateway)),
+		"WEB_READY_TIMEOUT": previewWebTimeoutTrigger(previewReadiness(http.StatusBadGateway)),
 		"CANCELED": previewModuleTrigger("harness.web", func(t *testing.T) string {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -258,7 +264,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 		"ACP_UNAVAILABLE":       previewPromptTrigger(&previewACPBehavior{initializeStatus: http.StatusServiceUnavailable}, nil),
 		"ACP_UNREACHABLE":       previewPromptTrigger(&previewACPBehavior{unreachable: true}, map[string]command.FlagValue{}),
 		"PROMPT_FAILED":         previewPromptTrigger(&previewACPBehavior{promptStatus: http.StatusInternalServerError}, nil),
-		"PROMPT_TIMEOUT":        previewPromptTrigger(&previewACPBehavior{stallPrompt: true}, map[string]command.FlagValue{"timeout": stringFlagValue("timeout", "50ms")}),
+		"PROMPT_TIMEOUT":        previewPromptTrigger(&previewACPBehavior{stallPrompt: true}, map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewTimeoutBudget)}),
 		"SESSION_CREATE_FAILED": previewPromptTrigger(&previewACPBehavior{newSessionStatus: http.StatusInternalServerError}, nil),
 		"SESSION_RESTORE_FAILED": previewPromptTrigger(&previewACPBehavior{restoreStatus: http.StatusInternalServerError},
 			map[string]command.FlagValue{"session-id": stringFlagValue("session-id", "sess-preview")}),
@@ -276,6 +282,17 @@ func previewModuleTrigger(command string, run func(*testing.T) string) failureTr
 // previewWebTrigger runs harness.web against a fake control plane and a loopback
 // readiness server, so readiness and launch failures need no real data plane.
 func previewWebTrigger(edit func(*previewHarnessPlane), setup func(*testing.T), readiness http.Handler) failureTrigger {
+	return previewWebTriggerWithFlags(edit, setup, readiness, nil)
+}
+
+// previewWebTimeoutTrigger is previewWebTrigger with the deliberately short
+// budget an intentional readiness timeout needs.
+func previewWebTimeoutTrigger(readiness http.Handler) failureTrigger {
+	return previewWebTriggerWithFlags(nil, nil, readiness,
+		map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewTimeoutBudget)})
+}
+
+func previewWebTriggerWithFlags(edit func(*previewHarnessPlane), setup func(*testing.T), readiness http.Handler, flags map[string]command.FlagValue) failureTrigger {
 	return failureTrigger{command: "harness.web", run: func(t *testing.T) string {
 		if setup != nil {
 			setup(t)
@@ -284,7 +301,7 @@ func previewWebTrigger(edit func(*previewHarnessPlane), setup func(*testing.T), 
 		if edit != nil {
 			edit(&plane)
 		}
-		return previewWebFailure(t, t.Context(), plane, readiness, nil)
+		return previewWebFailure(t, t.Context(), plane, readiness, flags)
 	}}
 }
 
@@ -323,11 +340,22 @@ func previewWebFailure(t *testing.T, ctx context.Context, plane previewHarnessPl
 	withFakeCloudCredentials(t)
 	withPreviewTransport(t, server.Listener.Addr().String(), server.Certificate())
 	if flags == nil {
-		flags = map[string]command.FlagValue{"timeout": stringFlagValue("timeout", "100ms")}
+		flags = map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewReadinessDelay)}
 	}
 	return previewModuleFailure(t, ctx, web.Module(), command.Deps{ControlPlane: plane},
 		previewRequest("harness.web", map[string]string{"harness-id": "hns-preview"}, flags))
 }
+
+// previewReadinessDelay is the data-plane budget for preview triggers that are
+// not themselves about a timeout. It is generous so a slow machine cannot turn a
+// deterministic assertion into a flake; only PROMPT_TIMEOUT and WEB_READY_TIMEOUT
+// keep a deliberately short budget.
+const previewReadinessDelay = "2s"
+
+// previewTimeoutBudget is the short budget reserved for the two triggers whose
+// assertion *is* a timeout (PROMPT_TIMEOUT, WEB_READY_TIMEOUT), so they finish
+// promptly instead of waiting out a readiness budget.
+const previewTimeoutBudget = "100ms"
 
 // previewReadiness answers the native Web readiness probe.
 func previewReadiness(status int) http.Handler {

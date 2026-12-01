@@ -11,7 +11,7 @@ import (
 
 // Module lists GPU specifications and the number of machines available for purchase.
 func Module() command.Module {
-	module := gpu.ListModule(APIDescriptor(), "GPUResourceSpecSet", "No GPU specifications found",
+	return gpu.ListModule(APIDescriptor(), "GPUResourceSpecSet", "No GPU specifications found",
 		[]string{"GPU TYPE", "CPU CORES", "HOST MEMORY (GiB)", "GPUS/MACHINE", "TOTAL GPU MEMORY (GiB)", "PURCHASABLE MACHINES"},
 		func(item apivalue.Object) []string {
 			return []string{
@@ -20,8 +20,6 @@ func Module() command.Module {
 				cmp.Or(item.Display("AvailableCount"), "unknown"),
 			}
 		}, validateExactMatch)
-	module.Descriptor.Spec.Failures = []string{"INVALID_REQUEST_JSON"}
-	return module
 }
 
 func validateExactMatch(request map[string]any) error {

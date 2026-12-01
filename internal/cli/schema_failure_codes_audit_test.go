@@ -2,21 +2,30 @@ package cli_test
 
 // Failure-code invariants for the published schema.
 //
-// Invariant B has two halves, both derived from the Go sources rather than a
+// Invariant B has three halves, all derived from the Go sources rather than a
 // hand-maintained list, so a new failure code cannot silently escape the
 // contract:
 //
-//  1. every shared helper package declares (in failurecodes.go) each code it
-//     can emit, and each declared code is explainable;
+//  1. every shared helper package declares each code it can emit (in
+//     failurecodes.go) and every declared code is explainable;
 //  2. every code a command package or framework file emits is declared in the
-//     corresponding command schema (or is a genuinely global framework code)
-//     and explainable through `agr explain`.
+//     schema of the command that can reach it, and explainable through
+//     `agr explain`;
+//  3. every code a command publishes is reachable from that command: it is
+//     emitted by the command's own package (or a module builder the command
+//     shares), it lives in an exported code list of a helper package the
+//     command imports, or it crosses a documented runtime boundary the command
+//     provably uses.
 //
-// The extraction is structural: only literals in failure-code positions are
-// collected, so status words (RUNNING), protocol verbs (GET) and environment
-// variables never enter the audit. Adding
-// `output.NewUsageError("FAKE_UNDECLARED_CODE", ...)` to any command package
-// therefore fails TestEmittedFailureCodesDeclaredAndExplained deterministically.
+// The extraction is structural. Codes are read from failure-code positions only
+// (failure constructors, helper calls whose parameter is a code, `Code:` fields
+// and `code` assignments), local string `const`s are resolved to their literal,
+// and every hit carries the `api.Spec.ID` guards that enclose it so a module
+// builder serving several commands attributes each code to the commands that
+// can reach it. Adding `output.NewUsageError("FAKE_UNDECLARED_CODE", ...)` to
+// any command package therefore fails TestEmittedFailureCodesDeclaredAndExplained,
+// and adding `PORT_IN_USE` to `config.path` fails
+// TestDeclaredFailureCodesReachableWithinPackage, both deterministically.
 
 import (
 	"go/ast"
@@ -41,38 +50,64 @@ import (
 // "almost" snake case is reported instead of silently skipped.
 var failureCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 
-// frameworkFailureCodes are emitted by shared framework code every command can
-// reach, so no single command schema can own them. Every entry names the
-// helper that emits it; codes that a command declares must NOT be listed here.
+// derivedFailureCodes are appended to a schema by finalizeSchema from the
+// published surface itself: a validated required positional, an authenticated
+// command, --request support, a JSON-valued flag, a required flag-only member
+// and --jq. No command source owns them, so the reverse reachability check
+// skips them; the forward check still requires every emitter to be declared.
+var derivedFailureCodes = []string{
+	"MISSING_REQUIRED_ARG",
+	"MISSING_CLOUD_CREDENTIALS",
+	"AUTH_FAILED",
+	"REQUEST_FLAG_CONFLICT",
+	"REQUEST_ARG_CONFLICT",
+	"INVALID_REQUEST_JSON",
+	"MISSING_REQUIRED_FLAG",
+	"INVALID_JSON_FLAG",
+	"INVALID_REQUEST_INPUT",
+	"INVALID_JQ_EXPRESSION",
+	"INVALID_USAGE",
+}
+
+// classifierFailureCodes are assigned by output.ClassifyError to whatever raw
+// error a handler returns, so every command reaches them through the shared
+// classifier without a literal of its own.
+var classifierFailureCodes = []string{"INTERNAL_ERROR"}
+
+// frameworkFailureCodes are emitted by shared framework code that every command
+// can reach, so no single command schema can own them. A code a command
+// declares must NOT be listed here: it belongs in that command's schema.
 var frameworkFailureCodes = []string{
-	// Command-tree assembly and positional parsing.
-	"COMMAND_FAILED",         // internal/cmdtree exitError for non-zero handler exits.
-	"INVALID_POSITIONAL_ARG", // internal/apicli/parsers rejects malformed positional input.
-	// Global argument, config and output validation shared by every command.
+	"COMMAND_FAILED",        // internal/cmdtree exitError for non-zero handler exits.
 	"CONFIG_INIT_FAILED",    // HOME / config path resolution before dispatch.
 	"INVALID_CONFIG",        // config file loading before dispatch.
 	"JQ_REQUIRES_JSON",      // --jq without a JSON output format.
 	"SKELETON_UNSUPPORTED",  // --generate-skeleton for a command without a request body.
-	"TTY_REQUIRED",          // requireTTY for interactive-only commands.
 	"UNIMPLEMENTED_COMMAND", // generated command without a workflow hook.
 	"UNSUPPORTED_OUTPUT",    // output format the command cannot render.
-	"INVALID_ADDRESS",       // ValidateListenAddress for local tunnel binds.
 }
 
-// sharedHelperPackages are the packages with a failurecodes.go contract.
+// nestedFrameworkCodes are the codes a hand-built command stores in a nested
+// payload rather than its own envelope. They are allowed only in the file that
+// writes them, never globally: doctor reports DOCTOR_CHECKS_FAILED in its
+// envelope and keeps the per-check classification in DoctorCheck.Failure.
+var nestedFrameworkCodes = map[string][]string{
+	"internal/cli/doctor.go": {"MISSING_CLOUD_CREDENTIALS", "NETWORK_ERROR"},
+}
+
+// sharedHelperPackages are the non-command packages with a failurecodes.go
+// contract. The nested internal/commands/internal subtree is discovered by
+// convention instead (see internalHelperPackages).
 var sharedHelperPackages = []string{
 	"internal/cli/overlay",
-	"internal/commands/internal/resourcewait",
-	"internal/commands/internal/acpclient",
-	"internal/commands/internal/harnesscli",
+	"internal/cli/request",
 	"internal/apicli",
 	"internal/apicli/parsers",
-	"internal/cli/request",
 	"internal/cmdtree",
 }
 
 // builtinCommandFiles maps a hand-built command file in internal/cli to the
-// command IDs whose schema must declare the codes that file emits.
+// command IDs whose schema declares the codes that file emits.
 var builtinCommandFiles = map[string][]string{
 	"internal/cli/completion.go": {"completion"},
 	"internal/cli/config_cmd.go": {"config.path", "config.show", "config.set"},
@@ -81,8 +116,10 @@ var builtinCommandFiles = map[string][]string{
 	"internal/cli/update.go":     {"update"},
 }
 
-// frameworkSources are the shared framework files and packages checked against
-// frameworkFailureCodes.
+// frameworkSources are the shared framework packages checked against
+// frameworkFailureCodes. internal/apicli/parsers is deliberately absent: its
+// only non-derived code (INVALID_POSITIONAL_ARG) belongs to the commands that
+// parse an integer positional, so runtimeMappedCodes checks it per command.
 var frameworkSources = []string{
 	"internal/cli/root.go",
 	"internal/cli/cmdutil.go",
@@ -93,23 +130,34 @@ var frameworkSources = []string{
 	"internal/cli/exports.go",
 	"internal/cmdtree",
 	"internal/apicli",
-	"internal/apicli/parsers",
 	"internal/cli/request",
 }
 
 // TestSharedHelperFailureCodesComplete asserts each shared helper package
 // declares every failure code it emits and that every declared code is
-// explainable. Packages whose failurecodes.go is inactive in this build
-// channel (for example harnesscli in the stable channel) are skipped.
+// explainable. A helper package that emits a code without publishing the
+// failurecodes.go contract fails here, so a new emission anywhere in the
+// internal/commands/internal subtree cannot hide.
 func TestSharedHelperFailureCodesComplete(t *testing.T) {
 	root := auditModuleRoot(t)
 	ctx := auditBuildContext()
 
-	for _, dir := range sharedHelperPackages {
+	dirs := append(slices.Clone(sharedHelperPackages), internalHelperPackages(t, root)...)
+	for _, dir := range dirs {
+		dir := dir
 		t.Run(strings.ReplaceAll(strings.TrimPrefix(dir, "internal/"), "/", "_"), func(t *testing.T) {
 			absolute := filepath.Join(root, filepath.FromSlash(dir))
-			if !slices.Contains(activeGoFiles(t, ctx, absolute), "failurecodes.go") {
-				t.Skipf("%s/failurecodes.go is inactive in the %s channel", dir, apimeta.BuildChannel)
+			files := activeGoFiles(t, ctx, absolute)
+			if len(files) == 0 {
+				t.Skipf("%s has no active Go files in the %s channel", dir, apimeta.BuildChannel)
+			}
+
+			emitted := emittedCodesIn(t, absolute, files)
+			if !slices.Contains(files, "failurecodes.go") {
+				if len(emitted) > 0 {
+					t.Fatalf("%s emits %v but publishes no failurecodes.go contract; add one so the codes are declared and explainable", dir, emitted)
+				}
+				t.Skipf("%s emits no failure codes and publishes no contract", dir)
 			}
 
 			declared := map[string]bool{}
@@ -122,29 +170,41 @@ func TestSharedHelperFailureCodesComplete(t *testing.T) {
 			if len(declared) == 0 {
 				t.Fatalf("%s/failurecodes.go declares no failure codes", dir)
 			}
-
-			var emitted []string
-			for _, name := range activeGoFiles(t, ctx, absolute) {
-				if name == "failurecodes.go" {
-					continue
-				}
-				fset, files := parseGoFiles(t, absolute, []string{name})
-				for _, hit := range emittedFailureCodes(fset, files) {
-					if !declared[hit.Code] {
-						t.Errorf("%s emits %s but failurecodes.go does not declare it", hit.Pos, hit.Code)
-					}
-					emitted = append(emitted, hit.Code)
-				}
-			}
 			if len(emitted) == 0 {
-				t.Errorf("%s emits no failure codes; the audit would be vacuous", dir)
+				t.Fatalf("%s emits no failure codes; the audit would be vacuous", dir)
 			}
-
+			for _, code := range emitted {
+				if !declared[code] {
+					t.Errorf("%s emits %s but failurecodes.go does not declare it", dir, code)
+				}
+			}
 			for _, code := range sortedKeys(declared) {
 				assertCodeExplained(t, code, dir+"/failurecodes.go")
 			}
 		})
 	}
+}
+
+// internalHelperPackages lists every package under internal/commands/internal,
+// so a future helper package is audited without an edit here.
+func internalHelperPackages(t *testing.T, root string) []string {
+	t.Helper()
+	base := filepath.Join(root, "internal", "commands", "internal")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatalf("read %s: %v", base, err)
+	}
+	var out []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			out = append(out, "internal/commands/internal/"+entry.Name())
+		}
+	}
+	if len(out) < 3 {
+		t.Fatalf("found only %d internal helper packages under %s", len(out), base)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TestEmittedFailureCodesDeclaredAndExplained walks every command package, the
@@ -154,6 +214,7 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 	root := auditModuleRoot(t)
 	ctx := auditBuildContext()
 	catalog := schemaCatalog(t)
+	index := buildAuditIndex(t, ctx, root, catalog)
 
 	declaredAnywhere := map[string]bool{}
 	for _, schema := range catalog {
@@ -163,80 +224,119 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 	}
 
 	t.Run("command packages", func(t *testing.T) {
-		packages := commandPackages(t, ctx, filepath.Join(root, "internal", "commands"), catalog)
-		if len(packages) < 100 {
-			t.Fatalf("audited only %d command packages, want at least 100", len(packages))
+		if len(index.packages) < 100 {
+			t.Fatalf("audited only %d command packages, want at least 100", len(index.packages))
 		}
 		checked := 0
-		for _, pkg := range packages {
-			fset, files := parseGoFiles(t, pkg.dir, pkg.files)
-			for _, hit := range emittedFailureCodes(fset, files) {
+		for _, pkg := range index.packages {
+			for _, hit := range pkg.emissions {
 				checked++
-				switch {
-				case len(pkg.commands) == 0:
-					// Hidden command or shared module helper: no schema entry
-					// exists, so only explainability can be enforced.
-					assertCodeExplained(t, hit.Code, hit.Pos.String())
-				case pkg.declares(hit.Code, catalog):
-					// Declared by the command that emits it.
-				default:
-					t.Errorf("%s emits %s but none of %v declare it", hit.Pos, hit.Code, pkg.commands)
+				scope := pkg.scope(hit)
+				if len(scope) == 0 {
+					// A hidden command or shared module helper with no catalog
+					// entry: only explainability can be enforced.
+					assertCodeExplained(t, hit.Code, hit.pos())
+					continue
+				}
+				for _, commandID := range scope {
+					if !catalog[commandID].declares(hit.Code) {
+						t.Errorf("%s emits %s but %s does not declare it", hit.pos(), hit.Code, commandID)
+					}
 				}
 			}
 		}
-		t.Logf("audited %d command packages and %d emitted codes", len(packages), checked)
+		t.Logf("audited %d command packages and %d emitted codes", len(index.packages), checked)
 	})
 
 	t.Run("built-in command files", func(t *testing.T) {
 		for file, commands := range builtinCommandFiles {
-			fset, files := parseGoFiles(t, root, []string{file})
-			for _, hit := range emittedFailureCodes(fset, files) {
-				if !declaredByAny(commands, hit.Code, catalog) {
-					t.Errorf("%s emits %s but none of %v declare it", hit.Pos, hit.Code, commands)
+			absolute := filepath.Join(root, filepath.FromSlash(file))
+			nested := nestedFrameworkCodes[file]
+			for _, hit := range emittedFailureCodesFor(t, ctx, absolute) {
+				if isDerivedOrGlobal(hit.Code) || slices.Contains(nested, hit.Code) {
+					continue
 				}
+				if declaredByAny(commands, hit.Code, catalog) {
+					continue
+				}
+				t.Errorf("%s emits %s but none of %v declare it, it is not a framework global, and it is not a documented nested code for this file", hit.pos(), hit.Code, commands)
 			}
 		}
 	})
 
 	t.Run("framework sources", func(t *testing.T) {
-		globals := map[string]bool{}
-		for _, code := range frameworkFailureCodes {
-			globals[code] = true
-		}
 		for _, source := range frameworkSources {
 			absolute := filepath.Join(root, filepath.FromSlash(source))
 			for _, hit := range emittedFailureCodesFor(t, ctx, absolute) {
-				assertCodeExplained(t, hit.Code, hit.Pos.String())
-				if declaredAnywhere[hit.Code] || globals[hit.Code] {
+				assertCodeExplained(t, hit.Code, hit.pos())
+				if declaredAnywhere[hit.Code] || isFrameworkGlobal(hit.Code) || slices.Contains(classifierFailureCodes, hit.Code) {
 					continue
 				}
-				t.Errorf("%s emits %s which is neither declared by a command nor listed in frameworkFailureCodes", hit.Pos, hit.Code)
+				t.Errorf("%s emits %s which is neither declared by a command nor listed in frameworkFailureCodes", hit.pos(), hit.Code)
 			}
 		}
 	})
 
 	// The audit is only as good as its extraction: prove that a brand new
-	// emission in a command package is picked up instead of ignored.
+	// emission, a const-held code, an api.Spec.ID guard and a package-local
+	// helper resolved through its call site are all picked up.
 	t.Run("new emissions are detected", func(t *testing.T) {
 		const source = `package sample
 
 import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 
+const fakeCode = "FAKE_UNDECLARED_CODE"
+
 func fail() error {
-	return output.NewUsageError("FAKE_UNDECLARED_CODE", "boom", "fix it")
+	return output.NewUsageError(fakeCode, "boom", "fix it")
+}
+
+func guard(api Spec) error {
+	if api.Spec.ID == "sample.one" {
+		return output.NewUsageError("FAKE_SCOPED_CODE", "boom", "fix it")
+	}
+	return nil
+}
+
+func either(api Spec) error {
+	if api.Spec.ID == "sample.one" || api.Spec.ID == "sample.two" {
+		return validateIdle()
+	}
+	return nil
+}
+
+func validateIdle() error {
+	return output.NewUsageError("FAKE_HELPER_CODE", "boom", "fix it")
+}
+
+func sw(api Spec) error {
+	switch api.Spec.ID {
+	case "sample.one":
+		return output.NewUsageError("FAKE_SWITCH_CODE", "boom", "fix it")
+	}
+	return nil
 }
 `
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, "sample.go", source, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse sample source: %v", err)
+		fset, files := parseSource(t, "sample.go", source)
+		byCode := map[string]failureCodeHit{}
+		for _, hit := range emittedFailureCodes(fset, files, []string{"sample.one", "sample.two"}) {
+			byCode[hit.Code] = hit
 		}
-		var codes []string
-		for _, hit := range emittedFailureCodes(fset, []*ast.File{file}) {
-			codes = append(codes, hit.Code)
+
+		if _, ok := byCode["FAKE_UNDECLARED_CODE"]; !ok {
+			t.Fatalf("extractor missed an emission held in a const: %v", byCode)
 		}
-		if !slices.Contains(codes, "FAKE_UNDECLARED_CODE") {
-			t.Fatalf("extractor missed a fresh emission: %v", codes)
+		if got, want := len(byCode["FAKE_UNDECLARED_CODE"].Scope), 0; got != want {
+			t.Fatalf("unguarded const-held code scope = %v, want no restriction", byCode["FAKE_UNDECLARED_CODE"].Scope)
+		}
+		if got, want := byCode["FAKE_SCOPED_CODE"].Scope, []string{"sample.one"}; !slices.Equal(got, want) {
+			t.Fatalf("guarded code scope = %v, want %v", got, want)
+		}
+		if got, want := byCode["FAKE_HELPER_CODE"].Scope, []string{"sample.one", "sample.two"}; !slices.Equal(got, want) {
+			t.Fatalf("helper code resolved through its call site scope = %v, want %v", got, want)
+		}
+		if got, want := byCode["FAKE_SWITCH_CODE"].Scope, []string{"sample.one"}; !slices.Equal(got, want) {
+			t.Fatalf("switch-guarded code scope = %v, want %v", got, want)
 		}
 		if declaredAnywhere["FAKE_UNDECLARED_CODE"] {
 			t.Fatal("FAKE_UNDECLARED_CODE must not be declared by any command")
@@ -244,16 +344,298 @@ func fail() error {
 	})
 }
 
-// commandPackage is one directory of registry command modules.
-type commandPackage struct {
-	dir      string
-	files    []string
-	commands []string
+// TestDeclaredFailureCodesReachableWithinPackage is the reverse direction of
+// Invariant B: every code a command publishes must be reachable from that
+// command. Without it a shared module builder could attribute a code to every
+// sibling, or a copy-pasted declaration could survive on a command that has no
+// such code path, and the forward check would stay green.
+func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
+	root := auditModuleRoot(t)
+	ctx := auditBuildContext()
+	catalog := schemaCatalog(t)
+	index := buildAuditIndex(t, ctx, root, catalog)
+
+	usedMappings := map[string]bool{}
+	checked := 0
+	for _, name := range sortedCommandNames(catalog) {
+		schema := catalog[name]
+		if schema.Kind != "command" {
+			continue
+		}
+		audit := index.command(t, name)
+		for _, code := range schema.Failures {
+			if isDerivedOrGlobal(code) {
+				continue
+			}
+			checked++
+			if audit.observes(code) {
+				continue
+			}
+			mapping, ok := lookupRuntimeMapping(code, audit)
+			if ok {
+				usedMappings[mapping.key()] = true
+				continue
+			}
+			t.Errorf("%s declares %s but nothing in %s can emit it; remove the declaration or document the runtime boundary that reaches it", name, code, audit.where())
+		}
+	}
+	if checked < 80 {
+		t.Fatalf("checked only %d (command, code) pairs, want at least 80 (the sweep would be vacuous)", checked)
+	}
+
+	for _, mapping := range runtimeMappedCodes {
+		if usedMappings[mapping.key()] {
+			continue
+		}
+		// A mapping for a command this channel does not publish, or for a code
+		// that command no longer declares, is simply out of scope; anything else
+		// is a stale boundary claim.
+		schema, published := catalog[mapping.Command]
+		if !published || schema.Kind != "command" || !schema.declares(mapping.Code) {
+			continue
+		}
+		t.Errorf("runtimeMappedCodes[%s] is stale: %s declares %s but %s is not called from its package", mapping.key(), mapping.Command, mapping.Code, mapping.Via)
+	}
+	t.Logf("checked %d declared (command, code) pairs across %d catalog commands; %d documented runtime boundaries in use", checked, len(catalog), len(usedMappings))
 }
 
-// declares reports whether any of the package's commands declare code.
-func (p commandPackage) declares(code string, catalog map[string]commandSchema) bool {
-	return declaredByAny(p.commands, code, catalog)
+// ── runtime-mapped codes ──────────────────────────────────────────────────
+
+// runtimeMapping documents one failure code that a command reaches through a
+// shared runtime, SDK or subprocess boundary whose own package does not carry
+// the literal code. Each entry names the exact call site, so a command that
+// stops calling that boundary turns the entry stale and fails the audit.
+//
+// The list is deliberately tight: a code is reachable only for the command that
+// names the boundary, never for every command that happens to import a package.
+type runtimeMapping struct {
+	// Command is the published command ID the mapping applies to.
+	Command string
+	// Code is the failure code the boundary can surface.
+	Code string
+	// Via names the call site in that command's own package source.
+	Via string
+}
+
+func (m runtimeMapping) key() string { return m.Command + "/" + m.Code }
+
+// runtimeMappedCodes is grouped by the boundary that carries the code.
+var runtimeMappedCodes = []runtimeMapping{
+	// cli.ResolveOverlay validates the temporary-instance workflow before any
+	// instance exists, so only the two commands that call it can report these.
+	{Command: "instance.code.run", Code: "CONFLICTING_FLAGS", Via: "cli.ResolveOverlay"},
+	{Command: "instance.code.run", Code: "INVALID_CLEANUP", Via: "cli.ResolveOverlay"},
+	{Command: "instance.code.run", Code: "MISSING_INSTANCE", Via: "cli.ResolveOverlay"},
+	{Command: "instance.exec", Code: "CONFLICTING_FLAGS", Via: "cli.ResolveOverlay"},
+	{Command: "instance.exec", Code: "INVALID_CLEANUP", Via: "cli.ResolveOverlay"},
+	{Command: "instance.exec", Code: "MISSING_INSTANCE", Via: "cli.ResolveOverlay"},
+
+	// The shared NDJSON/stream guards live in internal/cli and are reached by
+	// the two streaming commands only.
+	{Command: "instance.code.run", Code: "NDJSON_REQUIRES_STREAM", Via: "cli.ValidateNDJSONOnlyForStream"},
+	{Command: "instance.code.run", Code: "STREAM_JSON_CONFLICT", Via: "cli.ValidateStreamNotJSON"},
+	{Command: "instance.exec", Code: "NDJSON_REQUIRES_STREAM", Via: "cli.ValidateNDJSONOnlyForStream"},
+	{Command: "instance.exec", Code: "STREAM_JSON_CONFLICT", Via: "cli.ValidateStreamNotJSON"},
+
+	// Remote execution surfaces the sandbox data-plane exit status. code.run
+	// reports exit 255 for remote code; exec and mobile adb for remote commands.
+	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "output.ExitRemoteExecFailed"},
+	{Command: "instance.exec", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
+	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "local adb exit status"},
+
+	// The control-plane SDK turns a duplicated ClientToken into a conflict, so
+	// only a command whose request accepts ClientToken can report it.
+	{Command: "instance.create", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
+	{Command: "tool.create", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
+	{Command: "tool.fork", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
+
+	// instance.create resolves --tool-name through the shared tool lookup.
+	{Command: "instance.create", Code: "INVALID_TOOL", Via: "tool selection"},
+
+	// Resource lookups report the SDK not-found code through GetTool/GetInstance.
+	{Command: "tool.get", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
+	{Command: "tool.fork", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
+	{Command: "instance.get", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.delete", Code: "INSTANCE_NOT_FOUND", Via: "DeleteInstance"},
+
+	// cli.ValidateListenAddress rejects a malformed --address for local listeners.
+	{Command: "deployment.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
+	{Command: "instance.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
+	{Command: "harness.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
+
+	// INVALID_POSITIONAL_ARG is emitted by internal/apicli/parsers. A command
+	// reaches it through a generated descriptor whose field uses the integer
+	// positional parser; the descriptor lives in the command's own package.
+	{Command: "harness.revision.get", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
+	{Command: "harness.revision.publish", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
+	{Command: "model-provider.revision.get", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
+
+	// internal/cmdtree rejects a second spelling of an alias only for the
+	// descriptors that opt in with RejectAliasConflicts.
+	{Command: "pre-cache-image-cleanup-policy.list", Code: "CONFLICTING_FLAGS", Via: "RejectAliasConflicts"},
+
+	// connect re-surfaces the failure payload the hidden tunnel child writes
+	// (see validChildFailure), so the tunnel's local codes reach it unchanged.
+	{Command: "instance.mobile.connect", Code: "PORT_IN_USE", Via: "tunnel child failure payload"},
+	{Command: "instance.mobile.connect", Code: "TUNNEL_AUTH_FAILED", Via: "tunnel child failure payload"},
+	{Command: "instance.mobile.connect", Code: "TUNNEL_ERROR", Via: "tunnel child failure payload"},
+}
+
+// viaHints maps a runtime boundary to the tokens its call site leaves in the
+// command's own package source.
+var viaHints = map[string][]string{
+	"cli.ResolveOverlay":              {"ResolveOverlay("},
+	"cli.ValidateNDJSONOnlyForStream": {"ValidateNDJSONOnlyForStream("},
+	"cli.ValidateStreamNotJSON":       {"ValidateStreamNotJSON("},
+	"output.ExitRemoteExecFailed":     {"ExitRemoteExecFailed"},
+	"cli.RemoteCommandFailure":        {"RemoteCommandFailure("},
+	"local adb exit status":           {"RunADB"},
+	"request ClientToken":             {"ClientToken"},
+	"tool selection":                  {"ToolName"},
+	"GetTool":                         {"GetTool("},
+	"GetInstance":                     {"GetInstance("},
+	"DeleteInstance":                  {"DeleteInstance("},
+	"cli.ValidateListenAddress":       {"ValidateListenAddress("},
+	"integer positional parser":       {"common.default_int", "ParsePositionalInt("},
+	"RejectAliasConflicts":            {"RejectAliasConflicts = true"},
+	"tunnel child failure payload":    {"StartTunnel"},
+}
+
+func lookupRuntimeMapping(code string, audit commandAudit) (runtimeMapping, bool) {
+	for _, mapping := range runtimeMappedCodes {
+		if mapping.Code != code || mapping.Command != audit.name {
+			continue
+		}
+		for _, hint := range viaHints[mapping.Via] {
+			if strings.Contains(audit.source, hint) {
+				return mapping, true
+			}
+		}
+	}
+	return runtimeMapping{}, false
+}
+
+// ── audit index ───────────────────────────────────────────────────────────
+
+// auditIndex ties the published catalog to the packages that build it.
+type auditIndex struct {
+	root     string
+	packages []auditedPackage
+	byName   map[string][]int
+	helpers  map[string]map[string]bool
+}
+
+type auditedPackage struct {
+	dir       string
+	commands  []string
+	emissions []failureCodeHit
+	source    string
+}
+
+// scope returns the catalog command IDs an emission belongs to.
+func (p auditedPackage) scope(hit failureCodeHit) []string {
+	if len(hit.Scope) > 0 {
+		return hit.Scope
+	}
+	return p.commands
+}
+
+// commandAudit is the reachability view of one published command.
+type commandAudit struct {
+	name        string
+	dirs        []string
+	source      string
+	emitted     map[string]bool
+	helperCodes map[string]bool
+}
+
+func (a commandAudit) where() string {
+	if len(a.dirs) == 0 {
+		return "any package"
+	}
+	return strings.Join(a.dirs, ", ")
+}
+
+// observes reports whether a package building this command emits code, or a
+// helper package it imports publishes code.
+func (a commandAudit) observes(code string) bool {
+	return a.emitted[code] || a.helperCodes[code]
+}
+
+func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[string]commandSchema) *auditIndex {
+	t.Helper()
+	index := &auditIndex{
+		root:    root,
+		byName:  map[string][]int{},
+		helpers: helperFailureCodes(t, root),
+	}
+	for _, pkg := range commandPackages(t, ctx, filepath.Join(root, "internal", "commands"), catalog) {
+		rel, err := filepath.Rel(root, pkg.dir)
+		if err != nil {
+			t.Fatalf("relativize %s: %v", pkg.dir, err)
+		}
+		index.packages = append(index.packages, auditedPackage{
+			dir:       filepath.ToSlash(rel),
+			commands:  pkg.commands,
+			emissions: emittedFailureCodesFor(t, ctx, pkg.dir),
+			source:    packageSource(t, pkg.dir, pkg.files),
+		})
+		for _, commandID := range pkg.commands {
+			index.byName[commandID] = append(index.byName[commandID], len(index.packages)-1)
+		}
+	}
+	return index
+}
+
+// command returns the reachability view of one published command.
+func (i *auditIndex) command(t *testing.T, name string) commandAudit {
+	t.Helper()
+	audit := commandAudit{name: name, emitted: map[string]bool{}, helperCodes: map[string]bool{}}
+	if file, ok := builtinFileFor(name); ok {
+		absolute := filepath.Join(i.root, filepath.FromSlash(file))
+		audit.dirs = []string{file}
+		audit.source = readFile(t, absolute)
+		for _, hit := range emittedFailureCodesFor(t, auditBuildContext(), absolute) {
+			audit.emitted[hit.Code] = true
+		}
+		for _, code := range nestedFrameworkCodes[file] {
+			audit.emitted[code] = true
+		}
+		return audit
+	}
+	for _, position := range i.byName[name] {
+		pkg := i.packages[position]
+		audit.dirs = append(audit.dirs, pkg.dir)
+		audit.source += pkg.source
+		for _, hit := range pkg.emissions {
+			if len(hit.Scope) == 0 || slices.Contains(hit.Scope, name) {
+				audit.emitted[hit.Code] = true
+			}
+		}
+		for path := range helperImports(t, i.root, pkg.dir) {
+			for code := range i.helpers[path] {
+				audit.helperCodes[code] = true
+			}
+		}
+	}
+	return audit
+}
+
+func builtinFileFor(name string) (string, bool) {
+	for file, commands := range builtinCommandFiles {
+		if slices.Contains(commands, name) {
+			return file, true
+		}
+	}
+	return "", false
+}
+
+func isFrameworkGlobal(code string) bool { return slices.Contains(frameworkFailureCodes, code) }
+
+func isDerivedOrGlobal(code string) bool {
+	return slices.Contains(derivedFailureCodes, code) ||
+		slices.Contains(classifierFailureCodes, code) ||
+		isFrameworkGlobal(code)
 }
 
 func declaredByAny(commands []string, code string, catalog map[string]commandSchema) bool {
@@ -263,6 +645,85 @@ func declaredByAny(commands []string, code string, catalog map[string]commandSch
 		}
 	}
 	return false
+}
+
+func sortedCommandNames(catalog map[string]commandSchema) []string {
+	out := make([]string, 0, len(catalog))
+	for name := range catalog {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// helperFailureCodes reads every published failurecodes.go contract, keyed by
+// module import path, so a command that imports a helper inherits exactly the
+// codes that helper publishes.
+func helperFailureCodes(t *testing.T, root string) map[string]map[string]bool {
+	t.Helper()
+	out := map[string]map[string]bool{}
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Name() != "failurecodes.go" {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		_, files := parseGoFiles(t, dir, []string{"failurecodes.go"})
+		codes := map[string]bool{}
+		for _, literal := range rawStringLiterals(files) {
+			if failureCodePattern.MatchString(literal) {
+				codes[literal] = true
+			}
+		}
+		rel, relErr := filepath.Rel(root, dir)
+		if relErr != nil {
+			return relErr
+		}
+		out[modulePath(filepath.ToSlash(rel))] = codes
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk helper contracts: %v", err)
+	}
+	if len(out) < 5 {
+		t.Fatalf("found only %d failurecodes.go contracts", len(out))
+	}
+	return out
+}
+
+const modulePathPrefix = "github.com/TencentCloudAgentRuntime/ags-cli/"
+
+func modulePath(rel string) string { return modulePathPrefix + rel }
+
+// helperImports lists the packages the package in dir imports. The caller keeps
+// only the ones with a published code contract.
+func helperImports(t *testing.T, root, dir string) map[string]bool {
+	t.Helper()
+	files := activeGoFiles(t, auditBuildContext(), filepath.Join(root, filepath.FromSlash(dir)))
+	_, parsed := parseGoFiles(t, filepath.Join(root, filepath.FromSlash(dir)), files)
+	out := map[string]bool{}
+	for _, file := range parsed {
+		for _, imp := range file.Imports {
+			if path, err := strconv.Unquote(imp.Path.Value); err == nil {
+				out[path] = true
+			}
+		}
+	}
+	return out
+}
+
+// ── command packages ──────────────────────────────────────────────────────
+
+// commandPackage is one directory of registry command modules.
+type commandPackage struct {
+	dir      string
+	files    []string
+	commands []string
 }
 
 // commandPackages discovers every registry command package by walking
@@ -368,25 +829,38 @@ func commandIDsIn(t *testing.T, dir string, names []string) []string {
 	return ids
 }
 
-// failureCodeHit is one emitted failure code and where it was found.
+// ── emission extraction ───────────────────────────────────────────────────
+
+// failureCodeHit is one emitted failure code, where it was found and the
+// published command IDs that can reach it.
 type failureCodeHit struct {
-	Code string
-	Pos  token.Position
+	Code  string
+	Pos   token.Position
+	Scope []string
 }
 
-// emittedFailureCodes extracts failure-code literals from failure-code
-// positions: failure constructors, helper calls whose parameter is a code,
-// `Code:` fields and `code` assignments.
-func emittedFailureCodes(fset *token.FileSet, files []*ast.File) []failureCodeHit {
+func (h failureCodeHit) pos() string { return h.Pos.String() }
+
+// emittedFailureCodes resolves every failure-code literal in the files and
+// records which commands can reach it. An empty scope means the emission is not
+// command-specific and applies to every command the package builds.
+func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) []failureCodeHit {
+	consts := packageStringConsts(files)
 	codeParams := codeParamIndexes(files)
+	callScopes := functionCallScopes(files, consts)
 	var hits []failureCodeHit
-	add := func(pos token.Pos, code string) {
-		if !failureCodePattern.MatchString(code) {
-			return
-		}
-		hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(pos)})
-	}
 	for _, file := range files {
+		parents := parentIndex(file)
+		add := func(node ast.Node, code string) {
+			if !failureCodePattern.MatchString(code) {
+				return
+			}
+			scope := enclosingScope(node, parents)
+			if len(scope) == 0 {
+				scope = callScopes[enclosingFunc(chainToFile(node, parents))]
+			}
+			hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Scope: narrowScope(scope, all)})
+		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch n := node.(type) {
 			case *ast.CallExpr:
@@ -396,8 +870,8 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File) []failureCodeHi
 				}
 				if isFailureFactory(name, pkg) {
 					for _, arg := range n.Args {
-						if lit, ok := stringLiteral(arg); ok {
-							add(arg.Pos(), lit)
+						if lit, ok := resolveCode(arg, consts); ok {
+							add(arg, lit)
 						}
 					}
 					return true
@@ -409,24 +883,24 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File) []failureCodeHi
 					if index >= len(n.Args) {
 						continue
 					}
-					if lit, ok := stringLiteral(n.Args[index]); ok {
-						add(n.Args[index].Pos(), lit)
+					if lit, ok := resolveCode(n.Args[index], consts); ok {
+						add(n.Args[index], lit)
 					}
 				}
 			case *ast.KeyValueExpr:
 				if !isFailureCodeName(n.Key) {
 					return true
 				}
-				if lit, ok := stringLiteral(n.Value); ok {
-					add(n.Value.Pos(), lit)
+				if lit, ok := resolveCode(n.Value, consts); ok {
+					add(n.Value, lit)
 				}
 			case *ast.AssignStmt:
 				for i, rhs := range n.Rhs {
 					if i >= len(n.Lhs) || !assignsFailureCode(n.Lhs[i]) {
 						continue
 					}
-					if lit, ok := stringLiteral(rhs); ok {
-						add(rhs.Pos(), lit)
+					if lit, ok := resolveCode(rhs, consts); ok {
+						add(rhs, lit)
 					}
 				}
 			}
@@ -434,12 +908,93 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File) []failureCodeHi
 		})
 	}
 	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].Pos.String() == hits[j].Pos.String() {
+		if hits[i].pos() == hits[j].pos() {
 			return hits[i].Code < hits[j].Code
 		}
-		return hits[i].Pos.String() < hits[j].Pos.String()
+		return hits[i].pos() < hits[j].pos()
 	})
 	return hits
+}
+
+// functionCallScopes maps each package-level function to the union of the
+// api.Spec.ID guards at its call sites, so a validation helper inherits the
+// scope of the branch that calls it. A function with any unguarded call site, or
+// with no call site at all, is not narrowed.
+func functionCallScopes(files []*ast.File, consts map[string]string) map[string][]string {
+	scopes := map[string][]string{}
+	unguarded := map[string]bool{}
+	for _, file := range files {
+		parents := parentIndex(file)
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name, pkg, ok := calleeInfo(call.Fun)
+			if !ok || pkg != "" || name == "" {
+				return true
+			}
+			caller := enclosingFunc(chainToFile(call, parents))
+			if caller == "" {
+				return true
+			}
+			scope := enclosingScope(call, parents)
+			if len(scope) == 0 {
+				unguarded[name] = true
+				return true
+			}
+			_ = consts
+			scopes[name] = append(scopes[name], scope...)
+			return true
+		})
+	}
+	for name := range unguarded {
+		delete(scopes, name)
+	}
+	for name, scope := range scopes {
+		scopes[name] = dedupeSorted(scope)
+	}
+	return scopes
+}
+
+// chainToFile returns the bottom-up ancestor chain of node, ending at the file.
+func chainToFile(node ast.Node, parents map[ast.Node]ast.Node) []ast.Node {
+	var chain []ast.Node
+	for current := node; current != nil; current = parents[current] {
+		chain = append(chain, current)
+	}
+	return chain
+}
+
+// enclosingFunc returns the name of the function that contains the chain.
+func enclosingFunc(chain []ast.Node) string {
+	for _, node := range chain {
+		if fn, ok := node.(*ast.FuncDecl); ok {
+			return fn.Name.Name
+		}
+	}
+	return ""
+}
+
+// dedupeSorted returns the distinct values in sorted order.
+func dedupeSorted(values []string) []string {
+	out := slices.Clone(values)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// emittedCodesIn returns the distinct codes emitted by the package in dir.
+func emittedCodesIn(t *testing.T, dir string, names []string) []string {
+	t.Helper()
+	fset, files := parseGoFiles(t, dir, names)
+	var codes []string
+	for _, hit := range emittedFailureCodes(fset, files, nil) {
+		if !slices.Contains(codes, hit.Code) {
+			codes = append(codes, hit.Code)
+		}
+	}
+	sort.Strings(codes)
+	return codes
 }
 
 // emittedFailureCodesFor accepts either a package directory or a single file.
@@ -450,11 +1005,207 @@ func emittedFailureCodesFor(t *testing.T, ctx build.Context, path string) []fail
 		t.Fatalf("stat %s: %v", path, err)
 	}
 	if info.IsDir() {
-		dir := path
-		return emittedFailureCodes(parseGoFiles(t, dir, activeGoFiles(t, ctx, dir)))
+		fset, files := parseGoFiles(t, path, activeGoFiles(t, ctx, path))
+		return emittedFailureCodes(fset, files, nil)
 	}
-	dir := filepath.Dir(path)
-	return emittedFailureCodes(parseGoFiles(t, dir, []string{filepath.Base(path)}))
+	fset, files := parseGoFiles(t, filepath.Dir(path), []string{filepath.Base(path)})
+	return emittedFailureCodes(fset, files, nil)
+}
+
+// packageStringConsts resolves every package-level and local string const to
+// its literal, so `output.NewUsageError(myCode, ...)` is audited like the
+// literal it stands for.
+func packageStringConsts(files []*ast.File) map[string]string {
+	out := map[string]string{}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			spec, ok := node.(*ast.ValueSpec)
+			if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
+				return true
+			}
+			if literal, ok := stringLiteral(spec.Values[0]); ok {
+				out[spec.Names[0].Name] = literal
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// resolveCode resolves an expression in a failure-code position to its literal,
+// following a package string const.
+func resolveCode(expr ast.Expr, consts map[string]string) (string, bool) {
+	if lit, ok := stringLiteral(expr); ok {
+		return lit, true
+	}
+	if id, ok := expr.(*ast.Ident); ok {
+		value, found := consts[id.Name]
+		return value, found
+	}
+	return "", false
+}
+
+// parentIndex maps every node to its parent within the file.
+func parentIndex(file *ast.File) map[ast.Node]ast.Node {
+	parents := map[ast.Node]ast.Node{}
+	var stack []ast.Node
+	ast.Inspect(file, func(node ast.Node) bool {
+		if node == nil {
+			stack = stack[:len(stack)-1]
+			return false
+		}
+		if len(stack) > 0 {
+			parents[node] = stack[len(stack)-1]
+		}
+		stack = append(stack, node)
+		return true
+	})
+	return parents
+}
+
+// enclosingScope collects the `api.Spec.ID` constraints that restrict node.
+func enclosingScope(node ast.Node, parents map[ast.Node]ast.Node) []string {
+	chain := chainToFile(node, parents)
+	var scope []string
+	// Walk top-down so an inner guard can narrow an outer one; the descendants
+	// of chain[i] are chain[:i].
+	for i := len(chain) - 1; i >= 0; i-- {
+		switch n := chain[i].(type) {
+		case *ast.IfStmt:
+			eq, neq, ok := idConstraints(n.Cond)
+			if !ok {
+				continue
+			}
+			if slices.Contains(chain[:i], ast.Node(n.Body)) {
+				scope = intersectScope(scope, eq)
+			} else {
+				scope = intersectScope(scope, neq)
+			}
+		case *ast.CaseClause:
+			if !isSpecIDSwitch(chain, i) {
+				continue
+			}
+			var ids []string
+			for _, expr := range n.List {
+				if lit, ok := stringLiteral(expr); ok {
+					ids = append(ids, lit)
+				}
+			}
+			scope = intersectScope(scope, ids)
+		}
+	}
+	return scope
+}
+
+// intersectScope narrows the running scope by allowed. An empty running scope
+// with a non-empty allowed set starts from allowed.
+func intersectScope(scope, allowed []string) []string {
+	if len(allowed) == 0 {
+		return scope
+	}
+	if len(scope) == 0 {
+		return dedupeSorted(allowed)
+	}
+	var out []string
+	for _, name := range scope {
+		if slices.Contains(allowed, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// narrowScope keeps the scope entries the package can actually publish.
+func narrowScope(scope, all []string) []string {
+	if len(scope) == 0 || len(all) == 0 {
+		return dedupeSorted(scope)
+	}
+	var out []string
+	for _, name := range scope {
+		if slices.Contains(all, name) {
+			out = append(out, name)
+		}
+	}
+	return dedupeSorted(out)
+}
+
+// idConstraints reads the `api.Spec.ID` constraints a condition imposes. The
+// then-branch sees eq, the else-branch sees neq. A condition that mixes && or ||
+// with anything unparseable is not narrowed.
+func idConstraints(cond ast.Expr) (eq, neq []string, ok bool) {
+	binary, isBinary := cond.(*ast.BinaryExpr)
+	if !isBinary {
+		return nil, nil, false
+	}
+	switch binary.Op {
+	case token.LAND:
+		leftEq, leftNeq, leftOK := idConstraints(binary.X)
+		rightEq, rightNeq, rightOK := idConstraints(binary.Y)
+		if !leftOK && !rightOK {
+			return nil, nil, false
+		}
+		return append(leftEq, rightEq...), append(leftNeq, rightNeq...), true
+	case token.LOR:
+		// `a == "x" || a == "y"`: only a pure disjunction of equalities
+		// restricts the then-branch.
+		leftEq, leftNeq, leftOK := idConstraints(binary.X)
+		rightEq, rightNeq, rightOK := idConstraints(binary.Y)
+		if !leftOK || !rightOK || len(leftNeq) > 0 || len(rightNeq) > 0 {
+			return nil, nil, false
+		}
+		return append(leftEq, rightEq...), nil, true
+	case token.EQL, token.NEQ:
+		literal, isID := specIDComparison(binary)
+		if !isID {
+			return nil, nil, false
+		}
+		if binary.Op == token.EQL {
+			return []string{literal}, nil, true
+		}
+		// `api.Spec.ID != "x"`: only the else-branch is narrowed.
+		return nil, []string{literal}, true
+	}
+	return nil, nil, false
+}
+
+// specIDComparison reports whether the expression compares `api.Spec.ID` with a
+// string literal.
+func specIDComparison(expr *ast.BinaryExpr) (string, bool) {
+	selector, literal := expr.X, expr.Y
+	if _, isLiteral := stringLiteral(expr.X); isLiteral {
+		selector, literal = expr.Y, expr.X
+	}
+	sel, ok := selector.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "ID" {
+		return "", false
+	}
+	value, ok := stringLiteral(literal)
+	if !ok {
+		return "", false
+	}
+	return value, true
+}
+
+// isSpecIDSwitch reports whether chain[i] is a case clause of a switch on
+// `api.Spec.ID`. The clause's parent is the switch body block.
+func isSpecIDSwitch(chain []ast.Node, i int) bool {
+	for j := i + 1; j < len(chain); j++ {
+		if block, ok := chain[j].(*ast.BlockStmt); ok {
+			if j+1 >= len(chain) {
+				return false
+			}
+			switchStmt, isSwitch := chain[j+1].(*ast.SwitchStmt)
+			if !isSwitch || switchStmt.Body != block || switchStmt.Tag == nil {
+				return false
+			}
+			sel, isSelector := switchStmt.Tag.(*ast.SelectorExpr)
+			return isSelector && sel.Sel.Name == "ID"
+		}
+		if _, ok := chain[j].(*ast.CaseClause); ok {
+			return false
+		}
+	}
+	return false
 }
 
 // codeParamIndexes maps local functions to the argument positions whose
@@ -556,8 +1307,8 @@ func stringLiteral(expr ast.Expr) (string, bool) {
 	return value, true
 }
 
-// rawStringLiterals returns every string literal in the files, used to read
-// the declared code lists in failurecodes.go.
+// rawStringLiterals returns every string literal in the files, used to read the
+// declared code lists in failurecodes.go.
 func rawStringLiterals(files []*ast.File) []string {
 	var out []string
 	for _, file := range files {
@@ -575,6 +1326,8 @@ func rawStringLiterals(files []*ast.File) []string {
 	return out
 }
 
+// ── file helpers ──────────────────────────────────────────────────────────
+
 func parseGoFiles(t *testing.T, dir string, names []string) (*token.FileSet, []*ast.File) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -588,6 +1341,16 @@ func parseGoFiles(t *testing.T, dir string, names []string) (*token.FileSet, []*
 		files = append(files, file)
 	}
 	return fset, files
+}
+
+func parseSource(t *testing.T, name, source string) (*token.FileSet, []*ast.File) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return fset, []*ast.File{file}
 }
 
 // activeGoFiles lists the non-test files this build channel compiles in dir.
@@ -616,6 +1379,27 @@ func activeGoFiles(t *testing.T, ctx build.Context, dir string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// packageSource concatenates the package's active source so a runtime-boundary
+// predicate can look for a call site.
+func packageSource(t *testing.T, dir string, names []string) string {
+	t.Helper()
+	var builder strings.Builder
+	for _, name := range names {
+		builder.WriteString(readFile(t, filepath.Join(dir, filepath.FromSlash(name))))
+		builder.WriteString("\n")
+	}
+	return builder.String()
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(content)
 }
 
 // auditBuildContext mirrors the build tags of this test binary.

@@ -13,7 +13,7 @@ import (
 // Module renders one harness revision.
 func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
-		spec.Failures = harnesscli.RevisionFailureCodes()
+		spec.Failures = append(harnesscli.RevisionFailureCodes(), "INVALID_POSITIONAL_ARG")
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(req)
 		if err != nil {

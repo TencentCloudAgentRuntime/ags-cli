@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Bug Fixes
+- Missing required positional arguments now consistently report
+  `MISSING_REQUIRED_ARG` (kind `usage`, exit 2) whether they are omitted from
+  the command line or from a `--request` payload. `agr schema` publishes the
+  failure codes each command can actually return, the positional `Required`
+  and `Variadic` metadata, and `SupportsDryRun`, and `agr explain` documents
+  those codes.
+
 ## [0.9.0-preview.1] - 2026-11-20
 
 ### Breaking Changes

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +72,61 @@ func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A command that exists only in the Cobra tree (no registered schema seed) still
+// gets a usable schema entry and stays discoverable through explain, so adding a
+// descriptor for a previously unseeded command cannot silently drop it from the
+// machine-readable catalog.
+func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
+	const commandID = "zz-unseeded-invariant"
+	root := &cobra.Command{Use: "agr"}
+	root.AddCommand(&cobra.Command{
+		Use:   commandID,
+		Short: "A command only the Cobra tree knows about",
+		Run:   func(*cobra.Command, []string) {},
+	})
+
+	catalog := buildSchemaCatalog(root)
+	schema, ok := catalog.Lookup(root, commandID)
+	if !ok {
+		t.Fatalf("%s is missing from the catalog", commandID)
+	}
+	if schema.Kind != "command" {
+		t.Fatalf("%s Kind = %q, want command", commandID, schema.Kind)
+	}
+	if !slices.Contains(schema.Failures, "INVALID_USAGE") {
+		t.Fatalf("%s Failures = %v, want INVALID_USAGE (finalizeSchema must still run)", commandID, schema.Failures)
+	}
+
+	// deriveCommandSchema produced that entry; assert its own contract.
+	derived := deriveCommandSchema(cobraCommandForTest(t, root, commandID), commandID)
+	if derived.Kind != "command" {
+		t.Fatalf("deriveCommandSchema Kind = %q, want command", derived.Kind)
+	}
+
+	// update is attached only through the command tree, so it is the real-world
+	// unseeded case: it must stay discoverable through explain for both the
+	// specific code and its USAGE family alias.
+	for _, code := range []string{"INVALID_USAGE", "USAGE"} {
+		explained, ok := explainCodeData(code)
+		if !ok {
+			t.Fatalf("explainCodeData(%s) reported unknown", code)
+		}
+		if !slices.Contains(explained.AffectedCommands, "update") {
+			t.Errorf("explainCodeData(%s).AffectedCommands is missing update", code)
+		}
+	}
+}
+
+// cobraCommandForTest resolves a command ID under root.
+func cobraCommandForTest(t *testing.T, root *cobra.Command, commandID string) *cobra.Command {
+	t.Helper()
+	cmd, rest, err := root.Find(strings.Split(commandID, "."))
+	if err != nil || len(rest) > 0 || cmd == nil {
+		t.Fatalf("resolve %s: %v", commandID, err)
+	}
+	return cmd
 }
 
 func TestSchemaFromDescriptorInfersEffects(t *testing.T) {

@@ -23,11 +23,9 @@ func Module() command.Module {
 			resourcewait.Flag(),
 		)
 		// The generated builder rejects a non-object --request and reads @file
-		// input through the shared flag reader.
-		spec.Failures = slices.Concat(
-			harnesscli.RevisionFailureCodes(), []string{"WAIT_REQUIRES_PUBLISH", "INVALID_JSON_FLAG"},
-			harnesscli.FileInputFailureCodes(), resourcewait.FailureCodes(),
-		)
+		// input through the shared flag reader, reporting INVALID_REQUEST_JSON
+		// and INVALID_REQUEST_INPUT; no revision reference is parsed here.
+		spec.Failures = slices.Concat([]string{"WAIT_REQUIRES_PUBLISH"}, resourcewait.FailureCodes())
 		spec.Output.Effects = append(spec.Output.Effects, "update:harness-revision")
 		spec.Output.DataType = "HarnessRevisionCreateData"
 		spec.Output.Description = "Created revision; with --publish its publish state."

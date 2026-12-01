@@ -122,6 +122,7 @@ type schemaFlag struct {
 type commandSchema struct {
 	Name           string       `json:"Name"`
 	Kind           string       `json:"Kind"`
+	RequiresAuth   bool         `json:"RequiresAuth"`
 	SupportsDryRun bool         `json:"SupportsDryRun"`
 	Args           []schemaArg  `json:"Args"`
 	Flags          []schemaFlag `json:"Flags"`

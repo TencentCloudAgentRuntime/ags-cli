@@ -116,6 +116,10 @@ func readSchemaArgsCatalog(t *testing.T) ([]invariantSchema, error) {
 		"USERPROFILE="+home,
 		"GOCOVERDIR="+t.TempDir(),
 		"GORACE=atexit_sleep_ms=0",
+		// No background update check on a cold cache, and a closed loopback
+		// control-plane endpoint so no invocation can reach the real cloud.
+		"AGR_NON_INTERACTIVE=1",
+		"AGR_CLOUD_ENDPOINT="+closedLoopbackEndpoint,
 	)
 	cmd.Stdin = strings.NewReader("")
 	var stdout, stderr bytes.Buffer
@@ -344,6 +348,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 		if err := target.Args(target, dummyArgs(requiredCount+2)); err != nil {
 			t.Fatalf("%s has an -- tail, so %d positionals must be accepted, got: %v", schema.Name, requiredCount+2, err)
 		}
+		assertAfterDashTail(t, schema, target, mod)
 		return
 	}
 
@@ -355,6 +360,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 			if err := target.Args(target, dummyArgs(requiredCount-1)); err != nil {
 				t.Fatalf("argsValidatorGaps[%q] is stale: the validator now rejects %d of %d required positionals (%v); remove the entry (%s)", schema.Name, requiredCount-1, requiredCount, err, gap.source)
 			}
+			assertArgsValidatorGapHolds(t, schema, gap)
 		} else {
 			assertMissingRequiredArg(t, target.Args(target, dummyArgs(requiredCount-1)),
 				fmt.Sprintf("%s with %d of %d required positionals", schema.Name, requiredCount-1, requiredCount))
@@ -379,6 +385,182 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 			t.Fatalf("%s declares %d positionals, so %d args must be rejected", schema.Name, maxPositional, maxPositional+1)
 		}
 	}
+}
+
+// assertAfterDashTail proves the published metadata of the tail argument (the
+// one flagged AfterDash) matches how Cobra really splits arguments at `--`:
+//
+//   - the tail is Required and Variadic, because the handler refuses an empty
+//     tail and forwards every remaining word;
+//   - parsing a real `cmd -- word...` yields the same split the published
+//     metadata predicts (prefix before the dash, whole tail after it);
+//   - `--` immediately followed by nothing still parses, so the handler - not
+//     the positional validator - owns the missing-tail diagnostic.
+//
+// Flipping Required or Variadic on the tail would fail the first assertion.
+func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Module) {
+	t.Helper()
+	tail, ok := afterDashArg(schema.Args)
+	if !ok {
+		t.Fatalf("%s: analyzeArgs saw an -- tail but no single arg carries AfterDash", schema.Name)
+	}
+	if !tail.Required || !tail.Variadic {
+		t.Fatalf("%s: the -- tail %q must publish Required and Variadic, got Required=%t Variadic=%t", schema.Name, tail.Name, tail.Required, tail.Variadic)
+	}
+	if mod.Build == nil {
+		return
+	}
+
+	prefix := 0
+	for _, arg := range schema.Args {
+		if !arg.AfterDash {
+			prefix++
+		}
+	}
+	// `cmd <prefix...> -- <tail...>`: Cobra reports ArgsLenAtDash at the prefix
+	// length, so the handler can split the forwarded tail itself.
+	withTail := append(dummyArgs(prefix), "--", "one", "two")
+	split := parseDash(t, mod, withTail)
+	if split.dash != prefix {
+		t.Fatalf("%s: ArgsLenAtDash = %d for %v, want %d (the pre-dash positional count)", schema.Name, split.dash, withTail, prefix)
+	}
+	if got := len(split.tail()); got != 2 {
+		t.Fatalf("%s: %v forwarded %d tail word(s), want 2", schema.Name, withTail, got)
+	}
+
+	// An explicit separator with no tail must still parse: the handler reports
+	// MISSING_SEPARATOR / MISSING_COMMAND_SEPARATOR rather than a usage arity error.
+	emptyTail := append(dummyArgs(prefix), "--")
+	if err := parseDash(t, mod, emptyTail).err; err != nil {
+		t.Fatalf("%s: %v must reach the handler's separator check, got: %v", schema.Name, emptyTail, err)
+	}
+}
+
+// afterDashArg returns the single argument flagged AfterDash.
+func afterDashArg(args []invariantArg) (invariantArg, bool) {
+	var found []invariantArg
+	for _, arg := range args {
+		if arg.AfterDash {
+			found = append(found, arg)
+		}
+	}
+	if len(found) != 1 {
+		return invariantArg{}, false
+	}
+	return found[0], true
+}
+
+// dashParse is the observed outcome of parsing an argument vector through Cobra.
+type dashParse struct {
+	// positional is what Cobra reports as flags-free arguments, in order.
+	positional []string
+	// dash is ArgsLenAtDash: the positional index of `--`, or -1 when absent.
+	dash int
+	err  error
+}
+
+// tail returns the forwarded words after the separator.
+func (p dashParse) tail() []string {
+	if p.dash < 0 || p.dash > len(p.positional) {
+		return nil
+	}
+	return p.positional[p.dash:]
+}
+
+// parseDash builds a fresh command and parses args through Cobra, mirroring the
+// shipped path (flag parsing, `--` split, then the positional validator).
+func parseDash(t *testing.T, mod command.Module, args []string) dashParse {
+	t.Helper()
+	cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	if err != nil {
+		t.Fatalf("build %s: %v", mod.Descriptor.Spec.ID, err)
+	}
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	// RunE is left in place; ParseFlags stops before execution, so the handler
+	// never runs and only the flag/positional contract is observed.
+	if parseErr := cmd.ParseFlags(args); parseErr != nil {
+		return dashParse{dash: -1, err: parseErr}
+	}
+	positional := cmd.Flags().Args()
+	var validateErr error
+	if cmd.Args != nil {
+		validateErr = cmd.Args(cmd, positional)
+	}
+	return dashParse{positional: positional, dash: cmd.ArgsLenAtDash(), err: validateErr}
+}
+
+// assertArgsValidatorGapHolds actively probes the documented exception, so the
+// note in argsValidatorGaps cannot outlive the behaviour it excuses.
+//
+// config.set is the only minAccepted gap today: `cobra.RangeArgs(0, 2)` accepts
+// zero positionals because the handler itself supports two extra spellings.
+func assertArgsValidatorGapHolds(t *testing.T, schema invariantSchema, gap argsValidatorGap) {
+	t.Helper()
+	if gap.minAccepted != 0 {
+		t.Fatalf("argsValidatorGaps[%q]: no probe is defined for minAccepted=%d", schema.Name, gap.minAccepted)
+	}
+	switch schema.Name {
+	case "config.set":
+		assertConfigSetZeroArgIsStillReal(t)
+	default:
+		t.Fatalf("argsValidatorGaps[%q] documents a minAccepted gap but no probe exists; add one (%s)", schema.Name, gap.source)
+	}
+}
+
+// assertConfigSetZeroArgIsStillReal proves config.set's 0-arg exception is real
+// today: zero positionals fail with MISSING_REQUIRED_ARG from the handler, and
+// the --token spelling is still a valid 0-positional success.
+func assertConfigSetZeroArgIsStillReal(t *testing.T) {
+	t.Helper()
+	zero := runArgsInvariantCLI(t, "config", "set", "-o", "json")
+	if zero.code != "MISSING_REQUIRED_ARG" {
+		t.Fatalf("config set with 0 args reported %q, want MISSING_REQUIRED_ARG (the documented exception)", zero.code)
+	}
+	token := runArgsInvariantCLI(t, "config", "set", "--token=invariant-token", "-o", "json")
+	if token.code != "" {
+		t.Fatalf("config set --token reported %q, want success; the 0-positional exception must stay real", token.code)
+	}
+}
+
+// argsInvariantResult is one isolated CLI invocation's observed failure code.
+type argsInvariantResult struct{ code string }
+
+// runArgsInvariantCLI runs the real command tree in a child process with a
+// private HOME and the shared credential-isolated environment.
+func runArgsInvariantCLI(t *testing.T, args ...string) argsInvariantResult {
+	t.Helper()
+	home := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestSchemaArgsInvariantHelper$", "--"}, args...)...)
+	cmd.Env = append(isolatedSchemaArgsEnv(),
+		argsInvariantHelperEnv+"=1",
+		"HOME="+home,
+		"USERPROFILE="+home,
+		"GOCOVERDIR="+t.TempDir(),
+		"GORACE=atexit_sleep_ms=0",
+		"AGR_NON_INTERACTIVE=1",
+		"AGR_CLOUD_ENDPOINT="+closedLoopbackEndpoint,
+	)
+	cmd.Stdin = strings.NewReader("")
+	var stdout bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &bytes.Buffer{}
+	_ = cmd.Run()
+	body := stdout.String()
+	start := strings.Index(body, "{")
+	if start < 0 {
+		t.Fatalf("agr %s produced no JSON envelope: %q", strings.Join(args, " "), body)
+	}
+	var envelope struct {
+		Failure *struct {
+			Code string `json:"Code"`
+		} `json:"Failure"`
+	}
+	if err := json.Unmarshal([]byte(body[start:]), &envelope); err != nil {
+		t.Fatalf("decode agr %s envelope: %v", strings.Join(args, " "), err)
+	}
+	if envelope.Failure == nil {
+		return argsInvariantResult{}
+	}
+	return argsInvariantResult{code: envelope.Failure.Code}
 }
 
 // analyzeArgs derives the validator contract from the published Args metadata.

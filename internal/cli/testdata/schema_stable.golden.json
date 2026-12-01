@@ -1641,8 +1641,6 @@
         ],
         "Failures": [
           "DOCTOR_CHECKS_FAILED",
-          "MISSING_CLOUD_CREDENTIALS",
-          "NETWORK_ERROR",
           "INVALID_USAGE",
           "INVALID_JQ_EXPRESSION"
         ],
@@ -1698,12 +1696,12 @@
           "agr event list --mode Raw --order Asc --start-time \"$START\" --end-time \"$END\" --offset 20 --limit 20 -o json"
         ],
         "Failures": [
-          "INVALID_REQUEST_JSON",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
+          "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
@@ -2292,12 +2290,12 @@
           "agr gpu spec list --gpu-type 5090d --cpu 32 --memory 96 --gpu-num 1 -o json"
         ],
         "Failures": [
-          "INVALID_REQUEST_JSON",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
+          "INVALID_REQUEST_JSON",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
@@ -3373,9 +3371,6 @@
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
-          "WAIT_FAILED",
-          "WAIT_PREEMPTED",
-          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -3601,7 +3596,6 @@
           "agr instance file download ins-xxxx \u003cremote-path\u003e \u003clocal-path\u003e"
         ],
         "Failures": [
-          "MISSING_INSTANCE",
           "INVALID_LOCAL_PATH",
           "STDOUT_CONFLICT",
           "INVALID_USAGE",
@@ -3655,7 +3649,6 @@
           "agr instance file upload ins-xxxx \u003clocal-path\u003e \u003cremote-path\u003e"
         ],
         "Failures": [
-          "MISSING_INSTANCE",
           "INVALID_LOCAL_PATH",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
@@ -3701,7 +3694,6 @@
           "INSTANCE_NOT_FOUND",
           "MISSING_REQUIRED_ARG",
           "WAIT_FAILED",
-          "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -4734,7 +4726,6 @@
         "Failures": [
           "MISSING_REQUIRED_ARG",
           "WAIT_FAILED",
-          "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -9037,8 +9028,6 @@
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
-          "WAIT_FAILED",
-          "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -9355,7 +9344,6 @@
           "MISSING_REQUIRED_ARG",
           "TOOL_NOT_FOUND",
           "WAIT_FAILED",
-          "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -9501,9 +9489,7 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_FLAG",
-          "INVALID_REQUEST_JSON",
           "WAIT_FAILED",
-          "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
@@ -9511,6 +9497,7 @@
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
+          "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"

@@ -449,6 +449,108 @@ func TestUpdateAppearsInSchemaExplainAndRuntime(t *testing.T) {
 	}
 }
 
+// TestExplainAffectedCommandsStayScoped asserts explain never over-claims: for
+// every code the catalog declares, AffectedCommands may only list commands that
+// actually declare that code (or, for the auth codes, any authenticated
+// command), and it must not be empty. A stale hand list that attributed
+// PORT_IN_USE or WAIT_TIMEOUT to every command would fail here.
+func TestExplainAffectedCommandsStayScoped(t *testing.T) {
+	catalog := schemaCatalog(t)
+	declarers := map[string]map[string]bool{}
+	authenticated := map[string]bool{}
+	for name, schema := range catalog {
+		if schema.Kind != "command" {
+			continue
+		}
+		if schema.RequiresAuth {
+			authenticated[name] = true
+		}
+		for _, code := range schema.Failures {
+			if declarers[code] == nil {
+				declarers[code] = map[string]bool{}
+			}
+			declarers[code][name] = true
+		}
+	}
+	if len(declarers) < 40 {
+		t.Fatalf("catalog declares only %d codes; the sweep would be vacuous", len(declarers))
+	}
+
+	// Codes whose attribution legitimately spans more than the literal
+	// declarers: the classifier assigns INTERNAL_ERROR anywhere, --jq belongs to
+	// the shared renderer, and the tunnel codes are re-surfaced by the hidden
+	// child command.
+	wider := map[string]bool{
+		"INTERNAL_ERROR":        true,
+		"INVALID_JQ_EXPRESSION": true,
+		"PORT_IN_USE":           true,
+		"TUNNEL_AUTH_FAILED":    true,
+		"TUNNEL_ERROR":          true,
+		"TIMEOUT":               true,
+		"CANCELED":              true,
+		"COMMAND_FAILED":        true,
+		"UNSUPPORTED_OUTPUT":    true,
+		"DNS_ERROR":             true,
+		"NETWORK_ERROR":         true,
+	}
+
+	checked := 0
+	for _, code := range sortedCodes(declarers) {
+		if wider[code] || strings.HasPrefix(code, "DATA_PLANE_") {
+			continue
+		}
+		t.Run(code, func(t *testing.T) {
+			got := explainAffectedCommands(t, code)
+			if len(got) == 0 {
+				t.Fatalf("AffectedCommands is empty for a code %d command(s) declare", len(declarers[code]))
+			}
+			for _, command := range got {
+				switch {
+				case declarers[code][command]:
+				case (code == "AUTH_FAILED" || code == "MISSING_CLOUD_CREDENTIALS") && authenticated[command]:
+				case code == "INSTANCE_NOT_FOUND": // aliases MISSING_INSTANCE
+				case code == "TOOL_NOT_FOUND": // aliases INVALID_TOOL
+				case !strings.Contains(command, "."): // a declared group, not a leaf
+				default:
+					t.Errorf("%s lists %s, which does not declare it and is not a documented exception", code, command)
+				}
+			}
+			checked++
+		})
+	}
+	if checked < 40 {
+		t.Fatalf("checked only %d codes", checked)
+	}
+}
+
+// explainAffectedCommands reads AffectedCommands from the assembled CLI.
+func explainAffectedCommands(t *testing.T, code string) []string {
+	t.Helper()
+	result := runSchemaCLI(t, "explain", code, "-o", "json")
+	if result.exitCode != 0 {
+		t.Fatalf("explain %s failed: exit=%d stderr=%s", code, result.exitCode, result.stderr)
+	}
+	var envelope struct {
+		Data struct {
+			AffectedCommands []string `json:"AffectedCommands"`
+		} `json:"Data"`
+	}
+	if err := decodeEnvelope(t, result, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Data.AffectedCommands
+}
+
+// sortedCodes returns the map keys in sorted order.
+func sortedCodes(m map[string]map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for key := range m {
+		out = append(out, key)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // A developer shell with AGR_* config or credentials must never leak into the
 // helper process: it would both hide auth failures and risk real API calls.
 func TestSchemaHelperIgnoresParentAGRAndCloudEnv(t *testing.T) {

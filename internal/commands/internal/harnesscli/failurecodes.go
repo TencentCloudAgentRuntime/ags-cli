@@ -2,6 +2,8 @@
 
 package harnesscli
 
+import "slices"
+
 // FailureCodes groups the failure codes this shared package can emit by the
 // helper area that produces them. Wrappers declare only the areas they reach,
 // so a schema never claims a failure the command cannot trigger.
@@ -65,8 +67,23 @@ func ListFailureCodes() []string {
 	return []string{"DUPLICATE_FILTER", "FLAG_CONFLICT", "INVALID_FILTER", "INVALID_PAGINATION", "INVALID_TAG"}
 }
 
+// ProviderFailureCodes are the codes both model-provider paths reach through
+// the source and credential shortcuts.
 func ProviderFailureCodes() []string {
-	return []string{"FLAG_CONFLICT", "MISSING_REQUIRED_FLAG", "NOTHING_TO_UPDATE"}
+	return []string{"FLAG_CONFLICT", "MISSING_REQUIRED_FLAG"}
+}
+
+// ProviderUpdateFailureCodes is the code only the update path reaches: a
+// modify call with no field to change. Create always supplies a source.
+func ProviderUpdateFailureCodes() []string {
+	return []string{"NOTHING_TO_UPDATE"}
+}
+
+// DeploymentFailureCodes are the codes resolving a Harness Deployment reaches
+// before any token is acquired: a Harness that was never published has no
+// Deployment to address.
+func DeploymentFailureCodes() []string {
+	return []string{"HARNESS_NOT_DEPLOYED"}
 }
 
 func EndpointFailureCodes() []string {
@@ -83,15 +100,28 @@ func RevisionFailureCodes() []string {
 
 // AllFailureCodes is the union of every code emitted anywhere in this package.
 func AllFailureCodes() []string {
-	var out []string
-	for _, codes := range [][]string{
+	return MergeFailureCodes(
 		SpecFailureCodes(), SpecCreateFailureCodes(), SpecUpdateFailureCodes(),
 		ModelRefFailureCodes(), TagFailureCodes(), FileInputFailureCodes(),
 		StdinFailureCodes(), ModelInputFailureCodes(), RequestFlagFailureCodes(),
 		MCPFailureCodes(), ListFailureCodes(), ProviderFailureCodes(),
-		EndpointFailureCodes(), MarketFailureCodes(), RevisionFailureCodes(),
-	} {
-		out = append(out, codes...)
+		ProviderUpdateFailureCodes(),
+		EndpointFailureCodes(), DeploymentFailureCodes(), MarketFailureCodes(), RevisionFailureCodes(),
+	)
+}
+
+// MergeFailureCodes concatenates ordered code lists and keeps the first
+// occurrence of each code, so a wrapper can compose helper areas that overlap
+// (for example SpecFailureCodes and MCPFailureCodes both declare
+// MISSING_REQUIRED_FLAG) without publishing a duplicate entry.
+func MergeFailureCodes(groups ...[]string) []string {
+	var out []string
+	for _, group := range groups {
+		for _, code := range group {
+			if !slices.Contains(out, code) {
+				out = append(out, code)
+			}
+		}
 	}
 	return out
 }
