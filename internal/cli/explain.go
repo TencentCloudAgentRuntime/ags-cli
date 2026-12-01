@@ -672,7 +672,7 @@ func meaningForLocalFailure(code string) string {
 	case "DEBUG_MOUNT_CONFLICT":
 		return "Debug mount options conflict with the source tool or with each other."
 	case "DEBUG_ROLE_ARN_REQUIRED":
-		return "The debug workflow needs a role ARN to create the temporary tool."
+		return "The selected source tool has no RoleArn, which image storage mounts require."
 	case "WAIT_REQUIRES_PUBLISH":
 		return "--wait was used on a revision create command without --publish."
 	case "INVALID_REVISION":
@@ -688,7 +688,7 @@ func meaningForLocalFailure(code string) string {
 	case "INVALID_TIMEOUT":
 		return "The timeout value is not a positive Go duration such as 30s or 5m."
 	case "DEFAULT_MODEL_NOT_SELECTED":
-		return "More than one model was registered without --default-model."
+		return "The supplied --default-model names a model outside the selection made with --model."
 	case "DUPLICATE_MODEL":
 		return "The same model id was registered twice."
 	case "DUPLICATE_MODEL_REFERENCE":
@@ -704,7 +704,7 @@ func meaningForLocalFailure(code string) string {
 	case "INVALID_NETWORK_MODE":
 		return "The requested network mode is not supported for a managed harness."
 	case "NETWORK_CONFLICT":
-		return "Network settings conflict: a managed harness must run in VPC mode."
+		return "A VPC shortcut flag disagrees with the matching VpcConfig field inside --initialize-configuration."
 	case "ROLE_ARN_CONFLICT":
 		return "Two different role ARNs were provided for the same harness."
 	case "INVALID_SESSION_SPACE":
@@ -731,7 +731,10 @@ func meaningForLocalFailure(code string) string {
 func fixForLocalFailure(code string) []string {
 	switch code {
 	case "WAIT_TIMEOUT":
-		return []string{"Check the current resource status with its get or list command before retrying.", "Use --wait only on commands that support it, or raise --wait-timeout; do not re-submit a create command."}
+		return []string{
+			"Check the resource with its get or list command, for example agr instance get <instance-id> or agr instance list. Add --wait where the status command supports it.",
+			"Confirm that the original request created no resource before re-submitting it.",
+		}
 	case "PROMPT_TIMEOUT":
 		return []string{"Raise --timeout, or continue with --session-id and --affinity-id."}
 	case "WEB_READY_TIMEOUT":
@@ -793,7 +796,10 @@ func fixForLocalFailure(code string) []string {
 	case "DEBUG_MOUNT_CONFLICT":
 		return []string{"Keep each mount name unique and consistent with the source tool.", "Run: agr instance debug --help"}
 	case "DEBUG_ROLE_ARN_REQUIRED":
-		return []string{"Configure RoleArn on the source tool with agr tool create --role-arn ... or agr tool update --role-arn ....", "Select a source tool that already has RoleArn configured."}
+		return []string{
+			"Select a source tool that already has RoleArn configured.",
+			"To create a source tool, pass --role-arn <arn> to agr tool create along with the required tool settings.",
+		}
 	case "WAIT_REQUIRES_PUBLISH":
 		return []string{"Add --publish, or drop --wait."}
 	case "INVALID_REVISION":
@@ -809,7 +815,7 @@ func fixForLocalFailure(code string) []string {
 	case "INVALID_TIMEOUT":
 		return []string{"Use a positive Go duration such as 30s, 5m or 2m."}
 	case "DEFAULT_MODEL_NOT_SELECTED":
-		return []string{"Add --default-model <provider-id>:<model-id> naming one registered model."}
+		return []string{"Add the model with --model, or set --default-model to one of the selected --model values."}
 	case "DUPLICATE_MODEL", "DUPLICATE_MODEL_REFERENCE":
 		return []string{"Register each model or provider once."}
 	case "INVALID_MODEL":
@@ -823,7 +829,7 @@ func fixForLocalFailure(code string) []string {
 	case "INVALID_NETWORK_MODE":
 		return []string{"Use VPC networking for a managed harness."}
 	case "NETWORK_CONFLICT":
-		return []string{"Configure VPC subnet and security group settings together with the harness."}
+		return []string{"Set the subnet and security group in one place. Use --subnet-id and --security-group-id, or set VpcConfig inside --initialize-configuration."}
 	case "ROLE_ARN_CONFLICT":
 		return []string{"Set the role ARN in exactly one place."}
 	case "INVALID_SESSION_SPACE":

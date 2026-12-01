@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -201,7 +203,7 @@ func failureCodeFromStdoutJSON(stdout string) (string, bool) {
 	var envelope struct {
 		Failure *struct{ Code string } `json:"Failure"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &envelope); err != nil {
+	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
 		return "", false
 	}
 	if envelope.Failure == nil || envelope.Failure.Code == "" {
@@ -925,7 +927,7 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				if exit != 2 {
 					t.Errorf("help --jq: exit = %d, want 2", exit)
 				}
-				if strings.TrimSpace(stderr) != "" {
+				if stderr != "" {
 					t.Errorf("help --jq: stderr = %q, want empty", stderr)
 				}
 				code, ok := failureCodeFromStdoutJSON(stdout)
@@ -1306,9 +1308,9 @@ var stableFailureExemptions = map[string]failureExemption{
 // emitter disappears, and a declaration-only code cannot start being emitted
 // without this test failing and demanding a real trigger.
 func testDeclaredFailuresExemptionsStayHonest(t *testing.T) {
-	sources := loadProductionSources(t)
+	counts := countEmissionSites(t, loadProductionSources(t))
 	for code, exemption := range stableFailureExemptions {
-		got := countEmissionSites(sources, code)
+		got := counts[code]
 		if got != exemption.emitters {
 			t.Errorf("stableFailureExemptions[%s] claims %d emission site(s) (%s), found %d: %s",
 				code, exemption.emitters, exemption.reason, got, "fix the trigger or the exemption")
@@ -1356,105 +1358,196 @@ func loadProductionSources(t *testing.T) map[string]string {
 	return sources
 }
 
-// countEmissionSites counts the production lines that construct a Failure with
-// the given code. Declaration lists (spec.Failures, FailureCodes), comparisons
-// and explain/schema tables are not emitters, so a declaration-only code counts
-// zero.
-func countEmissionSites(sources map[string]string, code string) int {
-	literal := strconv.Quote(code)
-	markers := []string{"NewUsageError", "NewNotFoundError", "NewAuthError", "NewConflictError", "NewCLIError", "daemonFailure", "Code:"}
-	emissionArg := regexp.MustCompile(`(?:NewUsageError|NewNotFoundError|NewAuthError|NewConflictError|NewCLIError)\(\s*([A-Za-z_]\w*)`)
-	count := 0
+// countEmissionSites counts failure constructions, code assignments, and calls
+// that pass a code to an error constructor. The AST keeps declaration lists,
+// comments, and comparisons outside those positions.
+func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
+	t.Helper()
+	counts := map[string]int{}
 	for path, content := range sources {
-		switch filepath.Base(path) {
-		case "explain.go", "schema.go", "failurecodes.go":
-			continue
+		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
 		}
-		aliases := stringConstAliases(content, code)
-		for _, line := range strings.Split(content, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.Contains(line, "Failures") || strings.HasPrefix(trimmed, "//") ||
-				strings.Contains(trimmed, "==") || strings.Contains(trimmed, "!=") ||
-				declarationMember.MatchString(trimmed) {
-				continue
+		consts := emissionConstValues(file)
+		outputName := ""
+		for _, imp := range file.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			if path == "github.com/TencentCloudAgentRuntime/ags-cli/internal/output" {
+				outputName = "output"
+				if imp.Name != nil {
+					outputName = imp.Name.Name
+				}
+				break
 			}
-			hasMarker := false
-			for _, marker := range markers {
-				if strings.Contains(line, marker) {
-					hasMarker = true
+		}
+		unqualifiedOutput := filepath.ToSlash(filepath.Dir(path)) == "internal/output" || outputName == "."
+		count := func(expr ast.Expr) {
+			if code := resolveEmissionCode(expr, consts); code != "" {
+				counts[code]++
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				name := emissionOutputMember(node.Fun, outputName, unqualifiedOutput)
+				if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "daemonFailure" {
+					name = id.Name
+				}
+				switch name {
+				case "NewUsageError", "NewNotFoundError", "NewAuthError", "NewConflictError", "NewRemoteExecutionError", "daemonFailure":
+					if len(node.Args) > 0 {
+						count(node.Args[0])
+					}
+				}
+			case *ast.CompositeLit:
+				if emissionOutputMember(node.Type, outputName, unqualifiedOutput) != "Failure" {
+					break
+				}
+				for _, element := range node.Elts {
+					if field, ok := element.(*ast.KeyValueExpr); ok {
+						if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Code" {
+							count(field.Value)
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				if node.Tok != token.ASSIGN || len(node.Lhs) != len(node.Rhs) {
+					break
+				}
+				for i, lhs := range node.Lhs {
+					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Code" {
+						count(node.Rhs[i])
+					}
+				}
+			}
+			return true
+		})
+	}
+	return counts
+}
+
+// emissionOutputMember recognizes qualified output members and members used
+// without a qualifier inside the output package.
+func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) string {
+	switch node := ast.Unparen(expr).(type) {
+	case *ast.SelectorExpr:
+		if qualifier, ok := node.X.(*ast.Ident); ok && qualifier.Obj == nil && qualifier.Name == outputName {
+			return node.Sel.Name
+		}
+	case *ast.Ident:
+		if unqualified {
+			return node.Name
+		}
+	}
+	return ""
+}
+
+// emissionConstValues records explicit and inherited initializers for each
+// const spec. Identifier references are resolved to the declaring spec, so a
+// later local shadow cannot change an earlier alias's value.
+func emissionConstValues(file *ast.File) map[*ast.ValueSpec][]ast.Expr {
+	values := map[*ast.ValueSpec][]ast.Expr{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		decl, ok := node.(*ast.GenDecl)
+		if !ok || decl.Tok != token.CONST {
+			return true
+		}
+		var initializers []ast.Expr
+		for _, spec := range decl.Specs {
+			value := spec.(*ast.ValueSpec)
+			if len(value.Values) > 0 {
+				initializers = value.Values
+			}
+			values[value] = initializers
+		}
+		return false
+	})
+	return values
+}
+
+func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr) string {
+	seen := map[*ast.Ident]bool{}
+	for {
+		switch value := ast.Unparen(expr).(type) {
+		case *ast.BasicLit:
+			if value.Kind == token.STRING {
+				code, _ := strconv.Unquote(value.Value)
+				return code
+			}
+		case *ast.Ident:
+			if value.Obj == nil || seen[value] {
+				return ""
+			}
+			seen[value] = true
+			spec, ok := value.Obj.Decl.(*ast.ValueSpec)
+			if !ok {
+				return ""
+			}
+			expr = nil
+			for i, initializer := range consts[spec] {
+				if i < len(spec.Names) && spec.Names[i].Name == value.Name {
+					expr = initializer
 					break
 				}
 			}
-			if !hasMarker {
-				continue
-			}
-			if strings.Contains(line, literal) {
-				count++
-				continue
-			}
-			if matches := emissionArg.FindStringSubmatch(line); len(matches) == 2 && aliases[matches[1]] {
-				count++
-			}
+			continue
 		}
+		return ""
 	}
-	return count
-}
-
-// stringConstAliases collects identifier names that resolve to code in one file.
-func stringConstAliases(content, code string) map[string]bool {
-	literal := strconv.Quote(code)
-	aliases := map[string]bool{}
-	assignLiteral := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*` + regexp.QuoteMeta(literal))
-	assignIdent := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)`)
-	groupedBlock := regexp.MustCompile(`(?s)\bconst\s*\((.*?)\)`)
-	groupAssignLiteral := regexp.MustCompile(`([A-Za-z_]\w*)\s*=\s*` + regexp.QuoteMeta(literal))
-	groupAssignIdent := regexp.MustCompile(`([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)`)
-	for _, match := range assignLiteral.FindAllStringSubmatch(content, -1) {
-		aliases[match[1]] = true
-	}
-	for _, block := range groupedBlock.FindAllStringSubmatch(content, -1) {
-		for _, match := range groupAssignLiteral.FindAllStringSubmatch(block[1], -1) {
-			aliases[match[1]] = true
-		}
-	}
-	for iter := 0; iter < 16; iter++ {
-		changed := false
-		for _, match := range assignIdent.FindAllStringSubmatch(content, -1) {
-			if aliases[match[2]] && !aliases[match[1]] {
-				aliases[match[1]] = true
-				changed = true
-			}
-		}
-		for _, block := range groupedBlock.FindAllStringSubmatch(content, -1) {
-			for _, match := range groupAssignIdent.FindAllStringSubmatch(block[1], -1) {
-				if aliases[match[2]] && !aliases[match[1]] {
-					aliases[match[1]] = true
-					changed = true
-				}
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-	return aliases
 }
 
 func TestStringConstAliasesGroupedConst(t *testing.T) {
 	const source = `package sample
 
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
 const (
 	authCode = "AUTH_FAILED"
 )
+
+var failure = output.Failure{Code: authCode}
 `
-	aliases := stringConstAliases(source, "AUTH_FAILED")
-	if !aliases["authCode"] {
-		t.Fatalf("grouped const authCode = %v, want true", aliases["authCode"])
+	counts := countEmissionSites(t, map[string]string{"sample.go": source})
+	if got := counts["AUTH_FAILED"]; got != 1 {
+		t.Fatalf("grouped const authCode produced %d emissions, want 1", got)
 	}
 }
 
-// declarationMember matches a bare list member such as `"A", "B",`.
-var declarationMember = regexp.MustCompile(`^("[^"]*",?\s*)+$`)
+func TestCountEmissionSitesGroupedTransitiveConst(t *testing.T) {
+	const source = `package sample
+
+import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
+const (
+	a = "AUTH_FAILED"
+	b = a
+)
+
+func emit() {
+	%s
+}
+`
+	for _, tc := range []struct {
+		name  string
+		body  string
+		count int
+	}{
+		{"failure literal", `_ = out.NewCLIError(&out.Failure{Code: b})`, 1},
+		{"field assignment", `var failure out.Failure; failure.Code = b`, 1},
+		{"error constructor", `_ = out.NewAuthError(b, "denied", "fix")`, 1},
+		{"declaration and comparison", `var failure out.Failure; _ = []string{b}; _ = failure.Code == b`, 0},
+		{"shadowed alias", `const b = "OTHER"; _ = out.Failure{Code: b}`, 0},
+		{"earlier alias", `const c = b; const b = "OTHER"; _ = out.Failure{Code: c}`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
+			if got := counts["AUTH_FAILED"]; got != tc.count {
+				t.Fatalf("AUTH_FAILED emissions = %d, want %d", got, tc.count)
+			}
+		})
+	}
+}
 
 // declaredFailureCLITrigger builds a table entry that runs one isolated CLI
 // invocation.

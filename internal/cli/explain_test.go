@@ -1,11 +1,16 @@
-package cli
+package cli_test
 
 import (
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
@@ -15,8 +20,8 @@ import (
 func TestExplainCloudNetworkErrorMatchesClassification(t *testing.T) {
 	const code = "ClientError.NetworkError"
 	classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "Fail to get response", ""))
-	explained, ok := explainCodeData(strings.ToUpper(code))
-	if !ok || explained.Kind != classified.Failure.Kind || explained.ExitCode != classified.ExitCode || explained.Retryable != classified.Failure.Retryable {
+	explained := readExplainData(t, strings.ToUpper(code))
+	if explained.Kind != classified.Failure.Kind || explained.ExitCode != classified.ExitCode || explained.Retryable != classified.Failure.Retryable {
 		t.Fatalf("explain=%#v classified=%#v exit=%d", explained, classified.Failure, classified.ExitCode)
 	}
 	if strings.Contains(explained.Meaning, "server-side") {
@@ -25,10 +30,22 @@ func TestExplainCloudNetworkErrorMatchesClassification(t *testing.T) {
 }
 
 // TestExplainRegisteredCodesMetadata pins the classification, retry hint and
-// guidance of the codes whose meaning a user relies on. AffectedCommands is
-// asserted separately through the assembled CLI, because the in-process catalog
-// only holds built-in commands.
+// guidance of the codes whose meaning a user relies on.
 func TestExplainRegisteredCodesMetadata(t *testing.T) {
+	type commandReference struct {
+		path        string
+		flags       []string
+		previewOnly bool
+	}
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := cmdtree.Build(registry, command.Deps{}, cmdtree.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		code      string
 		kind      string
@@ -36,6 +53,9 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 		retryable bool
 		// fixContains is a substring that must appear in one Fix entry.
 		fixContains string
+		meaning     string
+		fix         []string
+		references  []commandReference
 	}{
 		{
 			// HTTP 401/403 downgrade to kind=auth; every other readiness failure is
@@ -61,6 +81,15 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 		{
 			code: "WAIT_TIMEOUT", kind: output.KindTimeout, exit: output.ExitTimeout, retryable: true,
 			fixContains: "--wait",
+			meaning:     "Polling a resource did not reach the awaited state before the wait budget expired. Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed.",
+			fix: []string{
+				"Check the resource with its get or list command, for example agr instance get <instance-id> or agr instance list. Add --wait where the status command supports it.",
+				"Confirm that the original request created no resource before re-submitting it.",
+			},
+			references: []commandReference{
+				{path: "instance get", flags: []string{"wait"}},
+				{path: "instance list"},
+			},
 		},
 		{
 			code: "BROWSER_OPEN_FAILED", kind: output.KindGenericError, exit: output.ExitGenericError,
@@ -82,14 +111,35 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			code: "UNSUPPORTED_OUTPUT", kind: output.KindUsage, exit: output.ExitUsage,
 			fixContains: "-o text",
 		},
+		{
+			code: "DEBUG_ROLE_ARN_REQUIRED", kind: output.KindUsage, exit: output.ExitUsage,
+			fixContains: "--role-arn",
+			meaning:     "The selected source tool has no RoleArn, which image storage mounts require.",
+			fix: []string{
+				"Select a source tool that already has RoleArn configured.",
+				"To create a source tool, pass --role-arn <arn> to agr tool create along with the required tool settings.",
+			},
+			references: []commandReference{{path: "tool create", flags: []string{"role-arn"}}},
+		},
+		{
+			code: "DEFAULT_MODEL_NOT_SELECTED", kind: output.KindUsage, exit: output.ExitUsage,
+			fixContains: "--model",
+			meaning:     "The supplied --default-model names a model outside the selection made with --model.",
+			fix:         []string{"Add the model with --model, or set --default-model to one of the selected --model values."},
+			references:  []commandReference{{path: "harness create", flags: []string{"model", "default-model"}, previewOnly: true}},
+		},
+		{
+			code: "NETWORK_CONFLICT", kind: output.KindUsage, exit: output.ExitUsage,
+			fixContains: "--initialize-configuration",
+			meaning:     "A VPC shortcut flag disagrees with the matching VpcConfig field inside --initialize-configuration.",
+			fix:         []string{"Set the subnet and security group in one place. Use --subnet-id and --security-group-id, or set VpcConfig inside --initialize-configuration."},
+			references:  []commandReference{{path: "harness create", flags: []string{"subnet-id", "security-group-id", "initialize-configuration"}, previewOnly: true}},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
-			explained, ok := explainCodeData(tt.code)
-			if !ok {
-				t.Fatalf("%s is not registered", tt.code)
-			}
+			explained := readExplainData(t, tt.code)
 			if explained.Kind != tt.kind {
 				t.Errorf("Kind = %q, want %q", explained.Kind, tt.kind)
 			}
@@ -99,8 +149,25 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			if explained.Retryable != tt.retryable {
 				t.Errorf("Retryable = %t, want %t", explained.Retryable, tt.retryable)
 			}
-			if explained.Meaning == "" || strings.Contains(explained.Meaning, "not registered") {
-				t.Errorf("Meaning = %q, want a registered explanation", explained.Meaning)
+			if tt.meaning != "" && explained.Meaning != tt.meaning {
+				t.Errorf("Meaning = %q, want %q", explained.Meaning, tt.meaning)
+			}
+			if tt.fix != nil && !slices.Equal(explained.Fix, tt.fix) {
+				t.Errorf("Fix = %q, want %q", explained.Fix, tt.fix)
+			}
+			for _, ref := range tt.references {
+				if ref.previewOnly && apimeta.BuildChannel != apimeta.Preview {
+					continue
+				}
+				cmd, remaining, err := root.Find(strings.Fields(ref.path))
+				if err != nil || len(remaining) != 0 || cmd.CommandPath() != root.Name()+" "+ref.path {
+					t.Fatalf("Fix refers to missing command agr %s", ref.path)
+				}
+				for _, flag := range ref.flags {
+					if cmd.Flags().Lookup(flag) == nil {
+						t.Errorf("Fix refers to missing flag agr %s --%s", ref.path, flag)
+					}
+				}
 			}
 			if tt.code == "DOCTOR_CHECKS_FAILED" {
 				meaning := strings.ToLower(explained.Meaning)
@@ -108,27 +175,6 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 				netExit := strings.Index(meaning, "kind=network (exit 1")
 				if authExit < 0 || netExit < 0 || authExit > netExit {
 					t.Errorf("Meaning = %q, want auth paired with exit 4 before network paired with exit 1", explained.Meaning)
-				}
-			}
-			if tt.code == "WAIT_TIMEOUT" {
-				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
-				if !strings.Contains(combined, "re-submitting") && !strings.Contains(combined, "re-submit") {
-					t.Errorf("WAIT_TIMEOUT guidance must steer to waiting on an existing resource, not rerunning create")
-				}
-				if strings.Contains(combined, "rerun") && strings.Contains(combined, "create") {
-					t.Errorf("WAIT_TIMEOUT must not advise rerunning a create command")
-				}
-				if strings.Contains(combined, "get <id> --wait") {
-					t.Errorf("WAIT_TIMEOUT must not unconditionally recommend get <id> --wait")
-				}
-			}
-			if tt.code == "DEBUG_ROLE_ARN_REQUIRED" {
-				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
-				if strings.Contains(combined, "instance debug --role-arn") || strings.Contains(combined, "debug --role-arn") {
-					t.Errorf("DEBUG_ROLE_ARN_REQUIRED must not suggest instance debug --role-arn")
-				}
-				if !strings.Contains(combined, "tool create") || !strings.Contains(combined, "tool update") {
-					t.Errorf("DEBUG_ROLE_ARN_REQUIRED fix must mention configuring RoleArn on the source tool")
 				}
 			}
 			if tt.code == "BROWSER_OPEN_FAILED" {
@@ -156,4 +202,22 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readExplainData(t *testing.T, code string) cli.ExplainData {
+	t.Helper()
+	result := runSchemaCLI(t, "explain", code, "-o", "json")
+	if result.exitCode != 0 {
+		t.Fatalf("agr explain %s failed: exit=%d stderr=%q", code, result.exitCode, result.stderr)
+	}
+	var envelope struct {
+		Data cli.ExplainData
+	}
+	if err := decodeEnvelope(t, result, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data.Code != code || envelope.Data.Meaning == "" || strings.Contains(envelope.Data.Meaning, "not registered") {
+		t.Fatalf("agr explain %s returned no registered explanation: %+v", code, envelope.Data)
+	}
+	return envelope.Data
 }

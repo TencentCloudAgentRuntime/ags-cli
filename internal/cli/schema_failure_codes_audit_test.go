@@ -291,6 +291,19 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 		}
 	})
 
+	t.Run("runtime mappings", func(t *testing.T) {
+		for _, mapping := range runtimeMappedCodes {
+			schema, published := catalog[mapping.Command]
+			if !published {
+				continue
+			}
+			if !schema.declares(mapping.Code) {
+				t.Errorf("runtimeMappedCodes[%s]: %s must declare %s", mapping.key(), mapping.Command, mapping.Code)
+			}
+			assertCodeExplained(t, mapping.Code, mapping.Command)
+		}
+	})
+
 	// The audit is only as good as its extraction: prove that a brand new
 	// emission, a const-held code, an api.Spec.ID guard and a package-local
 	// helper resolved through its call site are all picked up.
@@ -358,6 +371,44 @@ func sw(api Spec) error {
 	})
 }
 
+func TestContradictoryCommandScopesAreUnreachable(t *testing.T) {
+	const source = `package sample
+
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
+func nested(api Spec) error {
+	if api.Spec.ID == "a" {
+		if api.Spec.ID == "b" {
+			_ = output.NewUsageError("NEVER_EMITTED", "boom", "fix")
+			return helper()
+		}
+		switch api.Spec.ID {
+		case "b":
+			return output.NewUsageError("NEVER_EMITTED_SWITCH", "boom", "fix")
+		}
+		return helper()
+	}
+	return output.NewUsageError("UNSCOPED", "boom", "fix")
+}
+
+func helper() error {
+	return output.NewUsageError("SCOPED", "boom", "fix")
+}
+`
+	fset, files := parseSource(t, "sample.go", source)
+	want := map[string][]string{"SCOPED": {"a"}, "UNSCOPED": nil}
+	for _, hit := range emittedFailureCodes(fset, files, []string{"a", "b"}) {
+		scope, ok := want[hit.Code]
+		if !ok || !slices.Equal(hit.Scope, scope) {
+			t.Errorf("unexpected emission %s with scope %v", hit.Code, hit.Scope)
+		}
+		delete(want, hit.Code)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing reachable emissions: %v", want)
+	}
+}
+
 // TestDeclaredFailureCodesReachableWithinPackage is the reverse direction of
 // Invariant B: every code a command publishes must be reachable from that
 // command. Without it a shared module builder could attribute a code to every
@@ -401,9 +452,8 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 		if usedMappings[mapping.key()] {
 			continue
 		}
-		// A mapping for a command this channel does not publish, or for a code
-		// that command no longer declares, is simply out of scope; anything else
-		// is a stale boundary claim.
+		// The forward audit checks for missing declarations. Here, only
+		// report unused mappings for codes the channel actually declares.
 		schema, published := catalog[mapping.Command]
 		if !published || schema.Kind != "command" || !schema.declares(mapping.Code) {
 			continue
@@ -940,13 +990,20 @@ func helperCallEmissionsFor(t *testing.T, ctx build.Context, absDir string, grou
 			if !helperCallIsRuntime(call, parents) {
 				return true
 			}
-			for _, code := range codesFromHelperCall(call, imports, groups) {
+			codes := codesFromHelperCall(call, imports, groups)
+			if len(codes) == 0 {
+				return true
+			}
+			scope, unreachable := enclosingScope(call, parents)
+			if unreachable {
+				return true
+			}
+			if len(scope) == 0 {
+				scope = callScopes[enclosingFunc(chainToFile(call, parents))]
+			}
+			for _, code := range codes {
 				if !failureCodePattern.MatchString(code) {
 					continue
-				}
-				scope := enclosingScope(call, parents)
-				if len(scope) == 0 {
-					scope = callScopes[enclosingFunc(chainToFile(call, parents))]
 				}
 				if scoped, ok := scopedToCommands(scope, all); ok {
 					hits = append(hits, failureCodeHit{
@@ -1179,7 +1236,10 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 			if !failureCodePattern.MatchString(code) {
 				return
 			}
-			scope := enclosingScope(node, parents)
+			scope, unreachable := enclosingScope(node, parents)
+			if unreachable {
+				return
+			}
 			if len(scope) == 0 {
 				scope = callScopes[enclosingFunc(chainToFile(node, parents))]
 			}
@@ -1270,7 +1330,10 @@ func functionCallScopes(files []*ast.File, consts map[string]string) map[string]
 			if caller == "" {
 				return true
 			}
-			scope := enclosingScope(call, parents)
+			scope, unreachable := enclosingScope(call, parents)
+			if unreachable {
+				return true
+			}
 			if len(scope) == 0 {
 				unguarded[name] = true
 				return true
@@ -1695,13 +1758,15 @@ func parentIndex(file *ast.File) map[ast.Node]ast.Node {
 	return parents
 }
 
-// enclosingScope collects the `api.Spec.ID` constraints that restrict node.
-func enclosingScope(node ast.Node, parents map[ast.Node]ast.Node) []string {
+// enclosingScope collects the `api.Spec.ID` constraints that restrict node. The
+// bool is true when nested guards contradict each other and the branch is dead.
+func enclosingScope(node ast.Node, parents map[ast.Node]ast.Node) ([]string, bool) {
 	chain := chainToFile(node, parents)
 	var scope []string
 	// Walk top-down so an inner guard can narrow an outer one; the descendants
 	// of chain[i] are chain[:i].
 	for i := len(chain) - 1; i >= 0; i-- {
+		var allowed []string
 		switch n := chain[i].(type) {
 		case *ast.IfStmt:
 			eq, neq, ok := idConstraints(n.Cond)
@@ -1709,34 +1774,38 @@ func enclosingScope(node ast.Node, parents map[ast.Node]ast.Node) []string {
 				continue
 			}
 			if slices.Contains(chain[:i], ast.Node(n.Body)) {
-				scope = intersectScope(scope, eq)
-			} else {
-				scope = intersectScope(scope, neq)
+				allowed = eq
+			} else if n.Else != nil && slices.Contains(chain[:i], ast.Node(n.Else)) {
+				allowed = neq
 			}
 		case *ast.CaseClause:
 			if !isSpecIDSwitch(chain, i) {
 				continue
 			}
-			var ids []string
 			for _, expr := range n.List {
 				if lit, ok := stringLiteral(expr); ok {
-					ids = append(ids, lit)
+					allowed = append(allowed, lit)
 				}
 			}
-			scope = intersectScope(scope, ids)
+		}
+		var unreachable bool
+		scope, unreachable = intersectScope(scope, allowed)
+		if unreachable {
+			return nil, true
 		}
 	}
-	return scope
+	return scope, false
 }
 
 // intersectScope narrows the running scope by allowed. An empty running scope
-// with a non-empty allowed set starts from allowed.
-func intersectScope(scope, allowed []string) []string {
+// with a non-empty allowed set starts from allowed. The bool is true when both
+// sides were already restricted but share no command ids.
+func intersectScope(scope, allowed []string) ([]string, bool) {
 	if len(allowed) == 0 {
-		return scope
+		return scope, false
 	}
 	if len(scope) == 0 {
-		return dedupeSorted(allowed)
+		return dedupeSorted(allowed), false
 	}
 	var out []string
 	for _, name := range scope {
@@ -1744,7 +1813,10 @@ func intersectScope(scope, allowed []string) []string {
 			out = append(out, name)
 		}
 	}
-	return out
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, false
 }
 
 // narrowScope keeps the scope entries the package can actually publish.
@@ -1824,8 +1896,7 @@ func specIDComparison(expr *ast.BinaryExpr) (string, bool) {
 	if _, isLiteral := stringLiteral(expr.X); isLiteral {
 		selector, literal = expr.Y, expr.X
 	}
-	sel, ok := selector.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "ID" {
+	if !isSpecIDSelector(selector) {
 		return "", false
 	}
 	value, ok := stringLiteral(literal)
@@ -1833,6 +1904,15 @@ func specIDComparison(expr *ast.BinaryExpr) (string, bool) {
 		return "", false
 	}
 	return value, true
+}
+
+func isSpecIDSelector(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "ID" {
+		return false
+	}
+	spec, ok := sel.X.(*ast.SelectorExpr)
+	return ok && spec.Sel.Name == "Spec"
 }
 
 // isSpecIDSwitch reports whether chain[i] is a case clause of a switch on
@@ -1847,8 +1927,7 @@ func isSpecIDSwitch(chain []ast.Node, i int) bool {
 			if !isSwitch || switchStmt.Body != block || switchStmt.Tag == nil {
 				return false
 			}
-			sel, isSelector := switchStmt.Tag.(*ast.SelectorExpr)
-			return isSelector && sel.Sel.Name == "ID"
+			return isSpecIDSelector(switchStmt.Tag)
 		}
 		if _, ok := chain[j].(*ast.CaseClause); ok {
 			return false
