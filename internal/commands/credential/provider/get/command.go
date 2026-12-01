@@ -23,6 +23,7 @@ func Module() command.Module {
 		Args:         []command.ArgSpec{{Name: "provider-id", Description: "Provider ID", Required: true}},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "CredentialProvider"},
+		Failures:     []string{"PROVIDER_NOT_FOUND"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

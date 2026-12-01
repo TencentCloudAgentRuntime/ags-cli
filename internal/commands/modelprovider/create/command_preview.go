@@ -15,6 +15,9 @@ func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.ProviderFlags(false)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
+		spec.Failures = append(
+			append(harnesscli.ProviderFailureCodes(), harnesscli.InputFailureCodes()...),
+			harnesscli.FlagFailureCodes()...)
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := harnesscli.BuildProviderRequest(req, env, false)
 		if err != nil {

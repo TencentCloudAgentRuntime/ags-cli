@@ -21,6 +21,10 @@ func Module() command.Module {
 			harnesscli.BoolFlag("publish", "Publish the new revision after creating it"),
 			resourcewait.Flag(),
 		)
+		spec.Failures = append(
+			append(harnesscli.RevisionFailureCodes(), "WAIT_REQUIRES_PUBLISH"),
+			resourcewait.FailureCodes()...,
+		)
 		spec.Output.Effects = append(spec.Output.Effects, "update:harness-revision")
 		spec.Output.DataType = "HarnessRevisionCreateData"
 		spec.Output.Description = "Created revision; with --publish its publish state."

@@ -51,7 +51,7 @@ Examples:
 		},
 		SupportsJSON:   true,
 		SupportsNDJSON: true,
-		Failures:       []string{"MISSING_INSTANCE", "REMOTE_COMMAND_FAILED", "INVALID_ENV", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "MISSING_COMMAND_SEPARATOR"},
+		Failures:       []string{"MISSING_INSTANCE", "REMOTE_COMMAND_FAILED", "INVALID_ENV", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "MISSING_COMMAND_SEPARATOR", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT"},
 		Output: cmdcore.OutputSpec{
 			DataType:    "ExecResult",
 			Description: "Shell command execution result.",

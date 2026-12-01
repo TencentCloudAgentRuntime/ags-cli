@@ -54,6 +54,10 @@ func Module() command.Module {
 			{Name: "timeout", Usage: "Maximum time for endpoint/token preparation, session setup and the turn, such as 5m (default 10m)", Type: command.FlagString, Workflow: true},
 		},
 		Output: command.OutputSpec{DataType: "HarnessPromptData", Description: "Reply text, stop reason, session and affinity identifiers.", Effects: []string{"read:harness", "read:deployment-token", "create:acp-session", "update:acp-session"}},
+		Failures: append([]string{
+			"INVALID_PROMPT_INPUT", "INVALID_TIMEOUT", "MISSING_REQUIRED_ARG", "PROMPT_FAILED",
+			"PROMPT_TIMEOUT", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED",
+		}, append(harnesscli.EndpointFailureCodes(), acpclient.FailureCodes()...)...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},

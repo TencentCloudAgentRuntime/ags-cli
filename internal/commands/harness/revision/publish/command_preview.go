@@ -17,6 +17,7 @@ import (
 func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, resourcewait.Flag())
+		spec.Failures = append(append(harnesscli.RevisionFailureCodes(), harnesscli.EndpointFailureCodes()...), resourcewait.FailureCodes()...)
 		spec.Output.DataType = "HarnessRevisionPublishData"
 		spec.Output.Description = "Target revision after publishing was accepted, or its final state with --wait."
 	}, run)

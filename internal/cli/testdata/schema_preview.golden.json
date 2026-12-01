@@ -41,6 +41,7 @@
           "MISSING_ACTION",
           "MISSING_REQUIRED_FLAG",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -111,6 +112,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -178,6 +180,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -266,6 +269,7 @@
           "agr completion powershell \u003e agr.ps1"
         ],
         "Failures": [
+          "INVALID_SHELL",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG"
         ],
@@ -355,6 +359,7 @@
           "INVALID_CONFIG_KEY",
           "INVALID_CONFIG",
           "CONFIG_WRITE_FAILED",
+          "CONFIG_INIT_FAILED",
           "INVALID_JQ_EXPRESSION",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG"
@@ -592,6 +597,8 @@
           "agr credential provider create --name my-aksk --type AKSK --provider-config @config.json -o json"
         ],
         "Failures": [
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -697,6 +704,7 @@
           "agr credential provider get agc-xxxx -o json"
         ],
         "Failures": [
+          "PROVIDER_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -785,6 +793,9 @@
           "agr credential provider update agc-xxxx --name new-name --tags env=prod -o json"
         ],
         "Failures": [
+          "NO_UPDATE_FIELDS",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -1015,6 +1026,11 @@
           "echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --from-stdin"
         ],
         "Failures": [
+          "CONFLICTING_INPUTS",
+          "INVALID_SECRET",
+          "MISSING_SECRET",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -1117,7 +1133,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1250,6 +1268,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1317,6 +1336,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1374,6 +1394,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1463,6 +1484,9 @@
           "agr deployment proxy dpl-a1b2c3d4 3000:8080 --affinity-id session-a1b2c3d4"
         ],
         "Failures": [
+          "AFFINITY_DISABLED",
+          "INVALID_ADDRESS",
+          "INVALID_PORT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -1525,6 +1549,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1615,6 +1640,9 @@
           "agr doctor -o json"
         ],
         "Failures": [
+          "DOCTOR_CHECKS_FAILED",
+          "MISSING_CLOUD_CREDENTIALS",
+          "NETWORK_ERROR",
           "INVALID_USAGE",
           "INVALID_JQ_EXPRESSION"
         ],
@@ -1670,13 +1698,14 @@
           "agr event list --mode Raw --order Asc --start-time \"$START\" --end-time \"$END\" --offset 20 --limit 20 -o json"
         ],
         "Failures": [
+          "INVALID_REQUEST_JSON",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
-          "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1896,6 +1925,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1950,6 +1980,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2041,6 +2072,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2127,6 +2160,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2258,12 +2292,13 @@
           "agr gpu spec list --gpu-type 5090d --cpu 32 --memory 96 --gpu-num 1 -o json"
         ],
         "Failures": [
+          "INVALID_REQUEST_JSON",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
-          "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2407,6 +2442,12 @@
           "command: agr\nargs: [\"harness\", \"acp\", \"hns-a1b2c3d4\"]"
         ],
         "Failures": [
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
+          "ACP_AUTH_FAILED",
+          "ACP_HTTP_ERROR",
+          "ACP_UNAVAILABLE",
+          "ACP_UNREACHABLE",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -2444,13 +2485,34 @@
           "agr harness create --generate-skeleton \u003e harness.json\nagr harness create --request @harness.json --wait"
         ],
         "Failures": [
+          "INVALID_JSON_FLAG",
+          "INVALID_MCP",
+          "INVALID_NETWORK_MODE",
+          "INVALID_SESSION_SPACE",
+          "MISSING_MODEL",
+          "MISSING_REQUIRED_FLAG",
+          "NETWORK_CONFLICT",
+          "NOTHING_TO_UPDATE",
+          "ROLE_ARN_CONFLICT",
+          "DUPLICATE_MCP_NAME",
+          "FLAG_CONFLICT",
+          "INVALID_MCP",
+          "INVALID_MCP_CREDENTIAL",
+          "INVALID_MCP_HEADER",
+          "INVALID_MCP_NAME",
+          "MISSING_REQUIRED_FLAG",
+          "UNKNOWN_MCP_NAME",
+          "UNUSED_MCP_CREDENTIAL",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2694,6 +2756,12 @@
           "agr harness delete hns-a1b2c3d4 --yes --wait"
         ],
         "Failures": [
+          "CONFIRMATION_REQUIRED",
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -2701,6 +2769,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2772,6 +2841,12 @@
           "agr harness endpoint hns-a1b2c3d4 --check -o text"
         ],
         "Failures": [
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
+          "ACP_AUTH_FAILED",
+          "ACP_HTTP_ERROR",
+          "ACP_UNAVAILABLE",
+          "ACP_UNREACHABLE",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -2882,6 +2957,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2934,6 +3010,11 @@
           "agr harness list --all -o json --jq '.Data.HarnessSet[].HarnessId'"
         ],
         "Failures": [
+          "DUPLICATE_FILTER",
+          "FLAG_CONFLICT",
+          "INVALID_FILTER",
+          "INVALID_PAGINATION",
+          "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -2941,6 +3022,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3071,8 +3153,20 @@
           "agr harness prompt hns-a1b2c3d4 - -o ndjson \u003c task.md"
         ],
         "Failures": [
-          "INVALID_USAGE",
+          "INVALID_PROMPT_INPUT",
+          "INVALID_TIMEOUT",
           "MISSING_REQUIRED_ARG",
+          "PROMPT_FAILED",
+          "PROMPT_TIMEOUT",
+          "SESSION_CREATE_FAILED",
+          "SESSION_RESTORE_FAILED",
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
+          "ACP_AUTH_FAILED",
+          "ACP_HTTP_ERROR",
+          "ACP_UNAVAILABLE",
+          "ACP_UNREACHABLE",
+          "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
@@ -3129,6 +3223,13 @@
           "agr harness proxy hns-a1b2c3d4 --affinity-id \u003caffinity-id\u003e"
         ],
         "Failures": [
+          "AFFINITY_DISABLED",
+          "INVALID_ADDRESS",
+          "INVALID_PORT",
+          "PROXY_BIND_FAILED",
+          "UNSUPPORTED_OUTPUT",
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3214,6 +3315,11 @@
           "agr harness revision create hns-a1b2c3d4 --name release-candidate -o text\nagr harness revision publish hns-a1b2c3d4 3 --wait"
         ],
         "Failures": [
+          "INVALID_REVISION",
+          "WAIT_REQUIRES_PUBLISH",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3221,6 +3327,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3305,6 +3412,9 @@
           "agr harness revision diff hns-a1b2c3d4 live draft -o json --jq '.Data.Changed'"
         ],
         "Failures": [
+          "INVALID_REVISION",
+          "INVALID_REVISION_REF",
+          "REVISION_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3345,6 +3455,7 @@
           "agr harness revision get hns-a1b2c3d4 2 -o json --jq '.Data.HarnessRevision.Status'"
         ],
         "Failures": [
+          "INVALID_REVISION",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3352,6 +3463,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3421,6 +3533,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3498,6 +3611,12 @@
           "agr harness revision publish hns-a1b2c3d4 1 --wait"
         ],
         "Failures": [
+          "INVALID_REVISION",
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3505,6 +3624,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3634,6 +3754,7 @@
           "agr harness tool get rec-a1b2c3d4 -o json --jq '.Data.Tool.Flags[]'"
         ],
         "Failures": [
+          "INVALID_TOOL_REFERENCE",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3671,6 +3792,10 @@
           "agr harness tool list --type mcp --all -o json --jq '.Data.Tools[] | select(.UnusableReason == null and (.MCP.RequiresCredentials | not)) | .Reference'"
         ],
         "Failures": [
+          "INVALID_PAGINATION",
+          "FLAG_CONFLICT",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_TOOL_TYPE",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -3757,6 +3882,24 @@
           "agr harness update hns-a1b2c3d4 --tags env=prod --tags team=agents"
         ],
         "Failures": [
+          "INVALID_JSON_FLAG",
+          "INVALID_MCP",
+          "INVALID_NETWORK_MODE",
+          "INVALID_SESSION_SPACE",
+          "MISSING_MODEL",
+          "MISSING_REQUIRED_FLAG",
+          "NETWORK_CONFLICT",
+          "NOTHING_TO_UPDATE",
+          "ROLE_ARN_CONFLICT",
+          "DUPLICATE_MCP_NAME",
+          "FLAG_CONFLICT",
+          "INVALID_MCP",
+          "INVALID_MCP_CREDENTIAL",
+          "INVALID_MCP_HEADER",
+          "INVALID_MCP_NAME",
+          "MISSING_REQUIRED_FLAG",
+          "UNKNOWN_MCP_NAME",
+          "UNUSED_MCP_CREDENTIAL",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3764,7 +3907,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3963,6 +4106,16 @@
           "agr harness web hns-a1b2c3d4 --affinity-id conversation-1 -o text"
         ],
         "Failures": [
+          "BROWSER_OPEN_FAILED",
+          "CANCELED",
+          "DEPLOYMENT_NOT_ACTIVE",
+          "HARNESS_NOT_PUBLISHED",
+          "HARNESS_WEB_UNSUPPORTED_ENGINE",
+          "INVALID_TIMEOUT",
+          "WEB_READY_FAILED",
+          "WEB_READY_TIMEOUT",
+          "EMPTY_DEPLOYMENT_TOKEN",
+          "HARNESS_NOT_DEPLOYED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -4127,6 +4280,7 @@
           "agr identity get wi-xxxx -o json"
         ],
         "Failures": [
+          "IDENTITY_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -4275,6 +4429,7 @@
           "agr identity update wi-xxxx --allowed-oauth2-return-urls https://new.example.com/cb"
         ],
         "Failures": [
+          "NO_UPDATE_FIELDS",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -4320,6 +4475,9 @@
           "agr init --overwrite --secret-id \u003cid\u003e --secret-key \u003ckey\u003e"
         ],
         "Failures": [
+          "CONFIG_EXISTS",
+          "CONFIG_INIT_FAILED",
+          "MISSING_CLOUD_CREDENTIALS",
           "INVALID_USAGE",
           "INVALID_JQ_EXPRESSION"
         ],
@@ -4509,6 +4667,8 @@
           "CONFLICTING_FLAGS",
           "INVALID_CLEANUP",
           "MISSING_REQUIRED_FLAG",
+          "NDJSON_REQUIRES_STREAM",
+          "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -4618,6 +4778,10 @@
           "CLIENT_TOKEN_CONFLICT",
           "CONFLICTING_FLAGS",
           "MISSING_REQUIRED_FLAG",
+          "INTERNAL_ERROR",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -4625,6 +4789,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4907,6 +5072,16 @@
           "agr instance debug"
         ],
         "Failures": [
+          "CONFLICTING_FLAGS",
+          "DEBUG_MOUNT_CONFLICT",
+          "DEBUG_ROLE_ARN_REQUIRED",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "MISSING_REQUIRED_FLAG",
+          "TOOL_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -5012,11 +5187,15 @@
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5110,6 +5289,8 @@
           "INVALID_CLEANUP",
           "MISSING_REQUIRED_FLAG",
           "MISSING_COMMAND_SEPARATOR",
+          "NDJSON_REQUIRES_STREAM",
+          "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -5333,6 +5514,9 @@
         "Failures": [
           "INSTANCE_NOT_FOUND",
           "MISSING_REQUIRED_ARG",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -5383,6 +5567,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5526,6 +5711,7 @@
         ],
         "Failures": [
           "TTY_REQUIRED",
+          "DATA_PLANE_SESSION_ERROR",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -5712,6 +5898,7 @@
           "TUNNEL_AUTH_FAILED",
           "PORT_IN_USE",
           "TUNNEL_ERROR",
+          "INVALID_PORT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -5831,12 +6018,16 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5960,12 +6151,16 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6065,6 +6260,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6174,6 +6370,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6242,6 +6439,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6349,6 +6547,9 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -6356,6 +6557,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6503,12 +6705,27 @@
           "agr model-provider create --name my-models --tokenhub-api-key-id \u003capi-key-id\u003e --models @models.json"
         ],
         "Failures": [
+          "FLAG_CONFLICT",
+          "MISSING_REQUIRED_FLAG",
+          "NOTHING_TO_UPDATE",
+          "DUPLICATE_MODEL",
+          "INVALID_FILE_INPUT",
+          "INVALID_JSON_FLAG",
+          "INVALID_MODEL",
+          "STDIN_CONFLICT",
+          "DEFAULT_MODEL_NOT_SELECTED",
+          "DUPLICATE_MODEL_REFERENCE",
+          "DUPLICATE_TAG",
+          "INVALID_MODEL_REFERENCE",
+          "INVALID_REGISTRY_REFERENCE",
+          "INVALID_TAG",
+          "REQUEST_FLAG_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
-          "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6634,6 +6851,7 @@
           "agr model-provider delete mp-a1b2c3d4 --yes"
         ],
         "Failures": [
+          "CONFIRMATION_REQUIRED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -6641,6 +6859,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6707,6 +6926,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6757,6 +6977,11 @@
           "agr model-provider list --type TOKENHUB -o text"
         ],
         "Failures": [
+          "DUPLICATE_FILTER",
+          "FLAG_CONFLICT",
+          "INVALID_FILTER",
+          "INVALID_PAGINATION",
+          "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -6764,6 +6989,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6903,6 +7129,7 @@
           "agr model-provider revision get mp-a1b2c3d4 1 -o text"
         ],
         "Failures": [
+          "INVALID_REVISION",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -6910,6 +7137,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6978,6 +7206,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7050,13 +7279,28 @@
           "agr model-provider update mp-a1b2c3d4 --tokenhub-api-key-id \u003capi-key-id\u003e"
         ],
         "Failures": [
+          "FLAG_CONFLICT",
+          "MISSING_REQUIRED_FLAG",
+          "NOTHING_TO_UPDATE",
+          "DUPLICATE_MODEL",
+          "INVALID_FILE_INPUT",
+          "INVALID_JSON_FLAG",
+          "INVALID_MODEL",
+          "STDIN_CONFLICT",
+          "DEFAULT_MODEL_NOT_SELECTED",
+          "DUPLICATE_MODEL_REFERENCE",
+          "DUPLICATE_TAG",
+          "INVALID_MODEL_REFERENCE",
+          "INVALID_REGISTRY_REFERENCE",
+          "INVALID_TAG",
+          "REQUEST_FLAG_CONFLICT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
-          "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7215,6 +7459,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7324,6 +7569,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7382,6 +7628,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7489,6 +7736,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7621,6 +7869,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7717,6 +7967,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7816,6 +8067,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -7956,6 +8208,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8085,7 +8339,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8170,6 +8426,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8227,6 +8485,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8285,6 +8545,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8390,6 +8651,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8477,6 +8740,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8566,7 +8831,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8737,6 +9004,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8822,6 +9091,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8907,7 +9178,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -8992,6 +9265,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9077,6 +9352,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9164,6 +9441,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9259,7 +9538,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9465,7 +9746,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9589,6 +9872,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9674,6 +9959,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9751,6 +10038,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -9884,7 +10173,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10001,6 +10292,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10107,7 +10400,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10208,6 +10503,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10322,6 +10619,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10420,7 +10719,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10559,7 +10860,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10644,6 +10947,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10701,6 +11006,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10762,6 +11069,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10840,6 +11148,8 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -10916,7 +11226,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -11070,6 +11382,10 @@
         "Failures": [
           "CLIENT_TOKEN_CONFLICT",
           "MISSING_REQUIRED_FLAG",
+          "INTERNAL_ERROR",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -11077,6 +11393,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -11369,11 +11686,15 @@
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -11448,10 +11769,15 @@
           "MISSING_REQUIRED_ARG",
           "MISSING_REQUIRED_FLAG",
           "TOOL_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -11725,6 +12051,9 @@
         "Failures": [
           "MISSING_REQUIRED_ARG",
           "TOOL_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -11769,6 +12098,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -11868,14 +12198,18 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_JSON",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
-          "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12067,6 +12401,7 @@
           "agr update -o json"
         ],
         "Failures": [
+          "UPDATE_CHECK_FAILED",
           "INVALID_USAGE",
           "INVALID_JQ_EXPRESSION"
         ],
@@ -12147,7 +12482,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12276,6 +12613,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12345,6 +12683,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12442,6 +12781,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12545,7 +12885,9 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12703,6 +13045,7 @@
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12772,6 +13115,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12869,6 +13213,7 @@
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [

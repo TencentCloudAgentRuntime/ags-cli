@@ -20,6 +20,8 @@ const keeps = "Kept: the Sandbox Tool, model providers, session spaces, Registry
 func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.YesFlag(), harnesscli.DryRunFlag(), resourcewait.Flag())
+		spec.Failures = append(harnesscli.EndpointFailureCodes(), resourcewait.FailureCodes()...)
+		spec.Failures = append([]string{"CONFIRMATION_REQUIRED"}, spec.Failures...)
 	}, run)
 }
 

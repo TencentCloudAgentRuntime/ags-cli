@@ -83,7 +83,7 @@ func Module() command.Module {
 		Description: "Delete result with workflow-level handling.",
 		Effects:     []string{"delete:instance"},
 	}
-	spec.Failures = []string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"}
+	spec.Failures = append([]string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"}, resourcewait.FailureCodes()...)
 
 	return command.Module{
 		Descriptor: command.Descriptor{

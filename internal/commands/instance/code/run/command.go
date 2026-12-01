@@ -52,7 +52,7 @@ Supported languages: python (default), javascript, typescript, r, java, bash`,
 		},
 		SupportsJSON:   true,
 		SupportsNDJSON: true,
-		Failures:       []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG"},
+		Failures:       []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT"},
 		Output: cmdcore.OutputSpec{
 			DataType:    "RunResult",
 			Description: "Code execution result.",

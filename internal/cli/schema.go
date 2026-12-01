@@ -401,8 +401,18 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	if schema.SupportsRequest {
 		schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON")
 	}
+	if schema.SupportsRequest && requestRequiresFlag(schema) {
+		// A required request member without a positional argument is supplied
+		// by a flag (or --request), so omitting it reports MISSING_REQUIRED_FLAG.
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_FLAG")
+	}
 	if hasFlagType(schema.Flags, "json") {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JSON_FLAG")
+	}
+	if schema.SupportsRequest || hasFlagType(schema.Flags, "json") {
+		// --request and JSON flags all read through the shared reader that
+		// reports INVALID_REQUEST_INPUT for unreadable stdin or @file input.
+		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_REQUEST_INPUT")
 	}
 	if schema.SupportsJq {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
@@ -1003,6 +1013,30 @@ func propertyCLIFlag(memberName string, fm *apimeta.FieldMapping) string {
 func hasFlagType(flags []FlagSchema, typ string) bool {
 	for _, flag := range flags {
 		if flag.Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
+// requestRequiresFlag reports whether a required request member has no
+// positional argument, which makes it a flag-only (or --request-only) input.
+func requestRequiresFlag(schema CommandSchema) bool {
+	if schema.RequestSchema == nil {
+		return false
+	}
+	for _, name := range schema.RequestSchema.Required {
+		if hasArgName(schema.Args, name) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func hasArgName(args []ArgSchema, name string) bool {
+	for _, arg := range args {
+		if arg.Name == name {
 			return true
 		}
 	}

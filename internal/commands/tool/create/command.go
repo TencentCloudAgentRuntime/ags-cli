@@ -27,7 +27,7 @@ func Module() command.Module {
 		Description: "Sandbox tool create result.",
 		Effects:     []string{"create:tool"},
 	}
-	spec.Failures = []string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_FLAG"}
+	spec.Failures = append([]string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_FLAG", "INTERNAL_ERROR"}, resourcewait.FailureCodes()...)
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

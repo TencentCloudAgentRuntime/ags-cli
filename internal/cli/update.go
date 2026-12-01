@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
 	"github.com/spf13/cobra"
@@ -23,6 +24,17 @@ func init() {
 	updateCmd.Flags().Bool("check", false, "Explicitly check for updates (default behavior)")
 	updateCmd.RunE = Wrap("update", updateFn)
 	rootCmd.AddCommand(updateCmd)
+	registerBuiltinSchemaDescriptor(command.Descriptor{
+		Spec: command.Spec{
+			ID:           "update",
+			Path:         []string{"update"},
+			Use:          "update",
+			Short:        "Check for CLI updates",
+			SupportsJSON: true,
+			Failures:     []string{"UPDATE_CHECK_FAILED"},
+		},
+		Source: command.SourceBuiltin,
+	})
 }
 
 func updateFn(cmd *cobra.Command, args []string) (*CmdResult, error) {

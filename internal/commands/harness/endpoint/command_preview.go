@@ -41,7 +41,8 @@ func Module() command.Module {
 			harnesscli.BoolFlag("show-token", "Issue a short-lived Deployment access token and include it in the output"),
 			harnesscli.BoolFlag("check", fmt.Sprintf("Run one ACP initialize handshake against the endpoint (timeout %s)", acpclient.ProbeTimeout)),
 		},
-		Output: command.OutputSpec{DataType: "HarnessEndpointData", Description: "ACP URL, required headers, and optionally a token and check result.", Effects: []string{"read:harness", "read:deployment-token"}},
+		Output:   command.OutputSpec{DataType: "HarnessEndpointData", Description: "ACP URL, required headers, and optionally a token and check result.", Effects: []string{"read:harness", "read:deployment-token"}},
+		Failures: append(harnesscli.EndpointFailureCodes(), acpclient.FailureCodes()...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},

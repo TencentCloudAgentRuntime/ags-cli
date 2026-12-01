@@ -27,6 +27,9 @@ func Module() command.Module {
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(false)...)
 		spec.Flags = append(spec.Flags, harnesscli.InitializationFlags()...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag(), resourcewait.Flag())
+		spec.Failures = append(
+			append(harnesscli.SpecFailureCodes(), harnesscli.MCPFailureCodes()...),
+			resourcewait.FailureCodes()...)
 		spec.Output.DataType = "HarnessCreateData"
 		spec.Output.Description = "Created Harness; with --wait also the final state of revision 1."
 	}, run)

@@ -24,6 +24,7 @@ func init() {
 			Use:          "doctor",
 			Short:        "Diagnose CLI configuration issues",
 			SupportsJSON: true,
+			Failures:     []string{"DOCTOR_CHECKS_FAILED", "MISSING_CLOUD_CREDENTIALS", "NETWORK_ERROR"},
 		},
 		Source: command.SourceBuiltin,
 	})

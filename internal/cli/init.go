@@ -39,6 +39,7 @@ func init() {
 			},
 			SupportsJSON: true,
 			Idempotency:  "local_config",
+			Failures:     []string{"CONFIG_EXISTS", "CONFIG_INIT_FAILED", "MISSING_CLOUD_CREDENTIALS"},
 		},
 		Source: command.SourceBuiltin,
 	})

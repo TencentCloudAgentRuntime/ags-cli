@@ -45,6 +45,7 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			DataType: "CreateCredentialProviderResult",
 			Effects:  []string{"create:credential-provider"},
 		},
+		Failures: []string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

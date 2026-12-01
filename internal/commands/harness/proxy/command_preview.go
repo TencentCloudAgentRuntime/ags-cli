@@ -53,6 +53,9 @@ func Module() command.Module {
 			harnesscli.BoolFlag("verbose", "Log request paths; queries and tokens are omitted"),
 		},
 		Output: command.OutputSpec{DataType: "HarnessProxyEvent", Description: "Streaming ready and stopped events with the local ACP URL.", Effects: []string{"read:harness", "read:deployment-token"}},
+		Failures: append([]string{
+			"AFFINITY_DISABLED", "INVALID_ADDRESS", "INVALID_PORT", "PROXY_BIND_FAILED", "UNSUPPORTED_OUTPUT",
+		}, harnesscli.EndpointFailureCodes()...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},

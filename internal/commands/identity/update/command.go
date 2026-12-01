@@ -29,6 +29,7 @@ func Module() command.Module {
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"update:identity"}},
+		Failures:     []string{"NO_UPDATE_FIELDS"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

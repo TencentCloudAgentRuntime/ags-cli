@@ -25,6 +25,7 @@ import (
 func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
+	spec.Failures = []string{"INVALID_REQUEST_JSON"}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec, Groups: api.Groups, API: api, Source: command.SourceMixedAPI,

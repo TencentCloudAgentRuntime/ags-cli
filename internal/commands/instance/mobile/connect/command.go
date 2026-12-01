@@ -56,7 +56,7 @@ func Module() command.Module {
 		Output:       command.OutputSpec{DataType: "MobileConnection"},
 		Failures: []string{
 			"ADB_NOT_FOUND", "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR",
-			"TUNNEL_READY_TIMEOUT", "TUNNEL_AUTH_FAILED", "PORT_IN_USE", "TUNNEL_ERROR",
+			"TUNNEL_READY_TIMEOUT", "TUNNEL_AUTH_FAILED", "PORT_IN_USE", "TUNNEL_ERROR", "INVALID_PORT",
 		},
 	})
 }

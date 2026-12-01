@@ -16,6 +16,7 @@ func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(true)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
+		spec.Failures = append(harnesscli.SpecFailureCodes(), harnesscli.MCPFailureCodes()...)
 	}, run)
 }
 

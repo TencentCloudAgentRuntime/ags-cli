@@ -42,7 +42,8 @@ func Module() command.Module {
 			{Name: "limit", Usage: "Page size, 1-100", Type: command.FlagInt, Default: 100, Workflow: true},
 			harnesscli.BoolFlag("all", "Fetch every page instead of one page"),
 		},
-		Output: command.OutputSpec{DataType: "HarnessToolList", Description: "Tools with reference, type, compatibility, MCP credential needs and the flags to add them.", Effects: []string{"read:registry-record-version"}},
+		Output:   command.OutputSpec{DataType: "HarnessToolList", Description: "Tools with reference, type, compatibility, MCP credential needs and the flags to add them.", Effects: []string{"read:registry-record-version"}},
+		Failures: []string{"INVALID_PAGINATION", "FLAG_CONFLICT", "MISSING_REQUIRED_FLAG", "INVALID_TOOL_TYPE"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.ToolGroups(harnesscli.GroupsOf(get.APIDescriptor(), 1)), Source: command.SourceWorkflow},

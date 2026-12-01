@@ -44,14 +44,15 @@ type RuntimeDeps struct {
 // Module returns this package's command module.
 func Module() command.Module {
 	spec := command.Spec{
-		ID:     "instance.mobile.tunnel",
-		Path:   []string{"instance", "mobile", "tunnel"},
-		Use:    "tunnel <instance-id>",
-		Short:  "Run ADB tunnel in foreground (used internally by connect)",
-		Hidden: true,
-		Args:   []command.ArgSpec{{Name: "instance-id", Required: true}},
-		Flags:  []command.FlagSpec{{Name: "daemon", Usage: "Run in daemon mode (used by connect)", Type: command.FlagBool}, {Name: "port", Usage: "Local port to listen on (0 = auto-assign)", Type: command.FlagInt, Default: 0}},
-		Output: command.OutputSpec{DataType: "MobileTunnel"},
+		ID:       "instance.mobile.tunnel",
+		Path:     []string{"instance", "mobile", "tunnel"},
+		Use:      "tunnel <instance-id>",
+		Short:    "Run ADB tunnel in foreground (used internally by connect)",
+		Hidden:   true,
+		Args:     []command.ArgSpec{{Name: "instance-id", Required: true}},
+		Flags:    []command.FlagSpec{{Name: "daemon", Usage: "Run in daemon mode (used by connect)", Type: command.FlagBool}, {Name: "port", Usage: "Local port to listen on (0 = auto-assign)", Type: command.FlagInt, Default: 0}},
+		Output:   command.OutputSpec{DataType: "MobileTunnel"},
+		Failures: []string{"INVALID_PORT", "NETWORK_ERROR", "PORT_IN_USE", "TUNNEL_AUTH_FAILED", "TUNNEL_ERROR"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

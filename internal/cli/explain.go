@@ -123,6 +123,13 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "A network operation failed. Mobile tunnel handshakes report Failure.Details.Stage=websocket_handshake, Endpoint and TimeoutMs (budget, not elapsed time); HTTPStatus and an allowlisted RequestId are included only when observed."
 		base.AffectedCommands = allCommandNames()
 		base.Fix = []string{"Check the endpoint, network, DNS, and access credentials.", "Use --debug for the observed cause. A retry may repeat a business operation; check its outcome first."}
+	case "ACP_UNREACHABLE", "ACP_UNAVAILABLE", "ACP_HTTP_ERROR":
+		base.Kind = output.KindNetwork
+		base.ExitCode = output.ExitNetwork
+		base.Retryable = true
+		base.Meaning = "The ACP data-plane endpoint did not answer, returned a retryable gateway status, or the connection was interrupted. Failure.Details carries the observed HTTPStatus, Operation, PlatformCode and an allowlisted PlatformRequestId when available."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"Check that the Deployment is ACTIVE and the instance is reachable, then retry.", "Use --debug for the observed cause; a retry may start another instance."}
 	case "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR", "TUNNEL_READY_TIMEOUT":
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
@@ -235,9 +242,94 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "Remote code or command execution failed inside the sandbox."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Inspect Data.Error, Stdout, Stderr, and ExitCode in -o json output."}
+	case "TIMEOUT":
+		base.Kind = output.KindTimeout
+		base.ExitCode = output.ExitTimeout
+		base.Retryable = true
+		base.Meaning = "The command deadline expired before the operation finished. Classified from context.DeadlineExceeded, so the outcome of an interrupted business operation may be unknown."
+		base.AffectedCommands = allCommandNames()
+		base.Fix = []string{"Safe to retry: run the same command again after a brief wait.", "Raise the documented timeout flags if the operation legitimately needs longer."}
+	case "WAIT_TIMEOUT", "PROMPT_TIMEOUT", "WEB_READY_TIMEOUT":
+		base.Kind = output.KindTimeout
+		base.ExitCode = output.ExitTimeout
+		base.Retryable = code == "WAIT_TIMEOUT"
+		base.Meaning = meaningForLocalFailure(code)
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForLocalFailure(code)
+	case "CANCELED":
+		base.Kind = output.KindGenericError
+		base.ExitCode = output.ExitGenericError
+		base.Meaning = "The command was canceled, for example by Ctrl+C or a canceled context. Any remote operation that had started may still finish."
+		base.AffectedCommands = allCommandNames()
+		base.Fix = []string{"Run the command again if the cancellation was unexpected.", "Use -o json to inspect Failure.Details for observed operation state."}
+	case "COMMAND_FAILED":
+		base.Kind = output.KindGenericError
+		base.ExitCode = output.ExitGenericError
+		base.Meaning = "A streaming command process exited non-zero and the CLI reported the exit without a more specific classified failure."
+		base.AffectedCommands = allCommandNames()
+		base.Fix = []string{"Inspect the command stderr and ExitCode.", "Rerun with --debug to inspect the redacted error chain."}
+	case "UPDATE_CHECK_FAILED", "WAIT_FAILED", "EMPTY_DEPLOYMENT_TOKEN", "BROWSER_OPEN_FAILED",
+		"PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
+		base.Kind = output.KindGenericError
+		base.ExitCode = output.ExitGenericError
+		base.Meaning = meaningForLocalFailure(code)
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForLocalFailure(code)
+	case "WAIT_PREEMPTED", "DEPLOYMENT_NOT_ACTIVE", "HARNESS_NOT_DEPLOYED", "HARNESS_NOT_PUBLISHED",
+		"HARNESS_WEB_UNSUPPORTED_ENGINE":
+		base.Kind = output.KindConflict
+		base.ExitCode = output.ExitConflict
+		base.Meaning = meaningForLocalFailure(code)
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForLocalFailure(code)
+	case "ACP_AUTH_FAILED":
+		base.Kind = output.KindAuthOrPermission
+		base.ExitCode = output.ExitAuthOrPermission
+		base.Meaning = "The Deployment token was rejected by the ACP data plane (HTTP 401 or 403)."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"Check AcquireDeploymentToken permission and the data-plane domain, then retry.", "Run: agr doctor"}
+	case "WEB_READY_FAILED":
+		base.Kind = output.KindNetwork
+		base.ExitCode = output.ExitNetwork
+		base.Meaning = "The native Web console did not answer readiness with HTTP 200, or the readiness request failed. Failure.Details carries the observed HTTPStatus when one was received."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"Check Deployment and instance health, then retry 'agr harness web'.", "Use --no-open to print the URL without the readiness wait."}
+	case "PROVIDER_NOT_FOUND", "IDENTITY_NOT_FOUND", "REVISION_NOT_FOUND":
+		base.Kind = output.KindNotFound
+		base.ExitCode = output.ExitNotFound
+		base.Meaning = meaningForLocalFailure(code)
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForLocalFailure(code)
+	case "UNSUPPORTED_OUTPUT":
+		base.Kind = output.KindUsage
+		base.ExitCode = output.ExitUsage
+		base.Meaning = "The requested output mode is not supported by this command."
+		base.AffectedCommands = allCommandNames()
+		base.Fix = []string{"Use -o text, or -o ndjson/--stream where the command streams events.", "Run: agr schema <command> -o json"}
+	case "INVALID_POSITIONAL_ARG", "INVALID_FILE_INPUT", "INVALID_FILTER", "DUPLICATE_FILTER",
+		"INVALID_TAG", "DUPLICATE_TAG", "FLAG_CONFLICT", "STDIN_CONFLICT", "PROXY_BIND_FAILED",
+		"CONFIRMATION_REQUIRED", "NO_UPDATE_FIELDS", "NOTHING_TO_UPDATE", "INVALID_SECRET", "MISSING_SECRET",
+		"AFFINITY_DISABLED", "DEBUG_MOUNT_CONFLICT", "DEBUG_ROLE_ARN_REQUIRED", "WAIT_REQUIRES_PUBLISH",
+		"INVALID_REVISION", "INVALID_REVISION_REF", "INVALID_TOOL_REFERENCE", "INVALID_TOOL_TYPE",
+		"INVALID_PROMPT_INPUT", "INVALID_TIMEOUT", "DEFAULT_MODEL_NOT_SELECTED", "DUPLICATE_MODEL",
+		"DUPLICATE_MODEL_REFERENCE", "INVALID_MODEL", "INVALID_MODEL_REFERENCE", "INVALID_REGISTRY_REFERENCE",
+		"MISSING_MODEL", "INVALID_NETWORK_MODE", "NETWORK_CONFLICT", "ROLE_ARN_CONFLICT",
+		"INVALID_SESSION_SPACE", "DUPLICATE_MCP_NAME", "INVALID_MCP", "INVALID_MCP_CREDENTIAL",
+		"INVALID_MCP_HEADER", "INVALID_MCP_NAME", "UNKNOWN_MCP_NAME", "UNUSED_MCP_CREDENTIAL":
+		base.Kind = output.KindUsage
+		base.ExitCode = output.ExitUsage
+		base.Meaning = meaningForLocalFailure(code)
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForLocalFailure(code)
 	default:
 		// Prefix-match common Tencent Cloud SDK error code families
 		switch {
+		case strings.HasPrefix(code, "DATA_PLANE_"):
+			base.Kind = output.KindGenericError
+			base.ExitCode = output.ExitGenericError
+			base.Meaning = "The data-plane PTY session failed inside the sandbox. The suffix is the observed connect error code."
+			base.AffectedCommands = affectedCommands("DATA_PLANE_SESSION_ERROR")
+			base.Fix = []string{"Rerun with --debug and share stderr diagnostics if it persists.", "Verify the instance is RUNNING and the requested user exists."}
 		case strings.HasPrefix(code, "AUTHFAILURE") || strings.HasPrefix(code, "UNAUTHORIZEDOPERATION"):
 			base.Kind = output.KindAuthOrPermission
 			base.ExitCode = output.ExitAuthOrPermission
@@ -482,6 +574,252 @@ func fixForCLIUsageCode(code string) []string {
 		return []string{"Review the command schema or request skeleton and retry with a matching JSON shape.", "agr schema -o json"}
 	case "INVALID_IDLE_TTL":
 		return []string{"Use a whole number with one unit, for example --idle-ttl 30m, --idle-ttl 12h, or --idle-ttl 3d.", "agr schema pre-cache-image-cleanup-policy.create -o json"}
+	default:
+		return []string{"agr schema -o json", "Review the command help and retry with valid flags or arguments."}
+	}
+}
+
+// meaningForLocalFailure describes a failure code emitted by one command or a
+// shared helper, where the kind alone does not identify the condition.
+func meaningForLocalFailure(code string) string {
+	switch code {
+	case "WAIT_TIMEOUT":
+		return "Polling a resource did not reach the awaited state before the wait budget expired. Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed."
+	case "PROMPT_TIMEOUT":
+		return "No ACP reply arrived within --timeout; the turn outcome is unknown and was not resent."
+	case "WEB_READY_TIMEOUT":
+		return "The native Web console did not become ready within --timeout."
+	case "UPDATE_CHECK_FAILED":
+		return "The CLI could not fetch the latest release version."
+	case "WAIT_FAILED":
+		return "The awaited resource finished in a failed state. Failure.Details carries the observed status and reason."
+	case "WAIT_PREEMPTED":
+		return "Another operation superseded the awaited one, so it will not complete as requested."
+	case "EMPTY_DEPLOYMENT_TOKEN":
+		return "The control plane returned an empty Deployment access token."
+	case "BROWSER_OPEN_FAILED":
+		return "The browser launcher could not be started; the console URL is still available in the output."
+	case "PROMPT_FAILED":
+		return "The ACP session reported a failed prompt turn. The outcome is unknown and was not resent."
+	case "SESSION_CREATE_FAILED":
+		return "The ACP session could not be created on the harness."
+	case "SESSION_RESTORE_FAILED":
+		return "The requested ACP session could not be restored."
+	case "DATA_PLANE_SESSION_ERROR":
+		return "The data-plane PTY session failed."
+	case "DEPLOYMENT_NOT_ACTIVE":
+		return "The Deployment is not ACTIVE, so the harness cannot serve traffic yet."
+	case "HARNESS_NOT_DEPLOYED":
+		return "The harness has no Deployment, so there is no data-plane endpoint to reach."
+	case "HARNESS_NOT_PUBLISHED":
+		return "The harness has no PUBLISHED revision."
+	case "HARNESS_WEB_UNSUPPORTED_ENGINE":
+		return "The published revision uses an engine that has no native Web console."
+	case "PROVIDER_NOT_FOUND":
+		return "The requested credential provider does not exist."
+	case "IDENTITY_NOT_FOUND":
+		return "The requested workload identity does not exist."
+	case "REVISION_NOT_FOUND":
+		return "The harness has no revision matching the requested reference."
+	case "INVALID_POSITIONAL_ARG":
+		return "A positional argument that must be an integer was not a valid integer."
+	case "INVALID_FILE_INPUT":
+		return "A JSON or file input could not be read from the referenced file or stdin."
+	case "INVALID_FILTER":
+		return "A filter flag was empty or malformed."
+	case "DUPLICATE_FILTER":
+		return "The same filter was set more than once."
+	case "INVALID_TAG":
+		return "A tag was not in key=value form."
+	case "DUPLICATE_TAG":
+		return "The same tag key was provided more than once."
+	case "FLAG_CONFLICT":
+		return "Mutually exclusive flags were combined."
+	case "STDIN_CONFLICT":
+		return "More than one input tried to read the same stdin stream."
+	case "PROXY_BIND_FAILED":
+		return "The local proxy could not bind the requested address and port."
+	case "CONFIRMATION_REQUIRED":
+		return "A destructive command needs --yes when stdin is not an interactive terminal."
+	case "NO_UPDATE_FIELDS", "NOTHING_TO_UPDATE":
+		return "The update command was called without any field to change."
+	case "INVALID_SECRET":
+		return "The managed secret value is empty or exceeds the supported size."
+	case "MISSING_SECRET":
+		return "Neither --secret nor --from-stdin provided a secret value."
+	case "AFFINITY_DISABLED":
+		return "An affinity id was provided for a Deployment that does not enable affinity."
+	case "DEBUG_MOUNT_CONFLICT":
+		return "Debug mount options conflict with the source tool or with each other."
+	case "DEBUG_ROLE_ARN_REQUIRED":
+		return "The debug workflow needs a role ARN to create the temporary tool."
+	case "WAIT_REQUIRES_PUBLISH":
+		return "--wait was used on a revision create command without --publish."
+	case "INVALID_REVISION":
+		return "A revision number is not a positive integer."
+	case "INVALID_REVISION_REF":
+		return "A revision reference is not a revision number, live, latest or draft."
+	case "INVALID_TOOL_REFERENCE":
+		return "A tool reference is not <record-id> or <record-id>/<version-id>."
+	case "INVALID_TOOL_TYPE":
+		return "The requested market tool type is not mcp, skill or plugin."
+	case "INVALID_PROMPT_INPUT":
+		return "The prompt text from an argument or stdin is missing, empty or too large."
+	case "INVALID_TIMEOUT":
+		return "The timeout value is not a positive Go duration such as 30s or 5m."
+	case "DEFAULT_MODEL_NOT_SELECTED":
+		return "More than one model was registered without --default-model."
+	case "DUPLICATE_MODEL":
+		return "The same model id was registered twice."
+	case "DUPLICATE_MODEL_REFERENCE":
+		return "The same model reference was provided twice."
+	case "INVALID_MODEL":
+		return "A model registration has an empty or invalid model id."
+	case "INVALID_MODEL_REFERENCE":
+		return "A model reference is not <provider-id>:<model-id>."
+	case "INVALID_REGISTRY_REFERENCE":
+		return "A registry reference is not <registry-id>/<record-id>/<version-id>."
+	case "MISSING_MODEL":
+		return "A model provider needs at least one model."
+	case "INVALID_NETWORK_MODE":
+		return "The requested network mode is not supported for a managed harness."
+	case "NETWORK_CONFLICT":
+		return "Network settings conflict: a managed harness must run in VPC mode."
+	case "ROLE_ARN_CONFLICT":
+		return "Two different role ARNs were provided for the same harness."
+	case "INVALID_SESSION_SPACE":
+		return "The session space id is empty or malformed."
+	case "DUPLICATE_MCP_NAME":
+		return "Two MCP servers resolve to the same name."
+	case "INVALID_MCP":
+		return "An MCP server definition is invalid."
+	case "INVALID_MCP_CREDENTIAL":
+		return "An MCP credential is not <name>=<provider-id>/<user-id>/<scope> or was set twice."
+	case "INVALID_MCP_HEADER":
+		return "An MCP header is not <name>:<Header>=<value> or contains invalid characters."
+	case "INVALID_MCP_NAME":
+		return "An MCP server name is invalid."
+	case "UNKNOWN_MCP_NAME":
+		return "A header or credential names an MCP server that no --mcp declares."
+	case "UNUSED_MCP_CREDENTIAL":
+		return "An MCP credential was provided but no header uses ${credential}."
+	default:
+		return "The command line arguments are invalid for the requested command."
+	}
+}
+
+func fixForLocalFailure(code string) []string {
+	switch code {
+	case "WAIT_TIMEOUT":
+		return []string{"Read the reported status with the matching get command.", "Continue waiting by rerunning the command with --wait."}
+	case "PROMPT_TIMEOUT":
+		return []string{"Raise --timeout, or continue with --session-id and --affinity-id."}
+	case "WEB_READY_TIMEOUT":
+		return []string{"Raise --timeout, or check Deployment and instance health before retrying.", "Use --no-open to skip the readiness wait."}
+	case "UPDATE_CHECK_FAILED":
+		return []string{"Check network connectivity and retry.", "Run: agr status"}
+	case "WAIT_FAILED":
+		return []string{"Read StatusReason with the matching get command, fix the cause, then retry."}
+	case "WAIT_PREEMPTED":
+		return []string{"Inspect the resource to see which operation took effect, then retry if needed."}
+	case "EMPTY_DEPLOYMENT_TOKEN":
+		return []string{"Retry the command; if it persists, check Deployment token permissions.", "Run: agr doctor"}
+	case "BROWSER_OPEN_FAILED":
+		return []string{"Open the printed URL manually, or rerun with --no-open."}
+	case "PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
+		return []string{"Run: agr harness endpoint <id> --check", "Rerun with --debug to inspect the redacted ACP error chain."}
+	case "DEPLOYMENT_NOT_ACTIVE":
+		return []string{"Wait for the Deployment to become ACTIVE, then retry.", "Run: agr harness status <id>"}
+	case "HARNESS_NOT_DEPLOYED", "HARNESS_NOT_PUBLISHED":
+		return []string{"Publish the harness revision first: agr harness revision publish <id> <revision> --wait", "Run: agr harness status <id>"}
+	case "HARNESS_WEB_UNSUPPORTED_ENGINE":
+		return []string{"Publish a revision that uses the dsh engine to use the Web console."}
+	case "PROVIDER_NOT_FOUND":
+		return []string{"Run: agr credential provider list", "Verify the provider id and that it has not been deleted."}
+	case "IDENTITY_NOT_FOUND":
+		return []string{"Run: agr identity list", "Verify the workload identity id and that it has not been deleted."}
+	case "REVISION_NOT_FOUND":
+		return []string{"Run: agr harness revision list <id>", "Use a revision number, live, latest or draft."}
+	case "INVALID_POSITIONAL_ARG":
+		return []string{"Pass an integer value for the positional argument.", "Run: agr schema <command> -o json"}
+	case "INVALID_FILE_INPUT":
+		return []string{"Check that the file exists and is readable, or pipe valid JSON on stdin."}
+	case "INVALID_FILTER":
+		return []string{"Provide a non-empty filter value, or omit the flag."}
+	case "DUPLICATE_FILTER":
+		return []string{"Set each filter flag once."}
+	case "INVALID_TAG":
+		return []string{"Use --tag key=value, for example --tag env=prod."}
+	case "DUPLICATE_TAG":
+		return []string{"Pass each tag key once."}
+	case "FLAG_CONFLICT":
+		return []string{"Review the command help and provide only one option from each mutually exclusive set."}
+	case "STDIN_CONFLICT":
+		return []string{"Read stdin from only one flag or argument per invocation."}
+	case "PROXY_BIND_FAILED":
+		return []string{"Choose another --port, or --port 0 to pick a free port."}
+	case "CONFIRMATION_REQUIRED":
+		return []string{"Re-run with --yes to confirm.", "Use -o json in automation so the confirmation path is explicit."}
+	case "NO_UPDATE_FIELDS", "NOTHING_TO_UPDATE":
+		return []string{"Provide at least one field to update.", "Run: agr schema <command> -o json"}
+	case "INVALID_SECRET":
+		return []string{"Provide a non-empty secret within the supported size."}
+	case "MISSING_SECRET":
+		return []string{"Provide --secret <value>, or pipe the value with --from-stdin."}
+	case "AFFINITY_DISABLED":
+		return []string{"Remove --affinity-id, or enable affinity on the Deployment."}
+	case "DEBUG_MOUNT_CONFLICT":
+		return []string{"Keep each mount name unique and consistent with the source tool.", "Run: agr instance debug --help"}
+	case "DEBUG_ROLE_ARN_REQUIRED":
+		return []string{"Pass --role-arn, or set SandboxTool.RoleArn in the source tool."}
+	case "WAIT_REQUIRES_PUBLISH":
+		return []string{"Add --publish, or drop --wait."}
+	case "INVALID_REVISION":
+		return []string{"Use a positive integer revision number.", "Run: agr harness revision list <id>"}
+	case "INVALID_REVISION_REF":
+		return []string{"Use a revision number, live, latest or draft."}
+	case "INVALID_TOOL_REFERENCE":
+		return []string{"Use <record-id> or <record-id>/<version-id>.", "Run: agr harness tool list -o json"}
+	case "INVALID_TOOL_TYPE":
+		return []string{"Use one of: mcp, skill, plugin."}
+	case "INVALID_PROMPT_INPUT":
+		return []string{"Pass the prompt as an argument or with '-', and keep it under 4 MiB."}
+	case "INVALID_TIMEOUT":
+		return []string{"Use a positive Go duration such as 30s, 5m or 2m."}
+	case "DEFAULT_MODEL_NOT_SELECTED":
+		return []string{"Add --default-model <provider-id>:<model-id> naming one registered model."}
+	case "DUPLICATE_MODEL", "DUPLICATE_MODEL_REFERENCE":
+		return []string{"Register each model or provider once."}
+	case "INVALID_MODEL":
+		return []string{"Give each model a non-empty ID on the registration."}
+	case "INVALID_MODEL_REFERENCE":
+		return []string{"Use <model-provider-id>:<model-id>.", "Run: agr model-provider list -o json"}
+	case "INVALID_REGISTRY_REFERENCE":
+		return []string{"Use <registry-id>/<record-id>/<version-id>."}
+	case "MISSING_MODEL":
+		return []string{"Add at least one --model to the model provider."}
+	case "INVALID_NETWORK_MODE":
+		return []string{"Use VPC networking for a managed harness."}
+	case "NETWORK_CONFLICT":
+		return []string{"Configure VPC subnet and security group settings together with the harness."}
+	case "ROLE_ARN_CONFLICT":
+		return []string{"Set the role ARN in exactly one place."}
+	case "INVALID_SESSION_SPACE":
+		return []string{"Run: agr session space list", "Use a non-empty session space id."}
+	case "DUPLICATE_MCP_NAME":
+		return []string{"Give every --mcp server a unique name."}
+	case "INVALID_MCP":
+		return []string{"Check the --mcp source format.", "Run: agr harness create --help"}
+	case "INVALID_MCP_CREDENTIAL":
+		return []string{"Use --mcp-credential <name>=<provider-id>/<user-id>/<scope>, once per server."}
+	case "INVALID_MCP_HEADER":
+		return []string{"Use --mcp-header <name>:<Header>=<value> with a valid header name and no control characters."}
+	case "INVALID_MCP_NAME":
+		return []string{"Use a short MCP name without spaces or reserved characters."}
+	case "UNKNOWN_MCP_NAME":
+		return []string{"Declare the MCP server with --mcp before referencing it."}
+	case "UNUSED_MCP_CREDENTIAL":
+		return []string{"Add a header using ${credential} or drop the credential."}
 	default:
 		return []string{"agr schema -o json", "Review the command help and retry with valid flags or arguments."}
 	}

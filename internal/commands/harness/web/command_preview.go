@@ -52,6 +52,10 @@ func Module() command.Module {
 			harnesscli.StringFlag("timeout", "Maximum time for preparation and Web readiness before browser launch, such as 2m (default 90s); --no-open skips readiness"),
 		},
 		Output: command.OutputSpec{DataType: "HarnessWebData", Description: "Safe Webview URL, published revision, browser launch status, and optionally AccessURL and ExpiresAt.", Effects: []string{"read:harness", "read:deployment", "read:deployment-token", "create:instance"}},
+		Failures: append([]string{
+			"BROWSER_OPEN_FAILED", "CANCELED", "DEPLOYMENT_NOT_ACTIVE", "HARNESS_NOT_PUBLISHED",
+			"HARNESS_WEB_UNSUPPORTED_ENGINE", "INVALID_TIMEOUT", "WEB_READY_FAILED", "WEB_READY_TIMEOUT",
+		}, harnesscli.EndpointFailureCodes()...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},
