@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -27,9 +28,13 @@ func Module() command.Module {
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(false)...)
 		spec.Flags = append(spec.Flags, harnesscli.InitializationFlags()...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag(), resourcewait.Flag())
-		spec.Failures = append(
-			append(harnesscli.SpecFailureCodes(), harnesscli.MCPFailureCodes()...),
-			resourcewait.FailureCodes()...)
+		spec.Failures = slices.Concat(
+			harnesscli.SpecFailureCodes(), harnesscli.SpecCreateFailureCodes(),
+			harnesscli.ModelRefFailureCodes(), harnesscli.TagFailureCodes(),
+			harnesscli.FileInputFailureCodes(), harnesscli.StdinFailureCodes(),
+			harnesscli.RequestFlagFailureCodes(), harnesscli.MCPFailureCodes(),
+			resourcewait.FailureCodes(),
+		)
 		spec.Output.DataType = "HarnessCreateData"
 		spec.Output.Description = "Created Harness; with --wait also the final state of revision 1."
 	}, run)

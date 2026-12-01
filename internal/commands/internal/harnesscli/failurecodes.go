@@ -5,13 +5,53 @@ package harnesscli
 // FailureCodes groups the failure codes this shared package can emit by the
 // helper area that produces them. Wrappers declare only the areas they reach,
 // so a schema never claims a failure the command cannot trigger.
+
+// SpecFailureCodes are the codes the spec shortcuts emit on create and update.
 func SpecFailureCodes() []string {
+	return []string{"INVALID_MCP", "MISSING_MODEL", "MISSING_REQUIRED_FLAG"}
+}
+
+// SpecCreateFailureCodes are the codes only the create path reaches: the
+// initialization merge validates the role and VPC inputs that cannot change
+// later, and an empty session space is rejected on create only.
+func SpecCreateFailureCodes() []string {
 	return []string{
-		"INVALID_JSON_FLAG", "INVALID_MCP", "INVALID_NETWORK_MODE", "INVALID_SESSION_SPACE",
-		"MISSING_MODEL", "MISSING_REQUIRED_FLAG", "NETWORK_CONFLICT", "NOTHING_TO_UPDATE",
-		"ROLE_ARN_CONFLICT",
+		"INVALID_JSON_FLAG", "INVALID_NETWORK_MODE", "INVALID_SESSION_SPACE",
+		"NETWORK_CONFLICT", "ROLE_ARN_CONFLICT",
 	}
 }
+
+// SpecUpdateFailureCodes are the codes only the update path reaches.
+func SpecUpdateFailureCodes() []string { return []string{"NOTHING_TO_UPDATE"} }
+
+// ModelRefFailureCodes are the codes the --model, --default-model, --skill and
+// --plugin shortcuts report for a malformed or inconsistent reference.
+func ModelRefFailureCodes() []string {
+	return []string{
+		"DEFAULT_MODEL_NOT_SELECTED", "DUPLICATE_MODEL_REFERENCE",
+		"INVALID_MODEL_REFERENCE", "INVALID_REGISTRY_REFERENCE",
+	}
+}
+
+// TagFailureCodes are the codes --tags reports; harness and model-provider both
+// expose the flag.
+func TagFailureCodes() []string { return []string{"DUPLICATE_TAG", "INVALID_TAG"} }
+
+// FileInputFailureCodes are the codes the @file reader reports (TextFlag).
+func FileInputFailureCodes() []string { return []string{"INVALID_FILE_INPUT"} }
+
+// StdinFailureCodes are the codes the single-stdin guard reports (SingleStdin).
+func StdinFailureCodes() []string { return []string{"STDIN_CONFLICT"} }
+
+// ModelInputFailureCodes are the codes the model-provider --model and --models
+// shortcuts report (RegisteredModels and JSONFlag).
+func ModelInputFailureCodes() []string {
+	return []string{"DUPLICATE_MODEL", "INVALID_JSON_FLAG", "INVALID_MODEL"}
+}
+
+// RequestFlagFailureCodes are the codes a shortcut flag mixed with --request
+// reports (RejectWithRequest).
+func RequestFlagFailureCodes() []string { return []string{"REQUEST_FLAG_CONFLICT"} }
 
 func MCPFailureCodes() []string {
 	return []string{
@@ -41,24 +81,15 @@ func RevisionFailureCodes() []string {
 	return []string{"INVALID_REVISION"}
 }
 
-func InputFailureCodes() []string {
-	return []string{"DUPLICATE_MODEL", "INVALID_FILE_INPUT", "INVALID_JSON_FLAG", "INVALID_MODEL", "STDIN_CONFLICT"}
-}
-
-func FlagFailureCodes() []string {
-	return []string{
-		"DEFAULT_MODEL_NOT_SELECTED", "DUPLICATE_MODEL_REFERENCE", "DUPLICATE_TAG",
-		"INVALID_MODEL_REFERENCE", "INVALID_REGISTRY_REFERENCE", "INVALID_TAG", "REQUEST_FLAG_CONFLICT",
-	}
-}
-
 // AllFailureCodes is the union of every code emitted anywhere in this package.
 func AllFailureCodes() []string {
 	var out []string
 	for _, codes := range [][]string{
-		SpecFailureCodes(), MCPFailureCodes(), ListFailureCodes(), ProviderFailureCodes(),
+		SpecFailureCodes(), SpecCreateFailureCodes(), SpecUpdateFailureCodes(),
+		ModelRefFailureCodes(), TagFailureCodes(), FileInputFailureCodes(),
+		StdinFailureCodes(), ModelInputFailureCodes(), RequestFlagFailureCodes(),
+		MCPFailureCodes(), ListFailureCodes(), ProviderFailureCodes(),
 		EndpointFailureCodes(), MarketFailureCodes(), RevisionFailureCodes(),
-		InputFailureCodes(), FlagFailureCodes(),
 	} {
 		out = append(out, codes...)
 	}

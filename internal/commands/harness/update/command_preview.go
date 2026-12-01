@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"io"
+	"slices"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
@@ -16,7 +17,12 @@ func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(true)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
-		spec.Failures = append(harnesscli.SpecFailureCodes(), harnesscli.MCPFailureCodes()...)
+		spec.Failures = slices.Concat(
+			harnesscli.SpecFailureCodes(), harnesscli.SpecUpdateFailureCodes(),
+			harnesscli.ModelRefFailureCodes(), harnesscli.TagFailureCodes(),
+			harnesscli.FileInputFailureCodes(), harnesscli.StdinFailureCodes(),
+			harnesscli.RequestFlagFailureCodes(), harnesscli.MCPFailureCodes(),
+		)
 	}, run)
 }
 
