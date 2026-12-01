@@ -304,7 +304,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Kind = output.KindUsage
 		base.ExitCode = output.ExitUsage
 		base.Meaning = "The requested output mode is not supported by this command."
-		base.AffectedCommands = commandsWithoutJSONOutput()
+		base.AffectedCommands = uniqueSorted(append(commandsWithoutJSONOutput(), affectedCommands(code)...))
 		base.Fix = []string{"Use -o text, or -o ndjson/--stream where the command streams events.", "Run: agr schema <command> -o json"}
 	case "INVALID_POSITIONAL_ARG", "INVALID_FILE_INPUT", "INVALID_FILTER", "DUPLICATE_FILTER",
 		"INVALID_TAG", "DUPLICATE_TAG", "FLAG_CONFLICT", "STDIN_CONFLICT", "PROXY_BIND_FAILED",
@@ -462,7 +462,7 @@ func meaningForCLIUsageCode(code string) string {
 	case "CONFIG_INIT_FAILED":
 		return "The CLI could not determine, create, read, or write the local configuration file."
 	case "DOCTOR_CHECKS_FAILED":
-		return "One or more doctor checks failed, so the CLI environment is not healthy. The kind follows the first failing check: a configuration error reports kind=usage (exit 2), missing credentials report kind=auth (exit 4, not retryable), and a failed connectivity probe reports kind=network (exit 1, retryable). Failure.Details.Check names the check."
+		return "One or more doctor checks failed, so the CLI environment is not healthy. The kind follows the first failing check: a configuration error reports kind=usage (exit 2); missing credentials report kind=auth (exit 4, not retryable); a failed connectivity probe reports kind=network (exit 1, retryable) on transport errors, and kind=auth (exit 4, not retryable) on authentication or authorization errors such as AuthFailure. Failure.Details.Check names the check."
 	case "INVALID_SHELL":
 		return "The requested shell is not supported for completion generation."
 	case "JQ_REQUIRES_JSON":

@@ -80,12 +80,14 @@ func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 // machine-readable catalog.
 func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 	const commandID = "zz-unseeded-invariant"
-	root := &cobra.Command{Use: "agr"}
-	root.AddCommand(&cobra.Command{
+	synthetic := &cobra.Command{
 		Use:   commandID,
 		Short: "A command only the Cobra tree knows about",
 		Run:   func(*cobra.Command, []string) {},
-	})
+	}
+	root := RootCmd()
+	root.AddCommand(synthetic)
+	t.Cleanup(func() { root.RemoveCommand(synthetic) })
 
 	catalog := buildSchemaCatalog(root)
 	schema, ok := catalog.Lookup(root, commandID)
@@ -105,16 +107,13 @@ func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 		t.Fatalf("deriveCommandSchema Kind = %q, want command", derived.Kind)
 	}
 
-	// update is attached only through the command tree, so it is the real-world
-	// unseeded case: it must stay discoverable through explain for both the
-	// specific code and its USAGE family alias.
 	for _, code := range []string{"INVALID_USAGE", "USAGE"} {
 		explained, ok := explainCodeData(code)
 		if !ok {
 			t.Fatalf("explainCodeData(%s) reported unknown", code)
 		}
-		if !slices.Contains(explained.AffectedCommands, "update") {
-			t.Errorf("explainCodeData(%s).AffectedCommands is missing update", code)
+		if !slices.Contains(explained.AffectedCommands, commandID) {
+			t.Errorf("explainCodeData(%s).AffectedCommands is missing %s", code, commandID)
 		}
 	}
 }

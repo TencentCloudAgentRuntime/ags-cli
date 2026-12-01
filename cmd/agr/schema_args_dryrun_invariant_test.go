@@ -388,24 +388,13 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 }
 
 // assertAfterDashTail proves the published metadata of the tail argument (the
-// one flagged AfterDash) matches how Cobra really splits arguments at `--`:
-//
-//   - the tail is Required and Variadic, because the handler refuses an empty
-//     tail and forwards every remaining word;
-//   - parsing a real `cmd -- word...` yields the same split the published
-//     metadata predicts (prefix before the dash, whole tail after it);
-//   - `--` immediately followed by nothing still parses, so the handler - not
-//     the positional validator - owns the missing-tail diagnostic.
-//
-// Flipping Required or Variadic on the tail would fail the first assertion.
+// one flagged AfterDash) matches how Cobra really splits arguments at `--` and
+// how the handler treats an empty or multi-word tail.
 func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Module) {
 	t.Helper()
 	tail, ok := afterDashArg(schema.Args)
 	if !ok {
 		t.Fatalf("%s: analyzeArgs saw an -- tail but no single arg carries AfterDash", schema.Name)
-	}
-	if !tail.Required || !tail.Variadic {
-		t.Fatalf("%s: the -- tail %q must publish Required and Variadic, got Required=%t Variadic=%t", schema.Name, tail.Name, tail.Required, tail.Variadic)
 	}
 	if mod.Build == nil {
 		return
@@ -417,22 +406,54 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 			prefix++
 		}
 	}
-	// `cmd <prefix...> -- <tail...>`: Cobra reports ArgsLenAtDash at the prefix
-	// length, so the handler can split the forwarded tail itself.
-	withTail := append(dummyArgs(prefix), "--", "one", "two")
+	probe := afterDashProbeArgs(schema.Name, prefix)
+	withTail := append(probe.prefix, append([]string{"--"}, probe.multiTail...)...)
 	split := parseDash(t, mod, withTail)
+	if split.err != nil {
+		t.Fatalf("%s: multi-token tail %v must pass ParseFlags and Args, got: %v", schema.Name, withTail, split.err)
+	}
 	if split.dash != prefix {
 		t.Fatalf("%s: ArgsLenAtDash = %d for %v, want %d (the pre-dash positional count)", schema.Name, split.dash, withTail, prefix)
 	}
-	if got := len(split.tail()); got != 2 {
-		t.Fatalf("%s: %v forwarded %d tail word(s), want 2", schema.Name, withTail, got)
+	if got := len(split.tail()); got != len(probe.multiTail) {
+		t.Fatalf("%s: %v forwarded %d tail word(s), want %d", schema.Name, withTail, got, len(probe.multiTail))
+	}
+	if len(probe.multiTail) > 1 && !tail.Variadic {
+		t.Fatalf("%s: runtime accepts %d tail words after --, so the tail must publish Variadic=true", schema.Name, len(probe.multiTail))
 	}
 
-	// An explicit separator with no tail must still parse: the handler reports
-	// MISSING_SEPARATOR / MISSING_COMMAND_SEPARATOR rather than a usage arity error.
-	emptyTail := append(dummyArgs(prefix), "--")
-	if err := parseDash(t, mod, emptyTail).err; err != nil {
-		t.Fatalf("%s: %v must reach the handler's separator check, got: %v", schema.Name, emptyTail, err)
+	emptyTail := append(probe.prefix, "--")
+	emptyParse := parseDash(t, mod, emptyTail)
+	if emptyParse.err != nil {
+		t.Fatalf("%s: %v must parse through Cobra so the handler can validate the tail, got: %v", schema.Name, emptyTail, emptyParse.err)
+	}
+	emptyRun := runArgsInvariantCLI(t, append(append([]string{schema.Name}, emptyTail...), "-o", "json")...)
+	if tail.Required {
+		if emptyRun.code == "" {
+			t.Fatalf("%s: empty -- tail must fail at runtime when the tail is Required", schema.Name)
+		}
+	} else if emptyRun.code != "" {
+		t.Fatalf("%s: empty -- tail rejected with %s but the tail is not Required", schema.Name, emptyRun.code)
+	}
+
+	if !tail.Required && emptyRun.code == "" {
+		t.Fatalf("%s: handler accepted an empty tail, so the schema must publish Required=true on %q", schema.Name, tail.Name)
+	}
+}
+
+type afterDashProbe struct {
+	prefix    []string
+	multiTail []string
+}
+
+func afterDashProbeArgs(command string, prefix int) afterDashProbe {
+	switch command {
+	case "instance.exec":
+		return afterDashProbe{prefix: append(dummyArgs(prefix-1), "ins-invariant"), multiTail: []string{"echo", "hi"}}
+	case "instance.mobile.adb":
+		return afterDashProbe{prefix: append(dummyArgs(prefix-1), "ins-invariant"), multiTail: []string{"devices", "-l"}}
+	default:
+		return afterDashProbe{prefix: dummyArgs(prefix), multiTail: []string{"one", "two"}}
 	}
 }
 

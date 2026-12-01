@@ -270,6 +270,7 @@
         ],
         "Failures": [
           "INVALID_SHELL",
+          "UNSUPPORTED_OUTPUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG"
         ],
@@ -1261,6 +1262,8 @@
           "agr deployment delete dpl-a1b2c3d4 --wait"
         ],
         "Failures": [
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -3787,9 +3790,12 @@
           "agr harness tool list --type mcp --all -o json --jq '.Data.Tools[] | select(.UnusableReason == null and (.MCP.RequiresCredentials | not)) | .Reference'"
         ],
         "Failures": [
-          "INVALID_PAGINATION",
-          "FLAG_CONFLICT",
           "MISSING_REQUIRED_FLAG",
+          "DUPLICATE_FILTER",
+          "FLAG_CONFLICT",
+          "INVALID_FILTER",
+          "INVALID_PAGINATION",
+          "INVALID_TAG",
           "INVALID_TOOL_TYPE",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -6538,6 +6544,7 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
@@ -11664,7 +11671,6 @@
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
-          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "AUTH_FAILED",
@@ -12173,6 +12179,7 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_FLAG",
+          "TOOL_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_TIMEOUT",
           "INVALID_USAGE",

@@ -20,7 +20,7 @@ func Module() command.Module {
 	spec.Output.Effects = []string{"update:instance"}
 	// MISSING_REQUIRED_ARG is derived, but it precedes INVALID_USAGE in the
 	// published failure list, so the order is pinned here.
-	spec.Failures = append([]string{"MISSING_REQUIRED_ARG"}, resourcewait.StatusFailureCodes()...)
+	spec.Failures = append([]string{"MISSING_REQUIRED_ARG", "INSTANCE_NOT_FOUND"}, resourcewait.StatusFailureCodes()...)
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

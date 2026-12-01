@@ -461,10 +461,11 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			label:   "malformed --jq expression",
 			applies: func(c failureCatalogCommand) bool { return c.SupportsJq },
 			invoke: func(command failureCatalogCommand) cliInvocation {
-				// An unknown flag fails before the handler runs, so the case
-				// exercises this command's failure-envelope jq rendering without
-				// reaching any dependency. The success-envelope path is asserted
-				// once below on a resource-free command.
+				if command.Name == "help" {
+					return cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}, env: fakeCloudCredentials}
+				}
+				// An unknown flag fails before the handler runs, so most commands
+				// exercise failure-envelope jq rendering without reaching a dependency.
 				args := append(commandArgs(command.Name, "--definitely-unknown-invariant-flag"), "-o", "json", "--jq", "invalid[")
 				return cliInvocation{args: args, env: fakeCloudCredentials}
 			},
@@ -486,6 +487,8 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 				// same member (that reports REQUEST_ARG_CONFLICT / REQUEST_FLAG_CONFLICT),
 				// so supply exactly one input mode per command.
 				switch {
+				case command.SupportsRequest && slices.Contains(extra, "--request"):
+					// Request-mode override supplies the required inputs via --request.
 				case command.requiredPositionalCount() > 0:
 					invocation.args = append(invocation.args, ruleLanePositionalArgs(key, command)...)
 				case len(extra) > 0:
@@ -701,6 +704,7 @@ var ruleLaneExtraArgsInputs = map[string][]string{
 	"MISSING_CLOUD_CREDENTIALS/instance.debug":                        {"--tool-name", "invariant-tool"},
 	"MISSING_CLOUD_CREDENTIALS/instance.mobile.adb":                   {"--", "logcat"},
 	"MISSING_CLOUD_CREDENTIALS/pre-cache-image-cleanup-policy.update": {"--idle-ttl", "24h"},
+	"MISSING_CLOUD_CREDENTIALS/tool.delete":                           {"--request", `{"ToolId":"sdt-invariant"}`},
 	"MISSING_CLOUD_CREDENTIALS/tool.fork":                             {"--tool-name", "invariant-tool"},
 	"MISSING_CLOUD_CREDENTIALS/tool.update":                           {"--description", "invariant-description"},
 	// Destructive preview commands need --yes in a non-interactive child.
@@ -752,7 +756,6 @@ var ruleLaneExclusions = map[string]string{
 	// item's failure as PARTIAL_DELETE_FAILED, so a refused connection surfaces
 	// there rather than at a credential preflight.
 	"MISSING_CLOUD_CREDENTIALS/instance.delete": "reports a per-item delete failure as PARTIAL_DELETE_FAILED before any credential preflight",
-	"MISSING_CLOUD_CREDENTIALS/tool.delete":     "reports a per-item delete failure as PARTIAL_DELETE_FAILED before any credential preflight",
 	// instance.login requires an interactive terminal; TTY_REQUIRED is checked
 	// before credentials by design (a non-TTY invocation can never log in).
 	"MISSING_CLOUD_CREDENTIALS/instance.login": "checks TTY_REQUIRED before the credential preflight, because a non-TTY invocation can never log in",
@@ -1056,6 +1059,9 @@ var stableFailureTriggers = map[string]failureTrigger{
 	"TTY_REQUIRED": declaredFailureCLITrigger("instance.login", cliInvocation{
 		args: commandArgs("instance.login", "ins-invariant"),
 		env:  fakeCloudCredentials,
+	}),
+	"UNSUPPORTED_OUTPUT": declaredFailureCLITrigger("completion", cliInvocation{
+		args: commandArgs("completion", "bash", "-o", "json"),
 	}),
 	"UNSUPPORTED_LANGUAGE": declaredFailureCLITrigger("instance.code.run", cliInvocation{
 		args: commandArgs("instance.code.run", "ins-invariant", "--language", "invariant-language", "-c", "print(1)"),

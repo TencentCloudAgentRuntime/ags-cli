@@ -47,7 +47,7 @@ func init() {
 			Args:         []command.ArgSpec{{Name: "shell", Required: true}},
 			SupportsJSON: false,
 			Unattended:   true,
-			Failures:     []string{"INVALID_SHELL"},
+			Failures:     []string{"INVALID_SHELL", "UNSUPPORTED_OUTPUT"},
 		},
 		Source: command.SourceBuiltin,
 	})

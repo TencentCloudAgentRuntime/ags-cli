@@ -190,15 +190,27 @@ func TestSharedHelperFailureCodesComplete(t *testing.T) {
 func internalHelperPackages(t *testing.T, root string) []string {
 	t.Helper()
 	base := filepath.Join(root, "internal", "commands", "internal")
-	entries, err := os.ReadDir(base)
-	if err != nil {
-		t.Fatalf("read %s: %v", base, err)
-	}
 	var out []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			out = append(out, "internal/commands/internal/"+entry.Name())
+	ctx := auditBuildContext()
+	err := filepath.WalkDir(base, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if !entry.IsDir() || path == base {
+			return nil
+		}
+		if len(activeGoFiles(t, ctx, path)) == 0 {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", base, err)
 	}
 	if len(out) < 3 {
 		t.Fatalf("found only %d internal helper packages under %s", len(out), base)
@@ -455,8 +467,10 @@ var runtimeMappedCodes = []runtimeMapping{
 	// Resource lookups report the SDK not-found code through GetTool/GetInstance.
 	{Command: "tool.get", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "tool.fork", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
+	{Command: "tool.update", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "instance.get", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.delete", Code: "INSTANCE_NOT_FOUND", Via: "DeleteInstance"},
+	{Command: "instance.update", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 
 	// cli.ValidateListenAddress rejects a malformed --address for local listeners.
 	{Command: "deployment.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
@@ -492,8 +506,8 @@ var viaHints = map[string][]string{
 	"local adb exit status":           {"RunADB"},
 	"request ClientToken":             {"ClientToken"},
 	"tool selection":                  {"ToolName"},
-	"GetTool":                         {"GetTool("},
-	"GetInstance":                     {"GetInstance("},
+	"GetTool":                         {"GetTool(", "getter.GetTool"},
+	"GetInstance":                     {"GetInstance(", "getter.GetInstance"},
 	"DeleteInstance":                  {"DeleteInstance("},
 	"cli.ValidateListenAddress":       {"ValidateListenAddress("},
 	"integer positional parser":       {"common.default_int", "ParsePositionalInt("},
@@ -522,7 +536,7 @@ type auditIndex struct {
 	root     string
 	packages []auditedPackage
 	byName   map[string][]int
-	helpers  map[string]map[string]bool
+	helpers  map[string]map[string][]string
 }
 
 type auditedPackage struct {
@@ -567,7 +581,7 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 	index := &auditIndex{
 		root:    root,
 		byName:  map[string][]int{},
-		helpers: helperFailureCodes(t, root),
+		helpers: helperFailureGroups(t, root),
 	}
 	for _, pkg := range commandPackages(t, ctx, filepath.Join(root, "internal", "commands"), catalog) {
 		rel, err := filepath.Rel(root, pkg.dir)
@@ -612,10 +626,8 @@ func (i *auditIndex) command(t *testing.T, name string) commandAudit {
 				audit.emitted[hit.Code] = true
 			}
 		}
-		for path := range helperImports(t, i.root, pkg.dir) {
-			for code := range i.helpers[path] {
-				audit.helperCodes[code] = true
-			}
+		for code := range reachableHelperCodesInPackage(t, auditBuildContext(), filepath.Join(i.root, filepath.FromSlash(pkg.dir)), i.helpers) {
+			audit.helperCodes[code] = true
 		}
 	}
 	return audit
@@ -656,65 +668,149 @@ func sortedCommandNames(catalog map[string]commandSchema) []string {
 	return out
 }
 
-// helperFailureCodes reads every published failurecodes.go contract, keyed by
-// module import path, so a command that imports a helper inherits exactly the
-// codes that helper publishes.
-func helperFailureCodes(t *testing.T, root string) map[string]map[string]bool {
-	t.Helper()
-	out := map[string]map[string]bool{}
-	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if entry.Name() != "failurecodes.go" {
-			return nil
-		}
-		dir := filepath.Dir(path)
-		_, files := parseGoFiles(t, dir, []string{"failurecodes.go"})
-		codes := map[string]bool{}
-		for _, literal := range rawStringLiterals(files) {
-			if failureCodePattern.MatchString(literal) {
-				codes[literal] = true
-			}
-		}
-		rel, relErr := filepath.Rel(root, dir)
-		if relErr != nil {
-			return relErr
-		}
-		out[modulePath(filepath.ToSlash(rel))] = codes
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk helper contracts: %v", err)
-	}
-	if len(out) < 5 {
-		t.Fatalf("found only %d failurecodes.go contracts", len(out))
-	}
-	return out
-}
-
 const modulePathPrefix = "github.com/TencentCloudAgentRuntime/ags-cli/"
 
 func modulePath(rel string) string { return modulePathPrefix + rel }
 
-// helperImports lists the packages the package in dir imports. The caller keeps
-// only the ones with a published code contract.
-func helperImports(t *testing.T, root, dir string) map[string]bool {
+// helperFailureGroups maps each helper module and exported contract function to
+// the failure codes that function publishes.
+func helperFailureGroups(t *testing.T, root string) map[string]map[string][]string {
 	t.Helper()
-	files := activeGoFiles(t, auditBuildContext(), filepath.Join(root, filepath.FromSlash(dir)))
-	_, parsed := parseGoFiles(t, filepath.Join(root, filepath.FromSlash(dir)), files)
-	out := map[string]bool{}
-	for _, file := range parsed {
-		for _, imp := range file.Imports {
-			if path, err := strconv.Unquote(imp.Path.Value); err == nil {
-				out[path] = true
+	out := map[string]map[string][]string{}
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "failurecodes.go" {
+			return err
+		}
+		dir := filepath.Dir(path)
+		rel, relErr := filepath.Rel(root, dir)
+		if relErr != nil {
+			return relErr
+		}
+		mod := modulePath(filepath.ToSlash(rel))
+		_, files := parseGoFiles(t, dir, []string{"failurecodes.go"})
+		funcs := map[string][]string{}
+		for _, file := range files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				var codes []string
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					expr, ok := n.(ast.Expr)
+					if !ok {
+						return true
+					}
+					lit, ok := stringLiteral(expr)
+					if !ok || !failureCodePattern.MatchString(lit) {
+						return true
+					}
+					if !slices.Contains(codes, lit) {
+						codes = append(codes, lit)
+					}
+					return true
+				})
+				if len(codes) > 0 {
+					funcs[fn.Name.Name] = codes
+				}
 			}
 		}
+		if len(funcs) > 0 {
+			out[mod] = funcs
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk helper failure groups: %v", err)
 	}
 	return out
+}
+
+// reachableHelperCodesInPackage grants only the helper-contract codes a package
+// actually references when building its failure list or handler.
+func reachableHelperCodesInPackage(t *testing.T, ctx build.Context, absDir string, groups map[string]map[string][]string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	files := activeGoFiles(t, ctx, absDir)
+	if len(files) == 0 {
+		return out
+	}
+	_, parsed := parseGoFiles(t, absDir, files)
+	for _, file := range parsed {
+		imports := fileImportMap(file)
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			for _, code := range codesFromHelperCall(call, imports, groups) {
+				out[code] = true
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func fileImportMap(file *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, imp := range file.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := path[strings.LastIndex(path, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		out[name] = path
+	}
+	return out
+}
+
+func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups map[string]map[string][]string) []string {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	pkgIdent, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	funcName := sel.Sel.Name
+	if pkgIdent.Name == "slices" && funcName == "Concat" {
+		var out []string
+		for _, arg := range call.Args {
+			out = append(out, codesFromHelperExpr(arg, imports, groups)...)
+		}
+		return out
+	}
+	pkgPath, ok := imports[pkgIdent.Name]
+	if !ok {
+		return nil
+	}
+	if funcName == "MergeFailureCodes" {
+		var out []string
+		for _, arg := range call.Args {
+			out = append(out, codesFromHelperExpr(arg, imports, groups)...)
+		}
+		return out
+	}
+	if fg, ok := groups[pkgPath]; ok {
+		if codes, ok := fg[funcName]; ok {
+			return codes
+		}
+	}
+	return nil
+}
+
+func codesFromHelperExpr(expr ast.Expr, imports map[string]string, groups map[string]map[string][]string) []string {
+	switch node := expr.(type) {
+	case *ast.CallExpr:
+		return codesFromHelperCall(node, imports, groups)
+	default:
+		return nil
+	}
 }
 
 // ── command packages ──────────────────────────────────────────────────────
@@ -1017,17 +1113,33 @@ func emittedFailureCodesFor(t *testing.T, ctx build.Context, path string) []fail
 // literal it stands for.
 func packageStringConsts(files []*ast.File) map[string]string {
 	out := map[string]string{}
-	for _, file := range files {
-		ast.Inspect(file, func(node ast.Node) bool {
-			spec, ok := node.(*ast.ValueSpec)
-			if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
+	for {
+		changed := false
+		for _, file := range files {
+			ast.Inspect(file, func(node ast.Node) bool {
+				spec, ok := node.(*ast.ValueSpec)
+				if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
+					return true
+				}
+				if literal, ok := stringLiteral(spec.Values[0]); ok {
+					if out[spec.Names[0].Name] != literal {
+						out[spec.Names[0].Name] = literal
+						changed = true
+					}
+					return true
+				}
+				if id, ok := spec.Values[0].(*ast.Ident); ok {
+					if value, found := out[id.Name]; found && out[spec.Names[0].Name] != value {
+						out[spec.Names[0].Name] = value
+						changed = true
+					}
+				}
 				return true
-			}
-			if literal, ok := stringLiteral(spec.Values[0]); ok {
-				out[spec.Names[0].Name] = literal
-			}
-			return true
-		})
+			})
+		}
+		if !changed {
+			break
+		}
 	}
 	return out
 }

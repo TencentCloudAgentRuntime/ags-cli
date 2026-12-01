@@ -94,6 +94,13 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			if explained.Meaning == "" || strings.Contains(explained.Meaning, "not registered") {
 				t.Errorf("Meaning = %q, want a registered explanation", explained.Meaning)
 			}
+			if tt.code == "DOCTOR_CHECKS_FAILED" {
+				meaning := strings.ToLower(explained.Meaning)
+				if !strings.Contains(meaning, "exit 4") || !strings.Contains(meaning, "auth") ||
+					!strings.Contains(meaning, "exit 1") || !strings.Contains(meaning, "network") {
+					t.Errorf("Meaning = %q, want explicit auth/exit 4 and network/exit 1 guidance", explained.Meaning)
+				}
+			}
 			if !slices.ContainsFunc(explained.Fix, func(fix string) bool {
 				return strings.Contains(strings.ToLower(fix), strings.ToLower(tt.fixContains))
 			}) {

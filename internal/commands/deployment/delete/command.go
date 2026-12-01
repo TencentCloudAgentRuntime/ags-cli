@@ -31,6 +31,7 @@ func Module() command.Module {
 		Description: "Deployment delete response.",
 		Effects:     []string{"delete:deployment"},
 	}
+	spec.Failures = resourcewait.StatusFailureCodes()
 
 	return command.Module{
 		Descriptor: command.Descriptor{

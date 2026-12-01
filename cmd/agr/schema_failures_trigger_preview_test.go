@@ -179,10 +179,6 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 		}),
 		"UNKNOWN_MCP_NAME": declaredFailureCLITrigger("harness.create", previewHarnessCreate(
 			"--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-credential", "other=agc-1/user-1/default")),
-		"UNSUPPORTED_OUTPUT": declaredFailureCLITrigger("harness.proxy", cliInvocation{
-			args: commandArgs("harness.proxy", "hns-invariant", "-o", "json"),
-			env:  fakeCloudCredentials,
-		}),
 		"UNUSED_MCP_CREDENTIAL": declaredFailureCLITrigger("harness.create", previewHarnessCreate(
 			"--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-credential", "github=agc-1/user-1/default")),
 		"WAIT_REQUIRES_PUBLISH": declaredFailureCLITrigger("harness.revision.create", cliInvocation{

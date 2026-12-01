@@ -95,10 +95,14 @@ func init() {
 
 		if wantJSON {
 			cmdID := canonicalCommandID(cmd)
+			var schemaErr error
 			if cmdID == "" {
-				_ = renderJSONSchemaEnvelope("help", cmd, []string{})
+				schemaErr = renderJSONSchemaEnvelope("help", cmd, []string{})
 			} else {
-				_ = renderJSONSchemaEnvelope("help", cmd, []string{cmdID})
+				schemaErr = renderJSONSchemaEnvelope("help", cmd, []string{cmdID})
+			}
+			if schemaErr != nil {
+				renderExecuteError(cmd, schemaErr, nil)
 			}
 			return
 		}
