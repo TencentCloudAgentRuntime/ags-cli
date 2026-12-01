@@ -175,6 +175,12 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "Remote code or command execution failed inside the sandbox."
 		base.AffectedCommands = uniqueSorted(append(affectedCommands("REMOTE_CODE_FAILED"), affectedCommands("REMOTE_COMMAND_FAILED")...))
 		base.Fix = []string{"Inspect Data.Error, Stdout, Stderr, and ExitCode in -o json output."}
+	case "TOOL_NOT_FOUND":
+		base.Kind = output.KindNotFound
+		base.ExitCode = output.ExitGenericError
+		base.Meaning = "The requested sandbox tool was not found."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"agr tool list", "Verify the tool ID or name is correct and has not been deleted."}
 	case "INSTANCE_NOT_FOUND", "NO_ACTIVE_TUNNEL":
 		base.Kind = output.KindNotFound
 		base.ExitCode = output.ExitGenericError
@@ -191,7 +197,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 		"MISSING_CODE", "MISSING_REQUIRED_INPUT", "INVALID_ENV", "INVALID_PORT", "INVALID_PAGINATION", "INVALID_LOCAL_PATH", "INVALID_ADDRESS",
 		"INVALID_SHELL", "INVALID_CLEANUP", "MISSING_SEPARATOR", "MISSING_COMMAND_SEPARATOR", "STDOUT_CONFLICT", "ADB_NOT_FOUND", "UNSUPPORTED_LANGUAGE",
 		"MISSING_ACTION", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT", "TTY_REQUIRED", "UNIMPLEMENTED_COMMAND",
-		"CONFIG_EXISTS", "CONFIG_INIT_FAILED", "DOCTOR_CHECKS_FAILED", "TOOL_NOT_FOUND",
+		"CONFIG_EXISTS", "CONFIG_INIT_FAILED", "DOCTOR_CHECKS_FAILED",
 		"INVALID_REQUEST_INPUT", "INVALID_IDLE_TTL":
 		base.Kind = output.KindUsage
 		base.ExitCode = output.ExitUsage

@@ -71,6 +71,10 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "integer",
 		},
 		{
+			code: "TOOL_NOT_FOUND", kind: output.KindNotFound, exit: output.ExitGenericError,
+			fixContains: "tool list",
+		},
+		{
 			code: "UNSUPPORTED_OUTPUT", kind: output.KindUsage, exit: output.ExitUsage,
 			fixContains: "-o text",
 		},

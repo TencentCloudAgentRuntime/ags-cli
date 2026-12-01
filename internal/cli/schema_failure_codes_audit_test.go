@@ -241,7 +241,9 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 		}
 		checked := 0
 		for _, pkg := range index.packages {
-			for _, hit := range pkg.emissions {
+			abs := filepath.Join(root, filepath.FromSlash(pkg.dir))
+			hits := append(slices.Clone(pkg.emissions), helperCallEmissionsFor(t, ctx, abs, index.helpers, pkg.commands)...)
+			for _, hit := range hits {
 				checked++
 				scope := pkg.scope(hit)
 				if len(scope) == 0 {
@@ -453,7 +455,7 @@ var runtimeMappedCodes = []runtimeMapping{
 	// reports exit 255 for remote code; exec and mobile adb for remote commands.
 	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "output.ExitRemoteExecFailed"},
 	{Command: "instance.exec", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
-	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "local adb exit status"},
+	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "runADB exit status"},
 
 	// The control-plane SDK turns a duplicated ClientToken into a conflict, so
 	// only a command whose request accepts ClientToken can report it.
@@ -503,7 +505,7 @@ var viaHints = map[string][]string{
 	"cli.ValidateStreamNotJSON":       {"ValidateStreamNotJSON("},
 	"output.ExitRemoteExecFailed":     {"ExitRemoteExecFailed"},
 	"cli.RemoteCommandFailure":        {"RemoteCommandFailure("},
-	"local adb exit status":           {"RunADB"},
+	"runADB exit status":              {"func runADB"},
 	"request ClientToken":             {"ClientToken"},
 	"tool selection":                  {"ToolName"},
 	"GetTool":                         {"GetTool(", "getter.GetTool"},
@@ -581,7 +583,7 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 	index := &auditIndex{
 		root:    root,
 		byName:  map[string][]int{},
-		helpers: helperFailureGroups(t, root),
+		helpers: helperRuntimeFailureGroups(t, root, ctx),
 	}
 	for _, pkg := range commandPackages(t, ctx, filepath.Join(root, "internal", "commands"), catalog) {
 		rel, err := filepath.Rel(root, pkg.dir)
@@ -672,60 +674,6 @@ const modulePathPrefix = "github.com/TencentCloudAgentRuntime/ags-cli/"
 
 func modulePath(rel string) string { return modulePathPrefix + rel }
 
-// helperFailureGroups maps each helper module and exported contract function to
-// the failure codes that function publishes.
-func helperFailureGroups(t *testing.T, root string) map[string]map[string][]string {
-	t.Helper()
-	out := map[string]map[string][]string{}
-	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || entry.Name() != "failurecodes.go" {
-			return err
-		}
-		dir := filepath.Dir(path)
-		rel, relErr := filepath.Rel(root, dir)
-		if relErr != nil {
-			return relErr
-		}
-		mod := modulePath(filepath.ToSlash(rel))
-		_, files := parseGoFiles(t, dir, []string{"failurecodes.go"})
-		funcs := map[string][]string{}
-		for _, file := range files {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				var codes []string
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					expr, ok := n.(ast.Expr)
-					if !ok {
-						return true
-					}
-					lit, ok := stringLiteral(expr)
-					if !ok || !failureCodePattern.MatchString(lit) {
-						return true
-					}
-					if !slices.Contains(codes, lit) {
-						codes = append(codes, lit)
-					}
-					return true
-				})
-				if len(codes) > 0 {
-					funcs[fn.Name.Name] = codes
-				}
-			}
-		}
-		if len(funcs) > 0 {
-			out[mod] = funcs
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk helper failure groups: %v", err)
-	}
-	return out
-}
-
 // reachableHelperCodesInPackage grants only the helper-contract codes a package
 // actually references when building its failure list or handler.
 func reachableHelperCodesInPackage(t *testing.T, ctx build.Context, absDir string, groups map[string]map[string][]string) map[string]bool {
@@ -768,6 +716,10 @@ func fileImportMap(file *ast.File) map[string]string {
 	return out
 }
 
+func isDescriptorFailureWiringCall(funcName string) bool {
+	return funcName == "MergeFailureCodes" || strings.HasSuffix(funcName, "FailureCodes")
+}
+
 func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups map[string]map[string][]string) []string {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -779,22 +731,14 @@ func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups m
 	}
 	funcName := sel.Sel.Name
 	if pkgIdent.Name == "slices" && funcName == "Concat" {
-		var out []string
-		for _, arg := range call.Args {
-			out = append(out, codesFromHelperExpr(arg, imports, groups)...)
-		}
-		return out
+		return nil
+	}
+	if isDescriptorFailureWiringCall(funcName) {
+		return nil
 	}
 	pkgPath, ok := imports[pkgIdent.Name]
 	if !ok {
 		return nil
-	}
-	if funcName == "MergeFailureCodes" {
-		var out []string
-		for _, arg := range call.Args {
-			out = append(out, codesFromHelperExpr(arg, imports, groups)...)
-		}
-		return out
 	}
 	if fg, ok := groups[pkgPath]; ok {
 		if codes, ok := fg[funcName]; ok {
@@ -804,12 +748,182 @@ func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups m
 	return nil
 }
 
-func codesFromHelperExpr(expr ast.Expr, imports map[string]string, groups map[string]map[string][]string) []string {
-	switch node := expr.(type) {
-	case *ast.CallExpr:
-		return codesFromHelperCall(node, imports, groups)
-	default:
+// helperRuntimeFailureGroups maps each helper module and exported runtime
+// function to the failure codes that function can emit. Descriptor wiring such
+// as `FooFailureCodes()` is intentionally absent.
+func helperRuntimeFailureGroups(t *testing.T, root string, ctx build.Context) map[string]map[string][]string {
+	t.Helper()
+	out := map[string]map[string][]string{}
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "failurecodes.go" {
+			return err
+		}
+		dir := filepath.Dir(path)
+		rel, relErr := filepath.Rel(root, dir)
+		if relErr != nil {
+			return relErr
+		}
+		mod := modulePath(filepath.ToSlash(rel))
+		names := activeGoFiles(t, ctx, dir)
+		if len(names) == 0 {
+			return nil
+		}
+		fset, files := parseGoFiles(t, dir, names)
+		allHits := emittedFailureCodes(fset, files, nil)
+		direct := map[string][]string{}
+		callGraph := map[string][]string{}
+		for _, file := range files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				name := fn.Name.Name
+				bodyStart := fset.Position(fn.Body.Pos()).Offset
+				bodyEnd := fset.Position(fn.Body.End()).Offset
+				var codes []string
+				for _, hit := range allHits {
+					offset := hit.Pos.Offset
+					if offset < bodyStart || offset > bodyEnd {
+						continue
+					}
+					if !slices.Contains(codes, hit.Code) {
+						codes = append(codes, hit.Code)
+					}
+				}
+				direct[name] = codes
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					callee, pkg, ok := calleeInfo(call.Fun)
+					if !ok || pkg != "" {
+						return true
+					}
+					if !slices.Contains(callGraph[name], callee) {
+						callGraph[name] = append(callGraph[name], callee)
+					}
+					return true
+				})
+			}
+		}
+		funcs := expandHelperRuntimeCodes(direct, callGraph)
+		if len(funcs) > 0 {
+			out[mod] = funcs
+		}
+		_ = fset
 		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk runtime helper failure groups: %v", err)
+	}
+	return out
+}
+
+func helperCallEmissionsFor(t *testing.T, ctx build.Context, absDir string, groups map[string]map[string][]string, all []string) []failureCodeHit {
+	t.Helper()
+	files := activeGoFiles(t, ctx, absDir)
+	if len(files) == 0 {
+		return nil
+	}
+	fset, parsed := parseGoFiles(t, absDir, files)
+	pkgConsts := packageLevelStringConsts(parsed)
+	callScopes := functionCallScopes(parsed, pkgConsts)
+	var hits []failureCodeHit
+	for _, file := range parsed {
+		parents := parentIndex(file)
+		imports := fileImportMap(file)
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if !helperCallIsRuntime(call, parents) {
+				return true
+			}
+			for _, code := range codesFromHelperCall(call, imports, groups) {
+				if !failureCodePattern.MatchString(code) {
+					continue
+				}
+				scope := enclosingScope(call, parents)
+				if len(scope) == 0 {
+					scope = callScopes[enclosingFunc(chainToFile(call, parents))]
+				}
+				hits = append(hits, failureCodeHit{
+					Code:  code,
+					Pos:   fset.Position(call.Pos()),
+					Scope: narrowScope(scope, all),
+				})
+			}
+			return true
+		})
+	}
+	return hits
+}
+
+func expandHelperRuntimeCodes(direct map[string][]string, callGraph map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	var walk func(name string, stack map[string]bool) []string
+	walk = func(name string, stack map[string]bool) []string {
+		if stack[name] {
+			return nil
+		}
+		stack[name] = true
+		codes := slices.Clone(direct[name])
+		for _, callee := range callGraph[name] {
+			for _, code := range walk(callee, stack) {
+				if !slices.Contains(codes, code) {
+					codes = append(codes, code)
+				}
+			}
+		}
+		delete(stack, name)
+		return codes
+	}
+	for name := range direct {
+		codes := walk(name, map[string]bool{})
+		if len(codes) > 0 {
+			out[name] = codes
+		}
+	}
+	return out
+}
+
+// helperCallIsRuntime reports whether a helper call can surface a failure
+// through the command handler rather than schema wiring alone.
+func helperCallIsRuntime(call *ast.CallExpr, parents map[ast.Node]ast.Node) bool {
+	chain := chainToFile(call, parents)
+	for _, node := range chain {
+		if lit, ok := node.(*ast.FuncLit); ok && isCommandHandlerFuncLit(lit, parents) {
+			return true
+		}
+	}
+	fn := enclosingFunc(chain)
+	if fn == "" {
+		return false
+	}
+	if isDescriptorWiringFunc(fn) {
+		return false
+	}
+	return true
+}
+
+func isCommandHandlerFuncLit(lit *ast.FuncLit, parents map[ast.Node]ast.Node) bool {
+	call, ok := parents[lit].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name, pkg, ok := calleeInfo(call.Fun)
+	return ok && pkg == "" && name == "HandlerFunc"
+}
+
+func isDescriptorWiringFunc(name string) bool {
+	switch name {
+	case "Module", "GeneratedModule", "APIDescriptor":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -941,9 +1055,9 @@ func (h failureCodeHit) pos() string { return h.Pos.String() }
 // records which commands can reach it. An empty scope means the emission is not
 // command-specific and applies to every command the package builds.
 func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) []failureCodeHit {
-	consts := packageStringConsts(files)
+	pkgConsts := packageLevelStringConsts(files)
 	codeParams := codeParamIndexes(files)
-	callScopes := functionCallScopes(files, consts)
+	callScopes := functionCallScopes(files, pkgConsts)
 	var hits []failureCodeHit
 	for _, file := range files {
 		parents := parentIndex(file)
@@ -958,6 +1072,7 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 			hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Scope: narrowScope(scope, all)})
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
+			consts := stringConstsAt(node, parents, pkgConsts, file)
 			switch n := node.(type) {
 			case *ast.CallExpr:
 				name, pkg, ok := calleeInfo(n.Fun)
@@ -1108,40 +1223,168 @@ func emittedFailureCodesFor(t *testing.T, ctx build.Context, path string) []fail
 	return emittedFailureCodes(fset, files, nil)
 }
 
-// packageStringConsts resolves every package-level and local string const to
-// its literal, so `output.NewUsageError(myCode, ...)` is audited like the
-// literal it stands for.
-func packageStringConsts(files []*ast.File) map[string]string {
+const maxConstResolutionIterations = 64
+
+// packageLevelStringConsts resolves package-scope string consts to literals with
+// a bounded fixed point, so sibling functions never overwrite each other.
+func packageLevelStringConsts(files []*ast.File) map[string]string {
 	out := map[string]string{}
-	for {
+	for iter := 0; iter < maxConstResolutionIterations; iter++ {
 		changed := false
 		for _, file := range files {
-			ast.Inspect(file, func(node ast.Node) bool {
-				spec, ok := node.(*ast.ValueSpec)
-				if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
-					return true
+			for _, decl := range file.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.CONST {
+					continue
 				}
-				if literal, ok := stringLiteral(spec.Values[0]); ok {
-					if out[spec.Names[0].Name] != literal {
-						out[spec.Names[0].Name] = literal
-						changed = true
-					}
-					return true
+				if mergeValueSpecs(out, gen.Specs) {
+					changed = true
 				}
-				if id, ok := spec.Values[0].(*ast.Ident); ok {
-					if value, found := out[id.Name]; found && out[spec.Names[0].Name] != value {
-						out[spec.Names[0].Name] = value
-						changed = true
-					}
-				}
-				return true
-			})
+			}
 		}
 		if !changed {
-			break
+			return out
 		}
 	}
 	return out
+}
+
+// stringConstsAt merges package-level consts with each enclosing block along
+// the chain so a function-local alias shadows siblings without leaking.
+func stringConstsAt(node ast.Node, parents map[ast.Node]ast.Node, packageConsts map[string]string, file *ast.File) map[string]string {
+	chain := chainToFile(node, parents)
+	merged := map[string]string{}
+	for key, value := range packageConsts {
+		merged[key] = value
+	}
+	// chain[0] is node; walk outward so inner blocks win.
+	for i := len(chain) - 1; i >= 0; i-- {
+		switch block := chain[i].(type) {
+		case *ast.FuncDecl:
+			if block.Body != nil {
+				mergeBlockConsts(merged, block.Body)
+			}
+		case *ast.BlockStmt:
+			mergeBlockConsts(merged, block)
+		}
+	}
+	return merged
+}
+
+func mergeBlockConsts(into map[string]string, block *ast.BlockStmt) {
+	for iter := 0; iter < maxConstResolutionIterations; iter++ {
+		changed := false
+		for _, stmt := range block.List {
+			declStmt, ok := stmt.(*ast.DeclStmt)
+			if !ok {
+				continue
+			}
+			gen, ok := declStmt.Decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			if mergeValueSpecs(into, gen.Specs) {
+				changed = true
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+func mergeValueSpecs(into map[string]string, specs []ast.Spec) bool {
+	changed := false
+	for _, spec := range specs {
+		valueSpec, ok := spec.(*ast.ValueSpec)
+		if !ok || len(valueSpec.Names) != 1 || len(valueSpec.Values) != 1 {
+			continue
+		}
+		name := valueSpec.Names[0].Name
+		if literal, ok := stringLiteral(valueSpec.Values[0]); ok {
+			if into[name] != literal {
+				into[name] = literal
+				changed = true
+			}
+			continue
+		}
+		if id, ok := valueSpec.Values[0].(*ast.Ident); ok {
+			if value, found := into[id.Name]; found && into[name] != value {
+				into[name] = value
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// TestPackageStringConstResolution proves scoped const resolution terminates
+// and preserves independent function aliases.
+func TestPackageStringConstResolution(t *testing.T) {
+	const source = `package sample
+
+func one() {
+	const code = "CODE_A"
+	_ = code
+}
+
+func two() {
+	const code = "CODE_B"
+	_ = code
+}
+
+func chain() {
+	const c1 = "CODE_CHAIN"
+	const c2 = c1
+	const c3 = c2
+	_ = c3
+}
+`
+	fset, files := parseSource(t, "sample.go", source)
+	pkgConsts := packageLevelStringConsts(files)
+	if len(pkgConsts) != 0 {
+		t.Fatalf("package consts = %v, want none", pkgConsts)
+	}
+	parents := parentIndex(files[0])
+	var chainConsts map[string]string
+	ast.Inspect(files[0], func(n ast.Node) bool {
+		if call, ok := n.(*ast.Ident); ok && call.Name == "c3" {
+			chainConsts = stringConstsAt(call, parents, pkgConsts, files[0])
+			return false
+		}
+		return true
+	})
+	if got, ok := resolveCode(&ast.Ident{Name: "c3"}, chainConsts); !ok || got != "CODE_CHAIN" {
+		t.Fatalf("c3 resolved to %q (ok=%t), want CODE_CHAIN", got, ok)
+	}
+	for _, hit := range emittedFailureCodes(fset, files, nil) {
+		t.Fatalf("unexpected emission %s", hit.Code)
+	}
+
+	// Synthetic emissions through scoped aliases must resolve independently.
+	const withEmissions = `package sample
+
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
+func one() {
+	const code = "CODE_A"
+	_ = code
+	return output.NewUsageError(code, "one", "")
+}
+
+func two() {
+	const code = "CODE_B"
+	return output.NewUsageError(code, "two", "")
+}
+`
+	fset, files = parseSource(t, "sample_emit.go", withEmissions)
+	byCode := map[string]string{}
+	for _, hit := range emittedFailureCodes(fset, files, nil) {
+		byCode[hit.Code] = hit.Code
+	}
+	if byCode["CODE_A"] == "" || byCode["CODE_B"] == "" {
+		t.Fatalf("emissions = %v, want CODE_A and CODE_B", byCode)
+	}
 }
 
 // resolveCode resolves an expression in a failure-code position to its literal,

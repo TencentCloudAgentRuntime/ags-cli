@@ -161,6 +161,38 @@ func runObservedFailureCode(t *testing.T, inv cliInvocation) string {
 	return code
 }
 
+func runObservedFailureWithExit(t *testing.T, inv cliInvocation) (code string, exit int) {
+	t.Helper()
+	home := t.TempDir()
+	if inv.home != nil {
+		home = *inv.home
+	}
+	stdin := inv.stdin
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestDeclaredFailuresHelper$", "--"}, inv.args...)...)
+	cmd.Env = append(isolatedSubprocessEnv(home), inv.env...)
+	cmd.Env = append(cmd.Env, "GOCOVERDIR="+t.TempDir(), declaredFailuresHelperEnv+"=1")
+	cmd.Stdin = stdin
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exit = exitErr.ExitCode()
+		} else {
+			t.Fatalf("run agr %s: %v (stderr=%s)", strings.Join(inv.args, " "), err, stderr.String())
+		}
+	}
+	code, ok := failureCodeFromOutput(stdout.String(), stderr.String())
+	if !ok {
+		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout.String(), stderr.String())
+	}
+	return code, exit
+}
+
 // failureCodeFromOutput extracts the structured Failure.Code from either the
 // JSON envelope (stdout) or the text failure block (stderr).
 func failureCodeFromOutput(stdout, stderr string) (string, bool) {
@@ -512,7 +544,9 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			// whose only required input is a flag combination (a paired flag, a
 			// flag that needs a parent flag) supply the omitted half through
 			// ruleLaneExtraArgsInputs instead.
-			applies: func(c failureCatalogCommand) bool { return c.declares("MISSING_REQUIRED_FLAG") },
+			applies: func(c failureCatalogCommand) bool {
+				return (c.SupportsRequest && c.hasFlagOnlyRequiredMember()) || c.declares("MISSING_REQUIRED_FLAG")
+			},
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				key := ruleLaneKey("MISSING_REQUIRED_FLAG", command.Name)
 				invocation := cliInvocation{args: commandArgs(command.Name, dummyRequiredArgs(command)...), env: fakeCloudCredentials}
@@ -604,6 +638,33 @@ func dummyJSONValue(propertyType string, values []string) any {
 	default:
 		return "invariant-value"
 	}
+}
+
+func (c failureCatalogCommand) hasFlagOnlyRequiredMember() bool {
+	if c.RequestSchema == nil {
+		return false
+	}
+	for _, name := range c.RequestSchema.Required {
+		if hasFailureCatalogArgName(c.Args, name) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func hasFailureCatalogArgName(args []struct {
+	Name      string `json:"Name"`
+	Required  bool   `json:"Required"`
+	Variadic  bool   `json:"Variadic"`
+	AfterDash bool   `json:"AfterDash"`
+}, name string) bool {
+	for _, arg := range args {
+		if arg.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (c failureCatalogCommand) onlyAfterDashPositionals() bool {
@@ -832,6 +893,14 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				success := cliInvocation{args: []string{"schema", "-o", "json", "--jq", "invalid["}}
 				if got := runObservedFailureCode(t, success); got != lane.code {
 					t.Errorf("succeeded-envelope path: got %s, want %s", got, lane.code)
+				}
+				help := cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}}
+				code, exit := runObservedFailureWithExit(t, help)
+				if exit != 2 {
+					t.Errorf("help --jq: exit = %d, want 2", exit)
+				}
+				if code != lane.code {
+					t.Errorf("help --jq: got %s, want %s", code, lane.code)
 				}
 			}
 			t.Logf("%s: %d command(s) triggered, %d excluded", lane.code, cases, excluded)

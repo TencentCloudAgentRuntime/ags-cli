@@ -407,38 +407,80 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 		}
 	}
 	probe := afterDashProbeArgs(schema.Name, prefix)
-	withTail := append(probe.prefix, append([]string{"--"}, probe.multiTail...)...)
-	split := parseDash(t, mod, withTail)
+	cobraMulti := append(append(slices.Clone(probe.prefix), "--"), probe.multiTail...)
+	split := parseDash(t, mod, cobraMulti)
 	if split.err != nil {
-		t.Fatalf("%s: multi-token tail %v must pass ParseFlags and Args, got: %v", schema.Name, withTail, split.err)
+		t.Fatalf("%s: multi-token tail %v must pass ParseFlags and Args, got: %v", schema.Name, cobraMulti, split.err)
 	}
 	if split.dash != prefix {
-		t.Fatalf("%s: ArgsLenAtDash = %d for %v, want %d (the pre-dash positional count)", schema.Name, split.dash, withTail, prefix)
+		t.Fatalf("%s: ArgsLenAtDash = %d for %v, want %d (the pre-dash positional count)", schema.Name, split.dash, cobraMulti, prefix)
 	}
 	if got := len(split.tail()); got != len(probe.multiTail) {
-		t.Fatalf("%s: %v forwarded %d tail word(s), want %d", schema.Name, withTail, got, len(probe.multiTail))
+		t.Fatalf("%s: %v forwarded %d tail word(s), want %d", schema.Name, cobraMulti, got, len(probe.multiTail))
 	}
 	if len(probe.multiTail) > 1 && !tail.Variadic {
 		t.Fatalf("%s: runtime accepts %d tail words after --, so the tail must publish Variadic=true", schema.Name, len(probe.multiTail))
 	}
 
-	emptyTail := append(probe.prefix, "--")
-	emptyParse := parseDash(t, mod, emptyTail)
+	cobraEmpty := append(slices.Clone(probe.prefix), "--")
+	emptyParse := parseDash(t, mod, cobraEmpty)
 	if emptyParse.err != nil {
-		t.Fatalf("%s: %v must parse through Cobra so the handler can validate the tail, got: %v", schema.Name, emptyTail, emptyParse.err)
+		t.Fatalf("%s: %v must parse through Cobra so the handler can validate the tail, got: %v", schema.Name, cobraEmpty, emptyParse.err)
 	}
-	emptyRun := runArgsInvariantCLI(t, append(append([]string{schema.Name}, emptyTail...), "-o", "json")...)
+	cliEmpty := append(schemaInvariantArgv(schema.Name, probe.prefix...), "--")
+	emptyRun := runArgsInvariantCLI(t, cliEmpty...)
+	wantEmptyCode := afterDashEmptyTailFailureCode(schema.Name)
 	if tail.Required {
 		if emptyRun.code == "" {
 			t.Fatalf("%s: empty -- tail must fail at runtime when the tail is Required", schema.Name)
+		}
+		if emptyRun.exit != 2 {
+			t.Fatalf("%s: empty -- tail exit = %d, want 2", schema.Name, emptyRun.exit)
+		}
+		if emptyRun.code == "INVALID_USAGE" {
+			t.Fatalf("%s: empty -- tail must reach handler separator validation, not INVALID_USAGE", schema.Name)
+		}
+		if wantEmptyCode != "" && emptyRun.code != wantEmptyCode {
+			t.Fatalf("%s: empty -- tail reported %s, want %s", schema.Name, emptyRun.code, wantEmptyCode)
 		}
 	} else if emptyRun.code != "" {
 		t.Fatalf("%s: empty -- tail rejected with %s but the tail is not Required", schema.Name, emptyRun.code)
 	}
 
-	if !tail.Required && emptyRun.code == "" {
+	if tail.Required && emptyRun.code == "" {
 		t.Fatalf("%s: handler accepted an empty tail, so the schema must publish Required=true on %q", schema.Name, tail.Name)
 	}
+
+	cliMulti := append(append(schemaInvariantArgv(schema.Name, probe.prefix...), "--"), probe.multiTail...)
+	multiRun := runArgsInvariantCLI(t, cliMulti...)
+	if isArgsValidationFailure(multiRun.code) {
+		t.Fatalf("%s: valid multi-token tail %v stopped at argument validation with %s (exit %d)", schema.Name, cliMulti, multiRun.code, multiRun.exit)
+	}
+}
+
+func schemaInvariantArgv(command string, prefix ...string) []string {
+	parts := strings.Split(command, ".")
+	argv := append(slices.Clone(parts), "-o", "json")
+	return append(argv, prefix...)
+}
+
+func afterDashEmptyTailFailureCode(command string) string {
+	switch command {
+	case "instance.exec":
+		return "MISSING_COMMAND_SEPARATOR"
+	case "instance.mobile.adb":
+		return "MISSING_SEPARATOR"
+	default:
+		return ""
+	}
+}
+
+var argsValidationFailureCodes = []string{
+	"INVALID_USAGE", "MISSING_REQUIRED_ARG", "MISSING_SEPARATOR", "MISSING_COMMAND_SEPARATOR",
+}
+
+func isArgsValidationFailure(code string) bool {
+	return code != "" && slices.Contains(argsValidationFailureCodes, code)
 }
 
 type afterDashProbe struct {
@@ -544,7 +586,10 @@ func assertConfigSetZeroArgIsStillReal(t *testing.T) {
 }
 
 // argsInvariantResult is one isolated CLI invocation's observed failure code.
-type argsInvariantResult struct{ code string }
+type argsInvariantResult struct {
+	code string
+	exit int
+}
 
 // runArgsInvariantCLI runs the real command tree in a child process with a
 // private HOME and the shared credential-isolated environment.
@@ -564,7 +609,13 @@ func runArgsInvariantCLI(t *testing.T, args ...string) argsInvariantResult {
 	cmd.Stdin = strings.NewReader("")
 	var stdout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &bytes.Buffer{}
-	_ = cmd.Run()
+	exit := 0
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exit = exitErr.ExitCode()
+		}
+	}
 	body := stdout.String()
 	start := strings.Index(body, "{")
 	if start < 0 {
@@ -579,9 +630,9 @@ func runArgsInvariantCLI(t *testing.T, args ...string) argsInvariantResult {
 		t.Fatalf("decode agr %s envelope: %v", strings.Join(args, " "), err)
 	}
 	if envelope.Failure == nil {
-		return argsInvariantResult{}
+		return argsInvariantResult{exit: exit}
 	}
-	return argsInvariantResult{code: envelope.Failure.Code}
+	return argsInvariantResult{code: envelope.Failure.Code, exit: exit}
 }
 
 // analyzeArgs derives the validator contract from the published Args metadata.
