@@ -161,12 +161,6 @@ func runObservedFailureCode(t *testing.T, inv cliInvocation) string {
 	return code
 }
 
-func runObservedFailureWithStdout(t *testing.T, inv cliInvocation) (code string, exit int, stdout string) {
-	t.Helper()
-	code, exit, stdout, _ = runObservedFailureCapture(t, inv)
-	return code, exit, stdout
-}
-
 func runObservedFailureCapture(t *testing.T, inv cliInvocation) (code string, exit int, stdout, stderr string) {
 	t.Helper()
 	home := t.TempDir()
@@ -204,14 +198,10 @@ func runObservedFailureCapture(t *testing.T, inv cliInvocation) (code string, ex
 
 // failureCodeFromStdoutJSON decodes Failure.Code from stdout JSON only.
 func failureCodeFromStdoutJSON(stdout string) (string, bool) {
-	start := strings.Index(stdout, "{")
-	if start < 0 {
-		return "", false
-	}
 	var envelope struct {
 		Failure *struct{ Code string } `json:"Failure"`
 	}
-	if err := json.Unmarshal([]byte(stdout[start:]), &envelope); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &envelope); err != nil {
 		return "", false
 	}
 	if envelope.Failure == nil || envelope.Failure.Code == "" {
@@ -931,9 +921,12 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					t.Errorf("succeeded-envelope path: got %s, want %s", got, lane.code)
 				}
 				help := cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}}
-				_, exit, stdout := runObservedFailureWithStdout(t, help)
+				_, exit, stdout, stderr := runObservedFailureCapture(t, help)
 				if exit != 2 {
 					t.Errorf("help --jq: exit = %d, want 2", exit)
+				}
+				if strings.TrimSpace(stderr) != "" {
+					t.Errorf("help --jq: stderr = %q, want empty", stderr)
 				}
 				code, ok := failureCodeFromStdoutJSON(stdout)
 				if !ok {
@@ -1413,8 +1406,16 @@ func stringConstAliases(content, code string) map[string]bool {
 	aliases := map[string]bool{}
 	assignLiteral := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*` + regexp.QuoteMeta(literal))
 	assignIdent := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)`)
+	groupedBlock := regexp.MustCompile(`(?s)\bconst\s*\((.*?)\)`)
+	groupAssignLiteral := regexp.MustCompile(`([A-Za-z_]\w*)\s*=\s*` + regexp.QuoteMeta(literal))
+	groupAssignIdent := regexp.MustCompile(`([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)`)
 	for _, match := range assignLiteral.FindAllStringSubmatch(content, -1) {
 		aliases[match[1]] = true
+	}
+	for _, block := range groupedBlock.FindAllStringSubmatch(content, -1) {
+		for _, match := range groupAssignLiteral.FindAllStringSubmatch(block[1], -1) {
+			aliases[match[1]] = true
+		}
 	}
 	for iter := 0; iter < 16; iter++ {
 		changed := false
@@ -1424,11 +1425,32 @@ func stringConstAliases(content, code string) map[string]bool {
 				changed = true
 			}
 		}
+		for _, block := range groupedBlock.FindAllStringSubmatch(content, -1) {
+			for _, match := range groupAssignIdent.FindAllStringSubmatch(block[1], -1) {
+				if aliases[match[2]] && !aliases[match[1]] {
+					aliases[match[1]] = true
+					changed = true
+				}
+			}
+		}
 		if !changed {
 			break
 		}
 	}
 	return aliases
+}
+
+func TestStringConstAliasesGroupedConst(t *testing.T) {
+	const source = `package sample
+
+const (
+	authCode = "AUTH_FAILED"
+)
+`
+	aliases := stringConstAliases(source, "AUTH_FAILED")
+	if !aliases["authCode"] {
+		t.Fatalf("grouped const authCode = %v, want true", aliases["authCode"])
+	}
 }
 
 // declarationMember matches a bare list member such as `"A", "B",`.

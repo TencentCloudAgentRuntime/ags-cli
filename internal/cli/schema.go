@@ -417,6 +417,9 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	if schema.SupportsJq {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
 	}
+	if schema.Kind == "command" && !schema.SupportsJson && !schema.SupportsNdjson {
+		schema.Failures = appendUniqueStrings(schema.Failures, "UNSUPPORTED_OUTPUT")
+	}
 	return schema
 }
 

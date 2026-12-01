@@ -87,8 +87,8 @@ func Module() command.Module {
 			Effects:     []string{"create:tool", "create:instance"},
 		},
 		Failures: append([]string{
-			"CONFLICTING_FLAGS", "DEBUG_MOUNT_CONFLICT", "DEBUG_ROLE_ARN_REQUIRED",
-			"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND",
+			"CONFLICTING_FLAGS", "CLIENT_TOKEN_CONFLICT", "DEBUG_MOUNT_CONFLICT", "DEBUG_ROLE_ARN_REQUIRED",
+			"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND", "INSTANCE_NOT_FOUND",
 		}, resourcewait.FailureCodes()...),
 	}
 	return command.Module{

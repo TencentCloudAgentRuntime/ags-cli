@@ -1493,7 +1493,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "AUTH_FAILED",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -3261,12 +3262,14 @@
         ],
         "Failures": [
           "CONFLICTING_FLAGS",
+          "CLIENT_TOKEN_CONFLICT",
           "DEBUG_MOUNT_CONFLICT",
           "DEBUG_ROLE_ARN_REQUIRED",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "MISSING_REQUIRED_FLAG",
           "TOOL_NOT_FOUND",
+          "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
@@ -3898,7 +3901,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "AUTH_FAILED",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -4201,6 +4205,7 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
@@ -4290,7 +4295,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "AUTH_FAILED",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -4334,6 +4340,7 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",

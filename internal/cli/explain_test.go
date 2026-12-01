@@ -118,6 +118,18 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 				if strings.Contains(combined, "rerun") && strings.Contains(combined, "create") {
 					t.Errorf("WAIT_TIMEOUT must not advise rerunning a create command")
 				}
+				if strings.Contains(combined, "get <id> --wait") {
+					t.Errorf("WAIT_TIMEOUT must not unconditionally recommend get <id> --wait")
+				}
+			}
+			if tt.code == "DEBUG_ROLE_ARN_REQUIRED" {
+				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
+				if strings.Contains(combined, "instance debug --role-arn") || strings.Contains(combined, "debug --role-arn") {
+					t.Errorf("DEBUG_ROLE_ARN_REQUIRED must not suggest instance debug --role-arn")
+				}
+				if !strings.Contains(combined, "tool create") || !strings.Contains(combined, "tool update") {
+					t.Errorf("DEBUG_ROLE_ARN_REQUIRED fix must mention configuring RoleArn on the source tool")
+				}
 			}
 			if tt.code == "BROWSER_OPEN_FAILED" {
 				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))

@@ -731,7 +731,7 @@ func meaningForLocalFailure(code string) string {
 func fixForLocalFailure(code string) []string {
 	switch code {
 	case "WAIT_TIMEOUT":
-		return []string{"Check whether the resource already exists and read its status with the matching get command (for example agr instance get <id> or agr tool get <id>).", "Continue waiting on that existing resource with --wait rather than re-submitting a create command."}
+		return []string{"Check the current resource status with its get or list command before retrying.", "Use --wait only on commands that support it, or raise --wait-timeout; do not re-submit a create command."}
 	case "PROMPT_TIMEOUT":
 		return []string{"Raise --timeout, or continue with --session-id and --affinity-id."}
 	case "WEB_READY_TIMEOUT":
@@ -793,7 +793,7 @@ func fixForLocalFailure(code string) []string {
 	case "DEBUG_MOUNT_CONFLICT":
 		return []string{"Keep each mount name unique and consistent with the source tool.", "Run: agr instance debug --help"}
 	case "DEBUG_ROLE_ARN_REQUIRED":
-		return []string{"Pass --role-arn, or set SandboxTool.RoleArn in the source tool."}
+		return []string{"Configure RoleArn on the source tool with agr tool create --role-arn ... or agr tool update --role-arn ....", "Select a source tool that already has RoleArn configured."}
 	case "WAIT_REQUIRES_PUBLISH":
 		return []string{"Add --publish, or drop --wait."}
 	case "INVALID_REVISION":

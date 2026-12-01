@@ -67,6 +67,7 @@ var derivedFailureCodes = []string{
 	"INVALID_REQUEST_INPUT",
 	"INVALID_JQ_EXPRESSION",
 	"INVALID_USAGE",
+	"UNSUPPORTED_OUTPUT", // finalizeSchema when the command cannot render JSON or NDJSON.
 }
 
 // classifierFailureCodes are assigned by output.ClassifyError to whatever raw
@@ -84,7 +85,6 @@ var frameworkFailureCodes = []string{
 	"JQ_REQUIRES_JSON",      // --jq without a JSON output format.
 	"SKELETON_UNSUPPORTED",  // --generate-skeleton for a command without a request body.
 	"UNIMPLEMENTED_COMMAND", // generated command without a workflow hook.
-	"UNSUPPORTED_OUTPUT",    // output format the command cannot render.
 }
 
 // nestedFrameworkCodes are the codes a hand-built command stores in a nested
@@ -476,6 +476,10 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.login", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.delete", Code: "INSTANCE_NOT_FOUND", Via: "DeleteInstance"},
 	{Command: "instance.update", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.pause", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.resume", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.debug", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.debug", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
 
 	// cli.ValidateListenAddress rejects a malformed --address for local listeners.
 	{Command: "deployment.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
@@ -944,12 +948,14 @@ func helperCallEmissionsFor(t *testing.T, ctx build.Context, absDir string, grou
 				if len(scope) == 0 {
 					scope = callScopes[enclosingFunc(chainToFile(call, parents))]
 				}
-				hits = append(hits, failureCodeHit{
-					Code:  code,
-					Pos:   fset.Position(call.Pos()),
-					Start: call.Pos(),
-					Scope: narrowScope(scope, all),
-				})
+				if scoped, ok := scopedToCommands(scope, all); ok {
+					hits = append(hits, failureCodeHit{
+						Code:  code,
+						Pos:   fset.Position(call.Pos()),
+						Start: call.Pos(),
+						Scope: scoped,
+					})
+				}
 			}
 			return true
 		})
@@ -1177,7 +1183,11 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 			if len(scope) == 0 {
 				scope = callScopes[enclosingFunc(chainToFile(node, parents))]
 			}
-			hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Start: node.Pos(), Scope: narrowScope(scope, all)})
+			if scoped, ok := scopedToCommands(scope, all); !ok {
+				return
+			} else {
+				hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Start: node.Pos(), Scope: scoped})
+			}
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			if node == nil {
@@ -1374,12 +1384,7 @@ func stringConstsAt(node ast.Node, parents map[ast.Node]ast.Node, packageConsts 
 	// chain[0] is node; walk outward so inner blocks win.
 	before := node.Pos()
 	for i := len(chain) - 1; i >= 0; i-- {
-		switch block := chain[i].(type) {
-		case *ast.FuncDecl:
-			if block.Body != nil {
-				mergeBlockConstsBefore(merged, block.Body, before)
-			}
-		case *ast.BlockStmt:
+		if block, ok := chain[i].(*ast.BlockStmt); ok {
 			mergeBlockConstsBefore(merged, block, before)
 		}
 	}
@@ -1387,29 +1392,51 @@ func stringConstsAt(node ast.Node, parents map[ast.Node]ast.Node, packageConsts 
 }
 
 func mergeBlockConstsBefore(into map[string]string, block *ast.BlockStmt, before token.Pos) {
-	for iter := 0; iter < maxConstResolutionIterations; iter++ {
-		changed := false
-		for _, stmt := range block.List {
-			declStmt, ok := stmt.(*ast.DeclStmt)
-			if !ok {
-				continue
-			}
-			gen, ok := declStmt.Decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.CONST {
-				continue
-			}
-			var specs []ast.Spec
-			for _, spec := range gen.Specs {
-				if spec.End() < before {
-					specs = append(specs, spec)
-				}
-			}
-			if len(specs) > 0 && mergeValueSpecs(into, specs) {
-				changed = true
-			}
+	type constSpec struct {
+		pos  token.Pos
+		spec *ast.ValueSpec
+	}
+	var pending []constSpec
+	for _, stmt := range block.List {
+		declStmt, ok := stmt.(*ast.DeclStmt)
+		if !ok {
+			continue
 		}
-		if !changed {
-			return
+		gen, ok := declStmt.Decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok || valueSpec.End() >= before {
+				continue
+			}
+			pending = append(pending, constSpec{pos: valueSpec.Pos(), spec: valueSpec})
+		}
+	}
+	slices.SortFunc(pending, func(a, b constSpec) int {
+		if a.pos < b.pos {
+			return -1
+		}
+		if a.pos > b.pos {
+			return 1
+		}
+		return 0
+	})
+	for _, item := range pending {
+		valueSpec := item.spec
+		if len(valueSpec.Names) != 1 || len(valueSpec.Values) != 1 {
+			continue
+		}
+		name := valueSpec.Names[0].Name
+		if literal, ok := stringLiteral(valueSpec.Values[0]); ok {
+			into[name] = literal
+			continue
+		}
+		if id, ok := valueSpec.Values[0].(*ast.Ident); ok {
+			if value, found := into[id.Name]; found {
+				into[name] = value
+			}
 		}
 	}
 }
@@ -1565,6 +1592,76 @@ func shadow() {
 			t.Fatalf("emission = %s, want only LOCAL_CODE after shadowing", hit.Code)
 		}
 	}
+
+	const aliasShadowSource = `package sample
+
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
+const pkgConst = "PACKAGE_LEVEL"
+
+func aliasShadow() {
+	const alias = pkgConst
+	const pkgConst = "SHADOWED"
+	_ = output.NewUsageError(alias, "alias", "")
+	_ = output.NewUsageError(pkgConst, "shadow", "")
+}
+`
+	_, files = parseSource(t, "alias_shadow.go", aliasShadowSource)
+	pkgConsts = packageLevelStringConsts(files)
+	parents = parentIndex(files[0])
+	var aliasRef, shadowRef *ast.Ident
+	ast.Inspect(files[0], func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "NewUsageError" {
+			return true
+		}
+		if id, ok := call.Args[0].(*ast.Ident); ok {
+			switch id.Name {
+			case "alias":
+				aliasRef = id
+			case "pkgConst":
+				shadowRef = id
+			}
+		}
+		return true
+	})
+	if aliasRef == nil || shadowRef == nil {
+		t.Fatal("missing const alias references in aliasShadow")
+	}
+	if got, ok := resolveCode(aliasRef, stringConstsAt(aliasRef, parents, pkgConsts, files[0])); !ok || got != "PACKAGE_LEVEL" {
+		t.Fatalf("alias resolved to %q (ok=%t), want PACKAGE_LEVEL", got, ok)
+	}
+	if got, ok := resolveCode(shadowRef, stringConstsAt(shadowRef, parents, pkgConsts, files[0])); !ok || got != "SHADOWED" {
+		t.Fatalf("shadowed pkgConst reference resolved to %q (ok=%t), want SHADOWED", got, ok)
+	}
+}
+
+func TestHelperCallScopeDisjointCommands(t *testing.T) {
+	const source = `package sample
+
+import (
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+)
+
+func build(api command.API) error {
+	if api.Spec.ID == "sample.one" {
+		return output.NewUsageError("FAKE_HELPER_SCOPE", "boom", "fix")
+	}
+	return nil
+}
+`
+	fset, files := parseSource(t, "sample_helper_scope.go", source)
+	hits := emittedFailureCodes(fset, files, []string{"sample.two"})
+	for _, hit := range hits {
+		if hit.Code == "FAKE_HELPER_SCOPE" {
+			t.Fatalf("scoped helper emission credited to sample.two: %+v", hit)
+		}
+	}
 }
 
 // resolveCode resolves an expression in a failure-code position to its literal,
@@ -1662,6 +1759,23 @@ func narrowScope(scope, all []string) []string {
 		}
 	}
 	return dedupeSorted(out)
+}
+
+// scopedToCommands maps a hit to the commands it can reach. An empty scope
+// before narrowing means the emission is package-global; a non-empty scope that
+// shares nothing with all is a true miss and must not be credited to every cmd.
+func scopedToCommands(scope, all []string) ([]string, bool) {
+	if len(scope) == 0 {
+		return nil, true
+	}
+	if len(all) == 0 {
+		return dedupeSorted(scope), true
+	}
+	narrowed := narrowScope(scope, all)
+	if len(narrowed) == 0 {
+		return nil, false
+	}
+	return narrowed, true
 }
 
 // idConstraints reads the `api.Spec.ID` constraints a condition imposes. The
