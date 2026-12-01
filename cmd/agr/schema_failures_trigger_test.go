@@ -906,6 +906,15 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				invocation := lane.invoke(command)
 				if lane.missingCredentials {
 					invocation.env = nil
+					if command.Name == "instance.mobile.connect" {
+						// Connect resolves ADB before checking credentials. The file
+						// only needs to pass path validation for this case.
+						adb := filepath.Join(t.TempDir(), "adb.exe")
+						if err := os.WriteFile(adb, nil, 0o700); err != nil {
+							t.Fatalf("create ADB fixture: %v", err)
+						}
+						invocation.env = []string{"ADB_PATH=" + adb}
+					}
 				}
 				cases++
 				if got := runObservedFailureCode(t, invocation); got != lane.code {
@@ -1363,13 +1372,34 @@ func loadProductionSources(t *testing.T) map[string]string {
 // comments, and comparisons outside those positions.
 func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
 	t.Helper()
-	counts := map[string]int{}
+	type packageKey struct{ dir, name string }
+	files := make(map[string]*ast.File, len(sources))
+	packageConsts := map[packageKey]map[string]*ast.ValueSpec{}
+	consts := map[*ast.ValueSpec][]ast.Expr{}
 	for path, content := range sources {
 		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
-		consts := emissionConstValues(file)
+		files[path] = file
+		collectEmissionConstValues(file, consts)
+		key := packageKey{filepath.Dir(path), file.Name.Name}
+		pkg := packageConsts[key]
+		if pkg == nil {
+			pkg = map[string]*ast.ValueSpec{}
+			packageConsts[key] = pkg
+		}
+		for name, object := range file.Scope.Objects {
+			if object.Kind == ast.Con {
+				pkg[name] = object.Decl.(*ast.ValueSpec)
+			}
+		}
+	}
+
+	counts := map[string]int{}
+	for path, file := range files {
+		dir := filepath.Dir(path)
+		pkg := packageConsts[packageKey{dir, file.Name.Name}]
 		outputName := ""
 		for _, imp := range file.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
@@ -1381,9 +1411,9 @@ func countEmissionSites(t *testing.T, sources map[string]string) map[string]int 
 				break
 			}
 		}
-		unqualifiedOutput := filepath.ToSlash(filepath.Dir(path)) == "internal/output" || outputName == "."
+		unqualifiedOutput := filepath.ToSlash(dir) == "internal/output" || outputName == "."
 		count := func(expr ast.Expr) {
-			if code := resolveEmissionCode(expr, consts); code != "" {
+			if code := resolveEmissionCode(expr, consts, pkg); code != "" {
 				counts[code]++
 			}
 		}
@@ -1443,11 +1473,10 @@ func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) st
 	return ""
 }
 
-// emissionConstValues records explicit and inherited initializers for each
+// collectEmissionConstValues records explicit and inherited initializers for each
 // const spec. Identifier references are resolved to the declaring spec, so a
 // later local shadow cannot change an earlier alias's value.
-func emissionConstValues(file *ast.File) map[*ast.ValueSpec][]ast.Expr {
-	values := map[*ast.ValueSpec][]ast.Expr{}
+func collectEmissionConstValues(file *ast.File, values map[*ast.ValueSpec][]ast.Expr) {
 	ast.Inspect(file, func(node ast.Node) bool {
 		decl, ok := node.(*ast.GenDecl)
 		if !ok || decl.Tok != token.CONST {
@@ -1463,10 +1492,9 @@ func emissionConstValues(file *ast.File) map[*ast.ValueSpec][]ast.Expr {
 		}
 		return false
 	})
-	return values
 }
 
-func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr) string {
+func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr, packageConsts map[string]*ast.ValueSpec) string {
 	seen := map[*ast.Ident]bool{}
 	for {
 		switch value := ast.Unparen(expr).(type) {
@@ -1476,13 +1504,15 @@ func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr) st
 				return code
 			}
 		case *ast.Ident:
-			if value.Obj == nil || seen[value] {
+			if seen[value] {
 				return ""
 			}
 			seen[value] = true
-			spec, ok := value.Obj.Decl.(*ast.ValueSpec)
-			if !ok {
-				return ""
+			var spec *ast.ValueSpec
+			if value.Obj == nil {
+				spec = packageConsts[value.Name]
+			} else {
+				spec, _ = value.Obj.Decl.(*ast.ValueSpec)
 			}
 			expr = nil
 			for i, initializer := range consts[spec] {
@@ -1547,6 +1577,38 @@ func emit() {
 			}
 		})
 	}
+	t.Run("cross-file package const", func(t *testing.T) {
+		counts := countEmissionSites(t, map[string]string{
+			"sample/codes.go": `package sample
+const a = "AUTH_FAILED"
+`,
+			"sample/aliases.go": `package sample
+const (
+	b = a
+	c
+)
+`,
+			"sample/emit.go": `package sample
+import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+func emit() {
+	const earlier = c
+	const c = "OTHER"
+	_ = out.NewAuthError(earlier, "denied", "fix")
+	_ = out.Failure{Code: c}
+}
+func emitLocalVariable() {
+	c := "RUNTIME_CODE"
+	_ = out.Failure{Code: c}
+}
+`,
+			"elsewhere/codes.go": `package sample
+const a = "WRONG_PACKAGE"
+`,
+		})
+		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || len(counts) != 2 {
+			t.Fatalf("emissions = %v, want one each for AUTH_FAILED and OTHER", counts)
+		}
+	})
 }
 
 // declaredFailureCLITrigger builds a table entry that runs one isolated CLI
