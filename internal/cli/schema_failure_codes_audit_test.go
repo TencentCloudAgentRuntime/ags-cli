@@ -470,7 +470,10 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "tool.get", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "tool.fork", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "tool.update", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
+	{Command: "tool.create", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "instance.get", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.create", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
+	{Command: "instance.login", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.delete", Code: "INSTANCE_NOT_FOUND", Via: "DeleteInstance"},
 	{Command: "instance.update", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 
@@ -495,6 +498,11 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.mobile.connect", Code: "PORT_IN_USE", Via: "tunnel child failure payload"},
 	{Command: "instance.mobile.connect", Code: "TUNNEL_AUTH_FAILED", Via: "tunnel child failure payload"},
 	{Command: "instance.mobile.connect", Code: "TUNNEL_ERROR", Via: "tunnel child failure payload"},
+
+	// harness.revision.create --publish --wait delegates publication polling to publish.Publish.
+	{Command: "harness.revision.create", Code: "WAIT_FAILED", Via: "publish.Publish"},
+	{Command: "harness.revision.create", Code: "WAIT_PREEMPTED", Via: "publish.Publish"},
+	{Command: "harness.revision.create", Code: "WAIT_TIMEOUT", Via: "publish.Publish"},
 }
 
 // viaHints maps a runtime boundary to the tokens its call site leaves in the
@@ -515,6 +523,7 @@ var viaHints = map[string][]string{
 	"integer positional parser":       {"common.default_int", "ParsePositionalInt("},
 	"RejectAliasConflicts":            {"RejectAliasConflicts = true"},
 	"tunnel child failure payload":    {"StartTunnel"},
+	"publish.Publish":                 {"publish.Publish("},
 }
 
 func lookupRuntimeMapping(code string, audit commandAudit) (runtimeMapping, bool) {
@@ -628,8 +637,10 @@ func (i *auditIndex) command(t *testing.T, name string) commandAudit {
 				audit.emitted[hit.Code] = true
 			}
 		}
-		for code := range reachableHelperCodesInPackage(t, auditBuildContext(), filepath.Join(i.root, filepath.FromSlash(pkg.dir)), i.helpers) {
-			audit.helperCodes[code] = true
+		for _, hit := range helperCallEmissionsFor(t, auditBuildContext(), filepath.Join(i.root, filepath.FromSlash(pkg.dir)), i.helpers, []string{name}) {
+			if len(hit.Scope) == 0 || slices.Contains(hit.Scope, name) {
+				audit.helperCodes[hit.Code] = true
+			}
 		}
 	}
 	return audit
@@ -674,32 +685,6 @@ const modulePathPrefix = "github.com/TencentCloudAgentRuntime/ags-cli/"
 
 func modulePath(rel string) string { return modulePathPrefix + rel }
 
-// reachableHelperCodesInPackage grants only the helper-contract codes a package
-// actually references when building its failure list or handler.
-func reachableHelperCodesInPackage(t *testing.T, ctx build.Context, absDir string, groups map[string]map[string][]string) map[string]bool {
-	t.Helper()
-	out := map[string]bool{}
-	files := activeGoFiles(t, ctx, absDir)
-	if len(files) == 0 {
-		return out
-	}
-	_, parsed := parseGoFiles(t, absDir, files)
-	for _, file := range parsed {
-		imports := fileImportMap(file)
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			for _, code := range codesFromHelperCall(call, imports, groups) {
-				out[code] = true
-			}
-			return true
-		})
-	}
-	return out
-}
-
 func fileImportMap(file *ast.File) map[string]string {
 	out := map[string]string{}
 	for _, imp := range file.Imports {
@@ -740,12 +725,122 @@ func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups m
 	if !ok {
 		return nil
 	}
+	if codes, ok := resourceWaitHelperCodes(pkgPath, funcName, call); ok {
+		return codes
+	}
+	if codes, ok := acpClientHelperCodes(pkgPath, funcName); ok {
+		return codes
+	}
+	if codes, ok := harnessCLIHelperCodes(pkgPath, funcName, call, groups); ok {
+		return codes
+	}
 	if fg, ok := groups[pkgPath]; ok {
 		if codes, ok := fg[funcName]; ok {
 			return codes
 		}
 	}
 	return nil
+}
+
+func resourceWaitHelperCodes(pkgPath, funcName string, call *ast.CallExpr) ([]string, bool) {
+	if pkgPath != modulePath("internal/commands/internal/resourcewait") {
+		return nil, false
+	}
+	switch funcName {
+	case "WaitForDeploymentDeletion", "WaitForHarnessDeletion", "WaitForTool", "WaitForInstance":
+		return []string{"WAIT_FAILED", "WAIT_TIMEOUT"}, true
+	case "WaitForHarnessRevisionPublish":
+		return []string{"WAIT_FAILED", "WAIT_PREEMPTED", "WAIT_TIMEOUT"}, true
+	case "WaitForInstanceWithPolicy", "WaitForToolWithPolicy":
+		switch resourceWaitOperationFromCall(call) {
+		case "delete":
+			// Bulk instance/tool delete handlers aggregate per-item wait errors
+			// into PARTIAL_DELETE_FAILED rather than returning WAIT_TIMEOUT.
+			return nil, true
+		case "get", "update":
+			return []string{"WAIT_FAILED", "WAIT_TIMEOUT"}, true
+		default:
+			return []string{"WAIT_FAILED", "WAIT_PREEMPTED", "WAIT_TIMEOUT"}, true
+		}
+	default:
+		return nil, false
+	}
+}
+
+func harnessCLIHelperCodes(pkgPath, funcName string, call *ast.CallExpr, groups map[string]map[string][]string) ([]string, bool) {
+	if pkgPath != modulePath("internal/commands/internal/harnesscli") {
+		return nil, false
+	}
+	switch funcName {
+	case "List":
+		return []string{"DUPLICATE_FILTER", "FLAG_CONFLICT", "INVALID_FILTER", "INVALID_PAGINATION", "INVALID_TAG"}, true
+	case "ToolFilters":
+		return []string{"DUPLICATE_FILTER", "INVALID_FILTER", "INVALID_TAG", "INVALID_TOOL_TYPE"}, true
+	case "BuildUpdateRequest":
+		// --session-space-id '' clears the session space on update; INVALID_SESSION_SPACE is create-only.
+		return withoutFailureCodes(groups[pkgPath][funcName], "INVALID_SESSION_SPACE"), true
+	case "BuildProviderRequest":
+		// Dual stdin hits REQUEST_FLAG_CONFLICT first; create (update=false) never emits NOTHING_TO_UPDATE.
+		if len(call.Args) >= 3 {
+			if ident, ok := call.Args[2].(*ast.Ident); ok && ident.Name == "false" {
+				return withoutFailureCodes(groups[pkgPath][funcName], "STDIN_CONFLICT", "NOTHING_TO_UPDATE"), true
+			}
+		}
+		return withoutFailureCodes(groups[pkgPath][funcName], "STDIN_CONFLICT"), true
+	default:
+		return nil, false
+	}
+}
+
+func withoutFailureCodes(codes []string, drop ...string) []string {
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		if !slices.Contains(drop, code) {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+func acpClientHelperCodes(pkgPath, funcName string) ([]string, bool) {
+	if pkgPath != modulePath("internal/commands/internal/acpclient") {
+		return nil, false
+	}
+	switch funcName {
+	case "Classify", "ServeStdio", "Connect", "Probe":
+		return []string{"ACP_AUTH_FAILED", "ACP_HTTP_ERROR", "ACP_UNAVAILABLE", "ACP_UNREACHABLE"}, true
+	default:
+		return nil, false
+	}
+}
+
+func resourceWaitOperationFromCall(call *ast.CallExpr) string {
+	if len(call.Args) < 4 {
+		return ""
+	}
+	policy := call.Args[3]
+	policyCall, ok := policy.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	name, _, ok := calleeInfo(policyCall.Fun)
+	if !ok || !strings.HasSuffix(name, "Policy") {
+		return ""
+	}
+	if len(policyCall.Args) == 0 {
+		return ""
+	}
+	switch arg := policyCall.Args[0].(type) {
+	case *ast.SelectorExpr:
+		if arg.Sel.Name == "" {
+			return ""
+		}
+		return strings.ToLower(strings.TrimPrefix(arg.Sel.Name, "Operation"))
+	case *ast.Ident:
+		return strings.ToLower(strings.TrimPrefix(arg.Name, "Operation"))
+	default:
+		return ""
+	}
 }
 
 // helperRuntimeFailureGroups maps each helper module and exported runtime
@@ -779,12 +874,11 @@ func helperRuntimeFailureGroups(t *testing.T, root string, ctx build.Context) ma
 					continue
 				}
 				name := fn.Name.Name
-				bodyStart := fset.Position(fn.Body.Pos()).Offset
-				bodyEnd := fset.Position(fn.Body.End()).Offset
+				bodyStart := fn.Body.Pos()
+				bodyEnd := fn.Body.End()
 				var codes []string
 				for _, hit := range allHits {
-					offset := hit.Pos.Offset
-					if offset < bodyStart || offset > bodyEnd {
+					if hit.Start < bodyStart || hit.Start > bodyEnd {
 						continue
 					}
 					if !slices.Contains(codes, hit.Code) {
@@ -853,6 +947,7 @@ func helperCallEmissionsFor(t *testing.T, ctx build.Context, absDir string, grou
 				hits = append(hits, failureCodeHit{
 					Code:  code,
 					Pos:   fset.Position(call.Pos()),
+					Start: call.Pos(),
 					Scope: narrowScope(scope, all),
 				})
 			}
@@ -895,7 +990,7 @@ func expandHelperRuntimeCodes(direct map[string][]string, callGraph map[string][
 func helperCallIsRuntime(call *ast.CallExpr, parents map[ast.Node]ast.Node) bool {
 	chain := chainToFile(call, parents)
 	for _, node := range chain {
-		if lit, ok := node.(*ast.FuncLit); ok && isCommandHandlerFuncLit(lit, parents) {
+		if lit, ok := node.(*ast.FuncLit); ok && (isCommandHandlerFuncLit(lit, parents) || isWorkflowHandlerFuncLit(lit, parents)) {
 			return true
 		}
 	}
@@ -914,8 +1009,20 @@ func isCommandHandlerFuncLit(lit *ast.FuncLit, parents map[ast.Node]ast.Node) bo
 	if !ok {
 		return false
 	}
+	name, _, ok := calleeInfo(call.Fun)
+	return ok && name == "HandlerFunc"
+}
+
+func isWorkflowHandlerFuncLit(lit *ast.FuncLit, parents map[ast.Node]ast.Node) bool {
+	call, ok := parents[lit].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
 	name, pkg, ok := calleeInfo(call.Fun)
-	return ok && pkg == "" && name == "HandlerFunc"
+	if !ok {
+		return false
+	}
+	return pkg != "" && (name == "Mixed" || name == "API")
 }
 
 func isDescriptorWiringFunc(name string) bool {
@@ -1046,6 +1153,7 @@ func commandIDsIn(t *testing.T, dir string, names []string) []string {
 type failureCodeHit struct {
 	Code  string
 	Pos   token.Position
+	Start token.Pos
 	Scope []string
 }
 
@@ -1069,9 +1177,12 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 			if len(scope) == 0 {
 				scope = callScopes[enclosingFunc(chainToFile(node, parents))]
 			}
-			hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Scope: narrowScope(scope, all)})
+			hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Start: node.Pos(), Scope: narrowScope(scope, all)})
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
+			if node == nil {
+				return true
+			}
 			consts := stringConstsAt(node, parents, pkgConsts, file)
 			switch n := node.(type) {
 			case *ast.CallExpr:
@@ -1252,26 +1363,30 @@ func packageLevelStringConsts(files []*ast.File) map[string]string {
 // stringConstsAt merges package-level consts with each enclosing block along
 // the chain so a function-local alias shadows siblings without leaking.
 func stringConstsAt(node ast.Node, parents map[ast.Node]ast.Node, packageConsts map[string]string, file *ast.File) map[string]string {
+	if node == nil {
+		return map[string]string{}
+	}
 	chain := chainToFile(node, parents)
 	merged := map[string]string{}
 	for key, value := range packageConsts {
 		merged[key] = value
 	}
 	// chain[0] is node; walk outward so inner blocks win.
+	before := node.Pos()
 	for i := len(chain) - 1; i >= 0; i-- {
 		switch block := chain[i].(type) {
 		case *ast.FuncDecl:
 			if block.Body != nil {
-				mergeBlockConsts(merged, block.Body)
+				mergeBlockConstsBefore(merged, block.Body, before)
 			}
 		case *ast.BlockStmt:
-			mergeBlockConsts(merged, block)
+			mergeBlockConstsBefore(merged, block, before)
 		}
 	}
 	return merged
 }
 
-func mergeBlockConsts(into map[string]string, block *ast.BlockStmt) {
+func mergeBlockConstsBefore(into map[string]string, block *ast.BlockStmt, before token.Pos) {
 	for iter := 0; iter < maxConstResolutionIterations; iter++ {
 		changed := false
 		for _, stmt := range block.List {
@@ -1283,7 +1398,13 @@ func mergeBlockConsts(into map[string]string, block *ast.BlockStmt) {
 			if !ok || gen.Tok != token.CONST {
 				continue
 			}
-			if mergeValueSpecs(into, gen.Specs) {
+			var specs []ast.Spec
+			for _, spec := range gen.Specs {
+				if spec.End() < before {
+					specs = append(specs, spec)
+				}
+			}
+			if len(specs) > 0 && mergeValueSpecs(into, specs) {
 				changed = true
 			}
 		}
@@ -1384,6 +1505,65 @@ func two() {
 	}
 	if byCode["CODE_A"] == "" || byCode["CODE_B"] == "" {
 		t.Fatalf("emissions = %v, want CODE_A and CODE_B", byCode)
+	}
+
+	const shadowSource = `package sample
+
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+
+const sharedCode = "PACKAGE_CODE"
+
+func shadow() {
+	_ = sharedCode
+	const sharedCode = "LOCAL_CODE"
+	_ = output.NewUsageError(sharedCode, "shadow", "")
+}
+`
+	fset, files = parseSource(t, "shadow.go", shadowSource)
+	pkgConsts = packageLevelStringConsts(files)
+	parents = parentIndex(files[0])
+	var localDeclPos token.Pos
+	var beforeRef *ast.Ident
+	ast.Inspect(files[0], func(n ast.Node) bool {
+		if fn, ok := n.(*ast.FuncDecl); ok && fn.Name.Name == "shadow" && fn.Body != nil && localDeclPos == 0 {
+			for _, stmt := range fn.Body.List {
+				declStmt, ok := stmt.(*ast.DeclStmt)
+				if !ok {
+					continue
+				}
+				gen, ok := declStmt.Decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.CONST {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "sharedCode" {
+						continue
+					}
+					localDeclPos = vs.Pos()
+				}
+			}
+		}
+		if id, ok := n.(*ast.Ident); ok {
+			if id.Name != "sharedCode" || id.Obj != nil || localDeclPos == 0 {
+				return true
+			}
+			if id.Pos() < localDeclPos && (beforeRef == nil || id.Pos() < beforeRef.Pos()) {
+				beforeRef = id
+			}
+		}
+		return true
+	})
+	if beforeRef == nil {
+		t.Fatal("no reference before shadowing local const")
+	}
+	if got, ok := resolveCode(beforeRef, stringConstsAt(beforeRef, parents, pkgConsts, files[0])); !ok || got != "PACKAGE_CODE" {
+		t.Fatalf("reference before local const resolved to %q (ok=%t), want PACKAGE_CODE", got, ok)
+	}
+	for _, hit := range emittedFailureCodes(fset, files, nil) {
+		if hit.Code != "LOCAL_CODE" {
+			t.Fatalf("emission = %s, want only LOCAL_CODE after shadowing", hit.Code)
+		}
 	}
 }
 

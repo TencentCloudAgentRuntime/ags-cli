@@ -161,7 +161,13 @@ func runObservedFailureCode(t *testing.T, inv cliInvocation) string {
 	return code
 }
 
-func runObservedFailureWithExit(t *testing.T, inv cliInvocation) (code string, exit int) {
+func runObservedFailureWithStdout(t *testing.T, inv cliInvocation) (code string, exit int, stdout string) {
+	t.Helper()
+	code, exit, stdout, _ = runObservedFailureCapture(t, inv)
+	return code, exit, stdout
+}
+
+func runObservedFailureCapture(t *testing.T, inv cliInvocation) (code string, exit int, stdout, stderr string) {
 	t.Helper()
 	home := t.TempDir()
 	if inv.home != nil {
@@ -175,22 +181,43 @@ func runObservedFailureWithExit(t *testing.T, inv cliInvocation) (code string, e
 	cmd.Env = append(isolatedSubprocessEnv(home), inv.env...)
 	cmd.Env = append(cmd.Env, "GOCOVERDIR="+t.TempDir(), declaredFailuresHelperEnv+"=1")
 	cmd.Stdin = stdin
-	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stdoutBuf, stderrBuf strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdoutBuf, &stderrBuf
 	err := cmd.Run()
+	stdout = stdoutBuf.String()
+	stderr = stderrBuf.String()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			exit = exitErr.ExitCode()
 		} else {
-			t.Fatalf("run agr %s: %v (stderr=%s)", strings.Join(inv.args, " "), err, stderr.String())
+			t.Fatalf("run agr %s: %v (stderr=%s)", strings.Join(inv.args, " "), err, stderr)
 		}
 	}
-	code, ok := failureCodeFromOutput(stdout.String(), stderr.String())
+	var ok bool
+	code, ok = failureCodeFromOutput(stdout, stderr)
 	if !ok {
-		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout.String(), stderr.String())
+		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout, stderr)
 	}
-	return code, exit
+	return code, exit, stdout, stderr
+}
+
+// failureCodeFromStdoutJSON decodes Failure.Code from stdout JSON only.
+func failureCodeFromStdoutJSON(stdout string) (string, bool) {
+	start := strings.Index(stdout, "{")
+	if start < 0 {
+		return "", false
+	}
+	var envelope struct {
+		Failure *struct{ Code string } `json:"Failure"`
+	}
+	if err := json.Unmarshal([]byte(stdout[start:]), &envelope); err != nil {
+		return "", false
+	}
+	if envelope.Failure == nil || envelope.Failure.Code == "" {
+		return "", false
+	}
+	return envelope.Failure.Code, true
 }
 
 // failureCodeFromOutput extracts the structured Failure.Code from either the
@@ -545,7 +572,16 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			// flag that needs a parent flag) supply the omitted half through
 			// ruleLaneExtraArgsInputs instead.
 			applies: func(c failureCatalogCommand) bool {
-				return (c.SupportsRequest && c.hasFlagOnlyRequiredMember()) || c.declares("MISSING_REQUIRED_FLAG")
+				if (c.SupportsRequest && c.hasFlagOnlyRequiredMember()) || c.declares("MISSING_REQUIRED_FLAG") {
+					return true
+				}
+				key := ruleLaneKey("MISSING_REQUIRED_FLAG", c.Name)
+				_, pinned := ruleLaneExtraArgsInputs[key]
+				if pinned {
+					return true
+				}
+				_, pinned = ruleLaneStdin[key]
+				return pinned
 			},
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				key := ruleLaneKey("MISSING_REQUIRED_FLAG", command.Name)
@@ -895,12 +931,15 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					t.Errorf("succeeded-envelope path: got %s, want %s", got, lane.code)
 				}
 				help := cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}}
-				code, exit := runObservedFailureWithExit(t, help)
+				_, exit, stdout := runObservedFailureWithStdout(t, help)
 				if exit != 2 {
 					t.Errorf("help --jq: exit = %d, want 2", exit)
 				}
-				if code != lane.code {
-					t.Errorf("help --jq: got %s, want %s", code, lane.code)
+				code, ok := failureCodeFromStdoutJSON(stdout)
+				if !ok {
+					t.Errorf("help --jq: stdout is not a valid JSON failure envelope:\n%s", stdout)
+				} else if code != lane.code {
+					t.Errorf("help --jq: Failure.Code = %s, want %s", code, lane.code)
 				}
 			}
 			t.Logf("%s: %d command(s) triggered, %d excluded", lane.code, cases, excluded)
@@ -1331,16 +1370,15 @@ func loadProductionSources(t *testing.T) map[string]string {
 func countEmissionSites(sources map[string]string, code string) int {
 	literal := strconv.Quote(code)
 	markers := []string{"NewUsageError", "NewNotFoundError", "NewAuthError", "NewConflictError", "NewCLIError", "daemonFailure", "Code:"}
+	emissionArg := regexp.MustCompile(`(?:NewUsageError|NewNotFoundError|NewAuthError|NewConflictError|NewCLIError)\(\s*([A-Za-z_]\w*)`)
 	count := 0
 	for path, content := range sources {
 		switch filepath.Base(path) {
 		case "explain.go", "schema.go", "failurecodes.go":
 			continue
 		}
+		aliases := stringConstAliases(content, code)
 		for _, line := range strings.Split(content, "\n") {
-			if !strings.Contains(line, literal) {
-				continue
-			}
 			trimmed := strings.TrimSpace(line)
 			if strings.Contains(line, "Failures") || strings.HasPrefix(trimmed, "//") ||
 				strings.Contains(trimmed, "==") || strings.Contains(trimmed, "!=") ||
@@ -1354,12 +1392,43 @@ func countEmissionSites(sources map[string]string, code string) int {
 					break
 				}
 			}
-			if hasMarker {
+			if !hasMarker {
+				continue
+			}
+			if strings.Contains(line, literal) {
+				count++
+				continue
+			}
+			if matches := emissionArg.FindStringSubmatch(line); len(matches) == 2 && aliases[matches[1]] {
 				count++
 			}
 		}
 	}
 	return count
+}
+
+// stringConstAliases collects identifier names that resolve to code in one file.
+func stringConstAliases(content, code string) map[string]bool {
+	literal := strconv.Quote(code)
+	aliases := map[string]bool{}
+	assignLiteral := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*` + regexp.QuoteMeta(literal))
+	assignIdent := regexp.MustCompile(`\bconst\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)`)
+	for _, match := range assignLiteral.FindAllStringSubmatch(content, -1) {
+		aliases[match[1]] = true
+	}
+	for iter := 0; iter < 16; iter++ {
+		changed := false
+		for _, match := range assignIdent.FindAllStringSubmatch(content, -1) {
+			if aliases[match[2]] && !aliases[match[1]] {
+				aliases[match[1]] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return aliases
 }
 
 // declarationMember matches a bare list member such as `"A", "B",`.

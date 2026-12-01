@@ -5,16 +5,14 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Bug Fixes
-- Missing required positional arguments now consistently report
-  `MISSING_REQUIRED_ARG` (kind `usage`, exit 2) whether they are omitted from
-  the command line or from a `--request` payload, except where a command keeps
-  a dedicated separator rule (`instance exec` without `--` still reports
-  `MISSING_COMMAND_SEPARATOR`; `agr api call --request '{}'` without an action
-  still reports `MISSING_ACTION`). `agr help -o json --jq` with an invalid
-  expression now returns a JSON failure envelope and exit code 2
-  (`INVALID_JQ_EXPRESSION`). `agr schema` publishes the failure codes each
-  command can actually return, the positional `Required` and `Variadic`
-  metadata, and `SupportsDryRun`, and `agr explain` documents those codes.
+- Document locally declared failure codes in `agr schema` and `agr explain`,
+  align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
+  structured JSON failure envelope with exit code 2 for `agr help -o json --jq`
+  when the `--jq` expression is invalid (`INVALID_JQ_EXPRESSION`). This
+  continues the command-line and `--request` `MISSING_REQUIRED_ARG` contract
+  from #182, and adds schema invariants for declared failure reachability, after-dash
+  argument forwarding, and explain guidance for wait, browser-open, and data-plane
+  session failures.
 
 ## [0.9.0-preview.1] - 2026-11-20
 

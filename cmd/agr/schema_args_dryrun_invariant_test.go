@@ -421,6 +421,20 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 	if len(probe.multiTail) > 1 && !tail.Variadic {
 		t.Fatalf("%s: runtime accepts %d tail words after --, so the tail must publish Variadic=true", schema.Name, len(probe.multiTail))
 	}
+	cmdMulti, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	if err != nil {
+		t.Fatalf("build %s for BuildRequest probe: %v", schema.Name, err)
+	}
+	if err := cmdMulti.ParseFlags(cobraMulti); err != nil {
+		t.Fatalf("%s: ParseFlags %v: %v", schema.Name, cobraMulti, err)
+	}
+	req, err := cmdtree.BuildRequest(cmdMulti, mod.Descriptor.Spec, cmdMulti.Flags().Args(), command.Deps{})
+	if err != nil {
+		t.Fatalf("%s: BuildRequest %v: %v", schema.Name, cobraMulti, err)
+	}
+	if got := req.Args[req.DashPos:]; !slices.Equal(got, probe.multiTail) {
+		t.Fatalf("%s: BuildRequest tail = %v, want %v (DashPos=%d)", schema.Name, got, probe.multiTail, req.DashPos)
+	}
 
 	cobraEmpty := append(slices.Clone(probe.prefix), "--")
 	emptyParse := parseDash(t, mod, cobraEmpty)

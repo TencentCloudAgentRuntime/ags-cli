@@ -3007,6 +3007,7 @@
           "CONFLICTING_FLAGS",
           "MISSING_REQUIRED_FLAG",
           "INTERNAL_ERROR",
+          "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",
@@ -3893,6 +3894,7 @@
         "Failures": [
           "TTY_REQUIRED",
           "DATA_PLANE_SESSION_ERROR",
+          "INSTANCE_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -8777,6 +8779,7 @@
           "CLIENT_TOKEN_CONFLICT",
           "MISSING_REQUIRED_FLAG",
           "INTERNAL_ERROR",
+          "TOOL_NOT_FOUND",
           "WAIT_FAILED",
           "WAIT_PREEMPTED",
           "WAIT_TIMEOUT",

@@ -618,7 +618,7 @@ func meaningForLocalFailure(code string) string {
 	case "EMPTY_DEPLOYMENT_TOKEN":
 		return "The control plane returned an empty Deployment access token."
 	case "BROWSER_OPEN_FAILED":
-		return "The browser launcher could not be started; the console URL is still available in the output."
+		return "The browser launcher could not be started."
 	case "PROMPT_FAILED":
 		return "The ACP session reported a failed prompt turn. The outcome is unknown and was not resent."
 	case "SESSION_CREATE_FAILED":
@@ -731,7 +731,7 @@ func meaningForLocalFailure(code string) string {
 func fixForLocalFailure(code string) []string {
 	switch code {
 	case "WAIT_TIMEOUT":
-		return []string{"Check the operation outcome first: read the resource status with the matching get command, because the awaited change may still apply on the server.", "Continue waiting by rerunning the command with --wait only when the resource has not reached the expected state."}
+		return []string{"Check whether the resource already exists and read its status with the matching get command (for example agr instance get <id> or agr tool get <id>).", "Continue waiting on that existing resource with --wait rather than re-submitting a create command."}
 	case "PROMPT_TIMEOUT":
 		return []string{"Raise --timeout, or continue with --session-id and --affinity-id."}
 	case "WEB_READY_TIMEOUT":
@@ -745,8 +745,10 @@ func fixForLocalFailure(code string) []string {
 	case "EMPTY_DEPLOYMENT_TOKEN":
 		return []string{"Retry the command; if it persists, check Deployment token permissions.", "Run: agr doctor"}
 	case "BROWSER_OPEN_FAILED":
-		return []string{"Rerun with --no-open --show-token to print the credential-bearing AccessURL, then open it manually; the failed launch printed no URL."}
-	case "PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
+		return []string{"Rerun with --no-open --show-token to print the credential-bearing AccessURL, then open it manually."}
+	case "DATA_PLANE_SESSION_ERROR":
+		return []string{"Run: agr instance get <id>", "Rerun: agr instance login <id> --debug"}
+	case "PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED":
 		return []string{"Run: agr harness endpoint <id> --check", "Rerun with --debug to inspect the redacted ACP error chain."}
 	case "DEPLOYMENT_NOT_ACTIVE":
 		return []string{"Wait for the Deployment to become ACTIVE, then retry.", "Run: agr harness status <id>"}

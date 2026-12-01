@@ -67,6 +67,10 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "--no-open",
 		},
 		{
+			code: "DATA_PLANE_SESSION_ERROR", kind: output.KindGenericError, exit: output.ExitGenericError,
+			fixContains: "instance get",
+		},
+		{
 			code: "INVALID_POSITIONAL_ARG", kind: output.KindUsage, exit: output.ExitUsage,
 			fixContains: "integer",
 		},
@@ -100,9 +104,37 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			}
 			if tt.code == "DOCTOR_CHECKS_FAILED" {
 				meaning := strings.ToLower(explained.Meaning)
-				if !strings.Contains(meaning, "exit 4") || !strings.Contains(meaning, "auth") ||
-					!strings.Contains(meaning, "exit 1") || !strings.Contains(meaning, "network") {
-					t.Errorf("Meaning = %q, want explicit auth/exit 4 and network/exit 1 guidance", explained.Meaning)
+				authExit := strings.Index(meaning, "kind=auth (exit 4")
+				netExit := strings.Index(meaning, "kind=network (exit 1")
+				if authExit < 0 || netExit < 0 || authExit > netExit {
+					t.Errorf("Meaning = %q, want auth paired with exit 4 before network paired with exit 1", explained.Meaning)
+				}
+			}
+			if tt.code == "WAIT_TIMEOUT" {
+				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
+				if !strings.Contains(combined, "re-submitting") && !strings.Contains(combined, "re-submit") {
+					t.Errorf("WAIT_TIMEOUT guidance must steer to waiting on an existing resource, not rerunning create")
+				}
+				if strings.Contains(combined, "rerun") && strings.Contains(combined, "create") {
+					t.Errorf("WAIT_TIMEOUT must not advise rerunning a create command")
+				}
+			}
+			if tt.code == "BROWSER_OPEN_FAILED" {
+				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
+				if strings.Contains(combined, "url is still available") || strings.Contains(combined, "printed no url") {
+					t.Errorf("BROWSER_OPEN_FAILED must not claim whether a URL was printed")
+				}
+				if !strings.Contains(combined, "--no-open") || !strings.Contains(combined, "--show-token") {
+					t.Errorf("BROWSER_OPEN_FAILED fix must mention --no-open --show-token")
+				}
+			}
+			if tt.code == "DATA_PLANE_SESSION_ERROR" {
+				combined := strings.ToLower(explained.Meaning + " " + strings.Join(explained.Fix, " "))
+				if strings.Contains(combined, "harness") || strings.Contains(combined, "acp") {
+					t.Errorf("DATA_PLANE_SESSION_ERROR must guide sandbox instance login users, not Harness/ACP")
+				}
+				if !strings.Contains(combined, "instance get") || !strings.Contains(combined, "instance login") {
+					t.Errorf("DATA_PLANE_SESSION_ERROR fix must mention instance get and instance login")
 				}
 			}
 			if !slices.ContainsFunc(explained.Fix, func(fix string) bool {
