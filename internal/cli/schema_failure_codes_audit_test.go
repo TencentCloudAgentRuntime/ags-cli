@@ -26,6 +26,7 @@ package cli_test
 // TestDeclaredFailureCodesReachableWithinPackage, both deterministically.
 
 import (
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/importer"
@@ -125,9 +126,6 @@ func hasJSONFlag(s commandSchema) bool {
 
 // These shared emitters depend on runtime metadata omitted from the schema.
 var descriptorCodePredicates = map[string]func(command.Descriptor, commandSchema) bool{
-	"MISSING_CLOUD_CREDENTIALS": func(desc command.Descriptor, schema commandSchema) bool {
-		return schema.RequiresAuth && !desc.Spec.AggregatesCloudFailures
-	},
 	"CONFLICTING_FLAGS": func(desc command.Descriptor, _ commandSchema) bool {
 		return slices.ContainsFunc(desc.Spec.Flags, func(flag command.FlagSpec) bool {
 			return flag.RejectAliasConflicts && len(flag.Aliases) > 0
@@ -561,31 +559,11 @@ func TestDescriptorFailureApplicability(t *testing.T) {
 			testDescriptorFailureCode(t, desc, "INVALID_POSITIONAL_ARG", tc.applies)
 		})
 	}
-
-	for _, tc := range []struct {
-		name                     string
-		requiresAuth, aggregates bool
-	}{
-		{name: "cloud command", requiresAuth: true},
-		{name: "aggregates cloud failures", requiresAuth: true, aggregates: true},
-		{name: "local command"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			desc := command.Descriptor{Spec: command.Spec{ID: "sample.delete", AggregatesCloudFailures: tc.aggregates}}
-			schema := commandSchema{Name: desc.Spec.ID, RequiresAuth: tc.requiresAuth}
-			testDescriptorFailureForSchema(t, desc, schema, "MISSING_CLOUD_CREDENTIALS", tc.requiresAuth && !tc.aggregates)
-		})
-	}
 }
 
 func testDescriptorFailureCode(t *testing.T, desc command.Descriptor, code string, applies bool) {
 	t.Helper()
 	schema := commandSchema{Name: desc.Spec.ID, Failures: desc.Spec.Failures}
-	testDescriptorFailureForSchema(t, desc, schema, code, applies)
-}
-
-func testDescriptorFailureForSchema(t *testing.T, desc command.Descriptor, schema commandSchema, code string, applies bool) {
-	t.Helper()
 	missing := undeclaredDescriptorFailureCodes(desc, schema)
 	if slices.Contains(missing, code) != applies {
 		t.Errorf("%s missing failure codes = %v, want %s reported missing = %t", desc.Spec.ID, missing, code, applies)
@@ -597,6 +575,79 @@ func testDescriptorFailureForSchema(t *testing.T, desc command.Descriptor, schem
 	audit := commandAudit{name: desc.Spec.ID}
 	if got := audit.observes(code, desc, schema); got != applies {
 		t.Errorf("%s declares %s, reachability = %t, want %t", desc.Spec.ID, code, got, applies)
+	}
+}
+
+const missingCloudCredentials = "MISSING_CLOUD_CREDENTIALS"
+
+// A partial delete result is evidence of aggregation in one path. Check the
+// request form as well: tool.delete propagates credential errors in that form.
+func observedCloudFailureAggregation(t *testing.T, audit commandAudit, schema commandSchema) bool {
+	t.Helper()
+	const partialDelete = "PARTIAL_DELETE_FAILED"
+	if !audit.emitted[partialDelete] && !audit.helperCodes[partialDelete] {
+		return false
+	}
+	if len(schema.Args) != 1 || schema.Args[0].AfterDash {
+		t.Fatalf("%s emits %s but the credential probe needs a single resource ID argument", schema.Name, partialDelete)
+	}
+	args := strings.Split(schema.Name, ".")
+	if schema.SupportsRequest {
+		args = append(args, "--request", fmt.Sprintf(`{%q:"invariant-id"}`, schema.Args[0].Name))
+	} else {
+		args = append(args, "invariant-id")
+	}
+	code := decodeEnvelopeFailure(t, runSchemaCLI(t, jsonArgs(append(args, "--non-interactive")...)...))
+	switch code {
+	case partialDelete:
+		return true
+	case missingCloudCredentials:
+		return false
+	default:
+		t.Fatalf("%s without credentials returned %s, want %s or %s", schema.Name, code, partialDelete, missingCloudCredentials)
+		return false
+	}
+}
+
+func checkCloudCredentialContract(schema commandSchema, descriptorAggregates, observedAggregates bool) error {
+	wantCredentials := schema.RequiresAuth && !observedAggregates
+	declaresCredentials := schema.declares(missingCloudCredentials)
+	if descriptorAggregates != observedAggregates || (schema.RequiresAuth && declaresCredentials != wantCredentials) {
+		return fmt.Errorf("%s: descriptor AggregatesCloudFailures = %t, observed aggregation = %t, schema declares %s = %t (want %t)",
+			schema.Name, descriptorAggregates, observedAggregates, missingCloudCredentials, declaresCredentials, wantCredentials)
+	}
+	return nil
+}
+
+func TestCloudCredentialContractRejectsDescriptorDrift(t *testing.T) {
+	for _, tc := range []struct {
+		command            string
+		observedAggregates bool
+	}{
+		{command: "instance.delete", observedAggregates: true},
+		{command: "tool.list"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			schema := commandSchema{Name: tc.command, RequiresAuth: true}
+			if !tc.observedAggregates {
+				schema.Failures = []string{missingCloudCredentials}
+			}
+			if err := checkCloudCredentialContract(schema, tc.observedAggregates, tc.observedAggregates); err != nil {
+				t.Fatal(err)
+			}
+			// Mutate the descriptor and its derived schema in the same direction.
+			if tc.observedAggregates {
+				schema.Failures = []string{missingCloudCredentials}
+			} else {
+				schema.Failures = nil
+			}
+			if err := checkCloudCredentialContract(schema, !tc.observedAggregates, tc.observedAggregates); err == nil {
+				t.Fatal("accepted descriptor and schema that disagree with runtime aggregation")
+			}
+			if err := checkCloudCredentialContract(schema, tc.observedAggregates, tc.observedAggregates); err == nil {
+				t.Fatal("accepted schema that disagrees with runtime aggregation")
+			}
+		})
 	}
 }
 
@@ -962,6 +1013,10 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 		schema := catalog[name]
 		audit := index.command(t, name)
 		module, _ := registry.Lookup(name)
+		aggregates := observedCloudFailureAggregation(t, audit, schema)
+		if err := checkCloudCredentialContract(schema, module.Descriptor.Spec.AggregatesCloudFailures, aggregates); err != nil {
+			t.Error(err)
+		}
 		for _, code := range schema.Failures {
 			if applies := frameworkCodePredicates[code]; applies != nil && applies(schema) {
 				continue
@@ -970,6 +1025,9 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 				continue
 			}
 			checked++
+			if code == missingCloudCredentials && schema.RequiresAuth {
+				continue // Checked bidirectionally against credential aggregation above.
+			}
 			mapping, ok := lookupRuntimeMapping(code, audit)
 			if ok {
 				usedMappings[mapping.key()] = true

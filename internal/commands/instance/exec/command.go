@@ -129,14 +129,18 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		}
 		data := &output.ExecData{Stdout: stdout, Stderr: stderrText, ExitCode: exitCode, Error: remoteErr, ExecutionContext: resolved.ExecContext}
 		resolved.Cleanup(exitCode == 0)
-		return &cmdcore.Result{
+		result := &cmdcore.Result{
 			Data:     data,
 			ExitCode: exitCode,
 			Text: func(w io.Writer) {
 				fmt.Fprint(w, stdout)
 				fmt.Fprint(deps.IO.ErrOut, stderrText)
 			},
-		}, nil
+		}
+		if exitCode != 0 {
+			result.Failure = cli.RemoteCommandFailure()
+		}
+		return result, nil
 	}
 
 	sandbox, err := cli.ConnectSandboxWithCache(ctx, instanceID)
@@ -190,6 +194,7 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		return &cmdcore.Result{
 			Data:     data,
 			ExitCode: int(result.ExitCode),
+			Failure:  cli.RemoteCommandFailure(),
 			Text: func(w io.Writer) {
 				if len(result.Stdout) > 0 {
 					fmt.Fprint(w, string(result.Stdout))

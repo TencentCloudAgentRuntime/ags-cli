@@ -17,20 +17,24 @@ All notable changes to this project will be documented in this file.
   argument forwarding, and explain guidance for wait, browser-open, and data-plane
   session failures.
 - Replace `DATA_PLANE_<CONNECT_CODE>` with `DATA_PLANE_SESSION_ERROR` for
-  `instance login` PTY failures. The uppercase Connect code is available in
-  `Details.ConnectCode` and on its own stderr line when present.
+  `instance login` PTY failures. When available, the uppercase Connect code is
+  printed on its own `ConnectCode:` stderr line. `agr schema` documents it under
+  `FailureDetails.ConnectCode`, and `agr explain DATA_PLANE_SESSION_ERROR`
+  describes how to use it.
 - Report `INVALID_CONFIG` when `AGR_OUTPUT=ndjson` is used as a default for
-  commands such as `instance list`. Diagnostic commands continue to render in
-  text so the configuration can be inspected.
+  commands such as `instance list`. `agr status` now exits 0 and reports the
+  `ConfigError` value on its `Config error:` line. `agr schema` renders in text
+  and exits 0. `agr doctor` still exits 2.
 - Return the same JSON command schema from `agr help <command>` and
   `agr <command> --help`, including for text-only commands.
 - Add top-level `FailuresScope` metadata to `agr schema -o json` to explain how
   declared CLI failure codes relate to pass-through Tencent Cloud SDK errors.
 - Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
   output from `instance code run`. Remote execution failures still exit with 255.
-- Report nonzero `instance mobile adb` exits as `REMOTE_COMMAND_FAILED` in JSON
-  output and preserve ADB's stdout, stderr, and exit code. `agr explain -o json`
-  marks failures that can return different process exit codes with
+- Report nonzero `instance exec` and `instance mobile adb` exits as
+  `REMOTE_COMMAND_FAILED` in JSON output while preserving stdout, stderr, and
+  the original exit code. `agr explain -o json` marks failures that can return
+  different process exit codes with
   `ExitCodeVaries: true`, including missing credentials, failed doctor checks,
   and Web console readiness failures. It lists affected commands for
   `COMMAND_FAILED` from the published schema.

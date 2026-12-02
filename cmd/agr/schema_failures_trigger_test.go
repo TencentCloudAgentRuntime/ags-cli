@@ -113,6 +113,9 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	if os.Getenv(remoteCodeFailureFixtureEnv) == "1" {
 		installRemoteCodeFailureFixture(t)
 	}
+	if fixture := os.Getenv(execFailureFixtureEnv); fixture != "" {
+		installExecFailureFixture(t, fixture)
+	}
 	separator := slices.Index(os.Args, "--")
 	if separator < 0 {
 		t.Fatal("missing CLI arguments after --")
@@ -529,7 +532,7 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			label: "no cloud credentials",
 			// Supply validated positionals and request members so authenticated
 			// commands reach credential preflight.
-			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth && c.Name != "instance.delete" },
+			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth },
 			missingCredentials: true,
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				key := ruleLaneKey("MISSING_CLOUD_CREDENTIALS", command.Name)
@@ -1310,9 +1313,17 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					}
 					continue
 				}
-				if !command.declares(lane.code) {
+				want := lane.code
+				// A bulk handler may report credential failures in its result.
+				// Exercise it either way so an incorrect declaration is visible.
+				if lane.missingCredentials && !command.declares(lane.code) && command.declares("PARTIAL_DELETE_FAILED") {
+					want = "PARTIAL_DELETE_FAILED"
+				}
+				if !command.declares(want) {
 					t.Errorf("%s (%s) does not declare %s; the lane precondition and the published schema disagree", command.Name, lane.label, lane.code)
-					continue
+					if !lane.missingCredentials {
+						continue
+					}
 				}
 				invocation := lane.invoke(command)
 				if lane.missingCredentials {
@@ -1331,8 +1342,8 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					}
 				}
 				cases++
-				if got := runObservedFailureCode(t, invocation); got != lane.code {
-					t.Errorf("%s (%s): got %s, want %s\n  args: %v", command.Name, lane.label, got, lane.code, invocation.args)
+				if got := runObservedFailureCode(t, invocation); got != want {
+					t.Errorf("%s (%s): got %s, want %s\n  args: %v", command.Name, lane.label, got, want, invocation.args)
 				}
 			}
 			if cases == 0 {
