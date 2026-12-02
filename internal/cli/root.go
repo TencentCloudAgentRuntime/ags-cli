@@ -228,6 +228,7 @@ func Execute() {
 		updateCh = updatecheck.Start(Version)
 	}
 
+	initDefaultHelpFlags(rootCmd)
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
 		// Restore recovered global flags if Cobra stopped ParseFlags early on a
 		// bad flag, unknown flag, or invalid flag value after applying earlier ones.
@@ -540,12 +541,19 @@ type rawFlag struct {
 	value string
 }
 
+// Cobra needs the boolean help flag on each group while resolving the path.
+func initDefaultHelpFlags(cmd *cobra.Command) {
+	cmd.InitDefaultHelpFlag()
+	for _, child := range cmd.Commands() {
+		initDefaultHelpFlags(child)
+	}
+}
+
 // parseRawArgs reads flag occurrences without changing the live flag values.
 // Cobra resolves the command path, then pflag parses exactly the remaining args.
 func parseRawArgs(args []string, allowUnknown bool) rawArgs {
-	rootCmd.InitDefaultHelpFlag()
+	initDefaultHelpFlags(rootCmd)
 	target, remaining, findErr := rootCmd.Find(args)
-	target.InitDefaultHelpFlag()
 	raw := rawArgs{target: target, findErr: findErr}
 	flags := pflag.NewFlagSet("raw", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)

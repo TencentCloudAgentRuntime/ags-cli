@@ -86,6 +86,36 @@ func TestRawHelpAndOutputFlagsRespectArgumentBoundaries(t *testing.T) {
 	}
 }
 
+func TestParseRawArgsResolvesNestedMidPathHelp(t *testing.T) {
+	group := &cobra.Command{Use: "raw-help"}
+	nested := &cobra.Command{Use: "nested"}
+	list := &cobra.Command{Use: "list"}
+	nested.AddCommand(list)
+	group.AddCommand(nested, &cobra.Command{Use: "list"})
+	rootCmd.AddCommand(group)
+	t.Cleanup(func() { rootCmd.RemoveCommand(group) })
+
+	for _, tc := range []struct {
+		args []string
+		help bool
+	}{
+		{[]string{"raw-help", "--help", "nested", "list", "-o", "json"}, true},
+		{[]string{"raw-help", "-h", "nested", "list", "-o", "json"}, true},
+		{[]string{"raw-help", "-o", "json", "--help", "nested", "list"}, true},
+		{[]string{"raw-help", "--help=false", "nested", "list", "-o", "json"}, false},
+		{[]string{"raw-help", "nested", "--help", "list", "-o", "json"}, true},
+	} {
+		raw := parseRawArgs(tc.args, false)
+		if raw.target != list || raw.findErr != nil || raw.parseErr != nil || len(raw.positionals) != 0 {
+			t.Errorf("parseRawArgs(%q) resolved %s with args=%q, findErr=%v, parseErr=%v, want %s with no positionals",
+				tc.args, raw.target.CommandPath(), raw.positionals, raw.findErr, raw.parseErr, list.CommandPath())
+		}
+		if got := hasEnabledHelpFlag(tc.args); got != tc.help {
+			t.Errorf("hasEnabledHelpFlag(%q) = %t, want %t", tc.args, got, tc.help)
+		}
+	}
+}
+
 func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 	group := &cobra.Command{Use: "raw-scan"}
 	leaf := &cobra.Command{Use: "leaf", Aliases: []string{"alias"}}

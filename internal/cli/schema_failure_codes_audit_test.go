@@ -49,9 +49,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -128,6 +130,35 @@ func hasJSONFlag(s commandSchema) bool {
 	return slices.ContainsFunc(s.Flags, func(flag schemaFlag) bool { return flag.Type == "json" })
 }
 
+// These shared emitters depend on runtime metadata omitted from the schema.
+var descriptorCodePredicates = map[string]func(command.Descriptor) bool{
+	"CONFLICTING_FLAGS": func(desc command.Descriptor) bool {
+		return slices.ContainsFunc(desc.Spec.Flags, func(flag command.FlagSpec) bool {
+			return flag.RejectAliasConflicts && len(flag.Aliases) > 0
+		})
+	},
+	"INVALID_POSITIONAL_ARG": func(desc command.Descriptor) bool {
+		api, ok := desc.API.(apicli.APIDescriptor)
+		return ok && slices.ContainsFunc(api.Fields, func(field apicli.FieldSpec) bool {
+			return field.Parser == "common.default_int" && slices.ContainsFunc(field.Inputs, func(input apicli.InputSpec) bool {
+				return input.Positional && slices.ContainsFunc(desc.Spec.Args, func(arg command.ArgSpec) bool {
+					return arg.Name == input.Name && !arg.AfterDash
+				})
+			})
+		})
+	},
+}
+
+func undeclaredDescriptorFailureCodes(desc command.Descriptor, schema commandSchema) []string {
+	var missing []string
+	for code, applies := range descriptorCodePredicates {
+		if applies(desc) && !schema.declares(code) {
+			missing = append(missing, code)
+		}
+	}
+	return missing
+}
+
 // classifierFailureCodes are assigned by output.ClassifyError to whatever raw
 // error a handler returns, so every command reaches them through the shared
 // classifier without a literal of its own.
@@ -171,6 +202,10 @@ var frameworkCodeEmitters = map[frameworkEmissionSite][]string{
 	{"internal/cli/request/request.go", "ValidatePayload"}:      {"INVALID_REQUEST_JSON"},
 	{"internal/cli/request/request.go", "ParseError"}:           {"INVALID_REQUEST_JSON"},
 	{"internal/config/config.go", "Validate"}:                   {"MISSING_CLOUD_CREDENTIALS"},
+
+	// Applicability for these sites comes from descriptorCodePredicates.
+	{"internal/cmdtree/build.go", "readFlagValue"}:               {"CONFLICTING_FLAGS"},
+	{"internal/apicli/parsers/parsers.go", "ParsePositionalInt"}: {"INVALID_POSITIONAL_ARG"},
 }
 
 // These emitters can run before command-specific validation. Every other
@@ -332,6 +367,17 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 	t.Run("registry skeleton conflict guard", func(t *testing.T) {
 		testRegistrySkeletonConflictGuard(t, root)
 	})
+	t.Run("descriptor failures", func(t *testing.T) {
+		for _, desc := range commandRegistryForAudit(t).Descriptors() {
+			// Hidden commands have no published failure catalog entry.
+			if desc.Spec.Hidden {
+				continue
+			}
+			for _, code := range undeclaredDescriptorFailureCodes(desc, catalog[desc.Spec.ID]) {
+				t.Errorf("%s can emit %s through its registered descriptor but does not declare it", desc.Spec.ID, code)
+			}
+		}
+	})
 
 	t.Run("command packages", func(t *testing.T) {
 		if len(index.packages) < 100 {
@@ -471,12 +517,88 @@ func sw(api Spec) error {
 	})
 }
 
-func testLiveOutputCapabilities(t *testing.T, catalog map[string]commandSchema) {
+func commandRegistryForAudit(t *testing.T) *command.Registry {
 	t.Helper()
 	registry, err := commands.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return registry
+}
+
+func TestDescriptorFailureApplicability(t *testing.T) {
+	module, ok := commandRegistryForAudit(t).Lookup("tool.list")
+	if !ok {
+		t.Fatal("tool.list is missing from the registry")
+	}
+	toolList := module.Descriptor
+	toolList.Spec.Flags = slices.Clone(toolList.Spec.Flags)
+	i := slices.IndexFunc(toolList.Spec.Flags, func(flag command.FlagSpec) bool { return flag.Name == "filters" })
+	if i < 0 {
+		t.Fatal("tool.list is missing --filters")
+	}
+	for _, tc := range []struct {
+		name    string
+		aliases []string
+		reject  bool
+		applies bool
+	}{
+		{name: "opted in with alias", aliases: []string{"filter"}, reject: true, applies: true},
+		{name: "alias without opt-in", aliases: []string{"filter"}},
+		{name: "opt-in without alias", reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			toolList.Spec.Flags[i].Aliases = tc.aliases
+			toolList.Spec.Flags[i].RejectAliasConflicts = tc.reject
+			testDescriptorFailureCode(t, toolList, "CONFLICTING_FLAGS", tc.applies)
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		parser  string
+		input   apicli.InputSpec
+		arg     command.ArgSpec
+		applies bool
+	}{
+		{name: "bound integer positional", parser: "common.default_int", input: apicli.InputSpec{Name: "revision", Positional: true}, arg: command.ArgSpec{Name: "revision"}, applies: true},
+		{name: "string positional", parser: "common.default_string", input: apicli.InputSpec{Name: "revision", Positional: true}, arg: command.ArgSpec{Name: "revision"}},
+		{name: "integer flag", parser: "common.default_int", input: apicli.InputSpec{Name: "revision", Flag: "revision", Type: command.FlagInt}},
+		{name: "unbound integer positional", parser: "common.default_int", input: apicli.InputSpec{Name: "revision", Positional: true}},
+		{name: "forwarded argument", parser: "common.default_int", input: apicli.InputSpec{Name: "revision", Positional: true}, arg: command.ArgSpec{Name: "revision", AfterDash: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			desc := command.Descriptor{
+				Spec: command.Spec{ID: "sample.get", Args: []command.ArgSpec{tc.arg}},
+				API: apicli.APIDescriptor{Fields: []apicli.FieldSpec{
+					{Name: "Revision", Parser: tc.parser, Inputs: []apicli.InputSpec{tc.input}},
+				}},
+			}
+			testDescriptorFailureCode(t, desc, "INVALID_POSITIONAL_ARG", tc.applies)
+		})
+	}
+}
+
+func testDescriptorFailureCode(t *testing.T, desc command.Descriptor, code string, applies bool) {
+	t.Helper()
+	schema := commandSchema{Name: desc.Spec.ID, Failures: desc.Spec.Failures}
+	missing := undeclaredDescriptorFailureCodes(desc, schema)
+	if slices.Contains(missing, code) != applies {
+		t.Errorf("%s missing failure codes = %v, want %s reported missing = %t", desc.Spec.ID, missing, code, applies)
+	}
+	schema.Failures = append(slices.Clone(schema.Failures), code)
+	if missing := undeclaredDescriptorFailureCodes(desc, schema); len(missing) != 0 {
+		t.Errorf("%s still missing failure codes after declaring %s: %v", desc.Spec.ID, code, missing)
+	}
+	audit := commandAudit{name: desc.Spec.ID}
+	if got := audit.observes(code, desc); got != applies {
+		t.Errorf("%s declares %s, reachability = %t, want %t", desc.Spec.ID, code, got, applies)
+	}
+}
+
+func testLiveOutputCapabilities(t *testing.T, catalog map[string]commandSchema) {
+	t.Helper()
+	registry := commandRegistryForAudit(t)
 	root := cli.RootCmd()
 	root.InitDefaultHelpCmd()
 	builtins := slices.Clone(root.Commands())
@@ -820,12 +942,14 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 	ctx := auditBuildContext()
 	catalog := schemaCatalog(t)
 	index := buildAuditIndex(t, ctx, root, catalog)
+	registry := commandRegistryForAudit(t)
 
 	usedMappings := map[string]bool{}
 	checked := 0
 	for _, name := range sortedCommandNames(catalog) {
 		schema := catalog[name]
 		audit := index.command(t, name)
+		module, _ := registry.Lookup(name)
 		for _, code := range schema.Failures {
 			if applies := frameworkCodePredicates[code]; applies != nil && applies(schema) {
 				continue
@@ -839,7 +963,7 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 				usedMappings[mapping.key()] = true
 				continue
 			}
-			if audit.observes(code) {
+			if audit.observes(code, module.Descriptor) {
 				continue
 			}
 			t.Errorf("%s declares %s but nothing in %s can emit it; remove the declaration or document the runtime boundary that reaches it", name, code, audit.where())
@@ -936,17 +1060,6 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
 	{Command: "harness.proxy", Code: "INVALID_ADDRESS", Via: "cli.ValidateListenAddress"},
 
-	// INVALID_POSITIONAL_ARG is emitted by internal/apicli/parsers. A command
-	// reaches it through a generated descriptor whose field uses the integer
-	// positional parser; the descriptor lives in the command's own package.
-	{Command: "harness.revision.get", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
-	{Command: "harness.revision.publish", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
-	{Command: "model-provider.revision.get", Code: "INVALID_POSITIONAL_ARG", Via: "integer positional parser"},
-
-	// internal/cmdtree rejects a second spelling of an alias only for the
-	// descriptors that opt in with RejectAliasConflicts.
-	{Command: "pre-cache-image-cleanup-policy.list", Code: "CONFLICTING_FLAGS", Via: "RejectAliasConflicts"},
-
 	// connect re-surfaces the failure payload the hidden tunnel child writes
 	// (see validChildFailure), so the tunnel's local codes reach it unchanged.
 	{Command: "instance.mobile.connect", Code: "PORT_IN_USE", Via: "tunnel child failure payload"},
@@ -977,8 +1090,6 @@ var runtimeEmitterSites = map[runtimeEmitterKey]frameworkEmissionSite{
 	{"cli.RemoteCommandFailure", "REMOTE_COMMAND_FAILED"}:         {"internal/cli/cmdutil.go", "remoteCommandFailure"},
 	{"cli.RequireTTY", "TTY_REQUIRED"}:                            {"internal/cli/cmdutil.go", "requireTTY"},
 	{"cli.ValidateListenAddress", "INVALID_ADDRESS"}:              {"internal/cli/validate.go", "validateListenAddress"},
-	{"integer positional parser", "INVALID_POSITIONAL_ARG"}:       {"internal/apicli/parsers/parsers.go", "ParsePositionalInt"},
-	{"RejectAliasConflicts", "CONFLICTING_FLAGS"}:                 {"internal/cmdtree/build.go", "readFlagValue"},
 }
 
 // A runtime bridge may forward the codes of its callee. References to the
@@ -1464,8 +1575,6 @@ var viaHints = map[string][]string{
 	"GetTool":                         {"GetTool(", "getter.GetTool"},
 	"GetInstance":                     {"GetInstance(", "getter.GetInstance"},
 	"cli.ValidateListenAddress":       {"ValidateListenAddress("},
-	"integer positional parser":       {"common.default_int", "ParsePositionalInt("},
-	"RejectAliasConflicts":            {"RejectAliasConflicts = true"},
 	"tunnel child failure payload":    {"StartTunnel"},
 	"publish.Publish":                 {"publish.Publish("},
 }
@@ -1529,9 +1638,11 @@ func (a commandAudit) where() string {
 	return strings.Join(a.dirs, ", ")
 }
 
-// observes reports whether a package building this command emits code, or a
-// helper package it imports publishes code.
-func (a commandAudit) observes(code string) bool {
+// observes reports evidence from source emitters and registered runtime inputs.
+func (a commandAudit) observes(code string, desc command.Descriptor) bool {
+	if applies := descriptorCodePredicates[code]; applies != nil && applies(desc) {
+		return true
+	}
 	return a.emitted[code] || a.helperCodes[code]
 }
 

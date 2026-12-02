@@ -839,6 +839,62 @@ func TestDeclaredFailures(t *testing.T) {
 	t.Run("ExemptionsStayHonest", testDeclaredFailuresExemptionsStayHonest)
 }
 
+func TestNestedMidPathHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		command string
+		topic   string
+		code    string
+		exit    int
+	}{
+		{
+			name: "long help", args: []string{"session", "--help", "space", "list", "-o", "json"},
+			command: "help", topic: "session.space.list",
+		},
+		{
+			name: "short help", args: []string{"session", "-h", "space", "list", "-o", "json"},
+			command: "help", topic: "session.space.list",
+		},
+		{
+			name: "output before help", args: []string{"session", "-o", "json", "--help", "space", "list"},
+			command: "help", topic: "session.space.list",
+		},
+		{
+			name: "disabled help", args: []string{"session", "--help=false", "space", "list", "-o", "json"},
+			command: "session.space.list", code: "MISSING_CLOUD_CREDENTIALS", exit: output.ExitAuthOrPermission,
+		},
+		{
+			name: "mobile help", args: []string{"instance", "--help", "mobile", "adb", "-o", "json"},
+			command: "help", topic: "instance.mobile.adb",
+		},
+		{
+			name: "invalid jq", args: []string{"session", "--help", "space", "list", "-o", "json", "--jq", "invalid["},
+			command: "help", code: "INVALID_JQ_EXPRESSION", exit: output.ExitUsage,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args})
+			var envelope struct {
+				Command string
+				Data    struct{ Name string }
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode envelope: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			var code string
+			if envelope.Failure != nil {
+				code = envelope.Failure.Code
+			}
+			if exit != tc.exit || stderr != "" || envelope.Command != tc.command || envelope.Data.Name != tc.topic || code != tc.code {
+				t.Fatalf("exit=%d stdout=%s stderr=%q, want exit=%d Command=%q Data.Name=%q Failure.Code=%q and empty stderr",
+					exit, stdout, stderr, tc.exit, tc.command, tc.topic, tc.code)
+			}
+		})
+	}
+}
+
 func TestHelpInvalidJQCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name string
