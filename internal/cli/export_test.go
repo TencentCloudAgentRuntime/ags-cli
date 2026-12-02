@@ -10,7 +10,10 @@ import (
 // that import this one, so those tests live in the external cli_test package
 // and read the helpers here.
 var (
+	CanonicalCommandIDForTest        = canonicalCommandID
+	CommandSupportsJSONForTest       = commandSupportsJSON
 	GetAllSchemasForTest             = getAllSchemas
+	IsNDJSONAllowedCommandForTest    = isNDJSONAllowedCommand
 	RequestAcceptsClientTokenForTest = requestAcceptsClientToken
 	WithIdempotencyHintForTest       = withIdempotencyHint
 )

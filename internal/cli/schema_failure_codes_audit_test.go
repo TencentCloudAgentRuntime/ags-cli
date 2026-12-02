@@ -49,8 +49,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/spf13/cobra"
 )
 
 // failureCodePattern is the published shape of an AGR failure code. Shared
@@ -321,6 +325,14 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 	catalog := schemaCatalog(t)
 	index := buildAuditIndex(t, ctx, root, catalog)
 
+	t.Run("live output capabilities", func(t *testing.T) {
+		testLiveOutputCapabilities(t, catalog)
+	})
+	t.Run("field parser bindings", testFieldParserBindings)
+	t.Run("registry skeleton conflict guard", func(t *testing.T) {
+		testRegistrySkeletonConflictGuard(t, root)
+	})
+
 	t.Run("command packages", func(t *testing.T) {
 		if len(index.packages) < 100 {
 			t.Fatalf("audited only %d command packages, want at least 100", len(index.packages))
@@ -457,6 +469,95 @@ func sw(api Spec) error {
 			t.Fatalf("switch-guarded code scope = %v, want %v", got, want)
 		}
 	})
+}
+
+func testLiveOutputCapabilities(t *testing.T, catalog map[string]commandSchema) {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := cli.RootCmd()
+	root.InitDefaultHelpCmd()
+	builtins := slices.Clone(root.Commands())
+	t.Cleanup(cli.RegisterRegistrySchemaDescriptorsForTest(nil))
+	t.Cleanup(func() {
+		for _, child := range slices.Clone(root.Commands()) {
+			if !slices.Contains(builtins, child) {
+				root.RemoveCommand(child)
+			}
+		}
+	})
+	if err := cli.AttachCommandRegistry(registry); err != nil {
+		t.Fatal(err)
+	}
+
+	seen := make(map[string]bool, len(catalog))
+	var walk func(*cobra.Command)
+	walk = func(parent *cobra.Command) {
+		for _, cmd := range parent.Commands() {
+			id := cli.CanonicalCommandIDForTest(cmd)
+			if schema, ok := catalog[id]; ok {
+				seen[id] = true
+				if got := cli.IsNDJSONAllowedCommandForTest(cmd); got != schema.SupportsNdjson {
+					t.Errorf("%s runtime NDJSON support = %t, schema SupportsNdjson = %t", id, got, schema.SupportsNdjson)
+				}
+				if got := cli.CommandSupportsJSONForTest(id); got != schema.SupportsJson {
+					t.Errorf("%s runtime JSON support = %t, schema SupportsJson = %t", id, got, schema.SupportsJson)
+				}
+			}
+			walk(cmd)
+		}
+	}
+	walk(root)
+	for id := range catalog {
+		if !seen[id] {
+			t.Errorf("%s is published in schema but absent from the live Cobra tree", id)
+		}
+	}
+}
+
+func testFieldParserBindings(t *testing.T) {
+	const jsonParser = "common.default_json"
+	if _, exists := parsers.FieldParsers[jsonParser]; !exists {
+		t.Fatalf("missing %s parser", jsonParser)
+	}
+	inputs := parsers.FieldInputs{ByFlag: map[string]parsers.FlagInput{
+		"probe": {Changed: true, Values: []string{"probe"}},
+	}}
+	for name, parser := range parsers.FieldParsers {
+		_, _, err := parser.Parse(parsers.FieldContext{Field: "Probe"}, inputs)
+		cliErr := output.ClassifyError(err)
+		invalidJSON := cliErr != nil && cliErr.Failure.Code == "INVALID_JSON_FLAG"
+		if want := name == jsonParser; invalidJSON != want {
+			t.Errorf("%s reports INVALID_JSON_FLAG for plain text = %t, want %t (err=%v)", name, invalidJSON, want, err)
+		}
+	}
+}
+
+func testRegistrySkeletonConflictGuard(t *testing.T, root string) {
+	t.Helper()
+	site := frameworkEmissionSite{"internal/cli/registry.go", "buildCLIRegistryCommand"}
+	const code = "REQUEST_FLAG_CONFLICT"
+	path := filepath.Join(root, filepath.FromSlash(site.file))
+	fset, files := parseGoFiles(t, filepath.Dir(path), []string{filepath.Base(path)})
+	hits := slices.DeleteFunc(emittedFailureCodes(fset, files, nil), func(hit failureCodeHit) bool {
+		return hit.Owner != site.fn || hit.Code != code
+	})
+	if len(hits) != 1 {
+		t.Fatalf("%s: %s emits %s %d times, want exactly one", site.file, site.fn, code, len(hits))
+	}
+	parents := parentIndex(files[0])
+	hit := hits[0]
+	for node := range ast.Preorder(files[0]) {
+		if node.Pos() == hit.Start {
+			branches := strings.Split(runtimeDispatchPath(chainToFile(node, parents)), " | ")
+			if slices.Contains(branches, "then if generateSkeleton") {
+				return
+			}
+		}
+	}
+	t.Errorf("%s: %s must be emitted inside the if generateSkeleton guard", hit.pos(), code)
 }
 
 func checkFrameworkEmission(t *testing.T, root string, hit failureCodeHit) {

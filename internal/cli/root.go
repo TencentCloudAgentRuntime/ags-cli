@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"os"
 	"strconv"
 	"strings"
@@ -80,7 +79,8 @@ func init() {
 
 	defaultHelp := rootCmd.HelpFunc()
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		applyRawGlobalArgs(os.Args[1:])
+		// Cobra has already parsed the persistent flags, including when the
+		// help command delegates to a topic's Help method.
 		initConfig()
 		helpFlag, _ := cmd.Flags().GetBool("help")
 		if helpFlag && canonicalCommandID(cmd) == "help" {
@@ -88,21 +88,21 @@ func init() {
 				renderCommandError(cmd, "help", err, nil)
 			}
 		}
-		wantJSON := effectiveOutput() == "json" || hasRawOutputFlag("json")
-		wantNDJSON := effectiveOutput() == "ndjson" || hasRawOutputFlag("ndjson")
-		hasJQ := jqExpr != "" || hasRawFlag("jq")
+		flags := cmd.Root().PersistentFlags()
+		explicitJSON := flags.Changed("output") && outputFmt == "json"
+		hasJQ := jqExpr != "" || flags.Changed("jq")
 
-		if hasJQ && !hasRawOutputFlag("json") {
+		if hasJQ && !explicitJSON {
 			fmt.Fprintln(ios.ErrOut, "Error: --jq can only be used with explicit -o json")
 			exitWithDebugLog(output.ExitUsage)
 		}
-		if wantNDJSON {
+		if effectiveOutput() == "ndjson" {
 			fmt.Fprintln(ios.ErrOut, "Error: -o ndjson is not supported with --help")
 			exitWithDebugLog(output.ExitUsage)
 		}
 
-		if wantJSON {
-			if err := renderJSONHelp(cmd, helpFlag && hasRawOutputFlag("json")); err != nil {
+		if effectiveOutput() == "json" {
+			if err := renderJSONHelp(cmd, helpFlag && explicitJSON); err != nil {
 				renderCommandError(cmd, "help", err, nil)
 			}
 			return
@@ -231,7 +231,8 @@ func Execute() {
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
 		// Cobra reports an unknown command before it can invoke the help callback.
 		if hasRawOutputFlag("json") && hasEnabledHelpFlag(os.Args[1:]) {
-			if _, _, findErr := rootCmd.Find(os.Args[1:]); findErr != nil {
+			raw := parseRawArgs(os.Args[1:], false)
+			if raw.findErr != nil && raw.parseErr == nil {
 				renderCommandError(cmd, "help", err, updateCh)
 			}
 		}
@@ -498,7 +499,11 @@ func commandIDForJSONError(cmd *cobra.Command, args []string) string {
 }
 
 func inferRequestedCommandID(args []string) string {
-	commands := extractCommandTokens(args)
+	raw := parseRawArgs(args, true)
+	if id := canonicalCommandID(raw.target); raw.findErr == nil && id != "" {
+		return id
+	}
+	commands := raw.commandTokens()
 	if len(commands) == 0 {
 		return "agr"
 	}
@@ -509,17 +514,22 @@ func inferRequestedCommandID(args []string) string {
 }
 
 func extractCommandTokens(args []string) []string {
-	var tokens []string
-	for chunk := range scanRawArgs(args) {
-		arg := chunk[0]
-		if arg == "--" {
-			break
-		}
-		if !isRawFlag(arg) {
-			tokens = append(tokens, arg)
-		}
+	return parseRawArgs(args, true).commandTokens()
+}
+
+type rawArgs struct {
+	target      *cobra.Command
+	flags       []rawFlag
+	positionals []string
+	findErr     error
+	parseErr    error
+}
+
+func (raw rawArgs) commandTokens() []string {
+	if id := canonicalCommandID(raw.target); id != "" {
+		return append(strings.Split(id, "."), raw.positionals...)
 	}
-	return tokens
+	return raw.positionals
 }
 
 type rawFlag struct {
@@ -527,92 +537,56 @@ type rawFlag struct {
 	value string
 }
 
-// scanRawArgs groups each flag with its value using the command Cobra would
-// execute. Find resolves aliases and merges flags without setting their values.
-func scanRawArgs(args []string) iter.Seq2[[]string, []rawFlag] {
-	return func(yield func([]string, []rawFlag) bool) {
-		args := args
-		rootCmd.InitDefaultHelpFlag()
-		target, _, _ := rootCmd.Find(args)
-		target.InitDefaultHelpFlag()
-		for len(args) > 0 {
-			arg := args[0]
-			if arg == "--" {
-				yield(args, nil)
-				return
-			}
-			var flags []rawFlag
-			width := 1
-			if isRawFlag(arg) {
-				flags, width = scanRawFlag(args, target.Flags())
-			}
-			if !yield(args[:width], flags) {
-				return
-			}
-			args = args[width:]
-		}
+// parseRawArgs reads flag occurrences without changing the live flag values.
+// Cobra resolves the command path, then pflag parses exactly the remaining args.
+func parseRawArgs(args []string, allowUnknown bool) rawArgs {
+	rootCmd.InitDefaultHelpFlag()
+	target, remaining, findErr := rootCmd.Find(args)
+	target.InitDefaultHelpFlag()
+	raw := rawArgs{target: target, findErr: findErr}
+	flags := pflag.NewFlagSet("raw", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.ParseErrorsAllowlist.UnknownFlags = allowUnknown
+	target.Flags().VisitAll(func(flag *pflag.Flag) {
+		flags.AddFlag(&pflag.Flag{
+			Name:        flag.Name,
+			Shorthand:   flag.Shorthand,
+			NoOptDefVal: flag.NoOptDefVal,
+			Value:       rawFlagValue{name: flag.Name, flags: &raw.flags},
+		})
+	})
+	raw.parseErr = flags.Parse(remaining)
+	raw.positionals = flags.Args()
+	if dash := flags.ArgsLenAtDash(); dash >= 0 {
+		raw.positionals = raw.positionals[:dash]
 	}
+	return raw
 }
 
-func isRawFlag(arg string) bool {
-	return len(arg) > 1 && arg[0] == '-'
+type rawFlagValue struct {
+	name  string
+	flags *[]rawFlag
 }
 
-// scanRawFlag follows pflag's value rules, including boolean shorthand
-// clusters and a value-taking shorthand at the end of a cluster.
-func scanRawFlag(args []string, flags *pflag.FlagSet) ([]rawFlag, int) {
-	arg := args[0]
-	if long, ok := strings.CutPrefix(arg, "--"); ok {
-		name, value, assigned := strings.Cut(long, "=")
-		flag := flags.Lookup(name)
-		switch {
-		case flag == nil:
-			return nil, 1
-		case assigned:
-			return []rawFlag{{flag.Name, value}}, 1
-		case flag.NoOptDefVal != "":
-			return []rawFlag{{flag.Name, flag.NoOptDefVal}}, 1
-		case len(args) > 1:
-			return []rawFlag{{flag.Name, args[1]}}, 2
-		default:
-			return nil, 1
-		}
-	}
+func (rawFlagValue) String() string { return "" }
+func (rawFlagValue) Type() string   { return "string" }
 
-	var found []rawFlag
-	for short := arg[1:]; short != ""; short = short[1:] {
-		flag := flags.ShorthandLookup(short[:1])
-		if flag == nil {
-			return nil, 1
-		}
-		rest := short[1:]
-		switch {
-		case len(rest) > 1 && rest[0] == '=':
-			return append(found, rawFlag{flag.Name, rest[1:]}), 1
-		case flag.NoOptDefVal != "":
-			found = append(found, rawFlag{flag.Name, flag.NoOptDefVal})
-		case rest != "":
-			return append(found, rawFlag{flag.Name, rest}), 1
-		case len(args) > 1:
-			return append(found, rawFlag{flag.Name, args[1]}), 2
-		default:
-			return found, 1
-		}
-	}
-	return found, 1
+func (v rawFlagValue) Set(value string) error {
+	// Leave type validation to Cobra so later flags can still select the
+	// output format for a usage error.
+	*v.flags = append(*v.flags, rawFlag{name: v.name, value: value})
+	return nil
 }
 
 func hasEnabledHelpFlag(args []string) bool {
 	enabled := false
-	for _, flags := range scanRawArgs(args) {
-		for _, flag := range flags {
-			if flag.name == "help" {
-				var err error
-				enabled, err = strconv.ParseBool(flag.value)
-				if err != nil {
-					// Let Cobra diagnose an invalid help value.
-					return false
-				}
+	for _, flag := range parseRawArgs(args, true).flags {
+		if flag.name == "help" {
+			var err error
+			enabled, err = strconv.ParseBool(flag.value)
+			if err != nil {
+				// Let Cobra diagnose an invalid help value.
+				return false
 			}
 		}
 	}
@@ -621,22 +595,18 @@ func hasEnabledHelpFlag(args []string) bool {
 
 func hasRawOutputFlag(value string) bool {
 	var last string
-	for _, flags := range scanRawArgs(os.Args[1:]) {
-		for _, flag := range flags {
-			if flag.name == "output" {
-				last = flag.value
-			}
+	for _, flag := range parseRawArgs(os.Args[1:], true).flags {
+		if flag.name == "output" {
+			last = flag.value
 		}
 	}
 	return last != "" && last == value
 }
 
 func hasRawFlag(name string) bool {
-	for _, flags := range scanRawArgs(os.Args[1:]) {
-		for _, flag := range flags {
-			if flag.name == name {
-				return true
-			}
+	for _, flag := range parseRawArgs(os.Args[1:], true).flags {
+		if flag.name == name {
+			return true
 		}
 	}
 	return false
@@ -657,47 +627,45 @@ var debugFlagExplicit bool
 func applyRawGlobalArgs(args []string) {
 	// These values are needed for config, help and diagnostics before Cobra
 	// executes the target command.
-	for _, flags := range scanRawArgs(args) {
-		for _, flag := range flags {
-			switch flag.name {
-			case "config":
-				cfgFile = flag.value
-			case "output":
-				outputFmt = flag.value
-			case "jq":
-				jqExpr = flag.value
-			case "secret-id":
-				secretID = flag.value
-			case "secret-key":
-				secretKey = flag.value
-			case "token":
-				tokenFlag = flag.value
-			case "region":
-				region = flag.value
-			case "domain":
-				domain = flag.value
-			case "cloud-endpoint":
-				cloudEndpoint = flag.value
-			case "debug":
-				// Invalid values are left for Cobra to reject.
-				if value, err := strconv.ParseBool(flag.value); err == nil {
-					debugFlag, debugFlagExplicit = value, true
-				}
-			case "debug-log":
-				debugLogFlag = flag.value
-				debugFlag = true
-			case "no-color":
-				if value, err := strconv.ParseBool(flag.value); err == nil {
-					noColor = value
-				}
-			case "non-interactive":
-				if value, err := strconv.ParseBool(flag.value); err == nil {
-					nonInteractive = value
-				}
-			case "version":
-				if value, err := strconv.ParseBool(flag.value); err == nil {
-					showVersion = value
-				}
+	for _, flag := range parseRawArgs(args, true).flags {
+		switch flag.name {
+		case "config":
+			cfgFile = flag.value
+		case "output":
+			outputFmt = flag.value
+		case "jq":
+			jqExpr = flag.value
+		case "secret-id":
+			secretID = flag.value
+		case "secret-key":
+			secretKey = flag.value
+		case "token":
+			tokenFlag = flag.value
+		case "region":
+			region = flag.value
+		case "domain":
+			domain = flag.value
+		case "cloud-endpoint":
+			cloudEndpoint = flag.value
+		case "debug":
+			// Invalid values are left for Cobra to reject.
+			if value, err := strconv.ParseBool(flag.value); err == nil {
+				debugFlag, debugFlagExplicit = value, true
+			}
+		case "debug-log":
+			debugLogFlag = flag.value
+			debugFlag = true
+		case "no-color":
+			if value, err := strconv.ParseBool(flag.value); err == nil {
+				noColor = value
+			}
+		case "non-interactive":
+			if value, err := strconv.ParseBool(flag.value); err == nil {
+				nonInteractive = value
+			}
+		case "version":
+			if value, err := strconv.ParseBool(flag.value); err == nil {
+				showVersion = value
 			}
 		}
 	}

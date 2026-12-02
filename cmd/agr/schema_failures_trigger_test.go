@@ -980,6 +980,8 @@ func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
 		help    bool
 		failure string
 	}{
+		{command: "version", prefix: []string{"-ho", "version"}, tail: []string{"json"}, help: true},
+		{command: "tool.create", prefix: []string{"tool", "-ho", "create"}, tail: []string{"json"}, help: true},
 		{command: "tool.create", prefix: []string{"tool", "--description", "--", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
 		{command: "tool.create", prefix: []string{"tool", "--description", "--config", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
 		{command: "tool.create", prefix: []string{"tool", "--description", "--debug", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
@@ -1041,6 +1043,7 @@ func TestDelimiterAndFlagValueBoundaries(t *testing.T) {
 		exit                    int
 		command, code, fragment string
 	}{
+		{args: []string{"-ho", "version", "ndjson"}, exit: output.ExitUsage, fragment: "-o ndjson is not supported with --help"},
 		{args: []string{"tool", "--description", "--", "--help", "-o", "json"}, exit: output.ExitUsage, fragment: "unknown flag: --description"},
 		{args: []string{"status", "--", "--help", "-o", "json"}, fragment: "Region:"},
 		{args: []string{"instance", "exec", "ins-1", "-o", "json", "--", "--help", "-o", "text"}, exit: output.ExitAuthOrPermission, command: "instance.exec", code: "MISSING_CLOUD_CREDENTIALS"},

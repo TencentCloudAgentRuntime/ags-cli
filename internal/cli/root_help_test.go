@@ -109,7 +109,7 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 			if hasEnabledHelpFlag(args) != help || !hasRawOutputFlag("json") || !hasRawFlag("jq") {
 				t.Errorf("wrong help, output or jq detection for %q", args)
 			}
-			if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "alias"}) {
+			if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
 				t.Errorf("extractCommandTokens(%q) = %q", args, got)
 			}
 		}
@@ -135,7 +135,7 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 		if !hasEnabledHelpFlag(args) || !hasRawOutputFlag("json") || hasRawFlag("config") {
 			t.Errorf("did not use the resolved leaf flags for %q", args)
 		}
-		if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "alias"}) {
+		if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
 			t.Errorf("extractCommandTokens(%q) = %q", args, got)
 		}
 	}
@@ -144,6 +144,9 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 	}
 	if got := extractCommandTokens([]string{"raw-scan", "leaf", "-", "-yo", "json", "positional"}); !slices.Equal(got, []string{"raw-scan", "leaf", "-", "positional"}) {
 		t.Errorf("did not preserve positionals around combined flags: %q", got)
+	}
+	if got := inferRequestedCommandID([]string{"raw-scan", "alias", "positional"}); got != "raw-scan.leaf" {
+		t.Errorf("inferred command ID = %q, want raw-scan.leaf", got)
 	}
 }
 
