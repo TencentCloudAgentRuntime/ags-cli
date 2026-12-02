@@ -7,16 +7,24 @@ All notable changes to this project will be documented in this file.
 ### Bug Fixes
 - Document locally declared failure codes in `agr schema` and `agr explain`,
   align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
-  structured JSON failure envelope with exit code 2 for `agr help -o json --jq`
-  when the `--jq` expression is invalid (`INVALID_JQ_EXPRESSION`). This
+  structured JSON failure envelope with `Command: "help"` and exit code 2 for
+  `agr help [command] -o json --jq` when the expression is invalid
+  (`INVALID_JQ_EXPRESSION`). This
   continues the command-line and `--request` `MISSING_REQUIRED_ARG` contract
   from #182, and adds schema invariants for declared failure reachability, after-dash
   argument forwarding, and explain guidance for wait, browser-open, and data-plane
   session failures.
 - Report `instance login` PTY failures as `DATA_PLANE_SESSION_ERROR`, with the
-  uppercase Connect code in `Failure.Details.ConnectCode` when available.
+  uppercase Connect code on its own stderr line when available.
 - Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
   output from `instance code run`. Remote execution failures still exit with 255.
+- Report nonzero `instance mobile adb` exits as `REMOTE_COMMAND_FAILED` in JSON
+  output and preserve ADB's stdout, stderr, and exit code.
+- Declare `NDJSON_REQUIRES_STREAM` where explicit NDJSON output is rejected
+  and `REQUEST_ARG_CONFLICT` where positional arguments bind to request
+  fields. Align the local mobile commands' schema with their credential
+  requirements. Document which tag and model flags Harness commands accept
+  and how to diagnose non-2xx ACP responses.
 - Remove unreachable `AUTH_FAILED` and `INVALID_TOOL` schema declarations and the
   `INSTANCE_NOT_FOUND` declaration for `instance delete`. Cloud authentication
   errors retain their SDK codes, and `instance delete` reports per-instance

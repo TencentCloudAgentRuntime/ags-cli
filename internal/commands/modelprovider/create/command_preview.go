@@ -19,7 +19,7 @@ func Module() command.Module {
 		// stable: schema derivation would otherwise append them after the
 		// shortcut codes below.
 		spec.Failures = harnesscli.MergeFailureCodes(
-			[]string{"INVALID_USAGE", "MISSING_CLOUD_CREDENTIALS", "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON"},
+			[]string{"INVALID_USAGE", "MISSING_CLOUD_CREDENTIALS", "REQUEST_FLAG_CONFLICT", "INVALID_REQUEST_JSON"},
 			harnesscli.ProviderFailureCodes(), harnesscli.ModelInputFailureCodes(),
 			harnesscli.TagFailureCodes(),
 		)

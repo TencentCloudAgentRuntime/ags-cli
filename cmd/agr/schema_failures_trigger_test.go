@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -118,7 +119,11 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
-	if err := attachCommands(); err != nil {
+	attach := attachCommands
+	if os.Getenv(loginFailureFixtureEnv) == "1" {
+		attach = attachLoginFailureFixture
+	}
+	if err := attach(); err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
 	cli.Execute()
@@ -185,20 +190,6 @@ func runObservedCLICapture(t *testing.T, inv cliInvocation) (exit int, stdout, s
 	return exit, stdout, stderr
 }
 
-// failureCodeFromStdoutJSON decodes Failure.Code from stdout JSON only.
-func failureCodeFromStdoutJSON(stdout string) (string, bool) {
-	var envelope struct {
-		Failure *struct{ Code string } `json:"Failure"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
-		return "", false
-	}
-	if envelope.Failure == nil || envelope.Failure.Code == "" {
-		return "", false
-	}
-	return envelope.Failure.Code, true
-}
-
 // failureCodeFromOutput extracts the structured Failure.Code from either the
 // JSON envelope (stdout) or the text failure block (stderr).
 func failureCodeFromOutput(stdout, stderr string) (string, bool) {
@@ -238,11 +229,18 @@ type failureCatalogRequestProperty struct {
 	CliFlag *string  `json:"CliFlag"`
 }
 
+type failureCatalogFlag struct {
+	Name string `json:"Name"`
+	Type string `json:"Type"`
+}
+
 // failureCatalogCommand is the slice of the published schema this test needs.
 type failureCatalogCommand struct {
 	Name            string `json:"Name"`
 	Kind            string `json:"Kind"`
 	RequiresAuth    bool   `json:"RequiresAuth"`
+	SupportsJson    bool   `json:"SupportsJson"`
+	SupportsNdjson  bool   `json:"SupportsNdjson"`
 	SupportsJq      bool   `json:"SupportsJq"`
 	SupportsRequest bool   `json:"SupportsRequest"`
 	Args            []struct {
@@ -251,10 +249,7 @@ type failureCatalogCommand struct {
 		Variadic  bool   `json:"Variadic"`
 		AfterDash bool   `json:"AfterDash"`
 	} `json:"Args"`
-	Flags []struct {
-		Name string `json:"Name"`
-		Type string `json:"Type"`
-	} `json:"Flags"`
+	Flags         []failureCatalogFlag `json:"Flags"`
 	RequestSchema *struct {
 		Required []string `json:"Required"`
 		AnyOf    []struct {
@@ -320,18 +315,6 @@ func parseFailureCatalog(output string) ([]failureCatalogCommand, error) {
 		return nil, errors.New("schema catalog is empty")
 	}
 	return envelope.Data.Commands, nil
-}
-
-func catalogLeaves(commands []failureCatalogCommand) []failureCatalogCommand {
-	var leaves []failureCatalogCommand
-	for _, command := range commands {
-		if command.Kind == "group" {
-			continue
-		}
-		leaves = append(leaves, command)
-	}
-	sort.Slice(leaves, func(i, j int) bool { return leaves[i].Name < leaves[j].Name })
-	return leaves
 }
 
 func (c failureCatalogCommand) declares(code string) bool { return slices.Contains(c.Failures, code) }
@@ -448,25 +431,54 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 		},
 		{
 			code:  "REQUEST_FLAG_CONFLICT",
-			label: "--request with a mapped flag",
+			label: "--request with a mapped flag or --generate-skeleton",
 			applies: func(c failureCatalogCommand) bool {
 				flag, _ := c.firstRequestMappedFlag()
-				return c.SupportsRequest && flag != ""
+				return c.SupportsRequest && (flag != "" || slices.ContainsFunc(c.Flags, func(f failureCatalogFlag) bool {
+					return f.Name == "generate-skeleton"
+				}))
 			},
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				flag, value := command.firstRequestMappedFlag()
-				args := commandArgs(command.Name, "--request", "{}", "--"+flag+"="+value)
+				conflict := "--generate-skeleton"
+				if flag != "" {
+					conflict = "--" + flag + "=" + value
+				}
+				args := commandArgs(command.Name, "--request", "{}", conflict)
 				return cliInvocation{args: args, env: fakeCloudCredentials}
 			},
 		},
 		{
-			code:    "REQUEST_ARG_CONFLICT",
-			label:   "--request with a positional argument",
-			applies: func(c failureCatalogCommand) bool { return c.SupportsRequest && !c.onlyAfterDashPositionals() },
+			code:  "REQUEST_ARG_CONFLICT",
+			label: "--request with a positional argument",
+			applies: func(c failureCatalogCommand) bool {
+				property, _ := c.positionalRequestProperty()
+				return c.SupportsRequest && property != ""
+			},
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				property, value := command.positionalRequestProperty()
 				args := append(commandArgs(command.Name, dummyPositionalArgs(command)...), "--request", `{"`+property+`":`+value+`}`)
 				return cliInvocation{args: args, env: fakeCloudCredentials}
+			},
+		},
+		{
+			code:    "NDJSON_REQUIRES_STREAM",
+			label:   "-o ndjson on a non-streaming command",
+			applies: func(c failureCatalogCommand) bool { return c.SupportsJson && !c.SupportsNdjson },
+			invoke: func(command failureCatalogCommand) cliInvocation {
+				args := append(commandArgs(command.Name, dummyRequiredArgs(command)...), "-o", "ndjson")
+				return cliInvocation{args: args}
+			},
+		},
+		{
+			code:  "UNSUPPORTED_OUTPUT",
+			label: "-o json on a command without JSON envelopes",
+			applies: func(c failureCatalogCommand) bool {
+				return c.Kind == "command" && !c.SupportsJson
+			},
+			invoke: func(command failureCatalogCommand) cliInvocation {
+				args := append(commandArgs(command.Name, dummyRequiredArgs(command)...), "-o", "json")
+				return cliInvocation{args: args}
 			},
 		},
 		{
@@ -497,10 +509,14 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 		{
 			code:    "INVALID_JQ_EXPRESSION",
 			label:   "malformed --jq expression",
-			applies: func(c failureCatalogCommand) bool { return c.SupportsJq },
+			applies: func(failureCatalogCommand) bool { return true },
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				if command.Name == "help" {
 					return cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}, env: fakeCloudCredentials}
+				}
+				if !command.SupportsJq {
+					args := append(commandArgs(command.Name, dummyRequiredArgs(command)...), "-o", "json", "--jq", "invalid[")
+					return cliInvocation{args: args}
 				}
 				// An unknown flag fails before the handler runs, so most commands
 				// exercise failure-envelope jq rendering without reaching a dependency.
@@ -512,9 +528,8 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 			code:  "MISSING_CLOUD_CREDENTIALS",
 			label: "no cloud credentials",
 			// Supply validated positionals and request members so authenticated
-			// commands reach credential preflight. See ruleLaneExclusions for
-			// commands that cannot exercise this lane.
-			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth },
+			// commands reach credential preflight.
+			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth && c.Name != "instance.delete" },
 			missingCredentials: true,
 			invoke: func(command failureCatalogCommand) cliInvocation {
 				key := ruleLaneKey("MISSING_CLOUD_CREDENTIALS", command.Name)
@@ -686,15 +701,6 @@ func hasFailureCatalogArgName(args []struct {
 	return false
 }
 
-func (c failureCatalogCommand) onlyAfterDashPositionals() bool {
-	for _, arg := range c.Args {
-		if !arg.AfterDash {
-			return false
-		}
-	}
-	return true
-}
-
 // dummyRequiredArgs supplies placeholder values for required positionals so a
 // later validation step, not the positional validator, reports the code.
 func dummyRequiredArgs(c failureCatalogCommand) []string {
@@ -823,31 +829,6 @@ var requestPropertyValueOverrides = map[string]any{
 
 func ruleLaneKey(code, command string) string { return code + "/" + command }
 
-// ruleLaneExclusions documents lane cases where a command declares the code but
-// an earlier validation step legitimately reports a different code first. Each
-// entry needs a reason; the test fails when an entry goes stale.
-var ruleLaneExclusions = map[string]string{
-	// Mobile list/disconnect read the local tunnel registry and never consult
-	// cloud credentials, so "no credentials" is not an observable state for
-	// them even though the shared descriptor marks them authenticated.
-	"MISSING_CLOUD_CREDENTIALS/instance.mobile.list":       "reads the local tunnel registry only; it never validates cloud credentials",
-	"MISSING_CLOUD_CREDENTIALS/instance.mobile.disconnect": "reads the local tunnel registry only; it never validates cloud credentials",
-	// Bulk delete resolves each ID through the control plane and reports a single
-	// item's failure as PARTIAL_DELETE_FAILED, so a refused connection surfaces
-	// there rather than at a credential preflight.
-	"MISSING_CLOUD_CREDENTIALS/instance.delete": "reports a per-item delete failure as PARTIAL_DELETE_FAILED before any credential preflight",
-	// instance.login requires an interactive terminal; TTY_REQUIRED is checked
-	// before credentials by design (a non-TTY invocation can never log in).
-	"MISSING_CLOUD_CREDENTIALS/instance.login": "checks TTY_REQUIRED before the credential preflight, because a non-TTY invocation can never log in",
-	// instance.mobile.adb resolves an existing local ADB tunnel entry and only
-	// then runs the local adb binary; it never builds a cloud client.
-	"MISSING_CLOUD_CREDENTIALS/instance.mobile.adb": "reads the local tunnel registry only; it never validates cloud credentials",
-}
-
-func ruleLaneExclusionKey(lane declaredFailuresRuleLane, command string) string {
-	return lane.code + "/" + command
-}
-
 // TestDeclaredFailures is the only entry point for both invariants in this
 // file, so a single -run selector covers the whole surface and each invariant
 // runs exactly once. The subtests are unexported helpers on purpose: a
@@ -858,11 +839,64 @@ func TestDeclaredFailures(t *testing.T) {
 	t.Run("ExemptionsStayHonest", testDeclaredFailuresExemptionsStayHonest)
 }
 
+func TestHelpInvalidJQCommand(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"help", "instance", "login"}, {"status", "--help"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			inv := cliInvocation{args: append(args, "-o", "json", "--jq", "invalid[")}
+			exit, stdout, stderr := runObservedCLICapture(t, inv)
+			var envelope struct {
+				Command string
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode help failure: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			if exit != output.ExitUsage || stderr != "" || envelope.Command != "help" ||
+				envelope.Failure == nil || envelope.Failure.Code != "INVALID_JQ_EXPRESSION" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want a help INVALID_JQ_EXPRESSION envelope and exit 2", exit, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestNDJSONWithoutStreaming(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{args: []string{"-o", "ndjson"}, code: "NDJSON_REQUIRES_STREAM"},
+		{args: []string{"instance", "exec", "ins-invariant", "-o", "ndjson", "--", "true"}, code: "NDJSON_REQUIRES_STREAM"},
+		{args: []string{"instance", "login", "ins-invariant", "-o", "ndjson"}, code: "UNSUPPORTED_OUTPUT"},
+	} {
+		if code, exit, stdout, stderr := runObservedFailureCapture(t, cliInvocation{args: tc.args, env: fakeCloudCredentials}); code != tc.code || exit != output.ExitUsage || stdout != "" {
+			t.Errorf("agr %v: exit=%d stdout=%q stderr=%q, want %s and exit 2", tc.args, exit, stdout, stderr, tc.code)
+		}
+	}
+}
+
+func TestCredentialFailureBoundaries(t *testing.T) {
+	exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: commandArgs("instance.mobile.list", "-o", "json")})
+	if exit != 0 || stderr != "" {
+		t.Fatalf("instance mobile list without credentials: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+	}
+	for _, tc := range []struct {
+		command string
+		code    string
+	}{
+		{command: "instance.mobile.disconnect", code: "NO_ACTIVE_TUNNEL"},
+		{command: "instance.delete", code: "PARTIAL_DELETE_FAILED"},
+	} {
+		args := commandArgs(tc.command, "ins-invariant", "-o", "json")
+		if got := runObservedFailureCode(t, cliInvocation{args: args}); got != tc.code {
+			t.Errorf("%s without credentials: got %s, want %s", tc.command, got, tc.code)
+		}
+	}
+}
+
 // testDeclaredFailuresAreTriggerable proves every failure code the schema
 // declares is observable from a command that declares it.
 func testDeclaredFailuresAreTriggerable(t *testing.T) {
 	catalog := loadFailureCatalog(t)
-	leaves := catalogLeaves(catalog)
 	declared := map[string][]string{}
 	for _, command := range catalog {
 		for _, code := range command.Failures {
@@ -874,30 +908,34 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 	}
 
 	ruleCovered := map[string]bool{}
-	usedExclusions := map[string]bool{}
 	for _, lane := range declaredFailuresRuleLanes() {
 		lane := lane
 		t.Run("rule/"+lane.code, func(t *testing.T) {
-			cases, excluded := 0, 0
-			for _, command := range leaves {
+			cases := 0
+			for _, command := range catalog {
 				if !lane.applies(command) {
+					if lane.code == "REQUEST_ARG_CONFLICT" && command.declares(lane.code) {
+						t.Errorf("%s declares %s without a positional request binding", command.Name, lane.code)
+					}
+					if lane.code == "REQUEST_ARG_CONFLICT" && command.SupportsRequest && len(command.Args) == 0 {
+						args := commandArgs(command.Name, "invariant-extra", "--request", "{}")
+						if got := runObservedFailureCode(t, cliInvocation{args: args}); got != "INVALID_USAGE" {
+							t.Errorf("%s with an extra positional argument: got %s, want INVALID_USAGE", command.Name, got)
+						}
+					}
 					continue
 				}
 				if !command.declares(lane.code) {
 					t.Errorf("%s (%s) does not declare %s; the lane precondition and the published schema disagree", command.Name, lane.label, lane.code)
 					continue
 				}
-				key := ruleLaneExclusionKey(lane, command.Name)
-				if reason, ok := ruleLaneExclusions[key]; ok {
-					usedExclusions[key] = true
-					excluded++
-					t.Logf("%s: excluded from the %s lane: %s", command.Name, lane.code, reason)
-					continue
-				}
 				invocation := lane.invoke(command)
 				if lane.missingCredentials {
-					invocation.env = nil
-					if command.Name == "instance.mobile.connect" {
+					switch command.Name {
+					case "instance.login":
+						// Bypass the TTY check so the actual login handler validates credentials.
+						invocation.env = []string{loginFailureFixtureEnv + "=1"}
+					case "instance.mobile.connect":
 						// Connect resolves ADB before checking credentials. The file
 						// only needs to pass path validation for this case.
 						adb := filepath.Join(t.TempDir(), "adb.exe")
@@ -922,22 +960,8 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				if got := runObservedFailureCode(t, success); got != lane.code {
 					t.Errorf("succeeded-envelope path: got %s, want %s", got, lane.code)
 				}
-				help := cliInvocation{args: []string{"help", "-o", "json", "--jq", "invalid["}}
-				_, exit, stdout, stderr := runObservedFailureCapture(t, help)
-				if exit != 2 {
-					t.Errorf("help --jq: exit = %d, want 2", exit)
-				}
-				if stderr != "" {
-					t.Errorf("help --jq: stderr = %q, want empty", stderr)
-				}
-				code, ok := failureCodeFromStdoutJSON(stdout)
-				if !ok {
-					t.Errorf("help --jq: stdout is not a valid JSON failure envelope:\n%s", stdout)
-				} else if code != lane.code {
-					t.Errorf("help --jq: Failure.Code = %s, want %s", code, lane.code)
-				}
 			}
-			t.Logf("%s: %d command(s) triggered, %d excluded", lane.code, cases, excluded)
+			t.Logf("%s: %d command(s) triggered", lane.code, cases)
 			ruleCovered[lane.code] = true
 		})
 	}
@@ -984,13 +1008,6 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 	for code := range stableFailureExemptions {
 		if _, declaredNow := declared[code]; !declaredNow {
 			t.Errorf("stableFailureExemptions[%s] is stale: no command declares %s", code, code)
-		}
-	}
-	if len(ruleCovered) == len(declaredFailuresRuleLanes()) {
-		for key := range ruleLaneExclusions {
-			if !usedExclusions[key] {
-				t.Errorf("ruleLaneExclusions[%q] is stale: no lane case matched it", key)
-			}
 		}
 	}
 }
@@ -1154,6 +1171,9 @@ var stableFailureTriggers = map[string]failureTrigger{
 	"REMOTE_CODE_FAILED": {command: "instance.code.run", run: func(t *testing.T) string {
 		return runObservedFailureCode(t, remoteCodeFailureInvocation("json"))
 	}},
+	"REMOTE_COMMAND_FAILED": {command: "instance.mobile.adb", run: func(t *testing.T) string {
+		return runObservedFailureCode(t, mobileADBFailureInvocation(t, "json", 17))
+	}},
 	"STDOUT_CONFLICT": declaredFailureCLITrigger("instance.file.download", cliInvocation{
 		args: commandArgs("instance.file.download", "ins-invariant", "/remote/file", "-", "-o", "json"),
 		env:  fakeCloudCredentials,
@@ -1197,16 +1217,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
 	}},
-	"DATA_PLANE_SESSION_ERROR": {command: "instance.login", run: func(t *testing.T) string {
-		withFakeCloudCredentials(t)
-		cp := invariantLoginControlPlane{}
-		deps := command.Deps{ControlPlane: cp, DataPlane: instancelogin.RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
-		}}
-		return runModuleFailure(t, instancelogin.Module(), deps, moduleCommandRequest("instance.login", []string{"ins-invariant"}, nil))
-	}},
+	"DATA_PLANE_SESSION_ERROR": {command: "instance.login", run: runLoginConnectFailure},
 	"DEBUG_MOUNT_CONFLICT": {command: "instance.debug", run: func(t *testing.T) string {
 		// The source tool already claims the debug mount path /envd.
 		cp := invariantDebugControlPlane{tool: apivalue.Object{
@@ -1292,9 +1303,6 @@ var stableFailureExemptions = map[string]failureExemption{
 	"TUNNEL_EXITED":         {reason: "emitted by the connect daemon parent when the tunnel child exits early", emitters: 1},
 	"TUNNEL_PROTOCOL_ERROR": {reason: "emitted by the connect daemon parent on a malformed readiness frame", emitters: 2},
 	"TUNNEL_READY_TIMEOUT":  {reason: "emitted by the connect daemon parent when tunnel readiness times out", emitters: 1},
-	// Emitted only inside the instance.exec NDJSON stream, after a live sandbox
-	// data-plane connection produces the remote exit status.
-	"REMOTE_COMMAND_FAILED": {reason: "written by the instance.exec NDJSON stream after a live sandbox connection", emitters: 1},
 	// The poll timeout lives in internal/commands/internal/resourcewait, which
 	// cmd/agr cannot import (nested internal boundary). The internal command
 	// tests shorten it through resourcewait.OptionsKey.
@@ -1655,6 +1663,40 @@ func (invariantDeploymentControlPlane) GetDeploymentToken(context.Context, strin
 	return apivalue.Object{"Token": "invariant-token"}, nil
 }
 
+const loginFailureFixtureEnv = "AGR_TEST_LOGIN_CONNECT_FAILURE"
+
+func attachLoginFailureFixture() error {
+	module := instancelogin.Module()
+	build := module.Build
+	module.Build = func(deps command.Deps) (command.Runtime, error) {
+		deps.ControlPlane = invariantLoginControlPlane{}
+		deps.DataPlane = instancelogin.RuntimeDeps{
+			RequireTTY:  func() error { return nil },
+			Interactive: func() bool { return true },
+			NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
+		}
+		return build(deps)
+	}
+	registry := command.NewRegistry()
+	if err := registry.Register(module); err != nil {
+		return err
+	}
+	return cli.AttachCommandRegistry(registry)
+}
+
+func runLoginConnectFailure(t *testing.T) string {
+	t.Helper()
+	code, exit, stdout, stderr := runObservedFailureCapture(t, cliInvocation{
+		args: commandArgs("instance.login", "ins-invariant", "-o", "text"),
+		env:  append(slices.Clone(fakeCloudCredentials), loginFailureFixtureEnv+"=1"),
+	})
+	if exit != output.ExitGenericError || stdout != "" ||
+		!slices.Contains(strings.Split(stderr, "\n"), "ConnectCode: INTERNAL") {
+		t.Fatalf("instance login: exit=%d stdout=%q stderr=%q, want a text failure with ConnectCode: INTERNAL", exit, stdout, stderr)
+	}
+	return code
+}
+
 // invariantLoginControlPlane answers the pre-session instance lookup.
 type invariantLoginControlPlane struct{}
 
@@ -1666,7 +1708,7 @@ func (invariantLoginControlPlane) GetInstance(context.Context, string) (apivalue
 type invariantSession struct{}
 
 func (invariantSession) Connect(context.Context, string, string) (int, error) {
-	return 0, errors.New("data-plane session refused")
+	return 0, connect.NewError(connect.CodeInternal, errors.New("data-plane session refused"))
 }
 
 // invariantDebugControlPlane serves instance.debug, which needs both a single

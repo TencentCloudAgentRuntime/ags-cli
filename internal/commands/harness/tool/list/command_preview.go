@@ -44,8 +44,7 @@ func Module() command.Module {
 		},
 		Output: command.OutputSpec{DataType: "HarnessToolList", Description: "Tools with reference, type, compatibility, MCP credential needs and the flags to add them.", Effects: []string{"read:registry-record-version"}},
 		Failures: harnesscli.MergeFailureCodes(
-			[]string{"MISSING_REQUIRED_FLAG"},
-			harnesscli.ListFailureCodes(),
+			[]string{"FLAG_CONFLICT", "INVALID_PAGINATION", "MISSING_REQUIRED_FLAG"},
 			harnesscli.MarketFailureCodes(),
 		),
 	}

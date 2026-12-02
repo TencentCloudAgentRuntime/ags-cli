@@ -123,13 +123,23 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "A network operation failed. Mobile tunnel handshakes report Failure.Details.Stage=websocket_handshake, Endpoint and TimeoutMs (budget, not elapsed time); HTTPStatus and an allowlisted RequestId are included only when observed."
 		base.AffectedCommands = allCommandNames()
 		base.Fix = []string{"Check the endpoint, network, DNS, and access credentials.", "Use --debug for the observed cause. A retry may repeat a business operation; check its outcome first."}
-	case "ACP_UNREACHABLE", "ACP_UNAVAILABLE", "ACP_HTTP_ERROR":
+	case "ACP_UNREACHABLE", "ACP_UNAVAILABLE":
 		base.Kind = output.KindNetwork
 		base.ExitCode = output.ExitNetwork
 		base.Retryable = true
 		base.Meaning = "The ACP data-plane endpoint did not answer, returned a retryable gateway status, or the connection was interrupted. Failure.Details carries the observed HTTPStatus, Operation, PlatformCode and an allowlisted PlatformRequestId when available."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Check that the Deployment is ACTIVE and the instance is reachable, then retry.", "Use --debug for the observed cause; a retry may start another instance."}
+	case "ACP_HTTP_ERROR":
+		base.Kind = output.KindNetwork
+		base.ExitCode = output.ExitNetwork
+		base.Retryable = true
+		base.Meaning = "The ACP data-plane endpoint returned a non-2xx HTTP response, such as HTTP 400, 404, or 500."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{
+			"Inspect Failure.Details.HTTPStatus and, when present, Failure.Details.PlatformCode to identify the cause before retrying.",
+			"Check the endpoint with agr harness endpoint <id> --check.",
+		}
 	case "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR", "TUNNEL_READY_TIMEOUT":
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
@@ -395,7 +405,7 @@ func affectedCommands(code string) []string {
 	// getAllSchemas only covers registered seeds, so commands attached solely
 	// through the command tree (for example update) would be missed.
 	for _, s := range buildSchemaCatalog(rootCmd).Ordered {
-		if (code == "AUTH_FAILED" || code == "MISSING_CLOUD_CREDENTIALS") && s.RequiresAuth {
+		if code == "AUTH_FAILED" && s.RequiresAuth {
 			out = append(out, s.Name)
 			continue
 		}
@@ -700,7 +710,7 @@ func meaningForLocalFailure(code string) string {
 	case "INVALID_REGISTRY_REFERENCE":
 		return "A registry reference is not <registry-id>/<record-id>/<version-id>."
 	case "MISSING_MODEL":
-		return "A model provider needs at least one model."
+		return "The Harness needs at least one model reference."
 	case "INVALID_NETWORK_MODE":
 		return "The requested network mode is not supported for a managed harness."
 	case "NETWORK_CONFLICT":
@@ -774,7 +784,10 @@ func fixForLocalFailure(code string) []string {
 	case "DUPLICATE_FILTER":
 		return []string{"Set each filter flag once."}
 	case "INVALID_TAG":
-		return []string{"Use --tag key=value, for example --tag env=prod."}
+		return []string{
+			"For agr harness create, agr harness update, agr model-provider create, or agr model-provider update, use --tags key=value, for example --tags env=prod.",
+			"On agr harness list or agr model-provider list, use --tag key=value, for example --tag env=prod.",
+		}
 	case "DUPLICATE_TAG":
 		return []string{"Pass each tag key once."}
 	case "FLAG_CONFLICT":
@@ -825,7 +838,7 @@ func fixForLocalFailure(code string) []string {
 	case "INVALID_REGISTRY_REFERENCE":
 		return []string{"Use <registry-id>/<record-id>/<version-id>."}
 	case "MISSING_MODEL":
-		return []string{"Add at least one --model to the model provider."}
+		return []string{"Pass at least one --model <provider-id>:<model-id> to agr harness create or agr harness update."}
 	case "INVALID_NETWORK_MODE":
 		return []string{"Use VPC networking for a managed harness."}
 	case "NETWORK_CONFLICT":

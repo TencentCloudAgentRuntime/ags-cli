@@ -41,6 +41,7 @@ func Module() command.Module {
 			DataType: "MobileDisconnectResult",
 		},
 		SupportsJSON: true,
+		LocalOnly:    true,
 		Failures:     []string{"NO_ACTIVE_TUNNEL"},
 	}
 	return command.Module{

@@ -377,17 +377,24 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 		}
 		if descriptor.Source == command.SourceWorkflow {
 			workflowCount++
-			if !schema.RequiresAuth {
-				t.Errorf("schema %q: RequiresAuth = false for workflow command", descriptor.Spec.ID)
+		}
+		if descriptor.Source == command.SourceWorkflow || hasAPI {
+			wantAuth := !descriptor.Spec.LocalOnly
+			if descriptor.Spec.LocalOnly && (hasAPI || len(descriptor.Spec.Output.Effects) > 0) {
+				t.Errorf("descriptor %q: local workflow declares cloud operations", descriptor.Spec.ID)
+			}
+			if schema.RequiresAuth != wantAuth {
+				t.Errorf("schema %q: RequiresAuth = %t, want %t", descriptor.Spec.ID, schema.RequiresAuth, wantAuth)
+			}
+			wantMissingCredentials := wantAuth && !descriptor.Spec.AggregatesCloudFailures
+			if got := slices.Contains(schema.Failures, "MISSING_CLOUD_CREDENTIALS"); got != wantMissingCredentials {
+				t.Errorf("schema %q: MISSING_CLOUD_CREDENTIALS declared = %t, want %t", descriptor.Spec.ID, got, wantMissingCredentials)
+			}
+			if descriptor.Spec.AggregatesCloudFailures && !slices.Contains(schema.Failures, "PARTIAL_DELETE_FAILED") {
+				t.Errorf("schema %q: cloud errors are aggregated, but PARTIAL_DELETE_FAILED is missing", descriptor.Spec.ID)
 			}
 		}
 		if hasAPI {
-			if !schema.RequiresAuth {
-				t.Errorf("schema %q: RequiresAuth = false for API-backed command", descriptor.Spec.ID)
-			}
-			if !slices.Contains(schema.Failures, "MISSING_CLOUD_CREDENTIALS") {
-				t.Errorf("schema %q: Failures missing MISSING_CLOUD_CREDENTIALS for API-backed command", descriptor.Spec.ID)
-			}
 			if slices.Contains(schema.Failures, "AUTH_FAILED") {
 				t.Errorf("schema %q: Failures declares AUTH_FAILED, but API errors keep their SDK code", descriptor.Spec.ID)
 			}

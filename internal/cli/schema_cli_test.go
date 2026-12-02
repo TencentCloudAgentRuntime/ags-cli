@@ -116,17 +116,22 @@ type schemaArg struct {
 
 type schemaFlag struct {
 	Name string `json:"Name"`
+	Type string `json:"Type"`
 }
 
 // commandSchema is the subset of `agr schema -o json` these tests assert on.
 type commandSchema struct {
-	Name           string       `json:"Name"`
-	Kind           string       `json:"Kind"`
-	RequiresAuth   bool         `json:"RequiresAuth"`
-	SupportsDryRun bool         `json:"SupportsDryRun"`
-	Args           []schemaArg  `json:"Args"`
-	Flags          []schemaFlag `json:"Flags"`
-	Failures       []string     `json:"Failures"`
+	Name            string             `json:"Name"`
+	Kind            string             `json:"Kind"`
+	RequiresAuth    bool               `json:"RequiresAuth"`
+	SupportsJson    bool               `json:"SupportsJson"`
+	SupportsNdjson  bool               `json:"SupportsNdjson"`
+	SupportsRequest bool               `json:"SupportsRequest"`
+	SupportsDryRun  bool               `json:"SupportsDryRun"`
+	Args            []schemaArg        `json:"Args"`
+	Flags           []schemaFlag       `json:"Flags"`
+	Failures        []string           `json:"Failures"`
+	RequestSchema   *cli.RequestSchema `json:"RequestSchema"`
 }
 
 func (s commandSchema) hasFlag(name string) bool {

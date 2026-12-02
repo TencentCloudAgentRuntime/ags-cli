@@ -102,7 +102,7 @@ func init() {
 				schemaErr = renderJSONSchemaEnvelope("help", cmd, []string{cmdID})
 			}
 			if schemaErr != nil {
-				renderExecuteError(cmd, schemaErr, nil)
+				renderCommandError(cmd, "help", schemaErr, nil)
 			}
 			return
 		}
@@ -237,7 +237,7 @@ func Execute() {
 				schemaErr = renderJSONSchemaEnvelope("help", rootCmd, []string{cmdID})
 			}
 			if schemaErr != nil {
-				renderExecuteError(targetCmd, schemaErr, nil)
+				renderCommandError(targetCmd, "help", schemaErr, nil)
 			}
 			return
 		}
@@ -405,6 +405,10 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 }
 
 func renderExecuteError(cmd *cobra.Command, err error, updateCh <-chan *updatecheck.Result) {
+	renderCommandError(cmd, commandIDForJSONError(cmd, os.Args[1:]), err, updateCh)
+}
+
+func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-chan *updatecheck.Result) {
 	debugError(err)
 	var envDone *envelopeAlreadyWritten
 	if errors.As(err, &envDone) {
@@ -418,7 +422,6 @@ func renderExecuteError(cmd *cobra.Command, err error, updateCh <-chan *updatech
 		}
 	}
 	if isJSON() || hasRawOutputFlag("json") {
-		cmdID := commandIDForJSONError(cmd, os.Args[1:])
 		env := output.NewFailedEnvelope(cmdID, withIdempotencyHint(cmdID, cliErr.Failure), config.GetBackend(), 0)
 		errorJQ := jqExpr
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
@@ -436,7 +439,7 @@ func renderExecuteError(cmd *cobra.Command, err error, updateCh <-chan *updatech
 		printUpdateNotice(updateCh)
 		exitWithDebugLog(cliErr.ExitCode)
 	}
-	failure := withIdempotencyHint(commandIDForJSONError(cmd, os.Args[1:]), cliErr.Failure)
+	failure := withIdempotencyHint(cmdID, cliErr.Failure)
 	writeFailureText(ios.ErrOut, failure)
 	printUpdateNotice(updateCh)
 	exitWithDebugLog(cliErr.ExitCode)
@@ -472,7 +475,7 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 	if logPath, ok := failure.Details["LogPath"].(string); ok && logPath != "" {
 		fmt.Fprintf(w, "LogPath: %s\n", logPath)
 	}
-	for _, field := range []string{"Stage", "Operation", "Program", "Path", "Field", "Endpoint", "HTTPStatus", "TimeoutMs", "ExitCode", "Line", "Column"} {
+	for _, field := range []string{"Stage", "Operation", "Program", "Path", "Field", "Endpoint", "HTTPStatus", "ConnectCode", "TimeoutMs", "ExitCode", "Line", "Column"} {
 		if value, ok := failure.Details[field]; ok {
 			fmt.Fprintf(w, "%s: %v\n", field, value)
 		}

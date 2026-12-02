@@ -51,6 +51,7 @@ Examples:
 			DataType: "MobileADBResult",
 		},
 		SupportsJSON: true,
+		LocalOnly:    true,
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -130,7 +131,11 @@ func runADB(_ context.Context, req command.Request, deps command.Deps, rt Runtim
 			return nil, err
 		}
 		data := map[string]any{"Stdout": stdout, "Stderr": stderr, "ExitCode": exitCode}
-		return &command.Result{Data: data, ExitCode: exitCode}, nil
+		result := &command.Result{Data: data, ExitCode: exitCode}
+		if exitCode != 0 {
+			result.Failure = cli.RemoteCommandFailure()
+		}
+		return result, nil
 	}
 
 	exitCode, err := rt.RunADBStreaming(adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)

@@ -2,9 +2,8 @@ package cli_test
 
 // Failure-code invariants for the published schema.
 //
-// Invariant B has three halves, all derived from the Go sources rather than a
-// hand-maintained list, so a new failure code cannot silently escape the
-// contract:
+// Invariant B checks three relationships so a failure code cannot silently
+// escape the contract:
 //
 //  1. every shared helper package declares each code it can emit (in
 //     failurecodes.go) and every declared code is explainable;
@@ -13,9 +12,8 @@ package cli_test
 //     `agr explain`;
 //  3. every code a command publishes is reachable from that command: it is
 //     emitted by the command's own package (or a module builder the command
-//     shares), it lives in an exported code list of a helper package the
-//     command imports, or it crosses a documented runtime boundary the command
-//     provably uses.
+//     shares), it is emitted through a helper the command uses, or it crosses
+//     a documented runtime boundary the command provably uses.
 //
 // The extraction is structural. Codes are read from failure-code positions only
 // (failure constructors, helper calls whose parameter is a code, `Code:` fields
@@ -34,7 +32,9 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -50,23 +50,70 @@ import (
 // "almost" snake case is reported instead of silently skipped.
 var failureCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 
-// derivedFailureCodes are appended to a schema by finalizeSchema from the
-// published surface itself: a validated required positional, an authenticated
-// command, --request support, a JSON-valued flag, a required flag-only member
-// and --jq. No command source owns them, so the reverse reachability check
-// skips them; the forward check still requires every emitter to be declared.
-var derivedFailureCodes = []string{
-	"MISSING_REQUIRED_ARG",
-	"MISSING_CLOUD_CREDENTIALS",
-	"REQUEST_FLAG_CONFLICT",
-	"REQUEST_ARG_CONFLICT",
-	"INVALID_REQUEST_JSON",
-	"MISSING_REQUIRED_FLAG",
-	"INVALID_JSON_FLAG",
-	"INVALID_REQUEST_INPUT",
-	"INVALID_JQ_EXPRESSION",
-	"INVALID_USAGE",
-	"UNSUPPORTED_OUTPUT", // finalizeSchema when the command cannot render JSON.
+// frameworkCodePredicates describe the public inputs that can reach shared
+// validation. Command-specific emitters are checked separately.
+var frameworkCodePredicates = map[string]func(commandSchema) bool{
+	"INVALID_USAGE": func(commandSchema) bool { return true },
+	"MISSING_REQUIRED_ARG": func(s commandSchema) bool {
+		return slices.ContainsFunc(s.Args, func(arg schemaArg) bool { return arg.Required && !arg.AfterDash })
+	},
+	"MISSING_CLOUD_CREDENTIALS": func(s commandSchema) bool {
+		// Bulk instance deletion aggregates cloud errors under PARTIAL_DELETE_FAILED.
+		return s.RequiresAuth && s.Name != "instance.delete"
+	},
+	"REQUEST_FLAG_CONFLICT": func(s commandSchema) bool {
+		if !s.SupportsRequest {
+			return false
+		}
+		if s.hasFlag("generate-skeleton") {
+			return true
+		}
+		if s.RequestSchema == nil {
+			return false
+		}
+		for _, property := range s.RequestSchema.Properties {
+			if property.CliFlag != nil && s.hasFlag(*property.CliFlag) {
+				return true
+			}
+		}
+		return false
+	},
+	"REQUEST_ARG_CONFLICT": func(s commandSchema) bool {
+		return s.SupportsRequest && s.RequestSchema != nil && slices.ContainsFunc(s.Args, func(arg schemaArg) bool {
+			_, bound := s.RequestSchema.Properties[arg.Name]
+			return bound && !arg.AfterDash
+		})
+	},
+	"INVALID_REQUEST_JSON": func(s commandSchema) bool { return s.SupportsRequest },
+	"MISSING_REQUIRED_FLAG": func(s commandSchema) bool {
+		if !s.SupportsRequest || s.RequestSchema == nil {
+			return false
+		}
+		needsFlag := func(required []string) bool {
+			return slices.ContainsFunc(required, func(name string) bool {
+				return !slices.ContainsFunc(s.Args, func(arg schemaArg) bool { return arg.Name == name && !arg.AfterDash })
+			})
+		}
+		if needsFlag(s.RequestSchema.Required) {
+			return true
+		}
+		return len(s.RequestSchema.AnyOf) > 0 && !slices.ContainsFunc(s.RequestSchema.AnyOf, func(branch cli.RequirementSchema) bool {
+			return !needsFlag(branch.Required)
+		})
+	},
+	"INVALID_JSON_FLAG": hasJSONFlag,
+	"INVALID_REQUEST_INPUT": func(s commandSchema) bool {
+		return s.SupportsRequest || hasJSONFlag(s)
+	},
+	"INVALID_JQ_EXPRESSION": func(commandSchema) bool { return true },
+	"UNSUPPORTED_OUTPUT": func(s commandSchema) bool {
+		return s.Kind == "command" && !s.SupportsJson
+	},
+	"NDJSON_REQUIRES_STREAM": func(s commandSchema) bool { return s.SupportsJson && !s.SupportsNdjson },
+}
+
+func hasJSONFlag(s commandSchema) bool {
+	return slices.ContainsFunc(s.Flags, func(flag schemaFlag) bool { return flag.Type == "json" })
 }
 
 // classifierFailureCodes are assigned by output.ClassifyError to whatever raw
@@ -105,31 +152,14 @@ var sharedHelperPackages = []string{
 	"internal/cmdtree",
 }
 
-// builtinCommandFiles maps a hand-built command file in internal/cli to the
-// command IDs whose schema declares the codes that file emits.
-var builtinCommandFiles = map[string][]string{
-	"internal/cli/completion.go": {"completion"},
-	"internal/cli/config_cmd.go": {"config.path", "config.show", "config.set"},
-	"internal/cli/doctor.go":     {"doctor"},
-	"internal/cli/init.go":       {"init"},
-	"internal/cli/update.go":     {"update"},
-}
-
-// frameworkSources are the shared framework packages checked against
-// frameworkFailureCodes. internal/apicli/parsers is deliberately absent: its
-// only non-derived code (INVALID_POSITIONAL_ARG) belongs to the commands that
-// parse an integer positional, so runtimeMappedCodes checks it per command.
+// frameworkSources supplement the exhaustive scan of the internal/cli package.
 var frameworkSources = []string{
-	"internal/cli/root.go",
-	"internal/cli/cmdutil.go",
-	"internal/cli/skeleton.go",
-	"internal/cli/diagnostics.go",
-	"internal/cli/registry.go",
-	"internal/cli/validate.go",
-	"internal/cli/exports.go",
 	"internal/cmdtree",
 	"internal/apicli",
+	"internal/apicli/parsers",
+	"internal/cli/overlay",
 	"internal/cli/request",
+	"internal/config",
 }
 
 // TestSharedHelperFailureCodesComplete asserts each shared helper package
@@ -227,13 +257,6 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 	catalog := schemaCatalog(t)
 	index := buildAuditIndex(t, ctx, root, catalog)
 
-	declaredAnywhere := map[string]bool{}
-	for _, schema := range catalog {
-		for _, code := range schema.Failures {
-			declaredAnywhere[code] = true
-		}
-	}
-
 	t.Run("command packages", func(t *testing.T) {
 		if len(index.packages) < 100 {
 			t.Fatalf("audited only %d command packages, want at least 100", len(index.packages))
@@ -261,31 +284,33 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 		t.Logf("audited %d command packages and %d emitted codes", len(index.packages), checked)
 	})
 
-	t.Run("built-in command files", func(t *testing.T) {
-		for file, commands := range builtinCommandFiles {
-			absolute := filepath.Join(root, filepath.FromSlash(file))
-			nested := nestedFrameworkCodes[file]
-			for _, hit := range emittedFailureCodesFor(t, ctx, absolute) {
-				if isDerivedOrGlobal(hit.Code) || slices.Contains(nested, hit.Code) {
-					continue
+	t.Run("framework sources", func(t *testing.T) {
+		for name, schema := range catalog {
+			for code, applies := range frameworkCodePredicates {
+				if applies(schema) && !schema.declares(code) {
+					t.Errorf("%s can emit %s through shared validation but does not declare it", name, code)
 				}
-				if declaredByAny(commands, hit.Code, catalog) {
-					continue
-				}
-				t.Errorf("%s emits %s but none of %v declare it, it is not a framework global, and it is not a documented nested code for this file", hit.pos(), hit.Code, commands)
 			}
 		}
-	})
-
-	t.Run("framework sources", func(t *testing.T) {
+		for _, hit := range index.cliEmissions {
+			if slices.Contains(nestedFrameworkCodes["internal/cli/"+filepath.Base(hit.Pos.Filename)], hit.Code) {
+				continue
+			}
+			if owners := index.builtinOwners[hit.Start]; len(owners) > 0 {
+				assertCodeExplained(t, hit.Code, hit.pos())
+				for _, name := range owners {
+					if !catalog[name].declares(hit.Code) {
+						t.Errorf("%s emits %s but %s does not declare it", hit.pos(), hit.Code, name)
+					}
+				}
+			} else {
+				checkFrameworkEmission(t, hit)
+			}
+		}
 		for _, source := range frameworkSources {
 			absolute := filepath.Join(root, filepath.FromSlash(source))
 			for _, hit := range emittedFailureCodesFor(t, ctx, absolute) {
-				assertCodeExplained(t, hit.Code, hit.pos())
-				if declaredAnywhere[hit.Code] || isFrameworkGlobal(hit.Code) || slices.Contains(classifierFailureCodes, hit.Code) {
-					continue
-				}
-				t.Errorf("%s emits %s which is neither declared by a command nor listed in frameworkFailureCodes", hit.pos(), hit.Code)
+				checkFrameworkEmission(t, hit)
 			}
 		}
 	})
@@ -364,10 +389,18 @@ func sw(api Spec) error {
 		if got, want := byCode["FAKE_SWITCH_CODE"].Scope, []string{"sample.one"}; !slices.Equal(got, want) {
 			t.Fatalf("switch-guarded code scope = %v, want %v", got, want)
 		}
-		if declaredAnywhere["FAKE_UNDECLARED_CODE"] {
-			t.Fatal("FAKE_UNDECLARED_CODE must not be declared by any command")
-		}
 	})
+}
+
+func checkFrameworkEmission(t *testing.T, hit failureCodeHit) {
+	t.Helper()
+	assertCodeExplained(t, hit.Code, hit.pos())
+	if frameworkCodePredicates[hit.Code] != nil || isFrameworkGlobal(hit.Code) ||
+		slices.Contains(classifierFailureCodes, hit.Code) ||
+		slices.ContainsFunc(runtimeMappedCodes, func(mapping runtimeMapping) bool { return mapping.Code == hit.Code }) {
+		return
+	}
+	t.Errorf("%s emits %s without a framework applicability rule or a verified runtime mapping", hit.pos(), hit.Code)
 }
 
 func TestContradictoryCommandScopesAreUnreachable(t *testing.T) {
@@ -423,21 +456,21 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 	checked := 0
 	for _, name := range sortedCommandNames(catalog) {
 		schema := catalog[name]
-		if schema.Kind != "command" {
-			continue
-		}
 		audit := index.command(t, name)
 		for _, code := range schema.Failures {
-			if isDerivedOrGlobal(code) {
+			if applies := frameworkCodePredicates[code]; applies != nil && applies(schema) {
+				continue
+			}
+			if slices.Contains(classifierFailureCodes, code) {
 				continue
 			}
 			checked++
-			if audit.observes(code) {
-				continue
-			}
 			mapping, ok := lookupRuntimeMapping(code, audit)
 			if ok {
 				usedMappings[mapping.key()] = true
+				continue
+			}
+			if audit.observes(code) {
 				continue
 			}
 			t.Errorf("%s declares %s but nothing in %s can emit it; remove the declaration or document the runtime boundary that reaches it", name, code, audit.where())
@@ -454,7 +487,7 @@ func TestDeclaredFailureCodesReachableWithinPackage(t *testing.T) {
 		// The forward audit checks for missing declarations. Here, only
 		// report unused mappings for codes the channel actually declares.
 		schema, published := catalog[mapping.Command]
-		if !published || schema.Kind != "command" || !schema.declares(mapping.Code) {
+		if !published || !schema.declares(mapping.Code) {
 			continue
 		}
 		t.Errorf("runtimeMappedCodes[%s] is stale: %s declares %s but %s is not called from its package", mapping.key(), mapping.Command, mapping.Code, mapping.Via)
@@ -489,9 +522,11 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.code.run", Code: "CONFLICTING_FLAGS", Via: "cli.ResolveOverlay"},
 	{Command: "instance.code.run", Code: "INVALID_CLEANUP", Via: "cli.ResolveOverlay"},
 	{Command: "instance.code.run", Code: "MISSING_INSTANCE", Via: "cli.ResolveOverlay"},
+	{Command: "instance.code.run", Code: "MISSING_REQUIRED_FLAG", Via: "cli.ResolveOverlay"},
 	{Command: "instance.exec", Code: "CONFLICTING_FLAGS", Via: "cli.ResolveOverlay"},
 	{Command: "instance.exec", Code: "INVALID_CLEANUP", Via: "cli.ResolveOverlay"},
 	{Command: "instance.exec", Code: "MISSING_INSTANCE", Via: "cli.ResolveOverlay"},
+	{Command: "instance.exec", Code: "MISSING_REQUIRED_FLAG", Via: "cli.ResolveOverlay"},
 
 	// The shared NDJSON/stream guards live in internal/cli and are reached by
 	// the two streaming commands only.
@@ -504,7 +539,8 @@ var runtimeMappedCodes = []runtimeMapping{
 	// reports exit 255 for remote code; exec and mobile adb for remote commands.
 	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "cli.RemoteCodeFailure"},
 	{Command: "instance.exec", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
-	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "runADB exit status"},
+	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
+	{Command: "instance.login", Code: "TTY_REQUIRED", Via: "cli.RequireTTY"},
 
 	// The control-plane SDK turns a duplicated ClientToken into a conflict, so
 	// only a command whose request accepts ClientToken can report it.
@@ -562,7 +598,7 @@ var viaHints = map[string][]string{
 	"cli.ValidateStreamNotJSON":       {"ValidateStreamNotJSON("},
 	"cli.RemoteCodeFailure":           {"RemoteCodeFailure("},
 	"cli.RemoteCommandFailure":        {"RemoteCommandFailure("},
-	"runADB exit status":              {"func runADB"},
+	"cli.RequireTTY":                  {"cli.RequireTTY"},
 	"request ClientToken":             {"ClientToken"},
 	"GetTool":                         {"GetTool(", "getter.GetTool"},
 	"GetInstance":                     {"GetInstance(", "getter.GetInstance"},
@@ -591,10 +627,13 @@ func lookupRuntimeMapping(code string, audit commandAudit) (runtimeMapping, bool
 
 // auditIndex ties the published catalog to the packages that build it.
 type auditIndex struct {
-	root     string
-	packages []auditedPackage
-	byName   map[string][]int
-	helpers  map[string]map[string][]string
+	root          string
+	packages      []auditedPackage
+	byName        map[string][]int
+	helpers       map[string]map[string][]string
+	builtins      map[string]commandAudit
+	builtinOwners map[token.Pos][]string
+	cliEmissions  []failureCodeHit
 }
 
 type auditedPackage struct {
@@ -656,24 +695,159 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 			index.byName[commandID] = append(index.byName[commandID], len(index.packages)-1)
 		}
 	}
+	index.indexBuiltinCommands(t, ctx, catalog)
 	return index
+}
+
+// indexBuiltinCommands scans the whole active package once. Published leaves
+// with no registry owner must resolve to an actual built-in Cobra handler.
+// Direct handlers are located via their function PC. For wrappers, read the
+// handler expression at the RunE assignment because the PC may be the wrapper.
+func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catalog map[string]commandSchema) {
+	t.Helper()
+	dir := filepath.Join(i.root, "internal", "cli")
+	fset, files := parseGoFiles(t, dir, activeGoFiles(t, ctx, dir))
+	i.cliEmissions = emittedFailureCodes(fset, files, nil)
+	i.builtins = map[string]commandAudit{}
+	i.builtinOwners = map[token.Pos][]string{}
+
+	functions := map[string]*ast.BlockStmt{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				functions[fn.Name.Name] = fn.Body
+			}
+		}
+	}
+	wrapped := builtinWrappedHandlers(files)
+	root := cli.RootCmd()
+	root.InitDefaultHelpCmd()
+	for _, name := range sortedCommandNames(catalog) {
+		if catalog[name].Kind != "command" || len(i.byName[name]) > 0 {
+			continue
+		}
+		cmd, remaining, err := root.Find(strings.Split(name, "."))
+		if err != nil || len(remaining) != 0 || strings.Join(strings.Fields(cmd.CommandPath())[1:], ".") != name || !cmd.Runnable() {
+			t.Fatalf("%s has no registry owner and did not resolve to a live built-in command: %v", name, err)
+		}
+		var body *ast.BlockStmt
+		switch handler := wrapped[name].(type) {
+		case *ast.Ident:
+			body = functions[handler.Name]
+		case *ast.FuncLit:
+			body = handler.Body
+		default:
+			entry := reflect.ValueOf(cmd.RunE)
+			if cmd.RunE == nil {
+				entry = reflect.ValueOf(cmd.Run)
+			}
+			fn := runtime.FuncForPC(entry.Pointer())
+			file, line := fn.FileLine(entry.Pointer())
+			for _, parsed := range files {
+				ast.Inspect(parsed, func(node ast.Node) bool {
+					switch node := node.(type) {
+					case *ast.FuncDecl:
+						if at := fset.Position(node.Pos()); filepath.Base(at.Filename) == filepath.Base(file) && at.Line == line {
+							body = node.Body
+						}
+					case *ast.FuncLit:
+						if at := fset.Position(node.Pos()); filepath.Base(at.Filename) == filepath.Base(file) && at.Line == line {
+							body = node.Body
+						}
+					}
+					return true
+				})
+			}
+		}
+		if body == nil {
+			t.Fatalf("cannot locate the implementing function for built-in command %s", name)
+		}
+		audit := commandAudit{name: name, emitted: map[string]bool{}}
+		seen := map[*ast.BlockStmt]bool{}
+		var visit func(*ast.BlockStmt)
+		visit = func(body *ast.BlockStmt) {
+			if seen[body] {
+				return
+			}
+			seen[body] = true
+			file := "internal/cli/" + filepath.Base(fset.Position(body.Pos()).Filename)
+			if !slices.Contains(audit.dirs, file) {
+				audit.dirs = append(audit.dirs, file)
+			}
+			for _, hit := range i.cliEmissions {
+				if body.Pos() <= hit.Start && hit.Start < body.End() && !slices.Contains(nestedFrameworkCodes[file], hit.Code) {
+					audit.emitted[hit.Code] = true
+					i.builtinOwners[hit.Start] = append(i.builtinOwners[hit.Start], name)
+				}
+			}
+			ast.Inspect(body, func(node ast.Node) bool {
+				if call, ok := node.(*ast.CallExpr); ok {
+					if callee, ok := call.Fun.(*ast.Ident); ok && functions[callee.Name] != nil {
+						visit(functions[callee.Name])
+					}
+				}
+				return true
+			})
+		}
+		visit(body)
+		i.builtins[name] = audit
+	}
+}
+
+func builtinWrappedHandlers(files []*ast.File) map[string]ast.Expr {
+	handlers := map[string]ast.Expr{}
+	for _, file := range files {
+		var descriptorIDs []string
+		var textHandler ast.Expr
+		ast.Inspect(file, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok && isIdent(call.Fun, "registerBuiltinSchemaDescriptor") {
+				ast.Inspect(call, func(node ast.Node) bool {
+					if field, ok := node.(*ast.KeyValueExpr); ok && isIdent(field.Key, "ID") {
+						if id, ok := stringLiteral(field.Value); ok {
+							descriptorIDs = append(descriptorIDs, id)
+						}
+					}
+					return true
+				})
+			}
+			var expr ast.Expr
+			switch node := node.(type) {
+			case *ast.AssignStmt:
+				if len(node.Lhs) == 1 {
+					if selector, ok := node.Lhs[0].(*ast.SelectorExpr); ok && selector.Sel.Name == "RunE" {
+						expr = node.Rhs[0]
+					}
+				}
+			case *ast.KeyValueExpr:
+				if isIdent(node.Key, "RunE") {
+					expr = node.Value
+				}
+			}
+			if call, ok := expr.(*ast.CallExpr); ok {
+				switch {
+				case isIdent(call.Fun, "Wrap") && len(call.Args) == 2:
+					if id, ok := stringLiteral(call.Args[0]); ok {
+						handlers[id] = call.Args[1]
+					}
+				case isIdent(call.Fun, "WrapNoJSON") && len(call.Args) == 1:
+					textHandler = call.Args[0]
+				}
+			}
+			return true
+		})
+		if textHandler != nil && len(descriptorIDs) == 1 {
+			handlers[descriptorIDs[0]] = textHandler
+		}
+	}
+	return handlers
 }
 
 // command returns the reachability view of one published command.
 func (i *auditIndex) command(t *testing.T, name string) commandAudit {
 	t.Helper()
 	audit := commandAudit{name: name, emitted: map[string]bool{}, helperCodes: map[string]bool{}}
-	if file, ok := builtinFileFor(name); ok {
-		absolute := filepath.Join(i.root, filepath.FromSlash(file))
-		audit.dirs = []string{file}
-		audit.source = readFile(t, absolute)
-		for _, hit := range emittedFailureCodesFor(t, auditBuildContext(), absolute) {
-			audit.emitted[hit.Code] = true
-		}
-		for _, code := range nestedFrameworkCodes[file] {
-			audit.emitted[code] = true
-		}
-		return audit
+	if builtin, ok := i.builtins[name]; ok {
+		return builtin
 	}
 	for _, position := range i.byName[name] {
 		pkg := i.packages[position]
@@ -693,31 +867,7 @@ func (i *auditIndex) command(t *testing.T, name string) commandAudit {
 	return audit
 }
 
-func builtinFileFor(name string) (string, bool) {
-	for file, commands := range builtinCommandFiles {
-		if slices.Contains(commands, name) {
-			return file, true
-		}
-	}
-	return "", false
-}
-
 func isFrameworkGlobal(code string) bool { return slices.Contains(frameworkFailureCodes, code) }
-
-func isDerivedOrGlobal(code string) bool {
-	return slices.Contains(derivedFailureCodes, code) ||
-		slices.Contains(classifierFailureCodes, code) ||
-		isFrameworkGlobal(code)
-}
-
-func declaredByAny(commands []string, code string, catalog map[string]commandSchema) bool {
-	for _, command := range commands {
-		if slices.Contains(catalog[command].Failures, code) {
-			return true
-		}
-	}
-	return false
-}
 
 func sortedCommandNames(catalog map[string]commandSchema) []string {
 	out := make([]string, 0, len(catalog))
@@ -753,89 +903,54 @@ func isDescriptorFailureWiringCall(funcName string) bool {
 }
 
 func codesFromHelperCall(call *ast.CallExpr, imports map[string]string, groups map[string]map[string][]string) []string {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
+	funcName, alias, ok := calleeInfo(call.Fun)
+	if !ok || alias == "" || isDescriptorFailureWiringCall(funcName) {
 		return nil
 	}
-	pkgIdent, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return nil
+	pkgPath := imports[alias]
+	codes := groups[pkgPath][funcName]
+	switch pkgPath {
+	case modulePath("internal/commands/internal/resourcewait"):
+		return resourceWaitHelperCodes(funcName, call, codes)
+	case modulePath("internal/commands/internal/harnesscli"):
+		return harnessCLIHelperCodes(funcName, call, codes)
 	}
-	funcName := sel.Sel.Name
-	if pkgIdent.Name == "slices" && funcName == "Concat" {
-		return nil
-	}
-	if isDescriptorFailureWiringCall(funcName) {
-		return nil
-	}
-	pkgPath, ok := imports[pkgIdent.Name]
-	if !ok {
-		return nil
-	}
-	if codes, ok := resourceWaitHelperCodes(pkgPath, funcName, call); ok {
-		return codes
-	}
-	if codes, ok := acpClientHelperCodes(pkgPath, funcName); ok {
-		return codes
-	}
-	if codes, ok := harnessCLIHelperCodes(pkgPath, funcName, call, groups); ok {
-		return codes
-	}
-	if fg, ok := groups[pkgPath]; ok {
-		if codes, ok := fg[funcName]; ok {
-			return codes
-		}
-	}
-	return nil
+	return codes
 }
 
-func resourceWaitHelperCodes(pkgPath, funcName string, call *ast.CallExpr) ([]string, bool) {
-	if pkgPath != modulePath("internal/commands/internal/resourcewait") {
-		return nil, false
-	}
+func resourceWaitHelperCodes(funcName string, call *ast.CallExpr, codes []string) []string {
 	switch funcName {
 	case "WaitForDeploymentDeletion", "WaitForHarnessDeletion", "WaitForTool", "WaitForInstance":
-		return []string{"WAIT_FAILED", "WAIT_TIMEOUT"}, true
-	case "WaitForHarnessRevisionPublish":
-		return []string{"WAIT_FAILED", "WAIT_PREEMPTED", "WAIT_TIMEOUT"}, true
+		// These policies never return the Preempted decision.
+		return withoutFailureCodes(codes, "WAIT_PREEMPTED")
 	case "WaitForInstanceWithPolicy", "WaitForToolWithPolicy":
 		switch resourceWaitOperationFromCall(call) {
 		case "delete":
 			// Bulk instance/tool delete handlers aggregate per-item wait errors
 			// into PARTIAL_DELETE_FAILED rather than returning WAIT_TIMEOUT.
-			return nil, true
+			return nil
 		case "get", "update":
-			return []string{"WAIT_FAILED", "WAIT_TIMEOUT"}, true
-		default:
-			return []string{"WAIT_FAILED", "WAIT_PREEMPTED", "WAIT_TIMEOUT"}, true
+			return withoutFailureCodes(codes, "WAIT_PREEMPTED")
 		}
-	default:
-		return nil, false
 	}
+	return codes
 }
 
-func harnessCLIHelperCodes(pkgPath, funcName string, call *ast.CallExpr, groups map[string]map[string][]string) ([]string, bool) {
-	if pkgPath != modulePath("internal/commands/internal/harnesscli") {
-		return nil, false
-	}
+func harnessCLIHelperCodes(funcName string, call *ast.CallExpr, codes []string) []string {
 	switch funcName {
-	case "List":
-		return []string{"DUPLICATE_FILTER", "FLAG_CONFLICT", "INVALID_FILTER", "INVALID_PAGINATION", "INVALID_TAG"}, true
-	case "ToolFilters":
-		return []string{"DUPLICATE_FILTER", "INVALID_FILTER", "INVALID_TAG", "INVALID_TOOL_TYPE"}, true
 	case "BuildUpdateRequest":
 		// --session-space-id '' clears the session space on update; INVALID_SESSION_SPACE is create-only.
-		return withoutFailureCodes(groups[pkgPath][funcName], "INVALID_SESSION_SPACE"), true
+		return withoutFailureCodes(codes, "INVALID_SESSION_SPACE")
 	case "BuildProviderRequest":
 		// Dual stdin hits REQUEST_FLAG_CONFLICT first; create (update=false) never emits NOTHING_TO_UPDATE.
 		if len(call.Args) >= 3 {
 			if ident, ok := call.Args[2].(*ast.Ident); ok && ident.Name == "false" {
-				return withoutFailureCodes(groups[pkgPath][funcName], "STDIN_CONFLICT", "NOTHING_TO_UPDATE"), true
+				return withoutFailureCodes(codes, "STDIN_CONFLICT", "NOTHING_TO_UPDATE")
 			}
 		}
-		return withoutFailureCodes(groups[pkgPath][funcName], "STDIN_CONFLICT"), true
+		return withoutFailureCodes(codes, "STDIN_CONFLICT")
 	default:
-		return nil, false
+		return codes
 	}
 }
 
@@ -847,18 +962,6 @@ func withoutFailureCodes(codes []string, drop ...string) []string {
 		}
 	}
 	return out
-}
-
-func acpClientHelperCodes(pkgPath, funcName string) ([]string, bool) {
-	if pkgPath != modulePath("internal/commands/internal/acpclient") {
-		return nil, false
-	}
-	switch funcName {
-	case "Classify", "ServeStdio", "Connect", "Probe":
-		return []string{"ACP_AUTH_FAILED", "ACP_HTTP_ERROR", "ACP_UNAVAILABLE", "ACP_UNREACHABLE"}, true
-	default:
-		return nil, false
-	}
 }
 
 func resourceWaitOperationFromCall(call *ast.CallExpr) string {
@@ -921,6 +1024,9 @@ func helperRuntimeFailureGroups(t *testing.T, root string, ctx build.Context) ma
 					continue
 				}
 				name := fn.Name.Name
+				if fn.Recv != nil {
+					name = localTypeName(fn.Recv.List[0].Type) + "." + name
+				}
 				bodyStart := fn.Body.Pos()
 				bodyEnd := fn.Body.End()
 				var codes []string
@@ -933,13 +1039,25 @@ func helperRuntimeFailureGroups(t *testing.T, root string, ctx build.Context) ma
 					}
 				}
 				direct[name] = codes
+				receiverTypes := map[string]string{}
+				if fn.Recv != nil {
+					field := fn.Recv.List[0]
+					for _, receiver := range field.Names {
+						receiverTypes[receiver.Name] = localTypeName(field.Type)
+					}
+				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if decl, ok := n.(*ast.ValueSpec); ok {
+						for _, variable := range decl.Names {
+							receiverTypes[variable.Name] = localTypeName(decl.Type)
+						}
+					}
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
 						return true
 					}
-					callee, pkg, ok := calleeInfo(call.Fun)
-					if !ok || pkg != "" {
+					callee := localHelperCallee(call.Fun, receiverTypes)
+					if callee == "" {
 						return true
 					}
 					if !slices.Contains(callGraph[name], callee) {
@@ -960,6 +1078,30 @@ func helperRuntimeFailureGroups(t *testing.T, root string, ctx build.Context) ma
 		t.Fatalf("walk runtime helper failure groups: %v", err)
 	}
 	return out
+}
+
+func localHelperCallee(fun ast.Expr, receiverTypes map[string]string) string {
+	name, pkg, ok := calleeInfo(fun)
+	if !ok {
+		return ""
+	}
+	if pkg == "" {
+		return name
+	}
+	if receiver := receiverTypes[pkg]; receiver != "" {
+		return receiver + "." + name
+	}
+	return ""
+}
+
+func localTypeName(expr ast.Expr) string {
+	if pointer, ok := expr.(*ast.StarExpr); ok {
+		expr = pointer.X
+	}
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return ""
 }
 
 func helperCallEmissionsFor(t *testing.T, ctx build.Context, absDir string, groups map[string]map[string][]string, all []string) []failureCodeHit {
@@ -1262,6 +1404,10 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 					return true
 				}
 				if pkg != "" {
+					return true
+				}
+				// The explain catalog lookup reads failure codes as search keys.
+				if file.Name.Name == "cli" && name == "affectedCommands" {
 					return true
 				}
 				for _, index := range codeParams[name] {
@@ -1996,6 +2142,10 @@ func assignsFailureCode(expr ast.Expr) bool {
 
 func calleeInfo(fun ast.Expr) (name, pkg string, ok bool) {
 	switch callee := fun.(type) {
+	case *ast.IndexExpr:
+		return calleeInfo(callee.X)
+	case *ast.IndexListExpr:
+		return calleeInfo(callee.X)
 	case *ast.Ident:
 		return callee.Name, "", true
 	case *ast.SelectorExpr:

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -451,20 +452,12 @@ func TestUpdateAppearsInSchemaExplainAndRuntime(t *testing.T) {
 
 // TestExplainAffectedCommandsStayScoped asserts explain never over-claims: for
 // every code the catalog declares, AffectedCommands may only list commands that
-// actually declare that code (or, for the auth codes, any authenticated
-// command), and it must not be empty. A stale hand list that attributed
+// actually declare that code, and it must not be empty. A stale hand list that attributed
 // PORT_IN_USE or WAIT_TIMEOUT to every command would fail here.
 func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 	catalog := schemaCatalog(t)
 	declarers := map[string]map[string]bool{}
-	authenticated := map[string]bool{}
 	for name, schema := range catalog {
-		if schema.Kind != "command" {
-			continue
-		}
-		if schema.RequiresAuth {
-			authenticated[name] = true
-		}
 		for _, code := range schema.Failures {
 			if declarers[code] == nil {
 				declarers[code] = map[string]bool{}
@@ -477,20 +470,18 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 	}
 
 	// Codes whose attribution legitimately spans more than the literal
-	// declarers: the classifier assigns INTERNAL_ERROR anywhere, --jq belongs to
-	// the shared renderer, and the tunnel codes are re-surfaced by the hidden
-	// child command.
+	// declarers: the classifier assigns INTERNAL_ERROR anywhere, and the
+	// tunnel codes are re-surfaced by the hidden child command.
 	wider := map[string]bool{
-		"INTERNAL_ERROR":        true,
-		"INVALID_JQ_EXPRESSION": true,
-		"PORT_IN_USE":           true,
-		"TUNNEL_AUTH_FAILED":    true,
-		"TUNNEL_ERROR":          true,
-		"TIMEOUT":               true,
-		"CANCELED":              true,
-		"COMMAND_FAILED":        true,
-		"DNS_ERROR":             true,
-		"NETWORK_ERROR":         true,
+		"INTERNAL_ERROR":     true,
+		"PORT_IN_USE":        true,
+		"TUNNEL_AUTH_FAILED": true,
+		"TUNNEL_ERROR":       true,
+		"TIMEOUT":            true,
+		"CANCELED":           true,
+		"COMMAND_FAILED":     true,
+		"DNS_ERROR":          true,
+		"NETWORK_ERROR":      true,
 	}
 
 	checked := 0
@@ -503,12 +494,15 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 			if len(got) == 0 {
 				t.Fatalf("AffectedCommands is empty for a code %d command(s) declare", len(declarers[code]))
 			}
+			if code == "NDJSON_REQUIRES_STREAM" || code == "REQUEST_ARG_CONFLICT" {
+				if want := slices.Sorted(maps.Keys(declarers[code])); !slices.Equal(got, want) {
+					t.Errorf("AffectedCommands = %v, want %v", got, want)
+				}
+			}
 			for _, command := range got {
 				switch {
 				case declarers[code][command]:
-				case code == "MISSING_CLOUD_CREDENTIALS" && authenticated[command]:
 				case code == "INSTANCE_NOT_FOUND": // aliases MISSING_INSTANCE
-				case !strings.Contains(command, "."): // a declared group, not a leaf
 				default:
 					t.Errorf("%s lists %s, which does not declare it and is not a documented exception", code, command)
 				}

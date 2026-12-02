@@ -69,10 +69,11 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 		exit      int
 		retryable bool
 		// fixContains is a substring that must appear in one Fix entry.
-		fixContains string
-		meaning     string
-		fix         []string
-		references  []commandReference
+		fixContains   string
+		meaning       string
+		fix           []string
+		references    []commandReference
+		checkAffected bool
 	}{
 		{
 			// HTTP 401/403 downgrade to kind=auth; every other readiness failure is
@@ -152,6 +153,49 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			fix:         []string{"Set the subnet and security group in one place. Use --subnet-id and --security-group-id, or set VpcConfig inside --initialize-configuration."},
 			references:  []commandReference{{path: "harness create", flags: []string{"subnet-id", "security-group-id", "initialize-configuration"}, previewOnly: true}},
 		},
+		{
+			code: "INVALID_TAG", kind: output.KindUsage, exit: output.ExitUsage,
+			fixContains: "--tags env=prod",
+			fix: []string{
+				"For agr harness create, agr harness update, agr model-provider create, or agr model-provider update, use --tags key=value, for example --tags env=prod.",
+				"On agr harness list or agr model-provider list, use --tag key=value, for example --tag env=prod.",
+			},
+			references: []commandReference{
+				{path: "harness create", flags: []string{"tags"}, previewOnly: true},
+				{path: "harness update", flags: []string{"tags"}, previewOnly: true},
+				{path: "harness list", flags: []string{"tag"}, previewOnly: true},
+				{path: "model-provider create", flags: []string{"tags"}, previewOnly: true},
+				{path: "model-provider update", flags: []string{"tags"}, previewOnly: true},
+				{path: "model-provider list", flags: []string{"tag"}, previewOnly: true},
+			},
+			checkAffected: true,
+		},
+		{
+			code: "MISSING_MODEL", kind: output.KindUsage, exit: output.ExitUsage,
+			fixContains: "--model <provider-id>:<model-id>",
+			meaning:     "The Harness needs at least one model reference.",
+			fix:         []string{"Pass at least one --model <provider-id>:<model-id> to agr harness create or agr harness update."},
+			references: []commandReference{
+				{path: "harness create", flags: []string{"model"}, previewOnly: true},
+				{path: "harness update", flags: []string{"model"}, previewOnly: true},
+			},
+			checkAffected: true,
+		},
+		{
+			code: "ACP_HTTP_ERROR", kind: output.KindNetwork, exit: output.ExitNetwork, retryable: true,
+			fixContains: "Failure.Details.HTTPStatus",
+			meaning:     "The ACP data-plane endpoint returned a non-2xx HTTP response, such as HTTP 400, 404, or 500.",
+			fix: []string{
+				"Inspect Failure.Details.HTTPStatus and, when present, Failure.Details.PlatformCode to identify the cause before retrying.",
+				"Check the endpoint with agr harness endpoint <id> --check.",
+			},
+			references: []commandReference{
+				{path: "harness acp", previewOnly: true},
+				{path: "harness endpoint", flags: []string{"check"}, previewOnly: true},
+				{path: "harness prompt", previewOnly: true},
+			},
+			checkAffected: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -172,6 +216,7 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			if tt.fix != nil && !slices.Equal(explained.Fix, tt.fix) {
 				t.Errorf("Fix = %q, want %q", explained.Fix, tt.fix)
 			}
+			var wantAffected []string
 			for _, ref := range tt.references {
 				if ref.previewOnly && apimeta.BuildChannel != apimeta.Preview {
 					continue
@@ -184,6 +229,13 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 					if cmd.Flags().Lookup(flag) == nil {
 						t.Errorf("Fix refers to missing flag agr %s --%s", ref.path, flag)
 					}
+				}
+				wantAffected = append(wantAffected, strings.ReplaceAll(ref.path, " ", "."))
+			}
+			if tt.checkAffected {
+				slices.Sort(wantAffected)
+				if !slices.Equal(explained.AffectedCommands, wantAffected) {
+					t.Errorf("AffectedCommands = %v, want %v", explained.AffectedCommands, wantAffected)
 				}
 			}
 			if tt.code == "DOCTOR_CHECKS_FAILED" {

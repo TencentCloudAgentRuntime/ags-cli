@@ -58,6 +58,8 @@ type CommandSchema struct {
 	Examples        []string       `json:"Examples,omitempty"`
 	Output          string         `json:"Output,omitempty"`
 	Failures        []string       `json:"Failures,omitempty"`
+
+	aggregatesCloudFailures bool
 }
 
 // RequestSchema describes the --request JSON schema.
@@ -391,17 +393,21 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	// capability; a hand-written SupportsDryRun=true without the flag would be
 	// just as wrong as the reverse.
 	schema.SupportsDryRun = hasFlagName(schema.Flags, "dry-run")
-	if schema.Kind == "command" {
-		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
-		if hasValidatedRequiredArg(schema.Args) {
-			schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_ARG")
-		}
+	schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
+	if hasValidatedRequiredArg(schema.Args) {
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_ARG")
 	}
-	if schema.RequiresAuth {
+	if schema.RequiresAuth && !schema.aggregatesCloudFailures {
 		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS")
 	}
 	if schema.SupportsRequest {
-		schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON")
+		if hasFlagName(schema.Flags, "generate-skeleton") || requestHasMappedFlag(schema) {
+			schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT")
+		}
+		if requestBindsPositional(schema) {
+			schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_ARG_CONFLICT")
+		}
+		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_REQUEST_JSON")
 	}
 	if schema.SupportsRequest && requestRequiresFlag(schema) {
 		// A required request member without a positional argument is supplied
@@ -416,11 +422,14 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 		// reports INVALID_REQUEST_INPUT for unreadable stdin or @file input.
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_REQUEST_INPUT")
 	}
-	if schema.SupportsJq {
-		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
-	}
+	// Even text-only commands can render JSON error envelopes for invalid
+	// invocations, and the shared renderer applies explicit --jq to those.
+	schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
 	if schema.Kind == "command" && !schema.SupportsJson {
 		schema.Failures = appendUniqueStrings(schema.Failures, "UNSUPPORTED_OUTPUT")
+	}
+	if schema.SupportsJson && !schema.SupportsNdjson {
+		schema.Failures = appendUniqueStrings(schema.Failures, "NDJSON_REQUIRES_STREAM")
 	}
 	return schema
 }
@@ -519,7 +528,7 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Idempotency:     spec.Idempotency,
 		SupportsDryRun:  false,
 		Interactive:     schemaInteractive(spec),
-		RequiresAuth:    requiresAuth,
+		RequiresAuth:    requiresAuth && !spec.LocalOnly,
 		SupportsJson:    spec.SupportsJSON,
 		SupportsNdjson:  spec.SupportsNDJSON,
 		SupportsJq:      spec.SupportsJSON || spec.SupportsNDJSON,
@@ -530,6 +539,8 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Examples:        append([]string(nil), spec.Examples...),
 		Output:          spec.Output.DataType,
 		Failures:        append([]string(nil), spec.Failures...),
+
+		aggregatesCloudFailures: spec.AggregatesCloudFailures,
 	}
 }
 
@@ -1024,6 +1035,37 @@ func hasFlagType(flags []FlagSchema, typ string) bool {
 	return false
 }
 
+func requestHasMappedFlag(schema CommandSchema) bool {
+	if schema.RequestSchema != nil {
+		for _, property := range schema.RequestSchema.Properties {
+			if property.CliFlag != nil && hasFlagName(schema.Flags, *property.CliFlag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requestBindsPositional(schema CommandSchema) bool {
+	if schema.RequestSchema == nil {
+		return false
+	}
+	if api, ok := registryAPIDescriptors[schema.Name]; ok {
+		for _, field := range api.Fields {
+			for _, input := range field.Inputs {
+				if input.Positional && hasArgName(schema.Args, commandArgSchemaName(input.Name)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return slices.ContainsFunc(schema.Args, func(arg ArgSchema) bool {
+		_, bound := schema.RequestSchema.Properties[arg.Name]
+		return bound && !arg.AfterDash
+	})
+}
+
 // requestRequiresFlag reports whether every valid request needs a required
 // member that cannot be supplied positionally.
 func requestRequiresFlag(schema CommandSchema) bool {
@@ -1046,7 +1088,7 @@ func requestRequiresFlag(schema CommandSchema) bool {
 
 func hasArgName(args []ArgSchema, name string) bool {
 	for _, arg := range args {
-		if arg.Name == name {
+		if arg.Name == name && !arg.AfterDash {
 			return true
 		}
 	}
