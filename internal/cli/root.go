@@ -109,39 +109,7 @@ func init() {
 		defaultHelp(cmd, args)
 	})
 
-	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if jqExpr != "" && !hasRawOutputFlag("json") {
-			return output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'.")
-		}
-		if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
-			return output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
-		}
-		if effectiveOutput() == "ndjson" && !isNDJSONAllowedCommand(cmd) {
-			err := invalidNDJSONOutputError(cmd)
-			if shouldAllowDiagnosticOutputOverride(cmd) && outputFmt == "" {
-				configCommandErr = err
-				outputFmt = "text"
-			} else {
-				return err
-			}
-		}
-		if shouldSkipConfigPreflight(cmd) {
-			return nil
-		}
-		if configCommandErr != nil && !shouldAllowDiagnosticOutputOverride(cmd) {
-			return configCommandErr
-		}
-		if cmd == rootCmd && showVersion {
-			return nil
-		}
-		if configInitErr != nil {
-			return configInitErr
-		}
-		if configBasicsErr != nil {
-			return configBasicsErr
-		}
-		return nil
-	}
+	rootCmd.PersistentPreRunE = persistentPreRun
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.agr/config.toml)")
 	rootCmd.PersistentFlags().StringVarP(&outputFmt, "output", "o", "", "output format: text, json, or ndjson")
@@ -169,6 +137,40 @@ func init() {
 		},
 		Source: command.SourceBuiltin,
 	})
+}
+
+func persistentPreRun(cmd *cobra.Command, _ []string) error {
+	if jqExpr != "" && !hasRawOutputFlag("json") {
+		return output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'.")
+	}
+	if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
+		return output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
+	}
+	if effectiveOutput() == "ndjson" && !isNDJSONAllowedCommand(cmd) {
+		err := invalidNDJSONOutputError(cmd)
+		if shouldAllowDiagnosticOutputOverride(cmd) && outputFmt == "" {
+			configCommandErr = err
+			outputFmt = "text"
+		} else {
+			return err
+		}
+	}
+	if shouldSkipConfigPreflight(cmd) {
+		return nil
+	}
+	if configCommandErr != nil && !shouldAllowDiagnosticOutputOverride(cmd) {
+		return configCommandErr
+	}
+	if cmd == rootCmd && showVersion {
+		return nil
+	}
+	if configInitErr != nil {
+		return configInitErr
+	}
+	if configBasicsErr != nil {
+		return configBasicsErr
+	}
+	return nil
 }
 
 func newHelpCommand() *cobra.Command {
@@ -204,7 +206,7 @@ func Execute() {
 	defer closeDebugLog()
 	rootCmd.SetHelpCommand(newHelpCommand())
 	if err := explicitHelpTopicError(os.Args[1:]); err != nil {
-		renderExecuteError(rootCmd, err, nil)
+		renderCommandError(rootCmd, "help", err, nil)
 	}
 
 	if hasRawFlag("--help") || hasRawFlag("-h") {
@@ -213,22 +215,11 @@ func Execute() {
 			// consumes help before the normal command RunE path is reached.
 			targetCmd, _, findErr := rootCmd.Find(stripHelpAndOutputFlags(os.Args[1:]))
 			if findErr != nil {
-				renderExecuteError(targetCmd, findErr, nil)
+				renderCommandError(targetCmd, "help", findErr, nil)
 			}
-			cmdID := ""
-			if targetCmd != nil && targetCmd != rootCmd {
-				var parts []string
-				for c := targetCmd; c != nil && c != rootCmd; c = c.Parent() {
-					parts = append([]string{c.Name()}, parts...)
-				}
-				cmdID = strings.Join(parts, ".")
-			}
-			if cmdID != "" {
-				for _, s := range getAllSchemas() {
-					if s.Name == cmdID && !s.SupportsJson {
-						renderExecuteError(targetCmd, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s does not support -o json", cmdID), "Use text help for this command, or run 'agr schema -o json' for machine-readable command metadata."), nil)
-					}
-				}
+			cmdID := canonicalCommandID(targetCmd)
+			if !commandSupportsJSON(cmdID) {
+				renderCommandError(targetCmd, "help", output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s does not support -o json", cmdID), "Use text help for this command, or run 'agr schema -o json' for machine-readable command metadata."), nil)
 			}
 			var schemaErr error
 			if cmdID == "" {
@@ -571,10 +562,7 @@ func inferRequestedCommandID(args []string) string {
 		return "agr"
 	}
 	if commands[0] == "help" {
-		if len(commands) == 1 {
-			return "help"
-		}
-		return "help." + strings.Join(commands[1:], ".")
+		return "help"
 	}
 	return strings.Join(commands, ".")
 }

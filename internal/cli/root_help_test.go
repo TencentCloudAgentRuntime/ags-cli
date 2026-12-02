@@ -53,7 +53,7 @@ func TestInferRequestedCommandID(t *testing.T) {
 		{args: []string{}, want: "agr"},
 		{args: []string{"instance", "list", "-o", "json"}, want: "instance.list"},
 		{args: []string{"instnace", "list", "-o", "json"}, want: "instnace.list"},
-		{args: []string{"help", "instance", "list", "-o", "json"}, want: "help.instance.list"},
+		{args: []string{"help", "instance", "list", "-o", "json"}, want: "help"},
 	}
 
 	for _, tc := range cases {

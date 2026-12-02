@@ -30,6 +30,7 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,24 +122,51 @@ func hasJSONFlag(s commandSchema) bool {
 // classifier without a literal of its own.
 var classifierFailureCodes = []string{"INTERNAL_ERROR"}
 
-// frameworkFailureCodes are emitted by shared framework code that every command
-// can reach, so no single command schema can own them. A code a command
-// declares must NOT be listed here: it belongs in that command's schema.
-var frameworkFailureCodes = []string{
-	"COMMAND_FAILED",        // internal/cmdtree exitError for non-zero handler exits.
-	"CONFIG_INIT_FAILED",    // HOME / config path resolution before dispatch.
-	"INVALID_CONFIG",        // config file loading before dispatch.
-	"JQ_REQUIRES_JSON",      // --jq without a JSON output format.
-	"SKELETON_UNSUPPORTED",  // --generate-skeleton for a command without a request body.
-	"UNIMPLEMENTED_COMMAND", // generated command without a workflow hook.
+type frameworkEmissionSite struct {
+	file string
+	fn   string
 }
 
-// nestedFrameworkCodes are the codes a hand-built command stores in a nested
-// payload rather than its own envelope. They are allowed only in the file that
-// writes them, never globally: doctor reports DOCTOR_CHECKS_FAILED in its
-// envelope and keeps the per-check classification in DoctorCheck.Failure.
-var nestedFrameworkCodes = map[string][]string{
-	"internal/cli/doctor.go": {"MISSING_CLOUD_CREDENTIALS", "NETWORK_ERROR"},
+// Framework applicability and global codes are tied to their emitters. A new
+// emission needs its own attribution even if another helper uses the same code.
+var frameworkCodeEmitters = map[frameworkEmissionSite][]string{
+	{"internal/cli/cmdutil.go", "Wrap"}:                         {"INVALID_JQ_EXPRESSION"},
+	{"internal/cli/cmdutil.go", "WrapNoJSON"}:                   {"UNSUPPORTED_OUTPUT"},
+	{"internal/cli/cmdutil.go", "requireOnePositional"}:         {"MISSING_REQUIRED_ARG"},
+	{"internal/cli/diagnostics.go", "newConfigUsageError"}:      {"INVALID_CONFIG"},
+	{"internal/cli/exports.go", "UnsupportedGeneratedCommand"}:  {"UNIMPLEMENTED_COMMAND"},
+	{"internal/cli/registry.go", "buildCLIRegistryCommand"}:     {"REQUEST_FLAG_CONFLICT"},
+	{"internal/cli/root.go", "persistentPreRun"}:                {"JQ_REQUIRES_JSON", "SKELETON_UNSUPPORTED"},
+	{"internal/cli/root.go", "Execute"}:                         {"INVALID_USAGE"},
+	{"internal/cli/root.go", "explicitHelpTopicError"}:          {"INVALID_USAGE"},
+	{"internal/cli/root.go", "classifyCLIError"}:                {"INVALID_USAGE"},
+	{"internal/cli/root.go", "renderCommandError"}:              {"INVALID_JQ_EXPRESSION"},
+	{"internal/cli/root.go", "renderJSONSchemaEnvelope"}:        {"INVALID_JQ_EXPRESSION"},
+	{"internal/cli/root.go", "invalidNDJSONOutputError"}:        {"UNSUPPORTED_OUTPUT", "NDJSON_REQUIRES_STREAM", "INVALID_CONFIG"},
+	{"internal/cli/root.go", "initConfig"}:                      {"CONFIG_INIT_FAILED", "INVALID_CONFIG"},
+	{"internal/cli/skeleton.go", "skeletonResult"}:              {"SKELETON_UNSUPPORTED"},
+	{"internal/cmdtree/build.go", "exitError"}:                  {"COMMAND_FAILED"},
+	{"internal/cmdtree/build.go", "missingRequiredArgsError"}:   {"MISSING_REQUIRED_ARG"},
+	{"internal/apicli/request.go", "JSONRequestSource.Read"}:    {"INVALID_REQUEST_JSON"},
+	{"internal/apicli/request.go", "RequestBuilder.Build"}:      {"REQUEST_FLAG_CONFLICT"},
+	{"internal/apicli/request.go", "mergePositionals"}:          {"REQUEST_ARG_CONFLICT"},
+	{"internal/apicli/request.go", "missingRequiredFieldError"}: {"MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG"},
+	{"internal/apicli/parsers/parsers.go", "parseJSONValue"}:    {"INVALID_JSON_FLAG"},
+	{"internal/apicli/parsers/parsers.go", "readJSONFlagValue"}: {"INVALID_REQUEST_INPUT"},
+	{"internal/cli/request/request.go", "ReadFlagFrom"}:         {"INVALID_REQUEST_INPUT"},
+	{"internal/cli/request/request.go", "ParseFlag"}:            {"INVALID_REQUEST_JSON"},
+	{"internal/cli/request/request.go", "ParseJSONFlagValue"}:   {"INVALID_JSON_FLAG"},
+	{"internal/cli/request/request.go", "MergePositional"}:      {"INVALID_REQUEST_JSON", "REQUEST_ARG_CONFLICT"},
+	{"internal/cli/request/request.go", "ValidatePayload"}:      {"INVALID_REQUEST_JSON"},
+	{"internal/cli/request/request.go", "ParseError"}:           {"INVALID_REQUEST_JSON"},
+	{"internal/config/config.go", "Validate"}:                   {"MISSING_CLOUD_CREDENTIALS"},
+}
+
+// Doctor reports DOCTOR_CHECKS_FAILED in the envelope and keeps the per-check
+// classification in DoctorCheck.Failure.
+var nestedFrameworkCodes = map[frameworkEmissionSite][]string{
+	{"internal/cli/doctor.go", "doctorFn"}:            {"MISSING_CLOUD_CREDENTIALS"},
+	{"internal/cli/doctor.go", "classifyDoctorError"}: {"NETWORK_ERROR"},
 }
 
 // sharedHelperPackages are the non-command packages with a failurecodes.go
@@ -293,7 +321,7 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 			}
 		}
 		for _, hit := range index.cliEmissions {
-			if slices.Contains(nestedFrameworkCodes["internal/cli/"+filepath.Base(hit.Pos.Filename)], hit.Code) {
+			if slices.Contains(nestedFrameworkCodes[hit.frameworkSite(root)], hit.Code) {
 				continue
 			}
 			if owners := index.builtinOwners[hit.Start]; len(owners) > 0 {
@@ -304,13 +332,13 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 					}
 				}
 			} else {
-				checkFrameworkEmission(t, hit)
+				checkFrameworkEmission(t, root, hit)
 			}
 		}
 		for _, source := range frameworkSources {
 			absolute := filepath.Join(root, filepath.FromSlash(source))
 			for _, hit := range emittedFailureCodesFor(t, ctx, absolute) {
-				checkFrameworkEmission(t, hit)
+				checkFrameworkEmission(t, root, hit)
 			}
 		}
 	})
@@ -392,15 +420,61 @@ func sw(api Spec) error {
 	})
 }
 
-func checkFrameworkEmission(t *testing.T, hit failureCodeHit) {
+func checkFrameworkEmission(t *testing.T, root string, hit failureCodeHit) {
 	t.Helper()
 	assertCodeExplained(t, hit.Code, hit.pos())
-	if frameworkCodePredicates[hit.Code] != nil || isFrameworkGlobal(hit.Code) ||
-		slices.Contains(classifierFailureCodes, hit.Code) ||
-		slices.ContainsFunc(runtimeMappedCodes, func(mapping runtimeMapping) bool { return mapping.Code == hit.Code }) {
-		return
+	if !frameworkEmissionAllowed(hit.frameworkSite(root), hit.Code) {
+		t.Errorf("%s emits %s without a framework applicability rule or a verified runtime mapping for its emitter", hit.pos(), hit.Code)
 	}
-	t.Errorf("%s emits %s without a framework applicability rule or a verified runtime mapping", hit.pos(), hit.Code)
+}
+
+func frameworkEmissionAllowed(site frameworkEmissionSite, code string) bool {
+	return slices.Contains(frameworkCodeEmitters[site], code) ||
+		slices.ContainsFunc(runtimeMappedCodes, func(mapping runtimeMapping) bool {
+			emitter, ok := runtimeEmitterSites[runtimeEmitterKey{mapping.Via, mapping.Code}]
+			return ok && mapping.Code == code && emitter == site
+		})
+}
+
+func TestFrameworkEmissionRejectsUnrelatedEmitters(t *testing.T) {
+	root := auditModuleRoot(t)
+	const source = `package cli
+
+func init() { rootCmd.PersistentPreRunE = persistentPreRun }
+
+func persistentPreRun(cmd *cobra.Command, _ []string) error {
+	if cmd.Name() == "status" && debugFlag {
+		return output.NewUsageError("TTY_REQUIRED", "missing terminal", "use a terminal")
+	}
+	return nil
+}
+`
+	fset, files := parseSource(t, filepath.Join(root, "internal/cli/root.go"), source)
+	hits := emittedFailureCodes(fset, files, nil)
+	if len(hits) != 1 {
+		t.Fatalf("found %v, want one PersistentPreRunE emission", hits)
+	}
+	hit := hits[0]
+	if site := hit.frameworkSite(root); frameworkEmissionAllowed(site, hit.Code) {
+		t.Errorf("%v incorrectly accepted %s through another helper's runtime mapping", site, hit.Code)
+	}
+
+	// Check every currently known exception, including peer codes that have no
+	// source emitter in the framework (SDK/child-process mappings and the classifier).
+	unrelated := frameworkEmissionSite{"internal/cli/root.go", "unrelated"}
+	codes := slices.Collect(maps.Keys(frameworkCodePredicates))
+	codes = append(codes, classifierFailureCodes...)
+	for _, emitted := range frameworkCodeEmitters {
+		codes = append(codes, emitted...)
+	}
+	for _, mapping := range runtimeMappedCodes {
+		codes = append(codes, mapping.Code)
+	}
+	for _, code := range dedupeSorted(codes) {
+		if frameworkEmissionAllowed(unrelated, code) {
+			t.Errorf("%v incorrectly accepted %s", unrelated, code)
+		}
+	}
 }
 
 func TestContradictoryCommandScopesAreUnreachable(t *testing.T) {
@@ -536,7 +610,7 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.exec", Code: "STREAM_JSON_CONFLICT", Via: "cli.ValidateStreamNotJSON"},
 
 	// Remote execution surfaces the sandbox data-plane exit status. code.run
-	// reports exit 255 for remote code; exec and mobile adb for remote commands.
+	// uses exit 255 for remote code; exec and mobile adb forward process exits.
 	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "cli.RemoteCodeFailure"},
 	{Command: "instance.exec", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
 	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
@@ -588,6 +662,28 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "harness.revision.create", Code: "WAIT_FAILED", Via: "publish.Publish"},
 	{Command: "harness.revision.create", Code: "WAIT_PREEMPTED", Via: "publish.Publish"},
 	{Command: "harness.revision.create", Code: "WAIT_TIMEOUT", Via: "publish.Publish"},
+}
+
+type runtimeEmitterKey struct {
+	via  string
+	code string
+}
+
+// Only mappings with an emitter in the scanned framework have entries here.
+// Mappings for cloud responses and child processes cannot exempt local emissions.
+var runtimeEmitterSites = map[runtimeEmitterKey]frameworkEmissionSite{
+	{"cli.ResolveOverlay", "CONFLICTING_FLAGS"}:                   {"internal/cli/overlay/overlay.go", "ResolveOverlay"},
+	{"cli.ResolveOverlay", "INVALID_CLEANUP"}:                     {"internal/cli/overlay/overlay.go", "ResolveCleanupPolicy"},
+	{"cli.ResolveOverlay", "MISSING_INSTANCE"}:                    {"internal/cli/overlay/overlay.go", "ResolveOverlay"},
+	{"cli.ResolveOverlay", "MISSING_REQUIRED_FLAG"}:               {"internal/cli/overlay/overlay.go", "ResolveOverlay"},
+	{"cli.ValidateNDJSONOnlyForStream", "NDJSON_REQUIRES_STREAM"}: {"internal/cli/cmdutil.go", "validateNDJSONOnlyForStream"},
+	{"cli.ValidateStreamNotJSON", "STREAM_JSON_CONFLICT"}:         {"internal/cli/cmdutil.go", "validateStreamNotJSON"},
+	{"cli.RemoteCodeFailure", "REMOTE_CODE_FAILED"}:               {"internal/cli/cmdutil.go", "remoteCodeFailure"},
+	{"cli.RemoteCommandFailure", "REMOTE_COMMAND_FAILED"}:         {"internal/cli/cmdutil.go", "remoteCommandFailure"},
+	{"cli.RequireTTY", "TTY_REQUIRED"}:                            {"internal/cli/cmdutil.go", "requireTTY"},
+	{"cli.ValidateListenAddress", "INVALID_ADDRESS"}:              {"internal/cli/validate.go", "validateListenAddress"},
+	{"integer positional parser", "INVALID_POSITIONAL_ARG"}:       {"internal/apicli/parsers/parsers.go", "ParsePositionalInt"},
+	{"RejectAliasConflicts", "CONFLICTING_FLAGS"}:                 {"internal/cmdtree/build.go", "readFlagValue"},
 }
 
 // viaHints maps a runtime boundary to the tokens its call site leaves in the
@@ -775,7 +871,8 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catal
 				audit.dirs = append(audit.dirs, file)
 			}
 			for _, hit := range i.cliEmissions {
-				if body.Pos() <= hit.Start && hit.Start < body.End() && !slices.Contains(nestedFrameworkCodes[file], hit.Code) {
+				if body.Pos() <= hit.Start && hit.Start < body.End() &&
+					!slices.Contains(nestedFrameworkCodes[frameworkEmissionSite{file, hit.Owner}], hit.Code) {
 					audit.emitted[hit.Code] = true
 					i.builtinOwners[hit.Start] = append(i.builtinOwners[hit.Start], name)
 				}
@@ -866,8 +963,6 @@ func (i *auditIndex) command(t *testing.T, name string) commandAudit {
 	}
 	return audit
 }
-
-func isFrameworkGlobal(code string) bool { return slices.Contains(frameworkFailureCodes, code) }
 
 func sortedCommandNames(catalog map[string]commandSchema) []string {
 	out := make([]string, 0, len(catalog))
@@ -1353,9 +1448,15 @@ type failureCodeHit struct {
 	Pos   token.Position
 	Start token.Pos
 	Scope []string
+	Owner string
 }
 
 func (h failureCodeHit) pos() string { return h.Pos.String() }
+
+func (h failureCodeHit) frameworkSite(root string) frameworkEmissionSite {
+	file, _ := filepath.Rel(root, h.Pos.Filename)
+	return frameworkEmissionSite{filepath.ToSlash(file), h.Owner}
+}
 
 // emittedFailureCodes resolves every failure-code literal in the files and
 // records which commands can reach it. An empty scope means the emission is not
@@ -1375,13 +1476,14 @@ func emittedFailureCodes(fset *token.FileSet, files []*ast.File, all []string) [
 			if unreachable {
 				return
 			}
+			owner := enclosingFunc(chainToFile(node, parents))
 			if len(scope) == 0 {
-				scope = callScopes[enclosingFunc(chainToFile(node, parents))]
+				scope = callScopes[owner]
 			}
 			if scoped, ok := scopedToCommands(scope, all); !ok {
 				return
 			} else {
-				hits = append(hits, failureCodeHit{Code: code, Pos: fset.Position(node.Pos()), Start: node.Pos(), Scope: scoped})
+				hits = append(hits, failureCodeHit{Code: code, Pos: fset.PositionFor(node.Pos(), false), Start: node.Pos(), Scope: scoped, Owner: owner})
 			}
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -1500,11 +1602,14 @@ func chainToFile(node ast.Node, parents map[ast.Node]ast.Node) []ast.Node {
 	return chain
 }
 
-// enclosingFunc returns the name of the function that contains the chain.
+// enclosingFunc returns the nearest named function, qualified for methods.
 func enclosingFunc(chain []ast.Node) string {
 	for _, node := range chain {
 		if fn, ok := node.(*ast.FuncDecl); ok {
-			return fn.Name.Name
+			if fn.Recv == nil {
+				return fn.Name.Name
+			}
+			return localTypeName(fn.Recv.List[0].Type) + "." + fn.Name.Name
 		}
 	}
 	return ""

@@ -840,9 +840,30 @@ func TestDeclaredFailures(t *testing.T) {
 }
 
 func TestHelpInvalidJQCommand(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"help", "instance", "login"}, {"status", "--help"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			inv := cliInvocation{args: append(args, "-o", "json", "--jq", "invalid[")}
+	for _, tc := range []struct {
+		name string
+		args []string
+		code string
+	}{
+		{name: "help", args: []string{"help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "help known topic", args: []string{"help", "instance", "login", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "help unknown topic", args: []string{"help", "does-not-exist", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "root help flag", args: []string{"--help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "JSON command help flag", args: []string{"status", "--help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "text command help flag", args: []string{"instance", "login", "--help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "text command shorthand", args: []string{"instance", "login", "-h", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "explicit boolean help flag", args: []string{"status", "--help=true", "-ojson"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "unknown command help flag", args: []string{"does-not-exist", "--help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "unknown topic without jq", args: []string{"help", "does-not-exist", "-o", "json"}, code: "INVALID_USAGE"},
+		{name: "unknown topic after global flags", args: []string{"-o", "json", "help", "does-not-exist"}, code: "INVALID_USAGE"},
+		{name: "text command help flag without jq", args: []string{"instance", "login", "--help", "-o", "json"}, code: "INVALID_USAGE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := slices.Clone(tc.args)
+			if tc.code == "INVALID_JQ_EXPRESSION" {
+				args = append(args, "--jq", "invalid[")
+			}
+			inv := cliInvocation{args: args}
 			exit, stdout, stderr := runObservedCLICapture(t, inv)
 			var envelope struct {
 				Command string
@@ -852,9 +873,10 @@ func TestHelpInvalidJQCommand(t *testing.T) {
 				t.Fatalf("decode help failure: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
 			}
 			if exit != output.ExitUsage || stderr != "" || envelope.Command != "help" ||
-				envelope.Failure == nil || envelope.Failure.Code != "INVALID_JQ_EXPRESSION" {
-				t.Fatalf("exit=%d stdout=%q stderr=%q, want a help INVALID_JQ_EXPRESSION envelope and exit 2", exit, stdout, stderr)
+				envelope.Failure == nil || envelope.Failure.Code != tc.code {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want a help %s envelope and exit 2", exit, stdout, stderr, tc.code)
 			}
+			t.Logf("agr %v: Command=%s Failure.Code=%s exit=%d stderr=%q", args, envelope.Command, envelope.Failure.Code, exit, stderr)
 		})
 	}
 }

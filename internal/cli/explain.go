@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -14,8 +15,9 @@ import (
 // ExplainData is the machine-readable explanation for one AGR error or exit
 // code.
 type ExplainData struct {
-	Code             string   `json:"Code"`
-	Kind             string   `json:"Kind"`
+	Code string `json:"Code"`
+	Kind string `json:"Kind"`
+	// ExitCode is the default when a failure can return a variable process status.
 	ExitCode         int      `json:"ExitCode"`
 	Retryable        bool     `json:"Retryable"`
 	Meaning          string   `json:"Meaning"`
@@ -63,7 +65,12 @@ func explainFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	data, _ := explainCodeData(lookupCode)
 	data.Code = code
 	return OK(data, func(w io.Writer) {
-		fmt.Fprintf(w, "%s (kind: %s, exit: %d, retryable: %s)\n\n", data.Code, data.Kind, data.ExitCode, yesNo(data.Retryable))
+		exit := strconv.Itoa(data.ExitCode)
+		switch lookupCode {
+		case "REMOTE_COMMAND_FAILED", "COMMAND_FAILED":
+			exit = "varies (" + exit + " default)"
+		}
+		fmt.Fprintf(w, "%s (kind: %s, exit: %s, retryable: %s)\n\n", data.Code, data.Kind, exit, yesNo(data.Retryable))
 		fmt.Fprintln(w, "Meaning:")
 		fmt.Fprintf(w, "  %s\n\n", data.Meaning)
 		fmt.Fprintln(w, "Affected commands:")
@@ -120,14 +127,14 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "NETWORK_ERROR", "DNS_ERROR":
 		base.Kind = output.KindNetwork
 		base.ExitCode = output.ExitNetwork
-		base.Meaning = "A network operation failed. Mobile tunnel handshakes report Failure.Details.Stage=websocket_handshake, Endpoint and TimeoutMs (budget, not elapsed time); HTTPStatus and an allowlisted RequestId are included only when observed."
+		base.Meaning = "A network operation failed. Mobile tunnel handshake failures report Failure.Details.Stage=websocket_handshake. When available, details include Endpoint, TimeoutMs (the initial budget), HTTPStatus and a RequestId from an allowlisted response header."
 		base.AffectedCommands = allCommandNames()
 		base.Fix = []string{"Check the endpoint, network, DNS, and access credentials.", "Use --debug for the observed cause. A retry may repeat a business operation; check its outcome first."}
 	case "ACP_UNREACHABLE", "ACP_UNAVAILABLE":
 		base.Kind = output.KindNetwork
 		base.ExitCode = output.ExitNetwork
 		base.Retryable = true
-		base.Meaning = "The ACP data-plane endpoint did not answer, returned a retryable gateway status, or the connection was interrupted. Failure.Details carries the observed HTTPStatus, Operation, PlatformCode and an allowlisted PlatformRequestId when available."
+		base.Meaning = "The ACP data-plane endpoint did not answer, returned a retryable gateway status, or the connection was interrupted. Gateway responses include HTTPStatus and Operation in Failure.Details, plus the platform-returned PlatformCode and PlatformRequestId when available."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Check that the Deployment is ACTIVE and the instance is reachable, then retry.", "Use --debug for the observed cause; a retry may start another instance."}
 	case "ACP_HTTP_ERROR":
@@ -158,7 +165,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "TUNNEL_AUTH_FAILED":
 		base.Kind = output.KindAuthOrPermission
 		base.ExitCode = output.ExitAuthOrPermission
-		base.Meaning = "The tunnel WebSocket handshake received HTTP 401 or 403. Failure.Details includes Endpoint and TimeoutMs; RequestId is included when a valid allowlisted response header is available."
+		base.Meaning = "The tunnel WebSocket handshake received HTTP 401 or 403. Failure.Details includes Endpoint and TimeoutMs when available. RequestId is included when a valid allowlisted response header is available."
 		base.AffectedCommands = []string{"instance.mobile.tunnel", "instance.mobile.connect"}
 		base.Fix = []string{"Check the tunnel access token and permissions, then reconnect."}
 	case "TUNNEL_ERROR":
@@ -182,9 +189,9 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "REMOTE_EXECUTION_FAILED":
 		base.Kind = output.KindRemoteExecFailed
 		base.ExitCode = output.ExitRemoteExecFailed
-		base.Meaning = "Remote code or command execution failed inside the sandbox."
+		base.Meaning = "255 is the exit code for a remote exception from instance code run and the fallback for remote_execution_failed when no process exit code is forwarded. instance exec and instance mobile adb preserve the remote or ADB process exit code when available."
 		base.AffectedCommands = uniqueSorted(append(affectedCommands("REMOTE_CODE_FAILED"), affectedCommands("REMOTE_COMMAND_FAILED")...))
-		base.Fix = []string{"Inspect Data.Error, Stdout, Stderr, and ExitCode in -o json output."}
+		base.Fix = []string{"For instance code run, inspect Data.Error in JSON output. For exec or adb, inspect Data.ExitCode, Data.Stdout and Data.Stderr when available."}
 	case "TOOL_NOT_FOUND":
 		base.Kind = output.KindNotFound
 		base.ExitCode = output.ExitGenericError
@@ -252,12 +259,18 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "The client token has already been used to create a resource."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Use a new --client-token for a new resource, or recover the original resource from your local record."}
-	case "REMOTE_CODE_FAILED", "REMOTE_COMMAND_FAILED":
+	case "REMOTE_CODE_FAILED":
 		base.Kind = output.KindRemoteExecFailed
 		base.ExitCode = output.ExitRemoteExecFailed
-		base.Meaning = "Remote code or command execution failed inside the sandbox."
+		base.Meaning = "instance code run exits 255 when the sandbox reports a remote exception. The exception is available in Data.Error in JSON output."
 		base.AffectedCommands = affectedCommands(code)
-		base.Fix = []string{"Inspect Data.Error, Stdout, Stderr, and ExitCode in -o json output."}
+		base.Fix = []string{"Inspect Data.Error in -o json output for the exception and traceback."}
+	case "REMOTE_COMMAND_FAILED":
+		base.Kind = output.KindRemoteExecFailed
+		base.ExitCode = output.ExitRemoteExecFailed
+		base.Meaning = "The process exit code depends on the command. instance exec and instance mobile adb preserve the remote or ADB process exit code. ExitCode 255 is the remote_execution_failed fallback when no process exit code is forwarded."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"Use the actual process exit code from the shell or Data.ExitCode in structured output. Inspect Data.Stdout and Data.Stderr when available."}
 	case "TIMEOUT":
 		base.Kind = output.KindTimeout
 		base.ExitCode = output.ExitTimeout
@@ -277,13 +290,13 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.ExitCode = output.ExitGenericError
 		base.Meaning = "The command was canceled, for example by Ctrl+C or a canceled context. Any remote operation that had started may still finish."
 		base.AffectedCommands = allCommandNames()
-		base.Fix = []string{"Run the command again if the cancellation was unexpected.", "Use -o json to inspect Failure.Details for observed operation state."}
+		base.Fix = []string{"Run the command again if the cancellation was unexpected.", "In JSON output, check Failure.Details for any operation context recorded before cancellation."}
 	case "COMMAND_FAILED":
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
-		base.Meaning = "The standalone command-tree builder reported a non-zero handler exit that carried no classified failure, preserving the original exit code; a streaming command process that exits non-zero also reports this code."
+		base.Meaning = "The standalone command-tree builder received a nonzero handler exit with no classified failure and preserved the original exit code. ExitCode 1 is the default for kind=error."
 		base.AffectedCommands = allCommandNames()
-		base.Fix = []string{"Inspect the command stderr and ExitCode.", "Rerun with --debug to inspect the redacted error chain."}
+		base.Fix = []string{"Inspect the command's stderr and actual exit status.", "Rerun with --debug to inspect the redacted error chain."}
 	case "UPDATE_CHECK_FAILED", "WAIT_FAILED", "EMPTY_DEPLOYMENT_TOKEN", "BROWSER_OPEN_FAILED",
 		"PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
 		base.Kind = output.KindGenericError
@@ -622,7 +635,7 @@ func meaningForLocalFailure(code string) string {
 	case "UPDATE_CHECK_FAILED":
 		return "The CLI could not fetch the latest release version."
 	case "WAIT_FAILED":
-		return "The awaited resource finished in a failed state. Failure.Details carries the observed status and reason."
+		return "The awaited resource finished in a failed state. Failure.Details carries LastStatus and, when available, StatusReason."
 	case "WAIT_PREEMPTED":
 		return "Another operation superseded the awaited one, so it will not complete as requested."
 	case "EMPTY_DEPLOYMENT_TOKEN":
@@ -636,7 +649,7 @@ func meaningForLocalFailure(code string) string {
 	case "SESSION_RESTORE_FAILED":
 		return "The requested ACP session could not be restored."
 	case "DATA_PLANE_SESSION_ERROR":
-		return "The data-plane PTY session failed. Failure.Details.ConnectCode carries the uppercase Connect code when available."
+		return "The instance login data-plane PTY session failed. When an uppercase Connect code is available, stderr prints it on a ConnectCode: line."
 	case "DEPLOYMENT_NOT_ACTIVE":
 		return "The Deployment is not ACTIVE, so the harness cannot serve traffic yet."
 	case "HARNESS_NOT_DEPLOYED":

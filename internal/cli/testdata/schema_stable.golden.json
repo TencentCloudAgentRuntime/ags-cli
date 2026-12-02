@@ -9773,7 +9773,7 @@
         "Type": "integer"
       },
       "ConnectCode": {
-        "Description": "Uppercase Connect error code for a failed instance login session, when available.",
+        "Description": "Uppercase Connect error code printed on the ConnectCode: stderr line for a failed instance login session, when available.",
         "Type": "string"
       },
       "Endpoint": {

@@ -115,7 +115,30 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 		},
 		{
 			code: "DATA_PLANE_SESSION_ERROR", kind: output.KindGenericError, exit: output.ExitGenericError,
-			fixContains: "instance get",
+			fixContains:   "instance get",
+			meaning:       "The instance login data-plane PTY session failed. When an uppercase Connect code is available, stderr prints it on a ConnectCode: line.",
+			references:    []commandReference{{path: "instance login"}},
+			checkAffected: true,
+		},
+		{
+			code: "REMOTE_CODE_FAILED", kind: output.KindRemoteExecFailed, exit: output.ExitRemoteExecFailed,
+			meaning:       "instance code run exits 255 when the sandbox reports a remote exception. The exception is available in Data.Error in JSON output.",
+			fixContains:   "Data.Error",
+			references:    []commandReference{{path: "instance code run"}},
+			checkAffected: true,
+		},
+		{
+			code: "REMOTE_COMMAND_FAILED", kind: output.KindRemoteExecFailed, exit: output.ExitRemoteExecFailed,
+			meaning:       "The process exit code depends on the command. instance exec and instance mobile adb preserve the remote or ADB process exit code. ExitCode 255 is the remote_execution_failed fallback when no process exit code is forwarded.",
+			fixContains:   "actual process exit code from the shell or Data.ExitCode",
+			references:    []commandReference{{path: "instance exec"}, {path: "instance mobile adb"}},
+			checkAffected: true,
+		},
+		{
+			code: "255", kind: output.KindRemoteExecFailed, exit: output.ExitRemoteExecFailed,
+			fixContains:   "Data.ExitCode",
+			references:    []commandReference{{path: "instance code run"}, {path: "instance exec"}, {path: "instance mobile adb"}},
+			checkAffected: true,
 		},
 		{
 			code: "INVALID_POSITIONAL_ARG", kind: output.KindUsage, exit: output.ExitUsage,
@@ -198,6 +221,17 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 		},
 	}
 
+	for _, code := range []string{"ACP_UNAVAILABLE", "ACP_UNREACHABLE"} {
+		t.Run(code, func(t *testing.T) {
+			explained := readExplainData(t, code)
+			if explained.Kind != output.KindNetwork || explained.ExitCode != output.ExitNetwork || !explained.Retryable ||
+				!strings.Contains(explained.Meaning, "platform-returned PlatformCode and PlatformRequestId") ||
+				strings.Contains(explained.Meaning, "allowlist") {
+				t.Errorf("%s explanation = %+v", code, explained)
+			}
+		})
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			explained := readExplainData(t, tt.code)
@@ -270,6 +304,15 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 				t.Errorf("Fix = %v, want an entry mentioning %q", explained.Fix, tt.fixContains)
 			}
 		})
+	}
+}
+
+func TestExplainRemoteCommandTextShowsVariableExit(t *testing.T) {
+	result := runSchemaCLI(t, "explain", "REMOTE_COMMAND_FAILED")
+	if result.exitCode != 0 || len(result.stderr) != 0 ||
+		!strings.Contains(string(result.stdout), "exit: varies (255 default)") ||
+		!strings.Contains(string(result.stdout), "preserve the remote or ADB process exit code") {
+		t.Fatalf("agr explain REMOTE_COMMAND_FAILED: exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
 	}
 }
 
