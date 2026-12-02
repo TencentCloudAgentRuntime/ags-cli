@@ -67,10 +67,22 @@ func TestRawHelpAndOutputFlagsRespectArgumentBoundaries(t *testing.T) {
 	if !hasRawOutputFlag("json") || hasRawFlag("jq") {
 		t.Fatal("raw flag detection did not respect --")
 	}
-	args := []string{"--region", "--help", "status", "--help=true", "-o", "json", "--jq", ".", "--", "--help=false", "-ojson"}
-	want := []string{"--region", "--help", "status", "--", "--help=false", "-ojson"}
-	if got := stripHelpAndOutputFlags(args); !slices.Equal(got, want) {
-		t.Errorf("stripHelpAndOutputFlags(%q) = %q, want %q", args, got, want)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--region", "--help", "status", "-o", "ndjson", "-o=json"}, "json"},
+		{[]string{"status", "--help", "-o", "json", "-otext"}, "text"},
+		{[]string{"status", "--help", "--output=json", "--output=ndjson"}, "ndjson"},
+		{[]string{"status", "--help", "-o", "json", "--output="}, ""},
+		{[]string{"status", "-o=json", "--", "--output=text"}, "json"},
+	} {
+		os.Args = append([]string{"agr"}, tc.args...)
+		for _, format := range []string{"text", "json", "ndjson"} {
+			if hasRawOutputFlag(format) != (format == tc.want) {
+				t.Errorf("wrong raw output detection for %q with %q", tc.args, format)
+			}
+		}
 	}
 }
 
@@ -100,13 +112,6 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 			if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "alias"}) {
 				t.Errorf("extractCommandTokens(%q) = %q", args, got)
 			}
-			if help {
-				prefix = append(prefix, "-y") // Preserve the other shorthand in -yh.
-			}
-			want := append(prefix, "--", "--jq", "forwarded")
-			if got := stripHelpAndOutputFlags(args); !slices.Equal(got, want) {
-				t.Errorf("stripHelpAndOutputFlags(%q) = %q, want %q", args, got, want)
-			}
 		}
 	}
 	for _, args := range [][]string{
@@ -120,6 +125,22 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 		if hasEnabledHelpFlag(args) || hasRawOutputFlag("json") || hasRawFlag("jq") {
 			t.Errorf("treated a flag value as a flag in %q", args)
 		}
+	}
+	for _, args := range [][]string{
+		{"raw-scan", "--description", "--", "alias", "--help", "-o", "json"},
+		{"raw-scan", "--description", "--config", "alias", "--help", "-o", "json"},
+		{"--description", "--", "raw-scan", "alias", "--help", "-o", "json"},
+	} {
+		os.Args = append([]string{"agr"}, args...)
+		if !hasEnabledHelpFlag(args) || !hasRawOutputFlag("json") || hasRawFlag("config") {
+			t.Errorf("did not use the resolved leaf flags for %q", args)
+		}
+		if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "alias"}) {
+			t.Errorf("extractCommandTokens(%q) = %q", args, got)
+		}
+	}
+	if leaf.Flags().Changed("description") || leaf.Flags().Changed("output") {
+		t.Fatal("raw scans changed the flags before Cobra parsed them")
 	}
 	if got := extractCommandTokens([]string{"raw-scan", "leaf", "-", "-yo", "json", "positional"}); !slices.Equal(got, []string{"raw-scan", "leaf", "-", "positional"}) {
 		t.Errorf("did not preserve positionals around combined flags: %q", got)
@@ -138,22 +159,15 @@ func TestRemovedSessionSpaceMigrationHint(t *testing.T) {
 	}
 }
 
-func TestExplicitHelpTopicAllowsHelpCommand(t *testing.T) {
-	if err := explicitHelpTopicError([]string{"help", "help"}); err != nil {
-		t.Fatalf("help help returned error: %v", err)
+func TestFindHelpTopic(t *testing.T) {
+	rootCmd.InitDefaultHelpCmd()
+	target, err := findHelpTopic(rootCmd, []string{"help"})
+	if err != nil || target.Name() != "help" {
+		t.Fatalf("help help did not resolve help command: target=%v err=%v", target, err)
 	}
-	if err := explicitHelpTopicError([]string{"help", "help", "-o", "json"}); err != nil {
-		t.Fatalf("help help -o json returned error: %v", err)
-	}
-}
-
-func TestExplicitHelpTopicRejectsUnknownCommand(t *testing.T) {
-	err := explicitHelpTopicError([]string{"help", "not-a-command"})
-	if err == nil {
-		t.Fatal("expected unknown help topic error")
-	}
-	if !strings.Contains(err.Error(), "Unknown help topic [not-a-command]") {
-		t.Fatalf("unexpected error: %v", err)
+	_, err = findHelpTopic(rootCmd, []string{"not-a-command"})
+	if err == nil || !strings.Contains(err.Error(), "Unknown help topic [not-a-command]") {
+		t.Fatalf("unexpected error resolving unknown help topic: %v", err)
 	}
 }
 

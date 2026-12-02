@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/spf13/cobra"
 )
 
 func TestDebugLogProcess(t *testing.T) {
@@ -241,6 +242,34 @@ func TestDebugLogGlobalSchemaAndEarlyArguments(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("global flag missing or stale in schema: %s", name)
+		}
+	}
+}
+
+func TestDebugFlagAfterResolvingLeaf(t *testing.T) {
+	group := &cobra.Command{Use: "debug-raw"}
+	leaf := &cobra.Command{Use: "leaf"}
+	leaf.Flags().String("description", "", "")
+	group.AddCommand(leaf)
+	rootCmd.AddCommand(group)
+	t.Cleanup(func() { rootCmd.RemoveCommand(group) })
+
+	oldDebug, oldExplicit, oldPath := debugFlag, debugFlagExplicit, debugLogFlag
+	t.Cleanup(func() { debugFlag, debugFlagExplicit, debugLogFlag = oldDebug, oldExplicit, oldPath })
+	for _, tc := range []struct {
+		args              []string
+		explicit, enabled bool
+	}{
+		{args: []string{"debug-raw", "--description", "--debug", "leaf"}},
+		{args: []string{"debug-raw", "--description", "--debug-log", "leaf"}},
+		{args: []string{"debug-raw", "--description", "--", "leaf", "--debug"}, explicit: true, enabled: true},
+		{args: []string{"--description", "--debug", "debug-raw", "leaf", "--debug=false"}, explicit: true},
+	} {
+		debugFlag, debugFlagExplicit, debugLogFlag = false, false, ""
+		applyRawGlobalArgs(tc.args)
+		if debugFlag != tc.enabled || debugFlagExplicit != tc.explicit || debugLogFlag != "" {
+			t.Errorf("%v enabled=%t explicit=%t log=%q, want enabled=%t explicit=%t and no log path",
+				tc.args, debugFlag, debugFlagExplicit, debugLogFlag, tc.enabled, tc.explicit)
 		}
 	}
 }

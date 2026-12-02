@@ -275,10 +275,10 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			}
 			if tt.code == "DOCTOR_CHECKS_FAILED" {
 				meaning := strings.ToLower(explained.Meaning)
-				authExit := strings.Index(meaning, "kind=auth (exit 4")
-				netExit := strings.Index(meaning, "kind=network (exit 1")
-				if authExit < 0 || netExit < 0 || authExit > netExit {
-					t.Errorf("Meaning = %q, want auth paired with exit 4 before network paired with exit 1", explained.Meaning)
+				for _, detail := range []string{"first failing check", "default is kind=usage (exit 2)", "kind=auth (exit 4)", "kind=network (exit 1, retryable)"} {
+					if !strings.Contains(meaning, detail) {
+						t.Errorf("Meaning = %q, want %q", explained.Meaning, detail)
+					}
 				}
 			}
 			if tt.code == "BROWSER_OPEN_FAILED" {
@@ -326,6 +326,10 @@ func TestExplainExitCodeVaries(t *testing.T) {
 	}{
 		{code: "REMOTE_COMMAND_FAILED", exit: 255, varies: true, text: "255 default"},
 		{code: "COMMAND_FAILED", exit: 1, varies: true, text: "1 default"},
+		{code: "MISSING_CLOUD_CREDENTIALS", exit: 4, varies: true, text: "4 default"},
+		{code: "DOCTOR_CHECKS_FAILED", exit: 2, varies: true, text: "2 default"},
+		{code: "WEB_READY_FAILED", exit: 1, varies: true, text: "1 default"},
+		{code: "AUTH_FAILED", exit: 4, text: "4"},
 		{code: "REMOTE_CODE_FAILED", exit: 255, text: "255"},
 		{code: "REMOTE_EXECUTION_FAILED", exit: 255, text: "255"},
 		{code: "255", exit: 255, text: "255"},
@@ -360,6 +364,27 @@ func TestExplainExitCodeVaries(t *testing.T) {
 				t.Errorf("agr explain %s: exit=%d stdout=%q stderr=%q, want %q", tc.code, text.exitCode, text.stdout, text.stderr, want)
 			}
 		})
+	}
+}
+
+func TestExplainCommandFailedAffectedCommandsMatchSchema(t *testing.T) {
+	const code = "COMMAND_FAILED"
+	var want []string
+	for name, schema := range schemaCatalog(t) {
+		if schema.declares(code) {
+			want = append(want, name)
+		}
+	}
+	slices.Sort(want)
+	got := readExplainData(t, code).AffectedCommands
+	if got == nil || !slices.Equal(got, want) {
+		t.Fatalf("AffectedCommands = %#v, want a JSON array with schema commands %v", got, want)
+	}
+	if len(want) == 0 {
+		result := runSchemaCLI(t, "explain", code)
+		if result.exitCode != 0 || len(result.stderr) != 0 || !strings.Contains(string(result.stdout), "Affected commands:\n  (none)\n") {
+			t.Fatalf("agr explain %s: exit=%d stdout=%q stderr=%q", code, result.exitCode, result.stdout, result.stderr)
+		}
 	}
 }
 

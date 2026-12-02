@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
   structured JSON failure envelope with `Command: "help"` and exit code 2 for
   unknown help topics and invalid `--jq` expressions on `help` and `--help`.
   Disabled help flags and arguments after `--` preserve the target command in
-  the failure envelope.
+  the failure envelope. JSON help reports invalid flags, and repeated output
+  flags use the final value.
   This continues the command-line and `--request` `MISSING_REQUIRED_ARG` contract
   from #182, and adds schema invariants for declared failure reachability, after-dash
   argument forwarding, and explain guidance for wait, browser-open, and data-plane
@@ -21,7 +22,10 @@ All notable changes to this project will be documented in this file.
   output from `instance code run`. Remote execution failures still exit with 255.
 - Report nonzero `instance mobile adb` exits as `REMOTE_COMMAND_FAILED` in JSON
   output and preserve ADB's stdout, stderr, and exit code. `agr explain -o json`
-  marks failures that forward process exit codes with `ExitCodeVaries: true`.
+  marks failures that can return different process exit codes with
+  `ExitCodeVaries: true`, including missing credentials, failed doctor checks,
+  and Web console readiness failures. It lists affected commands for
+  `COMMAND_FAILED` from the published schema.
 - Declare `NDJSON_REQUIRES_STREAM` where explicit NDJSON output is rejected
   and `REQUEST_ARG_CONFLICT` where positional arguments bind to request
   fields. Align the local mobile commands' schema with their credential

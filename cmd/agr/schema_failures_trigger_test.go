@@ -922,14 +922,70 @@ func TestDisabledHelpFlagPreservesCommandError(t *testing.T) {
 	})
 }
 
+func TestJSONHelpHonorsCobraFlagErrors(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"tool", "create", "--not-a-flag", "value", "--help", "-o=json"}, "unknown flag: --not-a-flag"},
+		{[]string{"tool", "create", "--not-a-flag", "value", "--help", "-o", "json"}, "unknown flag: --not-a-flag"},
+		{[]string{"tool", "create", "--help", "-o", "json", "-hZ"}, "unknown shorthand"},
+		{[]string{"tool", "create", "--help", "-o", "json", "---description"}, "bad flag syntax"},
+		{[]string{"tool", "create", "--help", "-o", "json", "--description"}, "flag needs an argument"},
+		{[]string{"tool", "create", "--help", "-o", "json", "--generate-skeleton=bad"}, "invalid argument"},
+		{[]string{"help", "tool", "create", "-o", "json", "--not-a-flag"}, "unknown flag: --not-a-flag"},
+		{[]string{"help", "does-not-exist", "--help", "-o", "json", "--not-a-flag"}, "unknown flag: --not-a-flag"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args})
+			var envelope struct {
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode usage error: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			if exit != output.ExitUsage || stderr != "" || envelope.Failure == nil ||
+				envelope.Failure.Code != "INVALID_USAGE" || !strings.Contains(envelope.Failure.Message, tc.message) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want INVALID_USAGE with %q", exit, stdout, stderr, tc.message)
+			}
+		})
+	}
+}
+
+func TestLastOutputFlagWinsForHelpAndJQ(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		exit   int
+		needle string
+	}{
+		{[]string{"tool", "create", "--help", "-o", "json", "-o", "text"}, 0, "agr tool create"},
+		{[]string{"tool", "create", "--help", "-o", "json", "-o", "text", "--jq", "."}, output.ExitUsage, "--jq can only be used with explicit -o json"},
+		{[]string{"tool", "create", "--generate-skeleton", "-o", "json", "-o", "text", "--jq", "."}, output.ExitUsage, "JQ_REQUIRES_JSON"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args})
+			if exit != tc.exit || json.Valid([]byte(stdout)) || !strings.Contains(stdout+stderr, tc.needle) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want text %q with exit %d", exit, stdout, stderr, tc.needle, tc.exit)
+			}
+		})
+	}
+}
+
 func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
 	for _, tc := range []struct {
 		command string
+		prefix  []string
 		flags   []string
 		tail    []string
 		help    bool
 		failure string
 	}{
+		{command: "tool.create", prefix: []string{"tool", "--description", "--", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", prefix: []string{"tool", "--description", "--config", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", prefix: []string{"tool", "--description", "--debug", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", prefix: []string{"--description", "--", "tool", "create"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", prefix: []string{"tool", "--description", "--", "create"}, tail: []string{"--help", "-o", "json"}, help: true},
+		{command: "instance.delete", prefix: []string{"i", "rm", "-yho"}, tail: []string{"json"}, help: true},
 		{command: "tool.create", flags: []string{"--description", "--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
 		{command: "tool.create", flags: []string{"--description=--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
 		{command: "tool.create", flags: []string{"--description", "--help"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
@@ -942,6 +998,9 @@ func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
 		{command: "tool.delete", flags: []string{"-yho"}, tail: []string{"json"}, help: true},
 	} {
 		args := commandArgs(tc.command, slices.Concat(tc.flags, tc.tail)...)
+		if tc.prefix != nil {
+			args = slices.Concat(tc.prefix, tc.tail)
+		}
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
 			var envelope struct {
@@ -971,6 +1030,49 @@ func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
 			}
 			if exit != 0 || stderr != "" || envelope.Command != wantCommand || envelope.Status != "succeeded" || envelope.Failure != nil {
 				t.Fatalf("exit=%d stdout=%q stderr=%q, want success for %s", exit, stdout, stderr, wantCommand)
+			}
+		})
+	}
+}
+
+func TestDelimiterAndFlagValueBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		args                    []string
+		exit                    int
+		command, code, fragment string
+	}{
+		{args: []string{"tool", "--description", "--", "--help", "-o", "json"}, exit: output.ExitUsage, fragment: "unknown flag: --description"},
+		{args: []string{"status", "--", "--help", "-o", "json"}, fragment: "Region:"},
+		{args: []string{"instance", "exec", "ins-1", "-o", "json", "--", "--help", "-o", "text"}, exit: output.ExitAuthOrPermission, command: "instance.exec", code: "MISSING_CLOUD_CREDENTIALS"},
+		{args: []string{"--config", "--", "status", "-o", "json"}, exit: output.ExitUsage, command: "status", code: "CONFIG_INIT_FAILED", fragment: `"Path":"--"`},
+		{args: []string{"help", "instance", "login", "-o", "json"}, command: "help", fragment: `"Name":"instance.login"`},
+		{args: []string{"help", "help", "-o", "json"}, command: "help", fragment: `"Name":"help"`},
+		{args: []string{"does-not-exist", "--help", "-o", "json"}, exit: output.ExitUsage, command: "help", code: "INVALID_USAGE"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args})
+			if exit != tc.exit || !strings.Contains(stdout+stderr, tc.fragment) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want exit %d and %q", exit, stdout, stderr, tc.exit, tc.fragment)
+			}
+			if tc.command == "" {
+				if json.Valid([]byte(stdout)) {
+					t.Fatalf("want text output, got %s", stdout)
+				}
+				return
+			}
+			var envelope struct {
+				Command string
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil || envelope.Command != tc.command || stderr != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want JSON for %s: %v", exit, stdout, stderr, tc.command, err)
+			}
+			var code string
+			if envelope.Failure != nil {
+				code = envelope.Failure.Code
+			}
+			if code != tc.code {
+				t.Fatalf("Failure.Code = %q, want %q", code, tc.code)
 			}
 		})
 	}

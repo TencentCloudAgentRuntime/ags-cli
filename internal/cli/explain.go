@@ -74,7 +74,11 @@ func explainFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		fmt.Fprintln(w, "Meaning:")
 		fmt.Fprintf(w, "  %s\n\n", data.Meaning)
 		fmt.Fprintln(w, "Affected commands:")
-		fmt.Fprintf(w, "  %s\n\n", strings.Join(data.AffectedCommands, ", "))
+		affected := strings.Join(data.AffectedCommands, ", ")
+		if len(data.AffectedCommands) == 0 {
+			affected = "(none)"
+		}
+		fmt.Fprintf(w, "  %s\n\n", affected)
 		fmt.Fprintln(w, "Fix:")
 		for _, f := range data.Fix {
 			fmt.Fprintf(w, "  %s\n", f)
@@ -204,17 +208,31 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.Meaning = "The requested sandbox instance or local tunnel record does not exist."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"agr instance list", "Use an active InstanceId, or recreate/connect the resource."}
-	case "MISSING_CLOUD_CREDENTIALS", "AUTH_FAILED":
+	case "AUTH_FAILED":
 		base.Kind = output.KindAuthOrPermission
 		base.ExitCode = output.ExitAuthOrPermission
-		base.Meaning = "Tencent Cloud credentials are missing, invalid, or unauthorized. Authenticated commands report missing credentials as kind=auth (exit 4), while 'agr init' reports them as kind=usage (exit 2)."
+		base.Meaning = "Tencent Cloud authentication or authorization failed."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"agr init --secret-id <id> --secret-key <key>", "agr doctor"}
+	case "MISSING_CLOUD_CREDENTIALS":
+		base.Kind = output.KindAuthOrPermission
+		base.ExitCode = output.ExitAuthOrPermission
+		base.ExitCodeVaries = true
+		base.Meaning = "Tencent Cloud credentials are missing. The default is kind=auth (exit 4). 'agr init' reports missing credential inputs as kind=usage (exit 2)."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = []string{"agr init --secret-id <id> --secret-key <key>", "agr doctor"}
+	case "DOCTOR_CHECKS_FAILED":
+		base.Kind = output.KindUsage
+		base.ExitCode = output.ExitUsage
+		base.ExitCodeVaries = true
+		base.Meaning = "The default is kind=usage (exit 2) for configuration errors. Doctor reports the first failing check's kind, exit code, and retryability. Missing credentials and rejected authentication or authorization report kind=auth (exit 4). Connectivity transport errors report kind=network (exit 1, retryable). Failure.Details.Check names the check."
+		base.AffectedCommands = affectedCommands(code)
+		base.Fix = fixForCLIUsageCode(code)
 	case "INVALID_USAGE", "JQ_REQUIRES_JSON", "SKELETON_UNSUPPORTED", "CONFLICTING_FLAGS", "CONFLICTING_INPUTS",
 		"MISSING_CODE", "MISSING_REQUIRED_INPUT", "INVALID_ENV", "INVALID_PORT", "INVALID_PAGINATION", "INVALID_LOCAL_PATH", "INVALID_ADDRESS",
 		"INVALID_SHELL", "INVALID_CLEANUP", "MISSING_SEPARATOR", "MISSING_COMMAND_SEPARATOR", "STDOUT_CONFLICT", "ADB_NOT_FOUND", "UNSUPPORTED_LANGUAGE",
 		"MISSING_ACTION", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT", "TTY_REQUIRED", "UNIMPLEMENTED_COMMAND",
-		"CONFIG_EXISTS", "CONFIG_INIT_FAILED", "DOCTOR_CHECKS_FAILED",
+		"CONFIG_EXISTS", "CONFIG_INIT_FAILED",
 		"INVALID_REQUEST_INPUT", "INVALID_IDLE_TTL":
 		base.Kind = output.KindUsage
 		base.ExitCode = output.ExitUsage
@@ -297,7 +315,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 		base.ExitCode = output.ExitGenericError
 		base.ExitCodeVaries = true
 		base.Meaning = "The standalone command-tree builder received a nonzero handler exit with no classified failure and preserved the original exit code. ExitCode 1 is the default for kind=error."
-		base.AffectedCommands = allCommandNames()
+		base.AffectedCommands = append([]string{}, affectedCommands(code)...)
 		base.Fix = []string{"Inspect the command's stderr and actual exit status.", "Rerun with --debug to inspect the redacted error chain."}
 	case "UPDATE_CHECK_FAILED", "WAIT_FAILED", "EMPTY_DEPLOYMENT_TOKEN", "BROWSER_OPEN_FAILED",
 		"PROMPT_FAILED", "SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED", "DATA_PLANE_SESSION_ERROR":
@@ -322,6 +340,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "WEB_READY_FAILED":
 		base.Kind = output.KindNetwork
 		base.ExitCode = output.ExitNetwork
+		base.ExitCodeVaries = true
 		base.Meaning = "The native Web console did not answer readiness with HTTP 200, or the readiness request failed. Failure.Details carries the observed HTTPStatus when one was received. HTTP 401 or 403 reports kind=auth (exit 4); every other readiness failure reports kind=network (exit 1)."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Check Deployment and instance health, then retry 'agr harness web'.", "Use --no-open to print the URL without the readiness wait."}
@@ -492,8 +511,6 @@ func meaningForCLIUsageCode(code string) string {
 		return "The local AGR config file already exists and init was asked to create it again."
 	case "CONFIG_INIT_FAILED":
 		return "The CLI could not determine, create, read, or write the local configuration file."
-	case "DOCTOR_CHECKS_FAILED":
-		return "One or more doctor checks failed, so the CLI environment is not healthy. The kind follows the first failing check: a configuration error reports kind=usage (exit 2); missing credentials report kind=auth (exit 4, not retryable); a failed connectivity probe reports kind=network (exit 1, retryable) on transport errors, and kind=auth (exit 4, not retryable) on authentication or authorization errors such as AuthFailure. Failure.Details.Check names the check."
 	case "INVALID_SHELL":
 		return "The requested shell is not supported for completion generation."
 	case "JQ_REQUIRES_JSON":

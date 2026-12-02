@@ -8,7 +8,6 @@ import (
 	"io"
 	"iter"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +82,12 @@ func init() {
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		applyRawGlobalArgs(os.Args[1:])
 		initConfig()
+		helpFlag, _ := cmd.Flags().GetBool("help")
+		if helpFlag && canonicalCommandID(cmd) == "help" {
+			if _, err := findHelpTopic(cmd.Root(), cmd.Flags().Args()); err != nil {
+				renderCommandError(cmd, "help", err, nil)
+			}
+		}
 		wantJSON := effectiveOutput() == "json" || hasRawOutputFlag("json")
 		wantNDJSON := effectiveOutput() == "ndjson" || hasRawOutputFlag("ndjson")
 		hasJQ := jqExpr != "" || hasRawFlag("jq")
@@ -97,15 +102,8 @@ func init() {
 		}
 
 		if wantJSON {
-			cmdID := canonicalCommandID(cmd)
-			var schemaErr error
-			if cmdID == "" {
-				schemaErr = renderJSONSchemaEnvelope("help", cmd, []string{})
-			} else {
-				schemaErr = renderJSONSchemaEnvelope("help", cmd, []string{cmdID})
-			}
-			if schemaErr != nil {
-				renderCommandError(cmd, "help", schemaErr, nil)
+			if err := renderJSONHelp(cmd, helpFlag && hasRawOutputFlag("json")); err != nil {
+				renderCommandError(cmd, "help", err, nil)
 			}
 			return
 		}
@@ -184,23 +182,37 @@ func newHelpCommand() *cobra.Command {
 		Example: exampleBlocks("agr help instance create", "agr help schema"),
 		Args:    cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return cmd.Root().Help()
-			}
-			target, remaining, err := cmd.Root().Find(args)
-			if err != nil || len(remaining) > 0 || target == nil {
-				topic := strings.Join(args, " ")
-				return output.NewUsageError("INVALID_USAGE",
-					fmt.Sprintf("Unknown help topic [%s]", topic),
-					fmt.Sprintf("Run '%s --help' to see available commands.", cmd.Root().CommandPath()))
+			target, err := findHelpTopic(cmd.Root(), args)
+			if err != nil {
+				return err
 			}
 			return target.Help()
 		},
 	}
 }
 
-// Execute initializes IO/configuration, handles early help JSON paths, and runs
-// the root Cobra command. It is the process entry point used by cmd/agr.
+func findHelpTopic(root *cobra.Command, topics []string) (*cobra.Command, error) {
+	target, remaining, err := root.Find(topics)
+	if err == nil && len(remaining) == 0 {
+		return target, nil
+	}
+	return nil, output.NewUsageError("INVALID_USAGE",
+		fmt.Sprintf("Unknown help topic [%s]", strings.Join(topics, " ")),
+		fmt.Sprintf("Run '%s --help' to see available commands.", root.CommandPath()))
+}
+
+func renderJSONHelp(cmd *cobra.Command, checkOutputCapability bool) error {
+	cmdID := canonicalCommandID(cmd)
+	if checkOutputCapability && !commandSupportsJSON(cmdID) {
+		return output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s does not support -o json", cmdID), "Use text help for this command, or run 'agr schema -o json' for machine-readable command metadata.")
+	}
+	if cmdID == "" {
+		return renderJSONSchemaEnvelope("help", cmd, nil)
+	}
+	return renderJSONSchemaEnvelope("help", cmd, []string{cmdID})
+}
+
+// Execute initializes IO/configuration and runs the root Cobra command.
 func Execute() {
 	initIOStreams()
 	rootCmd.SetHelpCommand(newHelpCommand())
@@ -209,35 +221,6 @@ func Execute() {
 	initConfig()
 	startDebugLog()
 	defer closeDebugLog()
-	if err := explicitHelpTopicError(os.Args[1:]); err != nil {
-		renderCommandError(rootCmd, "help", err, nil)
-	}
-
-	if hasEnabledHelpFlag(os.Args[1:]) {
-		if hasRawOutputFlag("json") {
-			// Help JSON has to be resolved from the raw argv stream because Cobra
-			// consumes help before the normal command RunE path is reached.
-			targetCmd, _, findErr := rootCmd.Find(stripHelpAndOutputFlags(os.Args[1:]))
-			if findErr != nil {
-				renderCommandError(targetCmd, "help", findErr, nil)
-			}
-			cmdID := canonicalCommandID(targetCmd)
-			if !commandSupportsJSON(cmdID) {
-				renderCommandError(targetCmd, "help", output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s does not support -o json", cmdID), "Use text help for this command, or run 'agr schema -o json' for machine-readable command metadata."), nil)
-			}
-			var schemaErr error
-			if cmdID == "" {
-				schemaErr = renderJSONSchemaEnvelope("help", rootCmd, []string{})
-			} else {
-				schemaErr = renderJSONSchemaEnvelope("help", rootCmd, []string{cmdID})
-			}
-			if schemaErr != nil {
-				renderCommandError(targetCmd, "help", schemaErr, nil)
-			}
-			return
-		}
-	}
-
 	// Fire off non-blocking background update check (skip for version/update
 	// commands, non-interactive mode, and JSON output).
 	var updateCh <-chan *updatecheck.Result
@@ -246,6 +229,12 @@ func Execute() {
 	}
 
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		// Cobra reports an unknown command before it can invoke the help callback.
+		if hasRawOutputFlag("json") && hasEnabledHelpFlag(os.Args[1:]) {
+			if _, _, findErr := rootCmd.Find(os.Args[1:]); findErr != nil {
+				renderCommandError(cmd, "help", err, updateCh)
+			}
+		}
 		renderExecuteError(cmd, err, updateCh)
 	}
 
@@ -304,27 +293,6 @@ func extractCommandToken(args []string) string {
 		return tokens[0]
 	}
 	return ""
-}
-
-func explicitHelpTopicError(args []string) error {
-	tokens := extractCommandTokens(args)
-	if len(tokens) < 2 || tokens[0] != "help" {
-		return nil
-	}
-	topics := tokens[1:]
-	if len(topics) == 1 && topics[0] == "help" {
-		return nil
-	}
-	target, remaining, err := rootCmd.Find(topics)
-	if err == nil && len(remaining) == 0 && target != nil {
-		return nil
-	}
-	topic := strings.Join(topics, " ")
-	return output.NewUsageError(
-		"INVALID_USAGE",
-		fmt.Sprintf("Unknown help topic [%s]", topic),
-		fmt.Sprintf("Run '%s --help' to see available commands.", rootCmd.CommandPath()),
-	)
 }
 
 func classifyCLIError(err error) *output.CLIError {
@@ -555,49 +523,33 @@ func extractCommandTokens(args []string) []string {
 }
 
 type rawFlag struct {
-	name     string
-	value    string
-	spelling string
+	name  string
+	value string
 }
 
-// scanRawArgs groups a flag with any separate value as it descends the
-// command tree. Leave the first positional and everything after a real "--"
-// to the command, while still scanning interspersed flags before the delimiter.
+// scanRawArgs groups each flag with its value using the command Cobra would
+// execute. Find resolves aliases and merges flags without setting their values.
 func scanRawArgs(args []string) iter.Seq2[[]string, []rawFlag] {
 	return func(yield func([]string, []rawFlag) bool) {
 		args := args
-		cur := rootCmd
-		cur.InitDefaultHelpFlag() // Also merges local and inherited flags.
-		descend := true
+		rootCmd.InitDefaultHelpFlag()
+		target, _, _ := rootCmd.Find(args)
+		target.InitDefaultHelpFlag()
 		for len(args) > 0 {
 			arg := args[0]
 			if arg == "--" {
 				yield(args, nil)
 				return
 			}
+			var flags []rawFlag
+			width := 1
 			if isRawFlag(arg) {
-				flags, width := scanRawFlag(args, cur.Flags())
-				if !yield(args[:width], flags) {
-					return
-				}
-				args = args[width:]
-				continue
+				flags, width = scanRawFlag(args, target.Flags())
 			}
-			if descend {
-				children := cur.Commands()
-				if i := slices.IndexFunc(children, func(child *cobra.Command) bool {
-					return child.Name() == arg || child.HasAlias(arg)
-				}); i >= 0 {
-					cur = children[i]
-					cur.InitDefaultHelpFlag()
-				} else {
-					descend = false
-				}
-			}
-			if !yield(args[:1], nil) {
+			if !yield(args[:width], flags) {
 				return
 			}
-			args = args[1:]
+			args = args[width:]
 		}
 	}
 }
@@ -617,11 +569,11 @@ func scanRawFlag(args []string, flags *pflag.FlagSet) ([]rawFlag, int) {
 		case flag == nil:
 			return nil, 1
 		case assigned:
-			return []rawFlag{{flag.Name, value, arg}}, 1
+			return []rawFlag{{flag.Name, value}}, 1
 		case flag.NoOptDefVal != "":
-			return []rawFlag{{flag.Name, flag.NoOptDefVal, arg}}, 1
+			return []rawFlag{{flag.Name, flag.NoOptDefVal}}, 1
 		case len(args) > 1:
-			return []rawFlag{{flag.Name, args[1], arg}}, 2
+			return []rawFlag{{flag.Name, args[1]}}, 2
 		default:
 			return nil, 1
 		}
@@ -633,17 +585,16 @@ func scanRawFlag(args []string, flags *pflag.FlagSet) ([]rawFlag, int) {
 		if flag == nil {
 			return nil, 1
 		}
-		spelling := "-" + short[:1]
 		rest := short[1:]
 		switch {
 		case len(rest) > 1 && rest[0] == '=':
-			return append(found, rawFlag{flag.Name, rest[1:], "-" + short}), 1
+			return append(found, rawFlag{flag.Name, rest[1:]}), 1
 		case flag.NoOptDefVal != "":
-			found = append(found, rawFlag{flag.Name, flag.NoOptDefVal, spelling})
+			found = append(found, rawFlag{flag.Name, flag.NoOptDefVal})
 		case rest != "":
-			return append(found, rawFlag{flag.Name, rest, "-" + short}), 1
+			return append(found, rawFlag{flag.Name, rest}), 1
 		case len(args) > 1:
-			return append(found, rawFlag{flag.Name, args[1], spelling}), 2
+			return append(found, rawFlag{flag.Name, args[1]}), 2
 		default:
 			return found, 1
 		}
@@ -668,37 +619,16 @@ func hasEnabledHelpFlag(args []string) bool {
 	return enabled
 }
 
-func stripHelpAndOutputFlags(args []string) []string {
-	var result []string
-	for chunk, flags := range scanRawArgs(args) {
-		strip := func(flag rawFlag) bool {
-			return flag.name == "help" || flag.name == "output" || flag.name == "jq"
-		}
-		if !slices.ContainsFunc(flags, strip) {
-			result = append(result, chunk...)
-			continue
-		}
-		for i, flag := range flags {
-			if !strip(flag) {
-				result = append(result, flag.spelling)
-				if i == len(flags)-1 {
-					result = append(result, chunk[1:]...)
-				}
-			}
-		}
-	}
-	return result
-}
-
 func hasRawOutputFlag(value string) bool {
+	var last string
 	for _, flags := range scanRawArgs(os.Args[1:]) {
 		for _, flag := range flags {
-			if flag.name == "output" && flag.value == value {
-				return true
+			if flag.name == "output" {
+				last = flag.value
 			}
 		}
 	}
-	return false
+	return last != "" && last == value
 }
 
 func hasRawFlag(name string) bool {
@@ -808,8 +738,12 @@ func commandSupportsJSON(commandID string) bool {
 }
 
 func isCobraUsageError(err error) bool {
+	var syntax *pflag.InvalidSyntaxError
+	var missingValue *pflag.ValueRequiredError
 	msg := err.Error()
-	return strings.Contains(msg, "accepts ") ||
+	return errors.As(err, &syntax) ||
+		errors.As(err, &missingValue) ||
+		strings.Contains(msg, "accepts ") ||
 		strings.Contains(msg, "required") ||
 		strings.Contains(msg, "requires ") ||
 		strings.Contains(msg, "unknown command") ||
