@@ -895,6 +895,7 @@ func TestDisabledHelpFlagPreservesCommandError(t *testing.T) {
 		{name: "literal short help", args: []string{"ins-review", "-o", "json", "--", "-h"}, code: "INVALID_USAGE"},
 		{name: "jq value", args: []string{"-o", "json", "--jq", "--help"}, code: "INVALID_JQ_EXPRESSION"},
 		{name: "command flag value", args: []string{"--user", "--help", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "command flag value is a dash delimiter", args: []string{"--user", "--", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := commandArgs("instance.login", tc.args...)
@@ -919,6 +920,84 @@ func TestDisabledHelpFlagPreservesCommandError(t *testing.T) {
 			t.Fatalf("exit=%d stdout=%q stderr=%q, want a text usage error and exit 2", exit, stdout, stderr)
 		}
 	})
+}
+
+func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		flags   []string
+		tail    []string
+		help    bool
+		failure string
+	}{
+		{command: "tool.create", flags: []string{"--description", "--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", flags: []string{"--description=--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", flags: []string{"--description", "--help"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}},
+		{command: "tool.create", flags: []string{"--description", "--"}, tail: []string{"--help", "-o", "json"}, help: true},
+		{command: "tool.create", flags: []string{"--description=--"}, tail: []string{"--help", "-o", "json"}, help: true},
+		{command: "instance.code.run", flags: []string{"-c", "--"}, tail: []string{"--help", "-o", "json"}, help: true},
+		{command: "instance.code.run", flags: []string{"-c=--"}, tail: []string{"--help", "-o", "json"}, help: true},
+		{command: "instance.code.run", flags: []string{"-c", "--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}, failure: "SKELETON_UNSUPPORTED"},
+		{command: "instance.code.run", flags: []string{"-c=--"}, tail: []string{"--generate-skeleton", "-o", "json", "--jq", "."}, failure: "SKELETON_UNSUPPORTED"},
+		{command: "tool.delete", flags: []string{"-yho"}, tail: []string{"json"}, help: true},
+	} {
+		args := commandArgs(tc.command, slices.Concat(tc.flags, tc.tail)...)
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
+			var envelope struct {
+				Command string
+				Status  string
+				Data    map[string]json.RawMessage
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode JSON output: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			if tc.failure != "" {
+				if exit != output.ExitUsage || stderr != "" || envelope.Command != tc.command ||
+					envelope.Failure == nil || envelope.Failure.Code != tc.failure {
+					t.Fatalf("exit=%d stdout=%q stderr=%q, want %s for %s", exit, stdout, stderr, tc.failure, tc.command)
+				}
+				return
+			}
+			wantCommand := tc.command
+			if tc.help {
+				wantCommand = "help"
+				if got := string(envelope.Data["Name"]); got != strconv.Quote(tc.command) {
+					t.Errorf("help schema name = %q, want %s", got, tc.command)
+				}
+			} else if _, ok := envelope.Data["ToolName"]; !ok {
+				t.Errorf("tool.create skeleton lacks ToolName: %s", stdout)
+			}
+			if exit != 0 || stderr != "" || envelope.Command != wantCommand || envelope.Status != "succeeded" || envelope.Failure != nil {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want success for %s", exit, stdout, stderr, wantCommand)
+			}
+		})
+	}
+}
+
+func TestCodeRunLocalFlagConsumesDashBeforeJQ(t *testing.T) {
+	for _, flags := range [][]string{{"-c", "--"}, {"-c=--"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			args := commandArgs("instance.code.run", remoteCodeFixtureInstance, "--domain", remoteCodeFixtureDomain)
+			args = append(args, flags...)
+			args = append(args, "-o", "json", "--jq", ".")
+			// The child treats a pipe as a second code source, even when it is empty.
+			stdin, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stdin.Close() })
+			code, exit, stdout, stderr := runObservedFailureCapture(t, cliInvocation{
+				args:  args,
+				env:   append(slices.Clone(fakeCloudCredentials), remoteCodeFailureFixtureEnv+"=1"),
+				stdin: stdin,
+			})
+			if exit != output.ExitRemoteExecFailed || code != "REMOTE_CODE_FAILED" || stderr != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want remote code execution failure", exit, stdout, stderr)
+			}
+		})
+	}
 }
 
 func TestNDJSONWithoutStreaming(t *testing.T) {

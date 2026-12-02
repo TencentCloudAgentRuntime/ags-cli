@@ -28,10 +28,14 @@ package cli_test
 import (
 	"go/ast"
 	"go/build"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -160,6 +164,13 @@ var frameworkCodeEmitters = map[frameworkEmissionSite][]string{
 	{"internal/cli/request/request.go", "ValidatePayload"}:      {"INVALID_REQUEST_JSON"},
 	{"internal/cli/request/request.go", "ParseError"}:           {"INVALID_REQUEST_JSON"},
 	{"internal/config/config.go", "Validate"}:                   {"MISSING_CLOUD_CREDENTIALS"},
+}
+
+// These emitters can run before command-specific validation. Every other
+// framework emission needs to be traced to its callers.
+var universalFrameworkCodes = []string{
+	"INVALID_USAGE", "INVALID_JQ_EXPRESSION", "COMMAND_FAILED", "CONFIG_INIT_FAILED",
+	"INVALID_CONFIG", "JQ_REQUIRES_JSON", "SKELETON_UNSUPPORTED", "UNIMPLEMENTED_COMMAND",
 }
 
 // Doctor reports DOCTOR_CHECKS_FAILED in the envelope and keeps the per-check
@@ -482,35 +493,40 @@ func persistentPreRun(cmd *cobra.Command, _ []string) error {
 
 func TestFrameworkRuntimeHelperRejectsUnownedCallers(t *testing.T) {
 	root := auditModuleRoot(t)
-	const source = `package cli
+	for _, tc := range []struct {
+		name, body, extra, code string
+	}{
+		{name: "direct TTY", body: "return requireTTY()", code: "TTY_REQUIRED"},
+		{name: "indirect TTY", body: "return helper()", extra: "func helper() error { return requireTTY() }", code: "TTY_REQUIRED"},
+		{name: "exported TTY bridge", body: "return RequireTTY()", code: "TTY_REQUIRED"},
+		{name: "TTY callback", body: "fn := requireTTY; return func() error { return fn() }()", code: "TTY_REQUIRED"},
+		{name: "direct positional", body: "return requireOnePositional(\"arg\", \"hint\")(nil, nil)", code: "MISSING_REQUIRED_ARG"},
+		{name: "indirect positional", body: "return helper()", extra: "func helper() error { return requireOnePositional(\"arg\", \"hint\")(nil, nil) }", code: "MISSING_REQUIRED_ARG"},
+		{name: "positional callback", body: "fn := requireOnePositional; return func() error { return fn(\"arg\", \"hint\")(nil, nil) }()", code: "MISSING_REQUIRED_ARG"},
+		{name: "credentials", body: "return config.Validate()", code: "MISSING_CLOUD_CREDENTIALS"},
+		{name: "text-only wrapper", body: "return WrapNoJSON(nil)(nil, nil)", code: "UNSUPPORTED_OUTPUT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := `package cli
 
-func persistentPreRun() error { return requireTTY() }
-func indirectPreRun() error { return helper() }
-func helper() error { return requireTTY() }
-func wrapperPreRun() error { return RequireTTY() }
-func callbackPreRun(cmd *cobra.Command) {
-	fn := requireTTY
-	cmd.PreRunE = func(cmd *cobra.Command, args []string) error { return fn() }
-}
-`
-	fset, files := parseSource(t, filepath.Join(root, "internal/cli/root.go"), source)
-	wrapperSet, wrapperFiles := parseSource(t, filepath.Join(root, "internal/cli/exports.go"),
-		"package cli\nfunc RequireTTY() error { return requireTTY() }")
-	refs := append(runtimeReferences(root, fset, files, nil), runtimeReferences(root, wrapperSet, wrapperFiles, nil)...)
-	codes := runtimeCodesBySymbol(refs)
-	got := map[string][]string{}
-	for _, hit := range frameworkRuntimeUses(refs, codes) {
-		got[hit.Owner] = append(got[hit.Owner], hit.Code)
-	}
-	want := map[string][]string{
-		"persistentPreRun": {"TTY_REQUIRED"},
-		"indirectPreRun":   {"TTY_REQUIRED"},
-		"helper":           {"TTY_REQUIRED"},
-		"wrapperPreRun":    {"TTY_REQUIRED"},
-		"callbackPreRun":   {"TTY_REQUIRED"},
-	}
-	if !maps.EqualFunc(got, want, slices.Equal) {
-		t.Fatalf("runtime helper violations = %v, want %v", got, want)
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+
+func persistentPreRun() error { ` + tc.body + ` }
+` + tc.extra
+			fset, files := parseSource(t, filepath.Join(root, "internal/cli/root.go"), source)
+			wrapperSet, wrapperFiles := parseSource(t, filepath.Join(root, "internal/cli/exports.go"),
+				"package cli\nfunc RequireTTY() error { return requireTTY() }")
+			refs := slices.Concat(runtimeReferences(root, fset, files, nil, nil), runtimeReferences(root, wrapperSet, wrapperFiles, nil, nil))
+			var got []string
+			for _, hit := range frameworkRuntimeUses(refs, runtimeCodesBySymbol(refs)) {
+				if hit.Owner == "persistentPreRun" {
+					got = append(got, hit.Code)
+				}
+			}
+			if !slices.Equal(got, []string{tc.code}) {
+				t.Fatalf("persistentPreRun violations = %v, want [%s]", got, tc.code)
+			}
+		})
 	}
 }
 
@@ -519,9 +535,20 @@ func TestFrameworkRuntimeHelperEmitterFamily(t *testing.T) {
 	codes := runtimeCodesBySymbol(nil)
 	for symbol, want := range codes {
 		t.Run(symbol.pkg+"/"+symbol.name, func(t *testing.T) {
+			const file = "probe.go"
 			source := "package probe\nfunc undeclared() { _ = " + symbol.name + " }"
-			fset, files := parseSource(t, filepath.Join(root, symbol.pkg, "probe.go"), source)
-			hits := frameworkRuntimeUses(runtimeReferences(root, fset, files, nil), codes)
+			receiver, method, isMethod := strings.Cut(symbol.name, ".")
+			if isMethod {
+				source = "package probe\ntype " + receiver + " struct{}\n" +
+					"func (" + receiver + ") " + method + "() {}\n" +
+					"func undeclared(receiver " + receiver + ") { _ = receiver." + method + " }"
+			}
+			fset, files := parseSource(t, filepath.Join(root, symbol.pkg, file), source)
+			var methods map[ast.Node]runtimeSymbol
+			if isMethod {
+				methods = runtimeMethodReferences(t, &types.Config{}, modulePath(symbol.pkg), fset, files)
+			}
+			hits := frameworkRuntimeUses(runtimeReferences(root, fset, files, nil, methods), codes)
 			var got []string
 			for _, hit := range hits {
 				got = append(got, hit.Code)
@@ -744,24 +771,79 @@ var runtimeEmitterSites = map[runtimeEmitterKey]frameworkEmissionSite{
 
 // A runtime bridge may forward the codes of its callee. References to the
 // bridge itself still need a command owner.
-var runtimeBridges = map[frameworkEmissionSite]runtimeSymbol{
-	{"internal/cli/exports.go", "ValidateNDJSONOnlyForStream"}: {"internal/cli", "validateNDJSONOnlyForStream"},
-	{"internal/cli/exports.go", "ValidateStreamNotJSON"}:       {"internal/cli", "validateStreamNotJSON"},
-	{"internal/cli/exports.go", "RemoteCodeFailure"}:           {"internal/cli", "remoteCodeFailure"},
-	{"internal/cli/exports.go", "RemoteCommandFailure"}:        {"internal/cli", "remoteCommandFailure"},
-	{"internal/cli/exports.go", "RequireTTY"}:                  {"internal/cli", "requireTTY"},
-	{"internal/cli/exports.go", "ValidateListenAddress"}:       {"internal/cli", "validateListenAddress"},
-	{"internal/cli/overlay.go", "ResolveOverlay"}:              {"internal/cli/overlay", "ResolveOverlay"},
-	{"internal/cli/overlay.go", "ResolveCleanupPolicy"}:        {"internal/cli/overlay", "ResolveCleanupPolicy"},
-	{"internal/cli/overlay/overlay.go", "ResolveOverlay"}:      {"internal/cli/overlay", "ResolveCleanupPolicy"},
+var runtimeBridges = map[runtimeEdge]bool{
+	{"internal/cli/exports.go", "ValidateNDJSONOnlyForStream", "internal/cli", "validateNDJSONOnlyForStream"}:                                        true,
+	{"internal/cli/exports.go", "ValidateStreamNotJSON", "internal/cli", "validateStreamNotJSON"}:                                                    true,
+	{"internal/cli/exports.go", "RemoteCodeFailure", "internal/cli", "remoteCodeFailure"}:                                                            true,
+	{"internal/cli/exports.go", "RemoteCommandFailure", "internal/cli", "remoteCommandFailure"}:                                                      true,
+	{"internal/cli/exports.go", "RequireTTY", "internal/cli", "requireTTY"}:                                                                          true,
+	{"internal/cli/exports.go", "ValidateListenAddress", "internal/cli", "validateListenAddress"}:                                                    true,
+	{"internal/cli/overlay.go", "ResolveOverlay", "internal/cli/overlay", "ResolveOverlay"}:                                                          true,
+	{"internal/cli/overlay.go", "ResolveCleanupPolicy", "internal/cli/overlay", "ResolveCleanupPolicy"}:                                              true,
+	{"internal/cli/overlay/overlay.go", "ResolveOverlay", "internal/cli/overlay", "ResolveCleanupPolicy"}:                                            true,
+	{"internal/apicli/request.go", "validateRequiredFields", "internal/apicli", "missingRequiredFieldError"}:                                         true,
+	{"internal/apicli/request.go", "JSONRequestSource.Read", "internal/cli/request", "ReadFlagFrom"}:                                                 true,
+	{"internal/apicli/parsers/parsers.go", "parseJSONValue", "internal/apicli/parsers", "readJSONFlagValue"}:                                         true,
+	{"internal/apicli/parsers/parsers.go", "defaultJSON", "internal/apicli/parsers", "parseJSONValue"}:                                               true,
+	{"internal/cli/request/request.go", "ReadFlag", "internal/cli/request", "ReadFlagFrom"}:                                                          true,
+	{"internal/cli/request/request.go", "ParseFlag", "internal/cli/request", "ReadFlag"}:                                                             true,
+	{"internal/cli/request/request.go", "ParseJSONFlagValue", "internal/cli/request", "ReadFlag"}:                                                    true,
+	{"internal/cli/request/request.go", "MergePositional", "internal/cli/request", "ReadFlag"}:                                                       true,
+	{"internal/cli/cmdutil.go", "readRequestFlag", "internal/cli/request", "ReadFlag"}:                                                               true,
+	{"internal/cli/cmdutil.go", "parseRequestFlag", "internal/cli/request", "ParseFlag"}:                                                             true,
+	{"internal/cli/cmdutil.go", "parseJSONFlagValue", "internal/cli/request", "ParseJSONFlagValue"}:                                                  true,
+	{"internal/cli/exports.go", "ReadRequestFlag", "internal/cli", "readRequestFlag"}:                                                                true,
+	{"internal/cli/exports.go", "ParseRequestFlag", "internal/cli", "parseRequestFlag"}:                                                              true,
+	{"internal/cli/exports.go", "ParseJSONFlagValue", "internal/cli", "parseJSONFlagValue"}:                                                          true,
+	{"internal/cli/exports.go", "ValidateRequestPayload", "internal/cli", "validateRequestPayload"}:                                                  true,
+	{"internal/cli/exports.go", "RequestParseError", "internal/cli", "requestParseError"}:                                                            true,
+	{"internal/cli/exports.go", "MergePositionalIntoRequest", "internal/cli", "mergePositionalIntoRequest"}:                                          true,
+	{"internal/cli/request_validate.go", "mergePositionalIntoRequest", "internal/cli/request", "MergePositional"}:                                    true,
+	{"internal/cli/request_validate.go", "validateRequestPayload", "internal/cli/request", "ValidatePayload"}:                                        true,
+	{"internal/cli/request_validate.go", "requestParseError", "internal/cli/request", "ParseError"}:                                                  true,
+	{"internal/commands/internal/harnesscli/dataplane.go", "resolveEndpoint", "internal/config", "Validate"}:                                         true,
+	{"internal/commands/internal/harnesscli/dataplane.go", "ResolveEndpoint", "internal/commands/internal/harnesscli", "resolveEndpoint"}:            true,
+	{"internal/commands/internal/harnesscli/dataplane.go", "PrepareEndpoint", "internal/commands/internal/harnesscli", "resolveEndpoint"}:            true,
+	{"internal/commands/internal/harnesscli/input.go", "JSONFlag", "internal/cli/request", "ReadFlagFrom"}:                                           true,
+	{"internal/commands/internal/harnesscli/provider.go", "ApplyProviderShortcuts", "internal/commands/internal/harnesscli", "JSONFlag"}:             true,
+	{"internal/commands/internal/harnesscli/provider.go", "BuildProviderRequest", "internal/commands/internal/harnesscli", "ApplyProviderShortcuts"}: true,
+	{"internal/commands/internal/harnesscli/provider.go", "BuildProviderRequest", "internal/apicli", "RequestBuilder.Build"}:                         true,
+	{"internal/commands/internal/harnesscli/list.go", "List", "internal/apicli", "RequestBuilder.Build"}:                                             true,
+	{"internal/commands/internal/harnesscli/spec.go", "BuildCreateRequest", "internal/apicli", "RequestBuilder.Build"}:                               true,
+	{"internal/commands/internal/harnesscli/spec.go", "BuildUpdateRequest", "internal/apicli", "RequestBuilder.Build"}:                               true,
 }
 
-// These dispatchers select the failure path using command descriptor options.
-// runtimeMappedCodes checks the commands with those options.
-var runtimeDispatchers = map[frameworkEmissionSite]runtimeSymbol{
-	{"internal/apicli/parsers/parsers.go", "defaultInt"}: {"internal/apicli/parsers", "ParsePositionalInt"},
-	{"internal/apicli/request.go", "mergePositionals"}:   {"internal/apicli/parsers", "ParsePositionalInt"},
-	{"internal/cmdtree/build.go", "BuildRequest"}:        {"internal/cmdtree", "readFlagValue"},
+// Dispatchers handle only the listed codes at a descriptor- or input-guarded
+// edge. Other codes from the same callee must still reach the caller audit.
+var runtimeDispatchers = map[runtimeEdge][]string{
+	// NDJSON validation runs only for non-streaming commands.
+	{"internal/cli/root.go", "persistentPreRun", "internal/cli", "invalidNDJSONOutputError"}: {"UNSUPPORTED_OUTPUT", "NDJSON_REQUIRES_STREAM"},
+
+	// Cobra installs these validators using the command's own args and flags.
+	{"internal/cmdtree/build.go", "argsValidator", "internal/cmdtree", "missingRequiredArgsError"}:   {"MISSING_REQUIRED_ARG"},
+	{"internal/cmdtree/build.go", "BuildRequest", "internal/cmdtree", "readFlagValue"}:               {"CONFLICTING_FLAGS"},
+	{"internal/cli/registry.go", "buildCLIRegistryCommand", "internal/cli", "WrapNoJSON"}:            {"UNSUPPORTED_OUTPUT"},
+	{"internal/cli/registry.go", "AttachCommandRegistry", "internal/cli", "buildCLIRegistryCommand"}: {"REQUEST_FLAG_CONFLICT"},
+
+	// Request assembly validates positionals and required fields using the
+	// builder's descriptor. The default request source reads only --request.
+	{"internal/apicli/request.go", "RequestBuilder.Build", "internal/apicli", "mergePositionals"}:       {"REQUEST_ARG_CONFLICT"},
+	{"internal/apicli/request.go", "RequestBuilder.Build", "internal/apicli", "validateRequiredFields"}: {"MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG"},
+	{"internal/apicli/request.go", "RequestBuilder.Build", "internal/apicli", "JSONRequestSource.Read"}: {"INVALID_REQUEST_JSON", "INVALID_REQUEST_INPUT"},
+	{"internal/apicli/executor.go", "NewModule", "internal/apicli", "RequestBuilder.Build"}:             {"REQUEST_FLAG_CONFLICT"},
+
+	// The parser registry selects defaultJSON only for JSON-backed fields.
+	{"internal/apicli/parsers/parsers.go", "", "internal/apicli/parsers", "defaultJSON"}:                  {"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
+	{"internal/apicli/parsers/parsers.go", "defaultInt", "internal/apicli/parsers", "ParsePositionalInt"}: {"INVALID_POSITIONAL_ARG"},
+	{"internal/apicli/request.go", "mergePositionals", "internal/apicli/parsers", "ParsePositionalInt"}:   {"INVALID_POSITIONAL_ARG"},
+
+	// The hidden tunnel has no public schema. Its public caller, connect,
+	// checks the same credentials before it launches the child process.
+	{"internal/commands/instance/mobile/tunnel/command.go", "runtimeDeps", "internal/config", "Validate"}: {"MISSING_CLOUD_CREDENTIALS"},
+}
+
+type runtimeEdge struct {
+	file, caller, pkg, target string
 }
 
 type runtimeSymbol struct {
@@ -779,7 +861,7 @@ type runtimeReference struct {
 
 // runtimeReferences records function references as edges. This includes direct
 // calls, closures, and functions assigned or passed around as values.
-func runtimeReferences(root string, fset *token.FileSet, files []*ast.File, all []string) []runtimeReference {
+func runtimeReferences(root string, fset *token.FileSet, files []*ast.File, all []string, methods map[ast.Node]runtimeSymbol) []runtimeReference {
 	var refs []runtimeReference
 	callScopes := functionCallScopes(files, nil)
 	for _, file := range files {
@@ -789,7 +871,10 @@ func runtimeReferences(root string, fset *token.FileSet, files []*ast.File, all 
 		path = filepath.ToSlash(path)
 		dir := filepath.ToSlash(filepath.Dir(path))
 		ast.Inspect(file, func(node ast.Node) bool {
-			target := referencedRuntimeSymbol(node, parents[node], dir, imports)
+			target := methods[node]
+			if target == (runtimeSymbol{}) {
+				target = referencedRuntimeSymbol(node, parents[node], dir, imports)
+			}
 			if target == (runtimeSymbol{}) {
 				return true
 			}
@@ -811,6 +896,63 @@ func runtimeReferences(root string, fset *token.FileSet, files []*ast.File, all 
 		})
 	}
 	return refs
+}
+
+// Use the running toolchain's export data to resolve methods without
+// confusing unrelated receivers that happen to use the same method name.
+func runtimeTypeConfig(t *testing.T, ctx build.Context, root string) *types.Config {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}",
+		"-tags="+strings.Join(ctx.BuildTags, ","), "./internal/...")
+	cmd.Dir = root
+	list, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resolve audit imports: %v\n%s", err, list)
+	}
+	exports := map[string]string{}
+	for line := range strings.SplitSeq(string(list), "\n") {
+		if path, file, ok := strings.Cut(line, "\t"); ok && file != "" {
+			exports[path] = file
+		}
+	}
+	return &types.Config{
+		Sizes: types.SizesFor("gc", ctx.GOARCH),
+		Importer: importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
+			return os.Open(exports[path])
+		}),
+	}
+}
+
+func runtimeMethodReferences(t *testing.T, cfg *types.Config, path string, fset *token.FileSet, files []*ast.File) map[ast.Node]runtimeSymbol {
+	t.Helper()
+	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	if _, err := cfg.Check(path, fset, files, info); err != nil {
+		t.Fatalf("resolve runtime methods: %v", err)
+	}
+	methods := map[ast.Node]runtimeSymbol{}
+	for expr, selection := range info.Selections {
+		fn, ok := selection.Obj().(*types.Func)
+		if !ok || fn.Pkg() == nil {
+			continue
+		}
+		dir, ok := strings.CutPrefix(fn.Pkg().Path(), modulePathPrefix)
+		if !ok {
+			continue
+		}
+		receiver := types.Unalias(fn.Signature().Recv().Type())
+		if pointer, ok := receiver.(*types.Pointer); ok {
+			receiver = types.Unalias(pointer.Elem())
+		}
+		if named, ok := receiver.(*types.Named); ok {
+			name := named.Obj().Name()
+			if dir == "internal/apicli" && name == "RequestSource" && fn.Name() == "Read" {
+				// The request builder's default implementation is JSONRequestSource.
+				name = "JSONRequestSource"
+			}
+			methods[expr] = runtimeSymbol{dir, name + "." + fn.Name()}
+		}
+	}
+	return methods
 }
 
 func referencedRuntimeSymbol(node, parent ast.Node, dir string, imports map[string]string) runtimeSymbol {
@@ -843,10 +985,24 @@ func referencedRuntimeSymbol(node, parent ast.Node, dir string, imports map[stri
 	return runtimeSymbol{}
 }
 
+func (r runtimeReference) edge() runtimeEdge {
+	return runtimeEdge{r.caller.file, r.caller.fn, r.target.pkg, r.target.name}
+}
+
+func (r runtimeReference) hit(code string) failureCodeHit {
+	return failureCodeHit{Code: code, Pos: r.pos, Start: r.start, Scope: r.scope, Owner: r.caller.fn}
+}
+
 func (r runtimeReference) hits(codes []string) []failureCodeHit {
+	edge := r.edge()
+	if runtimeBridges[edge] {
+		return nil
+	}
 	var hits []failureCodeHit
 	for _, code := range codes {
-		hits = append(hits, failureCodeHit{Code: code, Pos: r.pos, Start: r.start, Scope: r.scope, Owner: r.caller.fn})
+		if !slices.Contains(runtimeDispatchers[edge], code) {
+			hits = append(hits, r.hit(code))
+		}
 	}
 	return hits
 }
@@ -854,10 +1010,30 @@ func (r runtimeReference) hits(codes []string) []failureCodeHit {
 func frameworkRuntimeUses(refs []runtimeReference, codes map[runtimeSymbol][]string) []failureCodeHit {
 	var hits []failureCodeHit
 	for _, ref := range refs {
-		if runtimeBridges[ref.caller] == ref.target || runtimeDispatchers[ref.caller] == ref.target {
-			continue
-		}
 		hits = append(hits, ref.hits(codes[ref.target])...)
+	}
+	return hits
+}
+
+func commandRuntimeUses(refs []runtimeReference, codes map[runtimeSymbol][]string, owners []string, catalog map[string]commandSchema) []failureCodeHit {
+	var hits []failureCodeHit
+	for _, ref := range refs {
+		for _, hit := range ref.hits(codes[ref.target]) {
+			if ref.target == (runtimeSymbol{"internal/apicli", "RequestBuilder.Build"}) && hit.Code == "REQUEST_FLAG_CONFLICT" && len(owners) > 0 {
+				// Build can report a flag conflict only if this command exposes --request.
+				scope := hit.Scope
+				if len(scope) == 0 {
+					scope = owners
+				}
+				hit.Scope = slices.DeleteFunc(slices.Clone(scope), func(name string) bool {
+					return !catalog[name].hasFlag("request")
+				})
+				if len(hit.Scope) == 0 {
+					continue
+				}
+			}
+			hits = append(hits, hit)
+		}
 	}
 	return hits
 }
@@ -876,20 +1052,29 @@ func runtimeCodesBySymbol(refs []runtimeReference) map[runtimeSymbol][]string {
 	for key, site := range runtimeEmitterSites {
 		add(runtimeSymbol{filepath.ToSlash(filepath.Dir(site.file)), site.fn}, key.code)
 	}
-	callers := map[runtimeSymbol][]runtimeSymbol{}
+	for site, emitted := range frameworkCodeEmitters {
+		for _, code := range emitted {
+			if !slices.Contains(universalFrameworkCodes, code) {
+				add(runtimeSymbol{filepath.ToSlash(filepath.Dir(site.file)), site.fn}, code)
+			}
+		}
+	}
+	callers := map[runtimeSymbol][]runtimeReference{}
 	for _, ref := range refs {
-		if ref.caller.fn == "" || ref.caller.fn == "init" || runtimeDispatchers[ref.caller] == ref.target {
+		if ref.caller.fn == "" || ref.caller.fn == "init" {
 			continue
 		}
-		caller := runtimeSymbol{filepath.ToSlash(filepath.Dir(ref.caller.file)), ref.caller.fn}
-		callers[ref.target] = append(callers[ref.target], caller)
+		callers[ref.target] = append(callers[ref.target], ref)
 	}
 	for len(pending) > 0 {
 		target := pending[0]
 		pending = pending[1:]
-		for _, caller := range callers[target] {
+		for _, ref := range callers[target] {
+			caller := runtimeSymbol{filepath.ToSlash(filepath.Dir(ref.caller.file)), ref.caller.fn}
 			for _, code := range codes[target] {
-				add(caller, code)
+				if !slices.Contains(runtimeDispatchers[ref.edge()], code) {
+					add(caller, code)
+				}
 			}
 		}
 	}
@@ -989,15 +1174,17 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 	}
 	dir := filepath.Join(root, "internal", "cli")
 	cliSet, cliFiles := parseGoFiles(t, dir, activeGoFiles(t, ctx, dir))
-	cliRefs := runtimeReferences(root, cliSet, cliFiles, nil)
+	typesConfig := runtimeTypeConfig(t, ctx, root)
+	cliRefs := runtimeReferences(root, cliSet, cliFiles, nil, runtimeMethodReferences(t, typesConfig, modulePath("internal/cli"), cliSet, cliFiles))
 	otherSources := append(slices.Clone(frameworkSources), internalHelperPackages(t, root)...)
 	var frameworkRefs []runtimeReference
 	for _, source := range otherSources {
 		abs := filepath.Join(root, filepath.FromSlash(source))
 		fset, files := parseGoFiles(t, abs, activeGoFiles(t, ctx, abs))
-		frameworkRefs = append(frameworkRefs, runtimeReferences(root, fset, files, nil)...)
+		methods := runtimeMethodReferences(t, typesConfig, modulePath(source), fset, files)
+		frameworkRefs = append(frameworkRefs, runtimeReferences(root, fset, files, nil, methods)...)
 	}
-	wrapped := builtinWrappedHandlers(cliFiles)
+	wrapped, wiring := builtinWrappedHandlers(cliFiles)
 	builtinWiring := map[token.Pos]bool{}
 	for name, handler := range wrapped {
 		if _, ok := catalog[name]; ok {
@@ -1014,13 +1201,13 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 		}
 		fset, files := parseGoFiles(t, pkg.dir, pkg.files)
 		emissions := emittedFailureCodes(fset, files, nil)
-		for _, ref := range runtimeReferences(root, fset, files, pkg.commands) {
-			hits := ref.hits(runtimeCodes[ref.target])
-			if len(pkg.commands) == 0 {
-				index.unownedRuntimeUses = append(index.unownedRuntimeUses, hits...)
-			} else {
-				emissions = append(emissions, hits...)
-			}
+		methods := runtimeMethodReferences(t, typesConfig, modulePath(filepath.ToSlash(rel)), fset, files)
+		refs := runtimeReferences(root, fset, files, pkg.commands, methods)
+		hits := commandRuntimeUses(refs, runtimeCodes, pkg.commands, catalog)
+		if len(pkg.commands) == 0 {
+			index.unownedRuntimeUses = append(index.unownedRuntimeUses, hits...)
+		} else {
+			emissions = append(emissions, hits...)
 		}
 		index.packages = append(index.packages, auditedPackage{
 			dir:       filepath.ToSlash(rel),
@@ -1034,7 +1221,7 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 	}
 	index.cliEmissions = emittedFailureCodes(cliSet, cliFiles, nil)
 	cliRuntimeUses := frameworkRuntimeUses(cliRefs, runtimeCodes)
-	index.indexBuiltinCommands(t, catalog, cliSet, cliFiles, wrapped, cliRuntimeUses)
+	index.indexBuiltinCommands(t, catalog, cliSet, cliFiles, wrapped, wiring, cliRuntimeUses)
 	for _, hit := range cliRuntimeUses {
 		if len(index.builtinOwners[hit.Start]) == 0 {
 			index.unownedRuntimeUses = append(index.unownedRuntimeUses, hit)
@@ -1049,7 +1236,7 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 // with no registry owner must resolve to an actual built-in Cobra handler.
 // Direct handlers are located via their function PC. For wrappers, read the
 // handler expression at the RunE assignment because the PC may be the wrapper.
-func (i *auditIndex) indexBuiltinCommands(t *testing.T, catalog map[string]commandSchema, fset *token.FileSet, files []*ast.File, wrapped map[string]ast.Expr, runtimeUses []failureCodeHit) {
+func (i *auditIndex) indexBuiltinCommands(t *testing.T, catalog map[string]commandSchema, fset *token.FileSet, files []*ast.File, wrapped map[string]ast.Expr, wiring map[string][]ast.Expr, runtimeUses []failureCodeHit) {
 	t.Helper()
 	i.builtins = map[string]commandAudit{}
 	i.builtinOwners = map[token.Pos][]string{}
@@ -1106,6 +1293,14 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, catalog map[string]comma
 			t.Fatalf("cannot locate the implementing function for built-in command %s", name)
 		}
 		audit := commandAudit{name: name, emitted: map[string]bool{}}
+		for _, expr := range wiring[name] {
+			for _, hit := range runtimeUses {
+				if expr.Pos() <= hit.Start && hit.Start < expr.End() {
+					audit.emitted[hit.Code] = true
+					i.builtinOwners[hit.Start] = append(i.builtinOwners[hit.Start], name)
+				}
+			}
+		}
 		seen := map[*ast.BlockStmt]bool{}
 		var visit func(*ast.BlockStmt)
 		visit = func(body *ast.BlockStmt) {
@@ -1136,11 +1331,12 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, catalog map[string]comma
 	}
 }
 
-func builtinWrappedHandlers(files []*ast.File) map[string]ast.Expr {
+func builtinWrappedHandlers(files []*ast.File) (map[string]ast.Expr, map[string][]ast.Expr) {
 	handlers := map[string]ast.Expr{}
+	wiring := map[string][]ast.Expr{}
 	for _, file := range files {
 		var descriptorIDs []string
-		var textHandler ast.Expr
+		var textWrapper *ast.CallExpr
 		ast.Inspect(file, func(node ast.Node) bool {
 			if call, ok := node.(*ast.CallExpr); ok && isIdent(call.Fun, "registerBuiltinSchemaDescriptor") {
 				ast.Inspect(call, func(node ast.Node) bool {
@@ -1151,6 +1347,9 @@ func builtinWrappedHandlers(files []*ast.File) map[string]ast.Expr {
 					}
 					return true
 				})
+			}
+			if decl, ok := node.(*ast.CompositeLit); ok {
+				indexBuiltinArgsWiring(decl, wiring)
 			}
 			var expr ast.Expr
 			switch node := node.(type) {
@@ -1172,16 +1371,43 @@ func builtinWrappedHandlers(files []*ast.File) map[string]ast.Expr {
 						handlers[id] = call.Args[1]
 					}
 				case isIdent(call.Fun, "WrapNoJSON") && len(call.Args) == 1:
-					textHandler = call.Args[0]
+					textWrapper = call
 				}
 			}
 			return true
 		})
-		if textHandler != nil && len(descriptorIDs) == 1 {
-			handlers[descriptorIDs[0]] = textHandler
+		if textWrapper != nil && len(descriptorIDs) == 1 {
+			id := descriptorIDs[0]
+			handlers[id] = textWrapper.Args[0]
+			wiring[id] = append(wiring[id], textWrapper.Fun)
 		}
 	}
-	return handlers
+	return handlers, wiring
+}
+
+// The Args slot is part of the built-in command's runtime contract.
+func indexBuiltinArgsWiring(decl *ast.CompositeLit, wiring map[string][]ast.Expr) {
+	selector, ok := decl.Type.(*ast.SelectorExpr)
+	if !ok || !isIdent(selector.X, "cobra") || selector.Sel.Name != "Command" {
+		return
+	}
+	var name string
+	var args ast.Expr
+	for _, expr := range decl.Elts {
+		if field, ok := expr.(*ast.KeyValueExpr); ok {
+			switch {
+			case isIdent(field.Key, "Use"):
+				if use, ok := stringLiteral(field.Value); ok {
+					name, _, _ = strings.Cut(use, " ")
+				}
+			case isIdent(field.Key, "Args"):
+				args = field.Value
+			}
+		}
+	}
+	if name != "" && args != nil {
+		wiring[name] = append(wiring[name], args)
+	}
 }
 
 // command returns the reachability view of one published command.

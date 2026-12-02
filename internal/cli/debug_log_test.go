@@ -222,11 +222,8 @@ func TestDebugLogGlobalSchemaAndEarlyArguments(t *testing.T) {
 	} {
 		debugFlag, debugLogFlag = false, ""
 		applyRawGlobalArgs(args)
-		if !debugFlag || debugLogFlag != "support log.log" || inferRequestedCommandID(args) != "instance.get" {
+		if !debugFlag || debugLogFlag != "support log.log" || strings.Join(extractCommandTokens(args), ".") != "instance.get" {
 			t.Fatalf("early debug log arguments failed: %v", args)
-		}
-		if strings.Join(extractHelpTopics(args), " ") != "instance get" {
-			t.Fatalf("log path leaked into help topic: %v", args)
 		}
 	}
 	result, err := schemaFn(rootCmd, nil)

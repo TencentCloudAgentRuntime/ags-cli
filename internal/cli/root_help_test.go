@@ -64,13 +64,65 @@ func TestRawHelpAndOutputFlagsRespectArgumentBoundaries(t *testing.T) {
 		t.Fatal("raw output detection accepted a flag value or a forwarded argument")
 	}
 	os.Args = []string{"agr", "status", "-ojson", "--", "--jq", "invalid["}
-	if !hasRawOutputFlag("json") || hasRawFlag("--jq") {
+	if !hasRawOutputFlag("json") || hasRawFlag("jq") {
 		t.Fatal("raw flag detection did not respect --")
 	}
 	args := []string{"--region", "--help", "status", "--help=true", "-o", "json", "--jq", ".", "--", "--help=false", "-ojson"}
 	want := []string{"--region", "--help", "status", "--", "--help=false", "-ojson"}
 	if got := stripHelpAndOutputFlags(args); !slices.Equal(got, want) {
 		t.Errorf("stripHelpAndOutputFlags(%q) = %q, want %q", args, got, want)
+	}
+}
+
+func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
+	group := &cobra.Command{Use: "raw-scan"}
+	leaf := &cobra.Command{Use: "leaf", Aliases: []string{"alias"}}
+	leaf.Flags().StringP("description", "c", "", "")
+	leaf.Flags().BoolP("yes", "y", false, "")
+	group.AddCommand(leaf)
+	rootCmd.AddCommand(group)
+	t.Cleanup(func() { rootCmd.RemoveCommand(group) })
+
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	for _, value := range [][]string{{"--description", "--"}, {"--description=--"}, {"-c", "--"}, {"-c=--"}, {"-yc--"}} {
+		for _, help := range []bool{false, true} {
+			prefix := append([]string{"raw-scan", "alias"}, value...)
+			args := append(slices.Clone(prefix), "-o=json", "--jq", ".")
+			if help {
+				args = append(args, "-yh")
+			}
+			args = append(args, "--", "--jq", "forwarded")
+			os.Args = append([]string{"agr"}, args...)
+			if hasEnabledHelpFlag(args) != help || !hasRawOutputFlag("json") || !hasRawFlag("jq") {
+				t.Errorf("wrong help, output or jq detection for %q", args)
+			}
+			if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "alias"}) {
+				t.Errorf("extractCommandTokens(%q) = %q", args, got)
+			}
+			if help {
+				prefix = append(prefix, "-y") // Preserve the other shorthand in -yh.
+			}
+			want := append(prefix, "--", "--jq", "forwarded")
+			if got := stripHelpAndOutputFlags(args); !slices.Equal(got, want) {
+				t.Errorf("stripHelpAndOutputFlags(%q) = %q, want %q", args, got, want)
+			}
+		}
+	}
+	for _, args := range [][]string{
+		{"raw-scan", "leaf", "--description", "--help"},
+		{"raw-scan", "leaf", "-c", "--help"},
+		{"raw-scan", "leaf", "-c-h"},
+		{"raw-scan", "leaf", "--description", "-ojson"},
+		{"raw-scan", "leaf", "--description", "--jq"},
+	} {
+		os.Args = append([]string{"agr"}, args...)
+		if hasEnabledHelpFlag(args) || hasRawOutputFlag("json") || hasRawFlag("jq") {
+			t.Errorf("treated a flag value as a flag in %q", args)
+		}
+	}
+	if got := extractCommandTokens([]string{"raw-scan", "leaf", "-", "-yo", "json", "positional"}); !slices.Equal(got, []string{"raw-scan", "leaf", "-", "positional"}) {
+		t.Errorf("did not preserve positionals around combined flags: %q", got)
 	}
 }
 

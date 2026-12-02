@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,7 +85,7 @@ func init() {
 		initConfig()
 		wantJSON := effectiveOutput() == "json" || hasRawOutputFlag("json")
 		wantNDJSON := effectiveOutput() == "ndjson" || hasRawOutputFlag("ndjson")
-		hasJQ := jqExpr != "" || hasRawFlag("--jq")
+		hasJQ := jqExpr != "" || hasRawFlag("jq")
 
 		if hasJQ && !hasRawOutputFlag("json") {
 			fmt.Fprintln(ios.ErrOut, "Error: --jq can only be used with explicit -o json")
@@ -201,11 +203,12 @@ func newHelpCommand() *cobra.Command {
 // the root Cobra command. It is the process entry point used by cmd/agr.
 func Execute() {
 	initIOStreams()
+	rootCmd.SetHelpCommand(newHelpCommand())
+	rootCmd.InitDefaultHelpCmd()
 	applyRawGlobalArgs(os.Args[1:])
 	initConfig()
 	startDebugLog()
 	defer closeDebugLog()
-	rootCmd.SetHelpCommand(newHelpCommand())
 	if err := explicitHelpTopicError(os.Args[1:]); err != nil {
 		renderCommandError(rootCmd, "help", err, nil)
 	}
@@ -292,7 +295,7 @@ func shouldRunUpdateCheck(args []string) bool {
 	return true
 }
 
-// extractCommandToken walks args skipping known global flags and their values
+// extractCommandToken walks args skipping flags and their values
 // to find the first positional argument (the subcommand name). It reuses
 // extractCommandTokens for consistency.
 func extractCommandToken(args []string) string {
@@ -304,13 +307,11 @@ func extractCommandToken(args []string) string {
 }
 
 func explicitHelpTopicError(args []string) error {
-	if len(args) < 2 || args[0] != "help" {
+	tokens := extractCommandTokens(args)
+	if len(tokens) < 2 || tokens[0] != "help" {
 		return nil
 	}
-	topics := extractHelpTopics(args[1:])
-	if len(topics) == 0 {
-		return nil
-	}
+	topics := tokens[1:]
 	if len(topics) == 1 && topics[0] == "help" {
 		return nil
 	}
@@ -324,38 +325,6 @@ func explicitHelpTopicError(args []string) error {
 		fmt.Sprintf("Unknown help topic [%s]", topic),
 		fmt.Sprintf("Run '%s --help' to see available commands.", rootCmd.CommandPath()),
 	)
-}
-
-func extractHelpTopics(args []string) []string {
-	var topics []string
-	skipNext := false
-	for _, arg := range args {
-		if skipNext {
-			skipNext = false
-			continue
-		}
-		if arg == "--" {
-			break
-		}
-		switch arg {
-		case "-o", "--output", "--config", "--secret-id", "--secret-key", "--token", "--region", "--domain", "--cloud-endpoint", "--jq", "--debug-log":
-			skipNext = true
-			continue
-		case "--no-color", "--non-interactive", "-h", "--help":
-			continue
-		}
-		if strings.HasPrefix(arg, "-o") || strings.HasPrefix(arg, "--output=") ||
-			strings.HasPrefix(arg, "--config=") || strings.HasPrefix(arg, "--secret-id=") ||
-			strings.HasPrefix(arg, "--secret-key=") || strings.HasPrefix(arg, "--token=") || strings.HasPrefix(arg, "--region=") ||
-			strings.HasPrefix(arg, "--domain=") || strings.HasPrefix(arg, "--cloud-endpoint=") || strings.HasPrefix(arg, "--jq=") || strings.HasPrefix(arg, "--debug-log=") {
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		topics = append(topics, arg)
-	}
-	return topics
 }
 
 func classifyCLIError(err error) *output.CLIError {
@@ -573,66 +542,127 @@ func inferRequestedCommandID(args []string) string {
 
 func extractCommandTokens(args []string) []string {
 	var tokens []string
-	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
-		arg := args[i]
+	for chunk := range scanRawArgs(args) {
+		arg := chunk[0]
 		if arg == "--" {
 			break
 		}
-		if strings.HasPrefix(arg, "-") {
-			continue
+		if !isRawFlag(arg) {
+			tokens = append(tokens, arg)
 		}
-		tokens = append(tokens, arg)
 	}
 	return tokens
 }
 
-// rawGlobalArgWidth includes a separate value for the global flags Cobra
-// recognizes before it has resolved the target command.
-func rawGlobalArgWidth(args []string) int {
-	return rawFlagArgWidth(args, rootCmd.PersistentFlags())
+type rawFlag struct {
+	name     string
+	value    string
+	spelling string
 }
 
-func rawFlagArgWidth(args []string, flags *pflag.FlagSet) int {
-	if len(args) < 2 {
-		return 1
+// scanRawArgs groups a flag with any separate value as it descends the
+// command tree. Leave the first positional and everything after a real "--"
+// to the command, while still scanning interspersed flags before the delimiter.
+func scanRawArgs(args []string) iter.Seq2[[]string, []rawFlag] {
+	return func(yield func([]string, []rawFlag) bool) {
+		args := args
+		cur := rootCmd
+		cur.InitDefaultHelpFlag() // Also merges local and inherited flags.
+		descend := true
+		for len(args) > 0 {
+			arg := args[0]
+			if arg == "--" {
+				yield(args, nil)
+				return
+			}
+			if isRawFlag(arg) {
+				flags, width := scanRawFlag(args, cur.Flags())
+				if !yield(args[:width], flags) {
+					return
+				}
+				args = args[width:]
+				continue
+			}
+			if descend {
+				children := cur.Commands()
+				if i := slices.IndexFunc(children, func(child *cobra.Command) bool {
+					return child.Name() == arg || child.HasAlias(arg)
+				}); i >= 0 {
+					cur = children[i]
+					cur.InitDefaultHelpFlag()
+				} else {
+					descend = false
+				}
+			}
+			if !yield(args[:1], nil) {
+				return
+			}
+			args = args[1:]
+		}
 	}
-	var flag *pflag.Flag
-	if name, long := strings.CutPrefix(args[0], "--"); long {
-		flag = flags.Lookup(name)
-	} else if len(args[0]) == 2 && args[0][0] == '-' {
-		flag = flags.ShorthandLookup(args[0][1:])
+}
+
+func isRawFlag(arg string) bool {
+	return len(arg) > 1 && arg[0] == '-'
+}
+
+// scanRawFlag follows pflag's value rules, including boolean shorthand
+// clusters and a value-taking shorthand at the end of a cluster.
+func scanRawFlag(args []string, flags *pflag.FlagSet) ([]rawFlag, int) {
+	arg := args[0]
+	if long, ok := strings.CutPrefix(arg, "--"); ok {
+		name, value, assigned := strings.Cut(long, "=")
+		flag := flags.Lookup(name)
+		switch {
+		case flag == nil:
+			return nil, 1
+		case assigned:
+			return []rawFlag{{flag.Name, value, arg}}, 1
+		case flag.NoOptDefVal != "":
+			return []rawFlag{{flag.Name, flag.NoOptDefVal, arg}}, 1
+		case len(args) > 1:
+			return []rawFlag{{flag.Name, args[1], arg}}, 2
+		default:
+			return nil, 1
+		}
 	}
-	if flag != nil && flag.NoOptDefVal == "" {
-		return 2
+
+	var found []rawFlag
+	for short := arg[1:]; short != ""; short = short[1:] {
+		flag := flags.ShorthandLookup(short[:1])
+		if flag == nil {
+			return nil, 1
+		}
+		spelling := "-" + short[:1]
+		rest := short[1:]
+		switch {
+		case len(rest) > 1 && rest[0] == '=':
+			return append(found, rawFlag{flag.Name, rest[1:], "-" + short}), 1
+		case flag.NoOptDefVal != "":
+			found = append(found, rawFlag{flag.Name, flag.NoOptDefVal, spelling})
+		case rest != "":
+			return append(found, rawFlag{flag.Name, rest, "-" + short}), 1
+		case len(args) > 1:
+			return append(found, rawFlag{flag.Name, args[1], spelling}), 2
+		default:
+			return found, 1
+		}
 	}
-	return 1
+	return found, 1
 }
 
 func hasEnabledHelpFlag(args []string) bool {
-	// Use the target's merged flags so command-local option values can also
-	// contain a literal help token.
-	target, _, _ := rootCmd.Find(stripHelpAndOutputFlags(args))
-	target.InheritedFlags()
-	flags := target.Flags()
 	enabled := false
-	for i := 0; i < len(args); i += rawFlagArgWidth(args[i:], flags) {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		if name != "--help" && name != "-h" {
-			continue
-		}
-		if !hasValue {
-			enabled = true
-			continue
-		}
-		var err error
-		enabled, err = strconv.ParseBool(value)
-		if err != nil {
-			// Let Cobra report the invalid flag on the target command.
-			return false
+	for _, flags := range scanRawArgs(args) {
+		for _, flag := range flags {
+			if flag.name == "help" {
+				var err error
+				enabled, err = strconv.ParseBool(flag.value)
+				if err != nil {
+					// Let Cobra diagnose an invalid help value.
+					return false
+				}
+			}
 		}
 	}
 	return enabled
@@ -640,49 +670,43 @@ func hasEnabledHelpFlag(args []string) bool {
 
 func stripHelpAndOutputFlags(args []string) []string {
 	var result []string
-	for i := 0; i < len(args); {
-		arg := args[i]
-		if arg == "--" {
-			return append(result, args[i:]...)
+	for chunk, flags := range scanRawArgs(args) {
+		strip := func(flag rawFlag) bool {
+			return flag.name == "help" || flag.name == "output" || flag.name == "jq"
 		}
-		width := rawGlobalArgWidth(args[i:])
-		name, _, _ := strings.Cut(arg, "=")
-		switch {
-		case name == "--help", name == "-h", name == "--output", name == "--jq", strings.HasPrefix(arg, "-o"):
-		default:
-			result = append(result, args[i:i+width]...)
+		if !slices.ContainsFunc(flags, strip) {
+			result = append(result, chunk...)
+			continue
 		}
-		i += width
+		for i, flag := range flags {
+			if !strip(flag) {
+				result = append(result, flag.spelling)
+				if i == len(flags)-1 {
+					result = append(result, chunk[1:]...)
+				}
+			}
+		}
 	}
 	return result
 }
 
 func hasRawOutputFlag(value string) bool {
-	args := os.Args[1:]
-	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		if (arg == "-o" || arg == "--output") && i+1 < len(args) && args[i+1] == value {
-			return true
-		}
-		if arg == "-o"+value || arg == "--output="+value {
-			return true
+	for _, flags := range scanRawArgs(os.Args[1:]) {
+		for _, flag := range flags {
+			if flag.name == "output" && flag.value == value {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func hasRawFlag(flag string) bool {
-	args := os.Args[1:]
-	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		if arg == flag || strings.HasPrefix(arg, flag+"=") {
-			return true
+func hasRawFlag(name string) bool {
+	for _, flags := range scanRawArgs(os.Args[1:]) {
+		for _, flag := range flags {
+			if flag.name == name {
+				return true
+			}
 		}
 	}
 	return false
@@ -701,81 +725,50 @@ func shouldAllowDiagnosticOutputOverride(cmd *cobra.Command) bool {
 var debugFlagExplicit bool
 
 func applyRawGlobalArgs(args []string) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		switch {
-		// This pre-parse keeps config/output/debug behavior available before
-		// Cobra builds the full command path, which matters for help and errors.
-		case arg == "--config" && i+1 < len(args):
-			cfgFile = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--config="):
-			cfgFile = strings.TrimPrefix(arg, "--config=")
-		case (arg == "-o" || arg == "--output") && i+1 < len(args):
-			outputFmt = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--output="):
-			outputFmt = strings.TrimPrefix(arg, "--output=")
-		case strings.HasPrefix(arg, "-o") && len(arg) > 2:
-			outputFmt = strings.TrimPrefix(arg, "-o")
-		case arg == "--jq" && i+1 < len(args):
-			jqExpr = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--jq="):
-			jqExpr = strings.TrimPrefix(arg, "--jq=")
-		case arg == "--secret-id" && i+1 < len(args):
-			secretID = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--secret-id="):
-			secretID = strings.TrimPrefix(arg, "--secret-id=")
-		case arg == "--secret-key" && i+1 < len(args):
-			secretKey = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--secret-key="):
-			secretKey = strings.TrimPrefix(arg, "--secret-key=")
-		case arg == "--token" && i+1 < len(args):
-			tokenFlag = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--token="):
-			tokenFlag = strings.TrimPrefix(arg, "--token=")
-		case arg == "--region" && i+1 < len(args):
-			region = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--region="):
-			region = strings.TrimPrefix(arg, "--region=")
-		case arg == "--domain" && i+1 < len(args):
-			domain = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--domain="):
-			domain = strings.TrimPrefix(arg, "--domain=")
-		case arg == "--cloud-endpoint" && i+1 < len(args):
-			cloudEndpoint = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--cloud-endpoint="):
-			cloudEndpoint = strings.TrimPrefix(arg, "--cloud-endpoint=")
-		case arg == "--debug":
-			debugFlag, debugFlagExplicit = true, true
-		case strings.HasPrefix(arg, "--debug="):
-			// Invalid values are left for Cobra to reject.
-			if value, err := strconv.ParseBool(strings.TrimPrefix(arg, "--debug=")); err == nil {
-				debugFlag, debugFlagExplicit = value, true
+	// These values are needed for config, help and diagnostics before Cobra
+	// executes the target command.
+	for _, flags := range scanRawArgs(args) {
+		for _, flag := range flags {
+			switch flag.name {
+			case "config":
+				cfgFile = flag.value
+			case "output":
+				outputFmt = flag.value
+			case "jq":
+				jqExpr = flag.value
+			case "secret-id":
+				secretID = flag.value
+			case "secret-key":
+				secretKey = flag.value
+			case "token":
+				tokenFlag = flag.value
+			case "region":
+				region = flag.value
+			case "domain":
+				domain = flag.value
+			case "cloud-endpoint":
+				cloudEndpoint = flag.value
+			case "debug":
+				// Invalid values are left for Cobra to reject.
+				if value, err := strconv.ParseBool(flag.value); err == nil {
+					debugFlag, debugFlagExplicit = value, true
+				}
+			case "debug-log":
+				debugLogFlag = flag.value
+				debugFlag = true
+			case "no-color":
+				if value, err := strconv.ParseBool(flag.value); err == nil {
+					noColor = value
+				}
+			case "non-interactive":
+				if value, err := strconv.ParseBool(flag.value); err == nil {
+					nonInteractive = value
+				}
+			case "version":
+				if value, err := strconv.ParseBool(flag.value); err == nil {
+					showVersion = value
+				}
 			}
-		case arg == "--debug-log" && i+1 < len(args):
-			debugLogFlag = args[i+1]
-			debugFlag = true
-			i++
-		case strings.HasPrefix(arg, "--debug-log="):
-			debugLogFlag = strings.TrimPrefix(arg, "--debug-log=")
-			debugFlag = true
-		case arg == "--no-color":
-			noColor = true
-		case arg == "--non-interactive":
-			nonInteractive = true
-		case arg == "--version" || arg == "-v":
-			showVersion = true
 		}
 	}
 }
