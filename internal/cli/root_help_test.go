@@ -150,6 +150,47 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 	}
 }
 
+func TestParseRawArgsRecoversFlagErrors(t *testing.T) {
+	leaf := &cobra.Command{Use: "raw-recovery"}
+	leaf.Flags().String("description", "", "")
+	leaf.Flags().BoolP("yes", "y", false, "")
+	rootCmd.AddCommand(leaf)
+	t.Cleanup(func() { rootCmd.RemoveCommand(leaf) })
+
+	for _, tc := range []struct {
+		name        string
+		args        []string
+		flags       []rawFlag
+		positionals []string
+	}{
+		{name: "bad long syntax", args: []string{"---description", "-o", "json"}, flags: []rawFlag{{"output", "json"}}},
+		{name: "unknown long flag", args: []string{"--not-a-flag", "positional", "-o=json", "--", "forwarded"}, flags: []rawFlag{{"output", "json"}}, positionals: []string{"positional"}},
+		{name: "unknown shorthand", args: []string{"-foo"}},
+		{name: "unknown shorthand after known one", args: []string{"-yfoo"}},
+		{name: "missing long value", args: []string{"--output"}},
+		{name: "missing short value", args: []string{"-yo"}},
+		{name: "known flag consumes dash-prefixed value", args: []string{"--description", "-foo", "---bad", "-o", "json"}, flags: []rawFlag{{"description", "-foo"}, {"output", "json"}}},
+		{name: "valid clusters retain order", args: []string{"-otext", "---bad", "-yo", "json", "-h=false", "--", "-ondjson"}, flags: []rawFlag{{"output", "text"}, {"yes", "true"}, {"output", "json"}, {"help", "false"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{leaf.Name()}, tc.args...)
+			if raw := parseRawArgs(args, false); raw.parseErr == nil {
+				t.Error("strict parsing accepted invalid arguments")
+			}
+			raw := parseRawArgs(args, true)
+			if raw.target != leaf || raw.findErr != nil {
+				t.Fatalf("command lookup = %q, %v, want %q without error", canonicalCommandID(raw.target), raw.findErr, leaf.Name())
+			}
+			if raw.parseErr == nil {
+				t.Error("recovery lost the original parse error")
+			}
+			if !slices.Equal(raw.flags, tc.flags) || !slices.Equal(raw.positionals, tc.positionals) {
+				t.Errorf("recovered flags=%v positionals=%q, want flags=%v positionals=%q", raw.flags, raw.positionals, tc.flags, tc.positionals)
+			}
+		})
+	}
+}
+
 func TestRemovedSessionSpaceMigrationHint(t *testing.T) {
 	root := &cobra.Command{Use: "agr"}
 	err := fmt.Errorf("unknown command %q for %q", "session-space", "agr")

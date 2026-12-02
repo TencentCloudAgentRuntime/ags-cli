@@ -952,6 +952,38 @@ func TestJSONHelpHonorsCobraFlagErrors(t *testing.T) {
 	}
 }
 
+func TestJSONOutputSurvivesCobraFlagErrors(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		env     []string
+		command string
+		message string
+	}{
+		{args: []string{"tool", "create", "---description", "-o", "json"}, command: "tool.create", message: "bad flag syntax: ---description"},
+		{args: []string{"tool", "create", "-o", "json", "---description"}, command: "tool.create", message: "bad flag syntax: ---description"},
+		{args: []string{"status", "-foo"}, env: []string{"AGR_OUTPUT=json"}, command: "status", message: "unknown shorthand flag: 'f'"},
+		{args: []string{"i", "rm", "-yfo"}, env: []string{"AGR_OUTPUT=json"}, command: "instance.delete", message: "unknown shorthand flag: 'f'"},
+		{args: []string{"i", "rm", "-yfoo"}, env: []string{"AGR_OUTPUT=json"}, command: "instance.delete", message: "unknown shorthand flag: 'f'"},
+		{args: []string{"status", "--output"}, env: []string{"AGR_OUTPUT=json"}, command: "status", message: "flag needs an argument: --output"},
+		{args: []string{"tool", "create", "--description", "-foo", "---bad", "-o", "json"}, command: "tool.create", message: "bad flag syntax: ---bad"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args, env: tc.env})
+			var envelope struct {
+				Command string
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode usage error: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			if exit != output.ExitUsage || stderr != "" || envelope.Command != tc.command || envelope.Failure == nil ||
+				envelope.Failure.Code != "INVALID_USAGE" || !strings.Contains(envelope.Failure.Message, tc.message) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want %s INVALID_USAGE with %q and exit 2", exit, stdout, stderr, tc.command, tc.message)
+			}
+		})
+	}
+}
+
 func TestLastOutputFlagWinsForHelpAndJQ(t *testing.T) {
 	for _, tc := range []struct {
 		args   []string

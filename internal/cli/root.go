@@ -546,7 +546,6 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 	raw := rawArgs{target: target, findErr: findErr}
 	flags := pflag.NewFlagSet("raw", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.ParseErrorsAllowlist.UnknownFlags = allowUnknown
 	target.Flags().VisitAll(func(flag *pflag.Flag) {
 		flags.AddFlag(&pflag.Flag{
 			Name:        flag.Name,
@@ -556,11 +555,47 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 		})
 	})
 	raw.parseErr = flags.Parse(remaining)
+	if allowUnknown && raw.parseErr != nil {
+		raw.recoverFlagArgs(flags, remaining)
+		return raw
+	}
 	raw.positionals = flags.Args()
 	if dash := flags.ArgsLenAtDash(); dash >= 0 {
 		raw.positionals = raw.positionals[:dash]
 	}
 	return raw
+}
+
+// recoverFlagArgs salvages flags for error rendering. Treat each token as a
+// unit so an unknown shorthand invalidates the entire cluster.
+func (raw *rawArgs) recoverFlagArgs(flags *pflag.FlagSet, args []string) {
+	raw.flags = nil
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			return
+		}
+		if len(arg) <= 1 || arg[0] != '-' {
+			raw.positionals = append(raw.positionals, arg)
+			args = args[1:]
+			continue
+		}
+
+		before := len(raw.flags)
+		width := 1
+		err := flags.Parse(args[:width])
+		var missingValue *pflag.ValueRequiredError
+		if len(args) > 1 && errors.As(err, &missingValue) {
+			// Keep earlier shorthands in the cluster from being counted twice.
+			raw.flags = raw.flags[:before]
+			width = 2
+			err = flags.Parse(args[:width])
+		}
+		if err != nil {
+			raw.flags = raw.flags[:before]
+		}
+		args = args[width:]
+	}
 }
 
 type rawFlagValue struct {
