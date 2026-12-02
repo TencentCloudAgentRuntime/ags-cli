@@ -19,6 +19,7 @@ type ExplainData struct {
 	Kind string `json:"Kind"`
 	// ExitCode is the default when a failure can return a variable process status.
 	ExitCode         int      `json:"ExitCode"`
+	ExitCodeVaries   bool     `json:"ExitCodeVaries,omitempty"`
 	Retryable        bool     `json:"Retryable"`
 	Meaning          string   `json:"Meaning"`
 	AffectedCommands []string `json:"AffectedCommands"`
@@ -66,8 +67,7 @@ func explainFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	data.Code = code
 	return OK(data, func(w io.Writer) {
 		exit := strconv.Itoa(data.ExitCode)
-		switch lookupCode {
-		case "REMOTE_COMMAND_FAILED", "COMMAND_FAILED":
+		if data.ExitCodeVaries {
 			exit = "varies (" + exit + " default)"
 		}
 		fmt.Fprintf(w, "%s (kind: %s, exit: %s, retryable: %s)\n\n", data.Code, data.Kind, exit, yesNo(data.Retryable))
@@ -268,6 +268,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "REMOTE_COMMAND_FAILED":
 		base.Kind = output.KindRemoteExecFailed
 		base.ExitCode = output.ExitRemoteExecFailed
+		base.ExitCodeVaries = true
 		base.Meaning = "The process exit code depends on the command. instance exec and instance mobile adb preserve the remote or ADB process exit code. ExitCode 255 is the remote_execution_failed fallback when no process exit code is forwarded."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"Use the actual process exit code from the shell or Data.ExitCode in structured output. Inspect Data.Stdout and Data.Stderr when available."}
@@ -294,6 +295,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "COMMAND_FAILED":
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
+		base.ExitCodeVaries = true
 		base.Meaning = "The standalone command-tree builder received a nonzero handler exit with no classified failure and preserved the original exit code. ExitCode 1 is the default for kind=error."
 		base.AffectedCommands = allCommandNames()
 		base.Fix = []string{"Inspect the command's stderr and actual exit status.", "Rerun with --debug to inspect the redacted error chain."}

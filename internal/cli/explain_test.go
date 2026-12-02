@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -313,6 +314,52 @@ func TestExplainRemoteCommandTextShowsVariableExit(t *testing.T) {
 		!strings.Contains(string(result.stdout), "exit: varies (255 default)") ||
 		!strings.Contains(string(result.stdout), "preserve the remote or ADB process exit code") {
 		t.Fatalf("agr explain REMOTE_COMMAND_FAILED: exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
+	}
+}
+
+func TestExplainExitCodeVaries(t *testing.T) {
+	for _, tc := range []struct {
+		code   string
+		exit   int
+		varies bool
+		text   string
+	}{
+		{code: "REMOTE_COMMAND_FAILED", exit: 255, varies: true, text: "255 default"},
+		{code: "COMMAND_FAILED", exit: 1, varies: true, text: "1 default"},
+		{code: "REMOTE_CODE_FAILED", exit: 255, text: "255"},
+		{code: "REMOTE_EXECUTION_FAILED", exit: 255, text: "255"},
+		{code: "255", exit: 255, text: "255"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			result := runSchemaCLI(t, "explain", tc.code, "-o", "json")
+			var envelope struct {
+				Data json.RawMessage
+			}
+			if err := decodeEnvelope(t, result, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			var data cli.ExplainData
+			if err := json.Unmarshal(envelope.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(envelope.Data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			_, present := fields["ExitCodeVaries"]
+			if data.ExitCode != tc.exit || data.ExitCodeVaries != tc.varies || present != tc.varies {
+				t.Errorf("agr explain %s JSON = %s, want ExitCode=%d and ExitCodeVaries present and true only when %t", tc.code, envelope.Data, tc.exit, tc.varies)
+			}
+
+			text := runSchemaCLI(t, "explain", tc.code)
+			want := "exit: " + tc.text + ","
+			if tc.varies {
+				want = "exit: varies (" + tc.text + "),"
+			}
+			if text.exitCode != 0 || len(text.stderr) != 0 || !strings.Contains(string(text.stdout), want) {
+				t.Errorf("agr explain %s: exit=%d stdout=%q stderr=%q, want %q", tc.code, text.exitCode, text.stdout, text.stderr, want)
+			}
+		})
 	}
 }
 

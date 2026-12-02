@@ -341,6 +341,9 @@ func TestEmittedFailureCodesDeclaredAndExplained(t *testing.T) {
 				checkFrameworkEmission(t, root, hit)
 			}
 		}
+		for _, hit := range index.unownedRuntimeUses {
+			t.Errorf("%s: %s can emit %s through a runtime helper without a command owner", hit.pos(), hit.Owner, hit.Code)
+		}
 	})
 
 	t.Run("runtime mappings", func(t *testing.T) {
@@ -474,6 +477,59 @@ func persistentPreRun(cmd *cobra.Command, _ []string) error {
 		if frameworkEmissionAllowed(unrelated, code) {
 			t.Errorf("%v incorrectly accepted %s", unrelated, code)
 		}
+	}
+}
+
+func TestFrameworkRuntimeHelperRejectsUnownedCallers(t *testing.T) {
+	root := auditModuleRoot(t)
+	const source = `package cli
+
+func persistentPreRun() error { return requireTTY() }
+func indirectPreRun() error { return helper() }
+func helper() error { return requireTTY() }
+func wrapperPreRun() error { return RequireTTY() }
+func callbackPreRun(cmd *cobra.Command) {
+	fn := requireTTY
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error { return fn() }
+}
+`
+	fset, files := parseSource(t, filepath.Join(root, "internal/cli/root.go"), source)
+	wrapperSet, wrapperFiles := parseSource(t, filepath.Join(root, "internal/cli/exports.go"),
+		"package cli\nfunc RequireTTY() error { return requireTTY() }")
+	refs := append(runtimeReferences(root, fset, files, nil), runtimeReferences(root, wrapperSet, wrapperFiles, nil)...)
+	codes := runtimeCodesBySymbol(refs)
+	got := map[string][]string{}
+	for _, hit := range frameworkRuntimeUses(refs, codes) {
+		got[hit.Owner] = append(got[hit.Owner], hit.Code)
+	}
+	want := map[string][]string{
+		"persistentPreRun": {"TTY_REQUIRED"},
+		"indirectPreRun":   {"TTY_REQUIRED"},
+		"helper":           {"TTY_REQUIRED"},
+		"wrapperPreRun":    {"TTY_REQUIRED"},
+		"callbackPreRun":   {"TTY_REQUIRED"},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("runtime helper violations = %v, want %v", got, want)
+	}
+}
+
+func TestFrameworkRuntimeHelperEmitterFamily(t *testing.T) {
+	root := auditModuleRoot(t)
+	codes := runtimeCodesBySymbol(nil)
+	for symbol, want := range codes {
+		t.Run(symbol.pkg+"/"+symbol.name, func(t *testing.T) {
+			source := "package probe\nfunc undeclared() { _ = " + symbol.name + " }"
+			fset, files := parseSource(t, filepath.Join(root, symbol.pkg, "probe.go"), source)
+			hits := frameworkRuntimeUses(runtimeReferences(root, fset, files, nil), codes)
+			var got []string
+			for _, hit := range hits {
+				got = append(got, hit.Code)
+			}
+			if !slices.Equal(dedupeSorted(got), dedupeSorted(want)) {
+				t.Errorf("runtime helper violations = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -686,6 +742,160 @@ var runtimeEmitterSites = map[runtimeEmitterKey]frameworkEmissionSite{
 	{"RejectAliasConflicts", "CONFLICTING_FLAGS"}:                 {"internal/cmdtree/build.go", "readFlagValue"},
 }
 
+// A runtime bridge may forward the codes of its callee. References to the
+// bridge itself still need a command owner.
+var runtimeBridges = map[frameworkEmissionSite]runtimeSymbol{
+	{"internal/cli/exports.go", "ValidateNDJSONOnlyForStream"}: {"internal/cli", "validateNDJSONOnlyForStream"},
+	{"internal/cli/exports.go", "ValidateStreamNotJSON"}:       {"internal/cli", "validateStreamNotJSON"},
+	{"internal/cli/exports.go", "RemoteCodeFailure"}:           {"internal/cli", "remoteCodeFailure"},
+	{"internal/cli/exports.go", "RemoteCommandFailure"}:        {"internal/cli", "remoteCommandFailure"},
+	{"internal/cli/exports.go", "RequireTTY"}:                  {"internal/cli", "requireTTY"},
+	{"internal/cli/exports.go", "ValidateListenAddress"}:       {"internal/cli", "validateListenAddress"},
+	{"internal/cli/overlay.go", "ResolveOverlay"}:              {"internal/cli/overlay", "ResolveOverlay"},
+	{"internal/cli/overlay.go", "ResolveCleanupPolicy"}:        {"internal/cli/overlay", "ResolveCleanupPolicy"},
+	{"internal/cli/overlay/overlay.go", "ResolveOverlay"}:      {"internal/cli/overlay", "ResolveCleanupPolicy"},
+}
+
+// These dispatchers select the failure path using command descriptor options.
+// runtimeMappedCodes checks the commands with those options.
+var runtimeDispatchers = map[frameworkEmissionSite]runtimeSymbol{
+	{"internal/apicli/parsers/parsers.go", "defaultInt"}: {"internal/apicli/parsers", "ParsePositionalInt"},
+	{"internal/apicli/request.go", "mergePositionals"}:   {"internal/apicli/parsers", "ParsePositionalInt"},
+	{"internal/cmdtree/build.go", "BuildRequest"}:        {"internal/cmdtree", "readFlagValue"},
+}
+
+type runtimeSymbol struct {
+	pkg  string
+	name string
+}
+
+type runtimeReference struct {
+	caller frameworkEmissionSite
+	target runtimeSymbol
+	start  token.Pos
+	pos    token.Position
+	scope  []string
+}
+
+// runtimeReferences records function references as edges. This includes direct
+// calls, closures, and functions assigned or passed around as values.
+func runtimeReferences(root string, fset *token.FileSet, files []*ast.File, all []string) []runtimeReference {
+	var refs []runtimeReference
+	callScopes := functionCallScopes(files, nil)
+	for _, file := range files {
+		parents := parentIndex(file)
+		imports := fileImportMap(file)
+		path, _ := filepath.Rel(root, fset.PositionFor(file.Pos(), false).Filename)
+		path = filepath.ToSlash(path)
+		dir := filepath.ToSlash(filepath.Dir(path))
+		ast.Inspect(file, func(node ast.Node) bool {
+			target := referencedRuntimeSymbol(node, parents[node], dir, imports)
+			if target == (runtimeSymbol{}) {
+				return true
+			}
+			scope, unreachable := enclosingScope(node, parents)
+			if unreachable {
+				return true
+			}
+			owner := enclosingFunc(chainToFile(node, parents))
+			if len(scope) == 0 {
+				scope = callScopes[owner]
+			}
+			if scoped, ok := scopedToCommands(scope, all); ok {
+				refs = append(refs, runtimeReference{
+					caller: frameworkEmissionSite{path, owner}, target: target,
+					start: node.Pos(), pos: fset.PositionFor(node.Pos(), false), scope: scoped,
+				})
+			}
+			return true
+		})
+	}
+	return refs
+}
+
+func referencedRuntimeSymbol(node, parent ast.Node, dir string, imports map[string]string) runtimeSymbol {
+	switch n := node.(type) {
+	case *ast.SelectorExpr:
+		if pkg, ok := n.X.(*ast.Ident); ok {
+			if name, ok := strings.CutPrefix(imports[pkg.Name], modulePathPrefix); ok {
+				return runtimeSymbol{name, n.Sel.Name}
+			}
+		}
+	case *ast.Ident:
+		switch p := parent.(type) {
+		case *ast.SelectorExpr, *ast.Field, *ast.TypeSpec, *ast.File, *ast.ImportSpec:
+			return runtimeSymbol{}
+		case *ast.ValueSpec:
+			if slices.Contains(p.Names, n) {
+				return runtimeSymbol{}
+			}
+		case *ast.FuncDecl:
+			if p.Name == n {
+				return runtimeSymbol{}
+			}
+		case *ast.KeyValueExpr:
+			if p.Key == n {
+				return runtimeSymbol{}
+			}
+		}
+		return runtimeSymbol{dir, n.Name}
+	}
+	return runtimeSymbol{}
+}
+
+func (r runtimeReference) hits(codes []string) []failureCodeHit {
+	var hits []failureCodeHit
+	for _, code := range codes {
+		hits = append(hits, failureCodeHit{Code: code, Pos: r.pos, Start: r.start, Scope: r.scope, Owner: r.caller.fn})
+	}
+	return hits
+}
+
+func frameworkRuntimeUses(refs []runtimeReference, codes map[runtimeSymbol][]string) []failureCodeHit {
+	var hits []failureCodeHit
+	for _, ref := range refs {
+		if runtimeBridges[ref.caller] == ref.target || runtimeDispatchers[ref.caller] == ref.target {
+			continue
+		}
+		hits = append(hits, ref.hits(codes[ref.target])...)
+	}
+	return hits
+}
+
+// Follow edges back from the emitters. Keep traversing past a bridge or a
+// built-in helper so its callers are checked even when the inner edge is legal.
+func runtimeCodesBySymbol(refs []runtimeReference) map[runtimeSymbol][]string {
+	codes := map[runtimeSymbol][]string{}
+	var pending []runtimeSymbol
+	add := func(symbol runtimeSymbol, code string) {
+		if !slices.Contains(codes[symbol], code) {
+			codes[symbol] = append(codes[symbol], code)
+			pending = append(pending, symbol)
+		}
+	}
+	for key, site := range runtimeEmitterSites {
+		add(runtimeSymbol{filepath.ToSlash(filepath.Dir(site.file)), site.fn}, key.code)
+	}
+	callers := map[runtimeSymbol][]runtimeSymbol{}
+	for _, ref := range refs {
+		if ref.caller.fn == "" || ref.caller.fn == "init" || runtimeDispatchers[ref.caller] == ref.target {
+			continue
+		}
+		caller := runtimeSymbol{filepath.ToSlash(filepath.Dir(ref.caller.file)), ref.caller.fn}
+		callers[ref.target] = append(callers[ref.target], caller)
+	}
+	for len(pending) > 0 {
+		target := pending[0]
+		pending = pending[1:]
+		for _, caller := range callers[target] {
+			for _, code := range codes[target] {
+				add(caller, code)
+			}
+		}
+	}
+	return codes
+}
+
 // viaHints maps a runtime boundary to the tokens its call site leaves in the
 // command's own package source.
 var viaHints = map[string][]string{
@@ -723,13 +933,14 @@ func lookupRuntimeMapping(code string, audit commandAudit) (runtimeMapping, bool
 
 // auditIndex ties the published catalog to the packages that build it.
 type auditIndex struct {
-	root          string
-	packages      []auditedPackage
-	byName        map[string][]int
-	helpers       map[string]map[string][]string
-	builtins      map[string]commandAudit
-	builtinOwners map[token.Pos][]string
-	cliEmissions  []failureCodeHit
+	root               string
+	packages           []auditedPackage
+	byName             map[string][]int
+	helpers            map[string]map[string][]string
+	builtins           map[string]commandAudit
+	builtinOwners      map[token.Pos][]string
+	cliEmissions       []failureCodeHit
+	unownedRuntimeUses []failureCodeHit
 }
 
 type auditedPackage struct {
@@ -776,22 +987,61 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 		byName:  map[string][]int{},
 		helpers: helperRuntimeFailureGroups(t, root, ctx),
 	}
+	dir := filepath.Join(root, "internal", "cli")
+	cliSet, cliFiles := parseGoFiles(t, dir, activeGoFiles(t, ctx, dir))
+	cliRefs := runtimeReferences(root, cliSet, cliFiles, nil)
+	otherSources := append(slices.Clone(frameworkSources), internalHelperPackages(t, root)...)
+	var frameworkRefs []runtimeReference
+	for _, source := range otherSources {
+		abs := filepath.Join(root, filepath.FromSlash(source))
+		fset, files := parseGoFiles(t, abs, activeGoFiles(t, ctx, abs))
+		frameworkRefs = append(frameworkRefs, runtimeReferences(root, fset, files, nil)...)
+	}
+	wrapped := builtinWrappedHandlers(cliFiles)
+	builtinWiring := map[token.Pos]bool{}
+	for name, handler := range wrapped {
+		if _, ok := catalog[name]; ok {
+			builtinWiring[handler.Pos()] = true
+		}
+	}
+	cliRefs = slices.DeleteFunc(cliRefs, func(ref runtimeReference) bool { return builtinWiring[ref.start] })
+	runtimeCodes := runtimeCodesBySymbol(append(slices.Clone(cliRefs), frameworkRefs...))
+	index.unownedRuntimeUses = frameworkRuntimeUses(frameworkRefs, runtimeCodes)
 	for _, pkg := range commandPackages(t, ctx, filepath.Join(root, "internal", "commands"), catalog) {
 		rel, err := filepath.Rel(root, pkg.dir)
 		if err != nil {
 			t.Fatalf("relativize %s: %v", pkg.dir, err)
 		}
+		fset, files := parseGoFiles(t, pkg.dir, pkg.files)
+		emissions := emittedFailureCodes(fset, files, nil)
+		for _, ref := range runtimeReferences(root, fset, files, pkg.commands) {
+			hits := ref.hits(runtimeCodes[ref.target])
+			if len(pkg.commands) == 0 {
+				index.unownedRuntimeUses = append(index.unownedRuntimeUses, hits...)
+			} else {
+				emissions = append(emissions, hits...)
+			}
+		}
 		index.packages = append(index.packages, auditedPackage{
 			dir:       filepath.ToSlash(rel),
 			commands:  pkg.commands,
-			emissions: emittedFailureCodesFor(t, ctx, pkg.dir),
+			emissions: emissions,
 			source:    packageSource(t, pkg.dir, pkg.files),
 		})
 		for _, commandID := range pkg.commands {
 			index.byName[commandID] = append(index.byName[commandID], len(index.packages)-1)
 		}
 	}
-	index.indexBuiltinCommands(t, ctx, catalog)
+	index.cliEmissions = emittedFailureCodes(cliSet, cliFiles, nil)
+	cliRuntimeUses := frameworkRuntimeUses(cliRefs, runtimeCodes)
+	index.indexBuiltinCommands(t, catalog, cliSet, cliFiles, wrapped, cliRuntimeUses)
+	for _, hit := range cliRuntimeUses {
+		if len(index.builtinOwners[hit.Start]) == 0 {
+			index.unownedRuntimeUses = append(index.unownedRuntimeUses, hit)
+		} else {
+			index.cliEmissions = append(index.cliEmissions, hit)
+		}
+	}
 	return index
 }
 
@@ -799,13 +1049,11 @@ func buildAuditIndex(t *testing.T, ctx build.Context, root string, catalog map[s
 // with no registry owner must resolve to an actual built-in Cobra handler.
 // Direct handlers are located via their function PC. For wrappers, read the
 // handler expression at the RunE assignment because the PC may be the wrapper.
-func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catalog map[string]commandSchema) {
+func (i *auditIndex) indexBuiltinCommands(t *testing.T, catalog map[string]commandSchema, fset *token.FileSet, files []*ast.File, wrapped map[string]ast.Expr, runtimeUses []failureCodeHit) {
 	t.Helper()
-	dir := filepath.Join(i.root, "internal", "cli")
-	fset, files := parseGoFiles(t, dir, activeGoFiles(t, ctx, dir))
-	i.cliEmissions = emittedFailureCodes(fset, files, nil)
 	i.builtins = map[string]commandAudit{}
 	i.builtinOwners = map[token.Pos][]string{}
+	emissions := slices.Concat(i.cliEmissions, runtimeUses)
 
 	functions := map[string]*ast.BlockStmt{}
 	for _, file := range files {
@@ -815,7 +1063,6 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catal
 			}
 		}
 	}
-	wrapped := builtinWrappedHandlers(files)
 	root := cli.RootCmd()
 	root.InitDefaultHelpCmd()
 	for _, name := range sortedCommandNames(catalog) {
@@ -870,7 +1117,7 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catal
 			if !slices.Contains(audit.dirs, file) {
 				audit.dirs = append(audit.dirs, file)
 			}
-			for _, hit := range i.cliEmissions {
+			for _, hit := range emissions {
 				if body.Pos() <= hit.Start && hit.Start < body.End() &&
 					!slices.Contains(nestedFrameworkCodes[frameworkEmissionSite{file, hit.Owner}], hit.Code) {
 					audit.emitted[hit.Code] = true
@@ -878,10 +1125,8 @@ func (i *auditIndex) indexBuiltinCommands(t *testing.T, ctx build.Context, catal
 				}
 			}
 			ast.Inspect(body, func(node ast.Node) bool {
-				if call, ok := node.(*ast.CallExpr); ok {
-					if callee, ok := call.Fun.(*ast.Ident); ok && functions[callee.Name] != nil {
-						visit(functions[callee.Name])
-					}
+				if callee, ok := node.(*ast.Ident); ok && functions[callee.Name] != nil {
+					visit(functions[callee.Name])
 				}
 				return true
 			})

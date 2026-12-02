@@ -19,6 +19,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var (
@@ -209,7 +210,7 @@ func Execute() {
 		renderCommandError(rootCmd, "help", err, nil)
 	}
 
-	if hasRawFlag("--help") || hasRawFlag("-h") {
+	if hasEnabledHelpFlag(os.Args[1:]) {
 		if hasRawOutputFlag("json") {
 			// Help JSON has to be resolved from the raw argv stream because Cobra
 			// consumes help before the normal command RunE path is reached.
@@ -278,9 +279,12 @@ func shouldRunUpdateCheck(args []string) bool {
 	// Only scan for these flags when there's no positional subcommand to
 	// avoid false positives from subcommand arguments that happen to match.
 	if cmd == "" {
+		if hasEnabledHelpFlag(args) {
+			return false
+		}
 		for _, arg := range args {
 			switch arg {
-			case "--version", "-v", "--help", "-h":
+			case "--version", "-v":
 				return false
 			}
 		}
@@ -569,27 +573,10 @@ func inferRequestedCommandID(args []string) string {
 
 func extractCommandTokens(args []string) []string {
 	var tokens []string
-	skipNext := false
-	for _, arg := range args {
-		if skipNext {
-			skipNext = false
-			continue
-		}
+	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
+		arg := args[i]
 		if arg == "--" {
 			break
-		}
-		switch arg {
-		case "-o", "--output", "--config", "--secret-id", "--secret-key", "--token", "--region", "--domain", "--cloud-endpoint", "--jq", "--debug-log":
-			skipNext = true
-			continue
-		case "--no-color", "--non-interactive", "-h", "--help", "--version", "-v":
-			continue
-		}
-		if strings.HasPrefix(arg, "-o") || strings.HasPrefix(arg, "--output=") ||
-			strings.HasPrefix(arg, "--config=") || strings.HasPrefix(arg, "--secret-id=") ||
-			strings.HasPrefix(arg, "--secret-key=") || strings.HasPrefix(arg, "--token=") || strings.HasPrefix(arg, "--region=") ||
-			strings.HasPrefix(arg, "--domain=") || strings.HasPrefix(arg, "--cloud-endpoint=") || strings.HasPrefix(arg, "--jq=") || strings.HasPrefix(arg, "--debug-log=") {
-			continue
 		}
 		if strings.HasPrefix(arg, "-") {
 			continue
@@ -599,39 +586,85 @@ func extractCommandTokens(args []string) []string {
 	return tokens
 }
 
+// rawGlobalArgWidth includes a separate value for the global flags Cobra
+// recognizes before it has resolved the target command.
+func rawGlobalArgWidth(args []string) int {
+	return rawFlagArgWidth(args, rootCmd.PersistentFlags())
+}
+
+func rawFlagArgWidth(args []string, flags *pflag.FlagSet) int {
+	if len(args) < 2 {
+		return 1
+	}
+	var flag *pflag.Flag
+	if name, long := strings.CutPrefix(args[0], "--"); long {
+		flag = flags.Lookup(name)
+	} else if len(args[0]) == 2 && args[0][0] == '-' {
+		flag = flags.ShorthandLookup(args[0][1:])
+	}
+	if flag != nil && flag.NoOptDefVal == "" {
+		return 2
+	}
+	return 1
+}
+
+func hasEnabledHelpFlag(args []string) bool {
+	// Use the target's merged flags so command-local option values can also
+	// contain a literal help token.
+	target, _, _ := rootCmd.Find(stripHelpAndOutputFlags(args))
+	target.InheritedFlags()
+	flags := target.Flags()
+	enabled := false
+	for i := 0; i < len(args); i += rawFlagArgWidth(args[i:], flags) {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		if name != "--help" && name != "-h" {
+			continue
+		}
+		if !hasValue {
+			enabled = true
+			continue
+		}
+		var err error
+		enabled, err = strconv.ParseBool(value)
+		if err != nil {
+			// Let Cobra report the invalid flag on the target command.
+			return false
+		}
+	}
+	return enabled
+}
+
 func stripHelpAndOutputFlags(args []string) []string {
 	var result []string
-	skip := false
-	for _, a := range args {
-		if skip {
-			skip = false
-			continue
+	for i := 0; i < len(args); {
+		arg := args[i]
+		if arg == "--" {
+			return append(result, args[i:]...)
 		}
-		if a == "--help" || a == "-h" {
-			continue
+		width := rawGlobalArgWidth(args[i:])
+		name, _, _ := strings.Cut(arg, "=")
+		switch {
+		case name == "--help", name == "-h", name == "--output", name == "--jq", strings.HasPrefix(arg, "-o"):
+		default:
+			result = append(result, args[i:i+width]...)
 		}
-		if a == "-o" || a == "--output" {
-			skip = true
-			continue
-		}
-		if strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "--output=") {
-			continue
-		}
-		if a == "--jq" {
-			skip = true
-			continue
-		}
-		if strings.HasPrefix(a, "--jq=") {
-			continue
-		}
-		result = append(result, a)
+		i += width
 	}
 	return result
 }
 
 func hasRawOutputFlag(value string) bool {
-	for i, arg := range os.Args {
-		if (arg == "-o" || arg == "--output") && i+1 < len(os.Args) && os.Args[i+1] == value {
+	args := os.Args[1:]
+	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if (arg == "-o" || arg == "--output") && i+1 < len(args) && args[i+1] == value {
 			return true
 		}
 		if arg == "-o"+value || arg == "--output="+value {
@@ -642,7 +675,12 @@ func hasRawOutputFlag(value string) bool {
 }
 
 func hasRawFlag(flag string) bool {
-	for _, arg := range os.Args {
+	args := os.Args[1:]
+	for i := 0; i < len(args); i += rawGlobalArgWidth(args[i:]) {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
 		if arg == flag || strings.HasPrefix(arg, flag+"=") {
 			return true
 		}

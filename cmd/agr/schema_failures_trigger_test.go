@@ -881,6 +881,46 @@ func TestHelpInvalidJQCommand(t *testing.T) {
 	}
 }
 
+func TestDisabledHelpFlagPreservesCommandError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code string
+	}{
+		{name: "long false", args: []string{"--help=false", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "short false", args: []string{"-h=false", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "last value false", args: []string{"--help", "-h=0", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "invalid boolean", args: []string{"--help=bogus", "--help=true", "-o", "json"}, code: "INVALID_USAGE"},
+		{name: "literal help", args: []string{"ins-review", "-o", "json", "--", "--help"}, code: "INVALID_USAGE"},
+		{name: "literal short help", args: []string{"ins-review", "-o", "json", "--", "-h"}, code: "INVALID_USAGE"},
+		{name: "jq value", args: []string{"-o", "json", "--jq", "--help"}, code: "INVALID_JQ_EXPRESSION"},
+		{name: "command flag value", args: []string{"--user", "--help", "-o", "json", "--jq", "invalid["}, code: "INVALID_JQ_EXPRESSION"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := commandArgs("instance.login", tc.args...)
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
+			var envelope struct {
+				Command string
+				Failure *output.Failure
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("decode login failure: %v (exit=%d stdout=%q stderr=%q)", err, exit, stdout, stderr)
+			}
+			if exit != output.ExitUsage || stderr != "" || envelope.Command != "instance.login" ||
+				envelope.Failure == nil || envelope.Failure.Code != tc.code {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want an instance.login %s envelope and exit 2", exit, stdout, stderr, tc.code)
+			}
+		})
+	}
+	t.Run("literal output flag", func(t *testing.T) {
+		args := commandArgs("instance.login", "ins-review", "--", "-o", "json")
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
+		if exit != output.ExitUsage || stdout != "" || !strings.Contains(stderr, "INVALID_USAGE") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want a text usage error and exit 2", exit, stdout, stderr)
+		}
+	})
+}
+
 func TestNDJSONWithoutStreaming(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
