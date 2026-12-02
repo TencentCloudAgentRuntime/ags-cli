@@ -24,7 +24,7 @@ All notable changes to this project will be documented in this file.
 - Report `INVALID_CONFIG` when `AGR_OUTPUT=ndjson` is used as a default for
   commands such as `instance list`. `agr status` now exits 0 and reports the
   `ConfigError` value on its `Config error:` line. `agr schema` renders in text
-  and exits 0. `agr doctor` still exits 2.
+  and exits 0. `agr doctor` exits 2 with the output configuration error.
 - Return the same JSON command schema from `agr help <command>` and
   `agr <command> --help`, including for text-only commands.
 - Add top-level `FailuresScope` metadata to `agr schema -o json` to explain how

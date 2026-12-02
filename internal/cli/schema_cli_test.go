@@ -63,6 +63,7 @@ func runSchemaCLI(t *testing.T, args ...string) cliResult {
 	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestSchemaCLIHelper$", "--"}, args...)...)
 	cmd.Env = append(isolatedEnv(),
 		schemaHelperEnv+"=1",
+		"AGR_NON_INTERACTIVE=1",
 		"HOME="+home,
 		"USERPROFILE="+home,
 		// Parallel helpers inherit one GOCOVERDIR from `go test -coverprofile`
