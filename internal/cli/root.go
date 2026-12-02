@@ -229,6 +229,9 @@ func Execute() {
 	}
 
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		// Restore recovered global flags if Cobra stopped ParseFlags early on a
+		// bad flag, unknown flag, or invalid flag value after applying earlier ones.
+		applyRawGlobalArgs(os.Args[1:])
 		// Cobra reports an unknown command before it can invoke the help callback.
 		if hasRawOutputFlag("json") && hasEnabledHelpFlag(os.Args[1:]) {
 			raw := parseRawArgs(os.Args[1:], false)

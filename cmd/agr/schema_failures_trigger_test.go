@@ -993,6 +993,8 @@ func TestLastOutputFlagWinsForHelpAndJQ(t *testing.T) {
 		{[]string{"tool", "create", "--help", "-o", "json", "-o", "text"}, 0, "agr tool create"},
 		{[]string{"tool", "create", "--help", "-o", "json", "-o", "text", "--jq", "."}, output.ExitUsage, "--jq can only be used with explicit -o json"},
 		{[]string{"tool", "create", "--generate-skeleton", "-o", "json", "-o", "text", "--jq", "."}, output.ExitUsage, "JQ_REQUIRES_JSON"},
+		{[]string{"tool", "create", "--help", "-o", "json", "---description", "-o", "text"}, output.ExitUsage, "bad flag syntax: ---description"},
+		{[]string{"status", "-o", "json", "--debug=bogus", "-o", "text"}, output.ExitUsage, `parsing "bogus"`},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args})
@@ -1001,6 +1003,15 @@ func TestLastOutputFlagWinsForHelpAndJQ(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("last jq survives cobra flag error", func(t *testing.T) {
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{
+			args: []string{"status", "-o", "json", "--jq", ".Failure.Code", "---bad", "--jq", ".Failure.Message"},
+		})
+		if exit != output.ExitUsage || stderr != "" || strings.TrimSpace(stdout) != "bad flag syntax: ---bad" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want last --jq output %q with exit 2", exit, stdout, stderr, "bad flag syntax: ---bad")
+		}
+	})
 }
 
 func TestLocalFlagValuesPreserveJSONOutput(t *testing.T) {
