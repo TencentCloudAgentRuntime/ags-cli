@@ -211,7 +211,7 @@ func explainCodeData(code string) (ExplainData, bool) {
 	case "AUTH_FAILED":
 		base.Kind = output.KindAuthOrPermission
 		base.ExitCode = output.ExitAuthOrPermission
-		base.Meaning = "Tencent Cloud authentication or authorization failed."
+		base.Meaning = "Umbrella explanation for Tencent Cloud authentication and authorization failures (AuthFailure.* and UnauthorizedOperation.*). The CLI reports the original SDK code and never emits AUTH_FAILED."
 		base.AffectedCommands = affectedCommands(code)
 		base.Fix = []string{"agr init --secret-id <id> --secret-key <key>", "agr doctor"}
 	case "MISSING_CLOUD_CREDENTIALS":

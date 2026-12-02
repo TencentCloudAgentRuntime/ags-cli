@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,10 +90,9 @@ func init() {
 			}
 		}
 		flags := cmd.Root().PersistentFlags()
-		explicitJSON := flags.Changed("output") && outputFmt == "json"
 		hasJQ := jqExpr != "" || flags.Changed("jq")
 
-		if hasJQ && !explicitJSON {
+		if hasJQ && !hasExplicitJSONOutput(cmd) {
 			fmt.Fprintln(ios.ErrOut, "Error: --jq can only be used with explicit -o json")
 			exitWithDebugLog(output.ExitUsage)
 		}
@@ -102,7 +102,7 @@ func init() {
 		}
 
 		if effectiveOutput() == "json" {
-			if err := renderJSONHelp(cmd, helpFlag && explicitJSON); err != nil {
+			if err := renderJSONHelp(cmd); err != nil {
 				renderCommandError(cmd, "help", err, nil)
 			}
 			return
@@ -111,6 +111,11 @@ func init() {
 	})
 
 	rootCmd.PersistentPreRunE = persistentPreRun
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		// Cobra stopped parsing before it could apply the final rendering flags.
+		applyRawErrorFlags(parseRawArgs(os.Args[1:], true))
+		return err
+	})
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.agr/config.toml)")
 	rootCmd.PersistentFlags().StringVarP(&outputFmt, "output", "o", "", "output format: text, json, or ndjson")
@@ -141,25 +146,19 @@ func init() {
 }
 
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
-	if jqExpr != "" && !hasRawOutputFlag("json") {
+	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
 		return output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'.")
 	}
 	if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
 		return output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
 	}
 	if effectiveOutput() == "ndjson" && !isNDJSONAllowedCommand(cmd) {
-		err := invalidNDJSONOutputError(cmd)
-		if shouldAllowDiagnosticOutputOverride(cmd) && outputFmt == "" {
-			configCommandErr = err
-			outputFmt = "text"
-		} else {
-			return err
-		}
+		return invalidNDJSONOutputError(cmd)
 	}
 	if shouldSkipConfigPreflight(cmd) {
 		return nil
 	}
-	if configCommandErr != nil && !shouldAllowDiagnosticOutputOverride(cmd) {
+	if configCommandErr != nil {
 		return configCommandErr
 	}
 	if cmd == rootCmd && showVersion {
@@ -201,11 +200,8 @@ func findHelpTopic(root *cobra.Command, topics []string) (*cobra.Command, error)
 		fmt.Sprintf("Run '%s --help' to see available commands.", root.CommandPath()))
 }
 
-func renderJSONHelp(cmd *cobra.Command, checkOutputCapability bool) error {
+func renderJSONHelp(cmd *cobra.Command) error {
 	cmdID := canonicalCommandID(cmd)
-	if checkOutputCapability && !commandSupportsJSON(cmdID) {
-		return output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s does not support -o json", cmdID), "Use text help for this command, or run 'agr schema -o json' for machine-readable command metadata.")
-	}
 	if cmdID == "" {
 		return renderJSONSchemaEnvelope("help", cmd, nil)
 	}
@@ -215,36 +211,30 @@ func renderJSONHelp(cmd *cobra.Command, checkOutputCapability bool) error {
 // Execute initializes IO/configuration and runs the root Cobra command.
 func Execute() {
 	initIOStreams()
-	rootCmd.SetHelpCommand(newHelpCommand())
 	rootCmd.InitDefaultHelpCmd()
-	applyRawGlobalArgs(os.Args[1:])
+	args := os.Args[1:]
+	raw := parseRawArgs(args, true)
+	applyRawGlobalArgs(raw)
 	initConfig()
 	startDebugLog()
 	defer closeDebugLog()
 	// Fire off non-blocking background update check (skip for version/update
 	// commands, non-interactive mode, and JSON output).
 	var updateCh <-chan *updatecheck.Result
-	if shouldRunUpdateCheck(os.Args[1:]) {
+	if shouldRunUpdateCheck(args, raw) {
 		updateCh = updatecheck.Start(Version)
 	}
 
-	initDefaultHelpFlags(rootCmd)
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
-		// Restore recovered global flags if Cobra stopped ParseFlags early on a
-		// bad flag, unknown flag, or invalid flag value after applying earlier ones.
-		applyRawGlobalArgs(os.Args[1:])
 		// Cobra reports an unknown command before it can invoke the help callback.
-		if hasRawOutputFlag("json") && hasEnabledHelpFlag(os.Args[1:]) {
-			raw := parseRawArgs(os.Args[1:], false)
-			if raw.findErr != nil && raw.parseErr == nil {
-				renderCommandError(cmd, "help", err, updateCh)
-			}
+		if raw.findErr != nil && raw.parseErr == nil && raw.flagValue("output") == "json" && raw.hasEnabledHelpFlag() {
+			renderCommandError(cmd, "help", err, updateCh)
 		}
-		renderExecuteError(cmd, err, updateCh)
+		renderCommandError(cmd, commandIDForJSONError(cmd, raw), err, updateCh)
 	}
 
 	// Print update notice after command finishes (never blocks the command).
-	// Note: renderExecuteError calls os.Exit directly on the error path, so it
+	// Note: renderCommandError calls os.Exit directly on the error path, so it
 	// prints the notice itself before exiting — this line covers the success
 	// path only.
 	if updateCh != nil && !nonInteractive && !isJSON() {
@@ -256,27 +246,27 @@ func Execute() {
 // a background update check (to avoid infinite loops or noisy output).
 // It strips leading global flags (--config, -o, etc.) to find the real
 // subcommand token.
-func shouldRunUpdateCheck(args []string) bool {
+func shouldRunUpdateCheck(args []string, raw rawArgs) bool {
 	if nonInteractive {
 		return false
 	}
 	// Also skip when JSON output is requested (the notice would never print
 	// anyway, but skipping the goroutine avoids unnecessary network I/O).
-	if hasRawOutputFlag("json") {
+	if raw.flagValue("output") == "json" {
 		return false
 	}
 	// Find the first positional token (skip flags and their values).
-	cmd := extractCommandToken(args)
+	cmd := raw.commandToken()
 	switch cmd {
 	case "version", "help", "update":
 		return false
 	}
 	// When no subcommand is found (cmd == ""), the user may have passed
-	// --version/-v/--help/-h which extractCommandToken skips as flags.
+	// --version/-v/--help/-h, which commandToken skips as flags.
 	// Only scan for these flags when there's no positional subcommand to
 	// avoid false positives from subcommand arguments that happen to match.
 	if cmd == "" {
-		if hasEnabledHelpFlag(args) {
+		if raw.hasEnabledHelpFlag() {
 			return false
 		}
 		for _, arg := range args {
@@ -289,11 +279,9 @@ func shouldRunUpdateCheck(args []string) bool {
 	return true
 }
 
-// extractCommandToken walks args skipping flags and their values
-// to find the first positional argument (the subcommand name). It reuses
-// extractCommandTokens for consistency.
-func extractCommandToken(args []string) string {
-	tokens := extractCommandTokens(args)
+// commandToken returns the first positional argument (the subcommand name).
+func (raw rawArgs) commandToken() string {
+	tokens := raw.commandTokens()
 	if len(tokens) > 0 {
 		return tokens[0]
 	}
@@ -341,10 +329,6 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 	return ""
 }
 
-func renderExecuteError(cmd *cobra.Command, err error, updateCh <-chan *updatecheck.Result) {
-	renderCommandError(cmd, commandIDForJSONError(cmd, os.Args[1:]), err, updateCh)
-}
-
 func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-chan *updatecheck.Result) {
 	debugError(err)
 	var envDone *envelopeAlreadyWritten
@@ -358,7 +342,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 			cliErr.Failure.Hint = hint
 		}
 	}
-	if isJSON() || hasRawOutputFlag("json") {
+	if isJSON() {
 		env := output.NewFailedEnvelope(cmdID, withIdempotencyHint(cmdID, cliErr.Failure), config.GetBackend(), 0)
 		errorJQ := jqExpr
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
@@ -484,6 +468,9 @@ func effectiveOutput() string {
 	if outputFmt != "" {
 		return outputFmt
 	}
+	if configCommandErr != nil {
+		return "text"
+	}
 	return config.GetOutput()
 }
 
@@ -495,15 +482,14 @@ func canonicalCommandID(cmd *cobra.Command) string {
 	return strings.Join(parts, ".")
 }
 
-func commandIDForJSONError(cmd *cobra.Command, args []string) string {
+func commandIDForJSONError(cmd *cobra.Command, raw rawArgs) string {
 	if cmdID := canonicalCommandID(cmd); cmdID != "" {
 		return cmdID
 	}
-	return inferRequestedCommandID(args)
+	return raw.inferRequestedCommandID()
 }
 
-func inferRequestedCommandID(args []string) string {
-	raw := parseRawArgs(args, true)
+func (raw rawArgs) inferRequestedCommandID() string {
 	if id := canonicalCommandID(raw.target); raw.findErr == nil && id != "" {
 		return id
 	}
@@ -515,10 +501,6 @@ func inferRequestedCommandID(args []string) string {
 		return "help"
 	}
 	return strings.Join(commands, ".")
-}
-
-func extractCommandTokens(args []string) []string {
-	return parseRawArgs(args, true).commandTokens()
 }
 
 type rawArgs struct {
@@ -624,9 +606,9 @@ func (v rawFlagValue) Set(value string) error {
 	return nil
 }
 
-func hasEnabledHelpFlag(args []string) bool {
+func (raw rawArgs) hasEnabledHelpFlag() bool {
 	enabled := false
-	for _, flag := range parseRawArgs(args, true).flags {
+	for _, flag := range raw.flags {
 		if flag.name == "help" {
 			var err error
 			enabled, err = strconv.ParseBool(flag.value)
@@ -639,41 +621,24 @@ func hasEnabledHelpFlag(args []string) bool {
 	return enabled
 }
 
-func hasRawOutputFlag(value string) bool {
-	var last string
-	for _, flag := range parseRawArgs(os.Args[1:], true).flags {
-		if flag.name == "output" {
-			last = flag.value
-		}
-	}
-	return last != "" && last == value
-}
-
-func hasRawFlag(name string) bool {
-	for _, flag := range parseRawArgs(os.Args[1:], true).flags {
+func (raw rawArgs) flagValue(name string) string {
+	for _, flag := range slices.Backward(raw.flags) {
 		if flag.name == name {
-			return true
+			return flag.value
 		}
 	}
-	return false
+	return ""
 }
 
-func shouldAllowDiagnosticOutputOverride(cmd *cobra.Command) bool {
-	switch canonicalCommandID(cmd) {
-	case "status", "doctor", "schema":
-		return true
-	default:
-		return false
-	}
+func hasExplicitJSONOutput(cmd *cobra.Command) bool {
+	return cmd.Root().PersistentFlags().Changed("output") && outputFmt == "json"
 }
 
 // A raw --debug value overrides AGR_DEBUG before Cobra parses flags.
 var debugFlagExplicit bool
 
-func applyRawGlobalArgs(args []string) {
-	// These values are needed for config, help and diagnostics before Cobra
-	// executes the target command.
-	for _, flag := range parseRawArgs(args, true).flags {
+func applyRawErrorFlags(raw rawArgs) {
+	for _, flag := range raw.flags {
 		switch flag.name {
 		case "config":
 			cfgFile = flag.value
@@ -681,6 +646,16 @@ func applyRawGlobalArgs(args []string) {
 			outputFmt = flag.value
 		case "jq":
 			jqExpr = flag.value
+		}
+	}
+}
+
+func applyRawGlobalArgs(raw rawArgs) {
+	// These values are needed for config, help and diagnostics before Cobra
+	// executes the target command.
+	applyRawErrorFlags(raw)
+	for _, flag := range raw.flags {
+		switch flag.name {
 		case "secret-id":
 			secretID = flag.value
 		case "secret-key":
@@ -718,24 +693,17 @@ func applyRawGlobalArgs(args []string) {
 }
 
 func invalidNDJSONOutputError(cmd *cobra.Command) *output.CLIError {
-	if outputFmt == "ndjson" {
-		if !commandSupportsJSON(canonicalCommandID(cmd)) {
-			return output.NewUsageError(
-				"UNSUPPORTED_OUTPUT",
-				"this command does not support -o json or -o ndjson",
-				"Use text output for this command, or run 'agr schema -o json' for machine-readable command metadata.",
-			)
-		}
+	if !commandSupportsJSON(canonicalCommandID(cmd)) {
 		return output.NewUsageError(
-			"NDJSON_REQUIRES_STREAM",
-			"-o ndjson is only supported by streaming commands",
-			"Use -o json for a single envelope. Streaming commands include 'instance code run --stream' and 'instance exec --stream'; 'agr schema -o json' lists SupportsNdjson per command.",
+			"UNSUPPORTED_OUTPUT",
+			"this command does not support -o json or -o ndjson",
+			"Use text output for this command, or run 'agr schema -o json' for machine-readable command metadata.",
 		)
 	}
 	return output.NewUsageError(
-		"INVALID_CONFIG",
+		"NDJSON_REQUIRES_STREAM",
 		"-o ndjson is only supported by streaming commands",
-		"Set output to 'text' or 'json', or override with -o text/-o json for this command.",
+		"Use -o json for a single envelope. Streaming commands include 'instance code run --stream' and 'instance exec --stream'; 'agr schema -o json' lists SupportsNdjson per command.",
 	)
 }
 
@@ -834,7 +802,6 @@ func initConfig() {
 			"ndjson is only supported for streaming when passed explicitly with -o ndjson",
 			"Set output to 'text' or 'json' in config/env, or use explicit -o ndjson with 'instance code run --stream' or 'instance exec --stream'.",
 		)
-		outputFmt = "text"
 	}
 	if configInitErr == nil {
 		if outputFmt != "" {
@@ -842,9 +809,7 @@ func initConfig() {
 				configBasicsErr = newConfigUsageError(fmt.Errorf("invalid output format: %s (must be 'text', 'json', or 'ndjson')", outputFmt))
 			} else {
 				config.SetOutput(outputFmt)
-				if configCommandErr == nil {
-					configuredOutput = outputFmt
-				}
+				configuredOutput = outputFmt
 			}
 		}
 		if configBasicsErr == nil {

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func TestHasEnabledHelpFlag(t *testing.T) {
 		{args: []string{"--jq=--help"}},
 		{args: []string{"--jq", "--help", "-h"}, want: true},
 	} {
-		if got := hasEnabledHelpFlag(tc.args); got != tc.want {
+		if got := parseRawArgs(tc.args, true).hasEnabledHelpFlag(); got != tc.want {
 			t.Errorf("hasEnabledHelpFlag(%q) = %t, want %t", tc.args, got, tc.want)
 		}
 	}
@@ -49,7 +50,7 @@ func TestHasEnabledHelpFlag(t *testing.T) {
 			return
 		}
 		for _, name := range []string{"--" + flag.Name, "-" + flag.Shorthand} {
-			if name != "-" && hasEnabledHelpFlag([]string{name, "--help"}) {
+			if name != "-" && parseRawArgs([]string{name, "--help"}, true).hasEnabledHelpFlag() {
 				t.Errorf("%s consumed --help as a value, but it still enabled help", name)
 			}
 		}
@@ -57,14 +58,12 @@ func TestHasEnabledHelpFlag(t *testing.T) {
 }
 
 func TestRawHelpAndOutputFlagsRespectArgumentBoundaries(t *testing.T) {
-	oldArgs := os.Args
-	t.Cleanup(func() { os.Args = oldArgs })
-	os.Args = []string{"agr", "--jq", "-ojson", "status", "--", "--output", "json"}
-	if hasRawOutputFlag("json") {
+	raw := parseRawArgs([]string{"--jq", "-ojson", "status", "--", "--output", "json"}, true)
+	if raw.flagValue("output") != "" {
 		t.Fatal("raw output detection accepted a flag value or a forwarded argument")
 	}
-	os.Args = []string{"agr", "status", "-ojson", "--", "--jq", "invalid["}
-	if !hasRawOutputFlag("json") || hasRawFlag("jq") {
+	raw = parseRawArgs([]string{"status", "-ojson", "--", "--jq", "invalid["}, true)
+	if raw.flagValue("output") != "json" || raw.flagValue("jq") != "" {
 		t.Fatal("raw flag detection did not respect --")
 	}
 	for _, tc := range []struct {
@@ -77,11 +76,8 @@ func TestRawHelpAndOutputFlagsRespectArgumentBoundaries(t *testing.T) {
 		{[]string{"status", "--help", "-o", "json", "--output="}, ""},
 		{[]string{"status", "-o=json", "--", "--output=text"}, "json"},
 	} {
-		os.Args = append([]string{"agr"}, tc.args...)
-		for _, format := range []string{"text", "json", "ndjson"} {
-			if hasRawOutputFlag(format) != (format == tc.want) {
-				t.Errorf("wrong raw output detection for %q with %q", tc.args, format)
-			}
+		if got := parseRawArgs(tc.args, true).flagValue("output"); got != tc.want {
+			t.Errorf("raw output for %q = %q, want %q", tc.args, got, tc.want)
 		}
 	}
 }
@@ -110,7 +106,7 @@ func TestParseRawArgsResolvesNestedMidPathHelp(t *testing.T) {
 			t.Errorf("parseRawArgs(%q) resolved %s with args=%q, findErr=%v, parseErr=%v, want %s with no positionals",
 				tc.args, raw.target.CommandPath(), raw.positionals, raw.findErr, raw.parseErr, list.CommandPath())
 		}
-		if got := hasEnabledHelpFlag(tc.args); got != tc.help {
+		if got := raw.hasEnabledHelpFlag(); got != tc.help {
 			t.Errorf("hasEnabledHelpFlag(%q) = %t, want %t", tc.args, got, tc.help)
 		}
 	}
@@ -125,8 +121,6 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 	rootCmd.AddCommand(group)
 	t.Cleanup(func() { rootCmd.RemoveCommand(group) })
 
-	oldArgs := os.Args
-	t.Cleanup(func() { os.Args = oldArgs })
 	for _, value := range [][]string{{"--description", "--"}, {"--description=--"}, {"-c", "--"}, {"-c=--"}, {"-yc--"}} {
 		for _, help := range []bool{false, true} {
 			prefix := append([]string{"raw-scan", "alias"}, value...)
@@ -135,11 +129,11 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 				args = append(args, "-yh")
 			}
 			args = append(args, "--", "--jq", "forwarded")
-			os.Args = append([]string{"agr"}, args...)
-			if hasEnabledHelpFlag(args) != help || !hasRawOutputFlag("json") || !hasRawFlag("jq") {
+			raw := parseRawArgs(args, true)
+			if raw.hasEnabledHelpFlag() != help || raw.flagValue("output") != "json" || raw.flagValue("jq") != "." {
 				t.Errorf("wrong help, output or jq detection for %q", args)
 			}
-			if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
+			if got := raw.commandTokens(); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
 				t.Errorf("extractCommandTokens(%q) = %q", args, got)
 			}
 		}
@@ -151,8 +145,8 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 		{"raw-scan", "leaf", "--description", "-ojson"},
 		{"raw-scan", "leaf", "--description", "--jq"},
 	} {
-		os.Args = append([]string{"agr"}, args...)
-		if hasEnabledHelpFlag(args) || hasRawOutputFlag("json") || hasRawFlag("jq") {
+		raw := parseRawArgs(args, true)
+		if raw.hasEnabledHelpFlag() || raw.flagValue("output") != "" || raw.flagValue("jq") != "" {
 			t.Errorf("treated a flag value as a flag in %q", args)
 		}
 	}
@@ -161,22 +155,49 @@ func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 		{"raw-scan", "--description", "--config", "alias", "--help", "-o", "json"},
 		{"--description", "--", "raw-scan", "alias", "--help", "-o", "json"},
 	} {
-		os.Args = append([]string{"agr"}, args...)
-		if !hasEnabledHelpFlag(args) || !hasRawOutputFlag("json") || hasRawFlag("config") {
+		raw := parseRawArgs(args, true)
+		if !raw.hasEnabledHelpFlag() || raw.flagValue("output") != "json" || raw.flagValue("config") != "" {
 			t.Errorf("did not use the resolved leaf flags for %q", args)
 		}
-		if got := extractCommandTokens(args); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
+		if got := raw.commandTokens(); !slices.Equal(got, []string{"raw-scan", "leaf"}) {
 			t.Errorf("extractCommandTokens(%q) = %q", args, got)
 		}
 	}
 	if leaf.Flags().Changed("description") || leaf.Flags().Changed("output") {
 		t.Fatal("raw scans changed the flags before Cobra parsed them")
 	}
-	if got := extractCommandTokens([]string{"raw-scan", "leaf", "-", "-yo", "json", "positional"}); !slices.Equal(got, []string{"raw-scan", "leaf", "-", "positional"}) {
+	if got := parseRawArgs([]string{"raw-scan", "leaf", "-", "-yo", "json", "positional"}, true).commandTokens(); !slices.Equal(got, []string{"raw-scan", "leaf", "-", "positional"}) {
 		t.Errorf("did not preserve positionals around combined flags: %q", got)
 	}
-	if got := inferRequestedCommandID([]string{"raw-scan", "alias", "positional"}); got != "raw-scan.leaf" {
+	if got := parseRawArgs([]string{"raw-scan", "alias", "positional"}, true).inferRequestedCommandID(); got != "raw-scan.leaf" {
 		t.Errorf("inferred command ID = %q, want raw-scan.leaf", got)
+	}
+}
+
+type errorRenderFlagsProbe struct{}
+
+func (errorRenderFlagsProbe) Error() string {
+	return fmt.Sprintf("required test flags: noColor=%t nonInteractive=%t", noColor, nonInteractive)
+}
+
+func TestNonFlagErrorPreservesEnvironmentFlags(t *testing.T) {
+	const child = "AGR_TEST_ERROR_RENDER_FLAGS"
+	if os.Getenv(child) == "1" {
+		rootCmd.AddCommand(&cobra.Command{
+			Use:  "probe",
+			RunE: func(*cobra.Command, []string) error { return errorRenderFlagsProbe{} },
+		})
+		os.Args = []string{"agr", "probe", "--no-color=false", "--non-interactive=false"}
+		Execute()
+		t.Fatal("expected Execute to exit on a command error")
+	}
+
+	home := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNonFlagErrorPreservesEnvironmentFlags$")
+	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, child + "=1", "NO_COLOR=1", "AGR_NON_INTERACTIVE=1"}
+	got, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(got), "noColor=true nonInteractive=true") {
+		t.Fatalf("error rendering lost environment overrides: %s (%v)", got, err)
 	}
 }
 
@@ -263,7 +284,7 @@ func TestInferRequestedCommandID(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		if got := inferRequestedCommandID(tc.args); got != tc.want {
+		if got := parseRawArgs(tc.args, true).inferRequestedCommandID(); got != tc.want {
 			t.Fatalf("inferRequestedCommandID(%v) = %q, want %q", tc.args, got, tc.want)
 		}
 	}

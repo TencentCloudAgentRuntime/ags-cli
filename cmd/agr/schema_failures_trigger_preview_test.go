@@ -46,6 +46,18 @@ func init() {
 	}
 }
 
+func TestTextOnlyProxyJSONHelp(t *testing.T) {
+	for _, args := range [][]string{
+		{"help", "harness", "proxy", "-o", "json", "--jq", ".Data.Name"},
+		{"harness", "proxy", "--help", "-o", "json", "--jq", ".Data.Name"},
+	} {
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
+		if exit != 0 || strings.TrimSpace(stdout) != "harness.proxy" || stderr != "" {
+			t.Errorf("agr %v: exit=%d stdout=%q stderr=%q, want the harness.proxy schema", args, exit, stdout, stderr)
+		}
+	}
+}
+
 // previewHarnessArgs is the smallest valid harness create invocation; each
 // trigger appends the one input that makes its validation step fail.
 func previewHarnessArgs() []string {

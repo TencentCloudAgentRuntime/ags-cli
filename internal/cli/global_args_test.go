@@ -28,7 +28,7 @@ func TestRawGlobalArgs(t *testing.T) {
 			})
 			tokenFlag, region, secretID, outputFmt = "", "", "", "text"
 			debugFlag, debugFlagExplicit = false, false
-			applyRawGlobalArgs(tc.args)
+			applyRawGlobalArgs(parseRawArgs(tc.args, true))
 			if tokenFlag != tc.wantToken || region != tc.wantRegion || secretID != tc.wantID || debugFlag != tc.wantDebug || outputFmt != "json" {
 				t.Fatalf("global state: token=%q region=%q ID=%q debug=%v output=%q", tokenFlag, region, secretID, debugFlag, outputFmt)
 			}

@@ -64,9 +64,22 @@ func (remoteCodeFixtureTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 func TestCodeRunRemoteFailure(t *testing.T) {
-	for _, format := range []string{"json", "text", "ndjson"} {
-		t.Run(format, func(t *testing.T) {
-			exit, stdout, stderr := runObservedCLICapture(t, remoteCodeFailureInvocation(format))
+	for _, tc := range []struct {
+		name, format string
+		streamText   bool
+	}{
+		{name: "json", format: "json"},
+		{name: "text", format: "text"},
+		{name: "streamed text", format: "text", streamText: true},
+		{name: "ndjson", format: "ndjson"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			format := tc.format
+			inv := remoteCodeFailureInvocation(format)
+			if tc.streamText {
+				inv.args = append(inv.args, "--stream")
+			}
+			exit, stdout, stderr := runObservedCLICapture(t, inv)
 			if exit != output.ExitRemoteExecFailed {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", exit, stdout, stderr)
 			}

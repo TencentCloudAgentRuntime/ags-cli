@@ -222,8 +222,9 @@ func TestDebugLogGlobalSchemaAndEarlyArguments(t *testing.T) {
 		{"--debug-log=support log.log", "instance", "get"},
 	} {
 		debugFlag, debugLogFlag = false, ""
-		applyRawGlobalArgs(args)
-		if !debugFlag || debugLogFlag != "support log.log" || strings.Join(extractCommandTokens(args), ".") != "instance.get" {
+		raw := parseRawArgs(args, true)
+		applyRawGlobalArgs(raw)
+		if !debugFlag || debugLogFlag != "support log.log" || strings.Join(raw.commandTokens(), ".") != "instance.get" {
 			t.Fatalf("early debug log arguments failed: %v", args)
 		}
 	}
@@ -266,7 +267,7 @@ func TestDebugFlagAfterResolvingLeaf(t *testing.T) {
 		{args: []string{"--description", "--debug", "debug-raw", "leaf", "--debug=false"}, explicit: true},
 	} {
 		debugFlag, debugFlagExplicit, debugLogFlag = false, false, ""
-		applyRawGlobalArgs(tc.args)
+		applyRawGlobalArgs(parseRawArgs(tc.args, true))
 		if debugFlag != tc.enabled || debugFlagExplicit != tc.explicit || debugLogFlag != "" {
 			t.Errorf("%v enabled=%t explicit=%t log=%q, want enabled=%t explicit=%t and no log path",
 				tc.args, debugFlag, debugFlagExplicit, debugLogFlag, tc.enabled, tc.explicit)

@@ -13401,6 +13401,7 @@
         "Type": "integer"
       }
     },
+    "FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
     "GlobalFlags": [
       {
         "Description": "Control-plane API endpoint (default: ags.tencentcloudapi.com)",

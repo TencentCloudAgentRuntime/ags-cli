@@ -125,24 +125,27 @@ func runADB(_ context.Context, req command.Request, deps command.Deps, rt Runtim
 	adbAddr := fmt.Sprintf("127.0.0.1:%d", entry.Port)
 	fullArgs := append([]string{"-s", adbAddr}, adbArgs...)
 
+	result := &command.Result{}
 	if cli.IsJSON() {
 		stdout, stderr, exitCode, err := rt.RunADBBuffered(adbPath, fullArgs...)
 		if err != nil {
 			return nil, err
 		}
-		data := map[string]any{"Stdout": stdout, "Stderr": stderr, "ExitCode": exitCode}
-		result := &command.Result{Data: data, ExitCode: exitCode}
-		if exitCode != 0 {
-			result.Failure = cli.RemoteCommandFailure()
+		result.Data = map[string]any{"Stdout": stdout, "Stderr": stderr, "ExitCode": exitCode}
+		result.ExitCode = exitCode
+	} else {
+		exitCode, err := rt.RunADBStreaming(adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)
+		if err != nil {
+			return nil, err
 		}
-		return result, nil
+		result.StreamDone = true
+		result.ExitCode = exitCode
 	}
 
-	exitCode, err := rt.RunADBStreaming(adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)
-	if err != nil {
-		return nil, err
+	if result.ExitCode != 0 {
+		result.Failure = cli.RemoteCommandFailure()
 	}
-	return &command.Result{StreamDone: true, ExitCode: exitCode}, nil
+	return result, nil
 }
 
 func noActiveTunnelError(instanceID string, includeHint bool) error {

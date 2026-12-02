@@ -208,7 +208,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			result.RenderText(ios.Out)
 		}
 		if result.ExitCode != 0 {
-			if result.Failure == nil {
+			if result.Failure == nil || (result.RenderText != nil && result.Failure.Kind == output.KindRemoteExecFailed) {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
 			}
 			return resultFailureError(result)

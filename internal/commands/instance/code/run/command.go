@@ -124,13 +124,9 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		data := &output.CodeRunData{Stdout: stdout, Stderr: stderrText, Results: results, Error: remoteErr, ExecutionCount: count, ExecutionContext: resolved.ExecContext}
 		if remoteErr != nil {
 			resolved.Cleanup(false)
-			var failure *output.Failure
-			if cli.IsJSONOutput() {
-				failure = cli.RemoteCodeFailure()
-			}
 			return &cmdcore.Result{
 				Data:     data,
-				Failure:  failure,
+				Failure:  cli.RemoteCodeFailure(),
 				ExitCode: output.ExitRemoteExecFailed,
 				Text: func(w io.Writer) {
 					fmt.Fprint(w, stdout)
@@ -172,7 +168,7 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 				fmt.Fprintln(deps.IO.ErrOut, result.Error.Traceback)
 			}
 			resolved.Cleanup(false)
-			return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed}, nil
+			return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed, Failure: cli.RemoteCodeFailure()}, nil
 		}
 		resolved.Cleanup(true)
 		return &cmdcore.Result{StreamDone: true}, nil
@@ -212,14 +208,9 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 			"Traceback": result.Error.Traceback,
 		}
 		resolved.Cleanup(false)
-		// Text rendering already prints the remote exception and traceback.
-		var failure *output.Failure
-		if cli.IsJSONOutput() {
-			failure = cli.RemoteCodeFailure()
-		}
 		return &cmdcore.Result{
 			Data:     codeData,
-			Failure:  failure,
+			Failure:  cli.RemoteCodeFailure(),
 			ExitCode: output.ExitRemoteExecFailed,
 			Text: func(w io.Writer) {
 				textFn(w)
@@ -260,11 +251,12 @@ func runCodeStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts codeOption
 	}
 	if result.Error != nil {
 		resolved.Cleanup(false)
+		failure := cli.RemoteCodeFailure()
 		_ = nw.WriteFailed(
 			map[string]any{"Error": map[string]any{"Name": result.Error.Name, "Value": result.Error.Value, "Traceback": result.Error.Traceback}, "ExecutionContext": resolved.ExecContext},
-			cli.RemoteCodeFailure(),
+			failure,
 		)
-		return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed}, nil
+		return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed, Failure: failure}, nil
 	}
 	resolved.Cleanup(true)
 	_ = nw.WriteCompleted(map[string]any{"ExecutionCount": 1, "ExecutionContext": resolved.ExecContext})

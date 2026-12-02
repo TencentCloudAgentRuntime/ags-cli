@@ -912,7 +912,6 @@ func TestHelpInvalidJQCommand(t *testing.T) {
 		{name: "unknown command help flag", args: []string{"does-not-exist", "--help", "-o", "json"}, code: "INVALID_JQ_EXPRESSION"},
 		{name: "unknown topic without jq", args: []string{"help", "does-not-exist", "-o", "json"}, code: "INVALID_USAGE"},
 		{name: "unknown topic after global flags", args: []string{"-o", "json", "help", "does-not-exist"}, code: "INVALID_USAGE"},
-		{name: "text command help flag without jq", args: []string{"instance", "login", "--help", "-o", "json"}, code: "INVALID_USAGE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := slices.Clone(tc.args)
@@ -1021,6 +1020,7 @@ func TestJSONOutputSurvivesCobraFlagErrors(t *testing.T) {
 		{args: []string{"i", "rm", "-yfo"}, env: []string{"AGR_OUTPUT=json"}, command: "instance.delete", message: "unknown shorthand flag: 'f'"},
 		{args: []string{"i", "rm", "-yfoo"}, env: []string{"AGR_OUTPUT=json"}, command: "instance.delete", message: "unknown shorthand flag: 'f'"},
 		{args: []string{"status", "--output"}, env: []string{"AGR_OUTPUT=json"}, command: "status", message: "flag needs an argument: --output"},
+		{args: []string{"instance", "list", "--max-results=abc", "-o", "json"}, command: "instance.list", message: `parsing "abc"`},
 		{args: []string{"tool", "create", "--description", "-foo", "---bad", "-o", "json"}, command: "tool.create", message: "bad flag syntax: ---bad"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -1066,6 +1066,45 @@ func TestLastOutputFlagWinsForHelpAndJQ(t *testing.T) {
 		})
 		if exit != output.ExitUsage || stderr != "" || strings.TrimSpace(stdout) != "bad flag syntax: ---bad" {
 			t.Fatalf("exit=%d stdout=%q stderr=%q, want last --jq output %q with exit 2", exit, stdout, stderr, "bad flag syntax: ---bad")
+		}
+	})
+
+	t.Run("last output explicitly enables jq", func(t *testing.T) {
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{
+			args: []string{"status", "-o", "text", "-o", "json", "--jq", ".Data.EffectiveOutput"},
+		})
+		if exit != 0 || stderr != "" || strings.TrimSpace(stdout) != "json" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want JSON projected to json", exit, stdout, stderr)
+		}
+	})
+
+	t.Run("environment output does not enable jq", func(t *testing.T) {
+		code, exit, _, _ := runObservedFailureCapture(t, cliInvocation{
+			args: []string{"status", "--jq", "."},
+			env:  []string{"AGR_OUTPUT=json"},
+		})
+		if exit != output.ExitUsage || code != "JQ_REQUIRES_JSON" {
+			t.Fatalf("exit=%d code=%s, want exit 2 and JQ_REQUIRES_JSON", exit, code)
+		}
+	})
+}
+
+func TestConfiguredNDJSONRequiresExplicitOutput(t *testing.T) {
+	env := []string{"AGR_OUTPUT=ndjson"}
+	t.Run("command", func(t *testing.T) {
+		code, exit, stdout, stderr := runObservedFailureCapture(t, cliInvocation{
+			args: []string{"instance", "list"},
+			env:  env,
+		})
+		if exit != output.ExitUsage || code != "INVALID_CONFIG" || stdout != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want a text INVALID_CONFIG failure with exit 2", exit, stdout, stderr)
+		}
+	})
+	t.Run("status", func(t *testing.T) {
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: []string{"status"}, env: env})
+		if exit != 0 || stderr != "" || !strings.Contains(stdout, "Render out:   text") ||
+			!strings.Contains(stdout, "Config error: ndjson is only supported for streaming when passed explicitly") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want a successful text diagnostic", exit, stdout, stderr)
 		}
 	})
 }
@@ -1148,6 +1187,7 @@ func TestDelimiterAndFlagValueBoundaries(t *testing.T) {
 		{args: []string{"instance", "exec", "ins-1", "-o", "json", "--", "--help", "-o", "text"}, exit: output.ExitAuthOrPermission, command: "instance.exec", code: "MISSING_CLOUD_CREDENTIALS"},
 		{args: []string{"--config", "--", "status", "-o", "json"}, exit: output.ExitUsage, command: "status", code: "CONFIG_INIT_FAILED", fragment: `"Path":"--"`},
 		{args: []string{"help", "instance", "login", "-o", "json"}, command: "help", fragment: `"Name":"instance.login"`},
+		{args: []string{"instance", "login", "--help", "-o", "json"}, command: "help", fragment: `"Name":"instance.login"`},
 		{args: []string{"help", "help", "-o", "json"}, command: "help", fragment: `"Name":"help"`},
 		{args: []string{"does-not-exist", "--help", "-o", "json"}, exit: output.ExitUsage, command: "help", code: "INVALID_USAGE"},
 	} {

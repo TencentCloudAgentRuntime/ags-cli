@@ -16,8 +16,16 @@ All notable changes to this project will be documented in this file.
   from #182, and adds schema invariants for declared failure reachability, after-dash
   argument forwarding, and explain guidance for wait, browser-open, and data-plane
   session failures.
-- Report `instance login` PTY failures as `DATA_PLANE_SESSION_ERROR`, with the
-  uppercase Connect code on its own stderr line when available.
+- Replace `DATA_PLANE_<CONNECT_CODE>` with `DATA_PLANE_SESSION_ERROR` for
+  `instance login` PTY failures. The uppercase Connect code is available in
+  `Details.ConnectCode` and on its own stderr line when present.
+- Report `INVALID_CONFIG` when `AGR_OUTPUT=ndjson` is used as a default for
+  commands such as `instance list`. Diagnostic commands continue to render in
+  text so the configuration can be inspected.
+- Return the same JSON command schema from `agr help <command>` and
+  `agr <command> --help`, including for text-only commands.
+- Add top-level `FailuresScope` metadata to `agr schema -o json` to explain how
+  declared CLI failure codes relate to pass-through Tencent Cloud SDK errors.
 - Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
   output from `instance code run`. Remote execution failures still exit with 255.
 - Report nonzero `instance mobile adb` exits as `REMOTE_COMMAND_FAILED` in JSON
