@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 
@@ -34,13 +35,8 @@ var statusCmd = &cobra.Command{
 func statusFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	permWarning := config.CheckConfigFilePermissions()
 	warnings := collectConfigWarnings(permWarning)
-	statusErr := configInitErr
-	if statusErr == nil {
-		statusErr = configBasicsErr
-	}
-	if statusErr == nil {
-		statusErr = configCommandErr
-	}
+	startupErr := cmp.Or(configInitErr, configBasicsErr)
+	statusErr := cmp.Or(startupErr, configCommandErr)
 
 	cfg := config.Get()
 	secretIDPresent, secretIDSource := detectAuthSource("secret_id")
@@ -92,8 +88,9 @@ func statusFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		}
 	}
 
-	if statusErr != nil {
-		cliErr := output.ClassifyError(statusErr)
+	// A configured NDJSON default falls back to text so status can report it.
+	if startupErr != nil {
+		cliErr := output.ClassifyError(startupErr)
 		return &CmdResult{Data: data, Warnings: warnings, Failure: cliErr.Failure, ExitCode: cliErr.ExitCode, RenderText: renderText}, nil
 	}
 	return &CmdResult{Data: data, Warnings: warnings, RenderText: renderText}, nil

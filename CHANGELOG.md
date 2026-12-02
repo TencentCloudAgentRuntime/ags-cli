@@ -2,6 +2,53 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Bug Fixes
+- Document locally declared failure codes in `agr schema` and `agr explain`,
+  align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
+  structured JSON failure envelope with `Command: "help"` and exit code 2 for
+  unknown help topics and invalid `--jq` expressions on `help` and `--help`.
+  Disabled help flags and arguments after `--` preserve the target command in
+  the failure envelope. JSON help reports invalid flags, and repeated output
+  flags use the final value.
+  This continues the command-line and `--request` `MISSING_REQUIRED_ARG` contract
+  from #182, and adds schema invariants for declared failure reachability, after-dash
+  argument forwarding, and explain guidance for wait, browser-open, and data-plane
+  session failures.
+- Replace `DATA_PLANE_<CONNECT_CODE>` with `DATA_PLANE_SESSION_ERROR` for
+  `instance login` PTY failures. When available, the uppercase Connect code is
+  printed on its own `ConnectCode:` stderr line. `agr schema` documents it under
+  `FailureDetails.ConnectCode`, and `agr explain DATA_PLANE_SESSION_ERROR`
+  describes how to use it.
+- Report `INVALID_CONFIG` when `AGR_OUTPUT=ndjson` is used as a default for
+  commands such as `instance list`. `agr status` now exits 0 and reports the
+  `ConfigError` value on its `Config error:` line. `agr schema` renders in text
+  and exits 0. `agr doctor` exits 2 with the output configuration error.
+- Return the same JSON command schema from `agr help <command>` and
+  `agr <command> --help`, including for text-only commands.
+- Add top-level `FailuresScope` metadata to `agr schema -o json` to explain how
+  declared CLI failure codes relate to pass-through Tencent Cloud SDK errors.
+- Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
+  output from `instance code run`. Remote execution failures still exit with 255.
+- Report nonzero `instance exec` and `instance mobile adb` exits as
+  `REMOTE_COMMAND_FAILED` in JSON output while preserving stdout, stderr, and
+  the original exit code. `agr explain -o json` marks failures that can return
+  different process exit codes with
+  `ExitCodeVaries: true`, including missing credentials, failed doctor checks,
+  and Web console readiness failures. It lists affected commands for
+  `COMMAND_FAILED` from the published schema.
+- Declare `NDJSON_REQUIRES_STREAM` where explicit NDJSON output is rejected
+  and `REQUEST_ARG_CONFLICT` where positional arguments bind to request
+  fields. Align the local mobile commands' schema with their credential
+  requirements. Document which tag and model flags Harness commands accept
+  and how to diagnose non-2xx ACP responses.
+- Remove unreachable `AUTH_FAILED` and `INVALID_TOOL` schema declarations and the
+  `INSTANCE_NOT_FOUND` declaration for `instance delete`. Cloud authentication
+  errors retain their SDK codes, and `instance delete` reports per-instance
+  failures through `PARTIAL_DELETE_FAILED`. `agr explain TOOL_NOT_FOUND` lists
+  commands that declare that failure.
+
 ## [0.9.0-preview.1] - 2026-11-20
 
 ### Breaking Changes

@@ -43,6 +43,10 @@ func Module() command.Module {
 			harnesscli.BoolFlag("all", "Fetch every page instead of one page"),
 		},
 		Output: command.OutputSpec{DataType: "HarnessToolList", Description: "Tools with reference, type, compatibility, MCP credential needs and the flags to add them.", Effects: []string{"read:registry-record-version"}},
+		Failures: harnesscli.MergeFailureCodes(
+			[]string{"FLAG_CONFLICT", "INVALID_PAGINATION", "MISSING_REQUIRED_FLAG"},
+			harnesscli.MarketFailureCodes(),
+		),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.ToolGroups(harnesscli.GroupsOf(get.APIDescriptor(), 1)), Source: command.SourceWorkflow},

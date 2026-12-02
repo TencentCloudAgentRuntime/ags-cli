@@ -82,7 +82,7 @@ func init() {
 			Idempotency:   "local_config",
 			LocalMutation: true,
 			Output:        command.OutputSpec{DataType: "ConfigWriteResult"},
-			Failures:      []string{"INVALID_CONFIG_KEY", "INVALID_CONFIG", "CONFIG_WRITE_FAILED", "INVALID_JQ_EXPRESSION"},
+			Failures:      []string{"INVALID_CONFIG_KEY", "INVALID_CONFIG", "CONFIG_WRITE_FAILED", "CONFIG_INIT_FAILED", "INVALID_JQ_EXPRESSION"},
 		},
 		Source: command.SourceBuiltin,
 	})

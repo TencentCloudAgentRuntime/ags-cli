@@ -352,6 +352,17 @@ func GetSource(key string) string {
 	return sources[key]
 }
 
+// SetSource records where a config key's current value came from. It is the
+// counterpart of GetSource, so a caller that overrides a value can restore both
+// the value and its provenance instead of leaving it reported as a flag.
+func SetSource(key, source string) {
+	if source == "" {
+		delete(sources, key)
+		return
+	}
+	setSource(key, source)
+}
+
 // SetDomain sets the data-plane domain.
 func SetDomain(domain string) {
 	c := Get()

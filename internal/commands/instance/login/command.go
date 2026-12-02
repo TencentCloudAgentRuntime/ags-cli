@@ -56,7 +56,7 @@ Examples:
   agr instance login ins-xxxx --user root`,
 		Args:     []command.ArgSpec{{Name: "instance-id", Required: true}},
 		Flags:    []command.FlagSpec{{Name: "user", Usage: "User to run terminal as (default: \"user\")", Type: command.FlagString}},
-		Failures: []string{"TTY_REQUIRED"},
+		Failures: []string{"TTY_REQUIRED", "DATA_PLANE_SESSION_ERROR", "INSTANCE_NOT_FOUND"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -160,10 +160,11 @@ func classifySessionError(err error) error {
 	if errors.As(err, &connectErr) {
 		code := strings.ToUpper(strings.ReplaceAll(connectErr.Code().String(), " ", "_"))
 		return output.NewCLIError(&output.Failure{
-			Code:    "DATA_PLANE_" + code,
+			Code:    "DATA_PLANE_SESSION_ERROR",
 			Kind:    output.KindGenericError,
 			Message: "data-plane PTY session failed: " + connectErr.Error(),
 			Hint:    "This error came from the envd data-plane session. Rerun with --debug and share stderr diagnostics if it persists.",
+			Details: map[string]any{"ConnectCode": code},
 		}).WithCause(err)
 	}
 

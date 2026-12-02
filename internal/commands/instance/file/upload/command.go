@@ -34,7 +34,7 @@ func Module() command.Module {
 			DataType: "FileUploadResult",
 			Effects:  []string{"update:instance"},
 		},
-		Failures: []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH"},
+		Failures: []string{"INVALID_LOCAL_PATH"},
 	}
 	return module(spec)
 }

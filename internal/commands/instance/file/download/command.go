@@ -31,7 +31,7 @@ func Module() command.Module {
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "FileDownloadResult"},
-		Failures:     []string{"MISSING_INSTANCE", "INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
+		Failures:     []string{"INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

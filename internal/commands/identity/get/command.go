@@ -20,6 +20,7 @@ func Module() command.Module {
 		Examples:     []string{"agr identity get wi-xxxx", "agr identity get wi-xxxx -o json"},
 		Args:         []command.ArgSpec{{Name: "workload-identity-id", Description: "Workload Identity ID", Required: true}},
 		SupportsJSON: true,
+		Failures:     []string{"IDENTITY_NOT_FOUND"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

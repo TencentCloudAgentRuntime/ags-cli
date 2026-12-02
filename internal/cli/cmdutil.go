@@ -182,7 +182,10 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		}
 
 		status := "succeeded"
-		if result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess) {
+		// The subprocess can return 1, which is also AGR's partial-success exit code.
+		if result.Failure != nil && result.Failure.Kind == output.KindRemoteExecFailed {
+			status = "failed"
+		} else if result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess) {
 			status = "partial"
 		} else if result.Failure != nil {
 			status = "failed"
@@ -205,7 +208,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			result.RenderText(ios.Out)
 		}
 		if result.ExitCode != 0 {
-			if result.Failure == nil {
+			if result.Failure == nil || (result.RenderText != nil && result.Failure.Kind == output.KindRemoteExecFailed) {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
 			}
 			return resultFailureError(result)

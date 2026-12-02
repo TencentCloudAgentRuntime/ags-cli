@@ -52,7 +52,7 @@ Supported languages: python (default), javascript, typescript, r, java, bash`,
 		},
 		SupportsJSON:   true,
 		SupportsNDJSON: true,
-		Failures:       []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG"},
+		Failures:       []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT"},
 		Output: cmdcore.OutputSpec{
 			DataType:    "RunResult",
 			Description: "Code execution result.",
@@ -126,6 +126,7 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 			resolved.Cleanup(false)
 			return &cmdcore.Result{
 				Data:     data,
+				Failure:  cli.RemoteCodeFailure(),
 				ExitCode: output.ExitRemoteExecFailed,
 				Text: func(w io.Writer) {
 					fmt.Fprint(w, stdout)
@@ -167,7 +168,7 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 				fmt.Fprintln(deps.IO.ErrOut, result.Error.Traceback)
 			}
 			resolved.Cleanup(false)
-			return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed}, nil
+			return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed, Failure: cli.RemoteCodeFailure()}, nil
 		}
 		resolved.Cleanup(true)
 		return &cmdcore.Result{StreamDone: true}, nil
@@ -209,6 +210,7 @@ func runCode(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		resolved.Cleanup(false)
 		return &cmdcore.Result{
 			Data:     codeData,
+			Failure:  cli.RemoteCodeFailure(),
 			ExitCode: output.ExitRemoteExecFailed,
 			Text: func(w io.Writer) {
 				textFn(w)
@@ -249,10 +251,12 @@ func runCodeStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts codeOption
 	}
 	if result.Error != nil {
 		resolved.Cleanup(false)
+		failure := cli.RemoteCodeFailure()
 		_ = nw.WriteFailed(
 			map[string]any{"Error": map[string]any{"Name": result.Error.Name, "Value": result.Error.Value, "Traceback": result.Error.Traceback}, "ExecutionContext": resolved.ExecContext},
-			nil)
-		return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed}, nil
+			failure,
+		)
+		return &cmdcore.Result{StreamDone: true, ExitCode: output.ExitRemoteExecFailed, Failure: failure}, nil
 	}
 	resolved.Cleanup(true)
 	_ = nw.WriteCompleted(map[string]any{"ExecutionCount": 1, "ExecutionContext": resolved.ExecContext})

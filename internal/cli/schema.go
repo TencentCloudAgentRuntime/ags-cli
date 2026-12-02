@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
@@ -57,6 +58,8 @@ type CommandSchema struct {
 	Examples        []string       `json:"Examples,omitempty"`
 	Output          string         `json:"Output,omitempty"`
 	Failures        []string       `json:"Failures,omitempty"`
+
+	aggregatesCloudFailures bool
 }
 
 // RequestSchema describes the --request JSON schema.
@@ -134,7 +137,8 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 
 	data := map[string]any{
 		"Commands": catalog.Ordered, "ExitCodes": exitCodeTable(),
-		"GlobalFlags": globalFlagSchemas(cmd.Root()),
+		"GlobalFlags":   globalFlagSchemas(cmd.Root()),
+		"FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
 		"FailureDetails": map[string]any{
 			"InstanceId": map[string]string{"Type": "string", "Description": "Sandbox instance involved in a failed remote connection or invocation."},
 			"Operation":  map[string]string{"Type": "string", "Description": "Observed operation or API action, without command arguments or payloads."},
@@ -144,13 +148,14 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			"Line":       map[string]string{"Type": "integer", "Description": "Configuration parser line when available."},
 			"Column":     map[string]string{"Type": "integer", "Description": "Configuration parser column when available."},
 
-			"LogPath":    map[string]string{"Type": "string", "Description": "Tunnel log path on startup failure, only when the log file was successfully created."},
-			"TimeoutMs":  map[string]string{"Type": "integer", "Description": "Known request, WebSocket handshake or readiness budget in milliseconds, captured before the operation (not elapsed time). Omitted when no budget is available."},
-			"Endpoint":   map[string]string{"Type": "string", "Description": "HTTP/WebSocket destination without user information, query or fragment."},
-			"RequestId":  map[string]string{"Type": "string", "Description": "Server request identifier when available. HTTP/WebSocket response headers accept X-TC-RequestId, then X-Request-Id; only nonempty printable ASCII values without spaces, at most 256 bytes, are retained. Other response headers and bodies are omitted."},
-			"ExitCode":   map[string]string{"Type": "integer", "Description": "Observed local subprocess exit code. Remote program exits remain business results."},
-			"Stage":      map[string]string{"Type": "string", "Description": "Observed boundary, such as http_request, websocket_handshake, subprocess_start, subprocess_exit, config_read, config_parse, config_decode, config_validate, request_input, request_parse, local_file, file_transfer, remote_connect, remote_execute, local_terminal, remote_start, remote_ready or remote_stream. Tunnel readiness retains start, exit, readiness_protocol and readiness_wait. Proxy logs use http_request, http_response and ws_handshake. No inferred DNS/TCP/TLS stage."},
-			"HTTPStatus": map[string]string{"Type": "integer", "Description": "Observed HTTP response status; absent when no response was received or the SDK does not expose it. Mobile handshake HTTP 401/403 uses TUNNEL_AUTH_FAILED. Proxy metadata appears in diagnostics, not a CLI response envelope."},
+			"LogPath":     map[string]string{"Type": "string", "Description": "Tunnel log path on startup failure, only when the log file was successfully created."},
+			"TimeoutMs":   map[string]string{"Type": "integer", "Description": "Known request, WebSocket handshake or readiness budget in milliseconds, captured before the operation (not elapsed time). Omitted when no budget is available."},
+			"Endpoint":    map[string]string{"Type": "string", "Description": "HTTP/WebSocket destination without user information, query or fragment."},
+			"RequestId":   map[string]string{"Type": "string", "Description": "Server request identifier when available. HTTP/WebSocket response headers accept X-TC-RequestId, then X-Request-Id; only nonempty printable ASCII values without spaces, at most 256 bytes, are retained. Other response headers and bodies are omitted."},
+			"ConnectCode": map[string]string{"Type": "string", "Description": "Uppercase Connect error code printed on the ConnectCode: stderr line for a failed instance login session, when available."},
+			"ExitCode":    map[string]string{"Type": "integer", "Description": "Observed local subprocess exit code. Remote program exits remain business results."},
+			"Stage":       map[string]string{"Type": "string", "Description": "Observed boundary, such as http_request, websocket_handshake, subprocess_start, subprocess_exit, config_read, config_parse, config_decode, config_validate, request_input, request_parse, local_file, file_transfer, remote_connect, remote_execute, local_terminal, remote_start, remote_ready or remote_stream. Tunnel readiness retains start, exit, readiness_protocol and readiness_wait. Proxy logs use http_request, http_response and ws_handshake. No inferred DNS/TCP/TLS stage."},
+			"HTTPStatus":  map[string]string{"Type": "integer", "Description": "Observed HTTP response status; absent when no response was received or the SDK does not expose it. Mobile handshake HTTP 401/403 uses TUNNEL_AUTH_FAILED. Proxy metadata appears in diagnostics, not a CLI response envelope."},
 		},
 	}
 	return OK(data, func(w io.Writer) {
@@ -389,23 +394,43 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	// capability; a hand-written SupportsDryRun=true without the flag would be
 	// just as wrong as the reverse.
 	schema.SupportsDryRun = hasFlagName(schema.Flags, "dry-run")
-	if schema.Kind == "command" {
-		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
-		if hasValidatedRequiredArg(schema.Args) {
-			schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_ARG")
-		}
+	schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
+	if hasValidatedRequiredArg(schema.Args) {
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_ARG")
 	}
-	if schema.RequiresAuth {
-		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS", "AUTH_FAILED")
+	if schema.RequiresAuth && !schema.aggregatesCloudFailures {
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS")
 	}
 	if schema.SupportsRequest {
-		schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON")
+		if hasFlagName(schema.Flags, "generate-skeleton") || requestHasMappedFlag(schema) {
+			schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT")
+		}
+		if requestBindsPositional(schema) {
+			schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_ARG_CONFLICT")
+		}
+		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_REQUEST_JSON")
+	}
+	if schema.SupportsRequest && requestRequiresFlag(schema) {
+		// A required request member without a positional argument is supplied
+		// by a flag (or --request), so omitting it reports MISSING_REQUIRED_FLAG.
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_FLAG")
 	}
 	if hasFlagType(schema.Flags, "json") {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JSON_FLAG")
 	}
-	if schema.SupportsJq {
-		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
+	if schema.SupportsRequest || hasFlagType(schema.Flags, "json") {
+		// --request and JSON flags all read through the shared reader that
+		// reports INVALID_REQUEST_INPUT for unreadable stdin or @file input.
+		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_REQUEST_INPUT")
+	}
+	// Even text-only commands can render JSON error envelopes for invalid
+	// invocations, and the shared renderer applies explicit --jq to those.
+	schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
+	if schema.Kind == "command" && !schema.SupportsJson {
+		schema.Failures = appendUniqueStrings(schema.Failures, "UNSUPPORTED_OUTPUT")
+	}
+	if schema.SupportsJson && !schema.SupportsNdjson {
+		schema.Failures = appendUniqueStrings(schema.Failures, "NDJSON_REQUIRES_STREAM")
 	}
 	return schema
 }
@@ -504,7 +529,7 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Idempotency:     spec.Idempotency,
 		SupportsDryRun:  false,
 		Interactive:     schemaInteractive(spec),
-		RequiresAuth:    requiresAuth,
+		RequiresAuth:    requiresAuth && !spec.LocalOnly,
 		SupportsJson:    spec.SupportsJSON,
 		SupportsNdjson:  spec.SupportsNDJSON,
 		SupportsJq:      spec.SupportsJSON || spec.SupportsNDJSON,
@@ -515,6 +540,8 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 		Examples:        append([]string(nil), spec.Examples...),
 		Output:          spec.Output.DataType,
 		Failures:        append([]string(nil), spec.Failures...),
+
+		aggregatesCloudFailures: spec.AggregatesCloudFailures,
 	}
 }
 
@@ -1003,6 +1030,66 @@ func propertyCLIFlag(memberName string, fm *apimeta.FieldMapping) string {
 func hasFlagType(flags []FlagSchema, typ string) bool {
 	for _, flag := range flags {
 		if flag.Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
+func requestHasMappedFlag(schema CommandSchema) bool {
+	if schema.RequestSchema != nil {
+		for _, property := range schema.RequestSchema.Properties {
+			if property.CliFlag != nil && hasFlagName(schema.Flags, *property.CliFlag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requestBindsPositional(schema CommandSchema) bool {
+	if schema.RequestSchema == nil {
+		return false
+	}
+	if api, ok := registryAPIDescriptors[schema.Name]; ok {
+		for _, field := range api.Fields {
+			for _, input := range field.Inputs {
+				if input.Positional && hasArgName(schema.Args, commandArgSchemaName(input.Name)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return slices.ContainsFunc(schema.Args, func(arg ArgSchema) bool {
+		_, bound := schema.RequestSchema.Properties[arg.Name]
+		return bound && !arg.AfterDash
+	})
+}
+
+// requestRequiresFlag reports whether every valid request needs a required
+// member that cannot be supplied positionally.
+func requestRequiresFlag(schema CommandSchema) bool {
+	if schema.RequestSchema == nil {
+		return false
+	}
+	for _, name := range schema.RequestSchema.Required {
+		if hasArgName(schema.Args, name) {
+			continue
+		}
+		return true
+	}
+	for _, branch := range schema.RequestSchema.AnyOf {
+		if !slices.ContainsFunc(branch.Required, func(name string) bool { return !hasArgName(schema.Args, name) }) {
+			return false
+		}
+	}
+	return len(schema.RequestSchema.AnyOf) > 0
+}
+
+func hasArgName(args []ArgSchema, name string) bool {
+	for _, arg := range args {
+		if arg.Name == name && !arg.AfterDash {
 			return true
 		}
 	}

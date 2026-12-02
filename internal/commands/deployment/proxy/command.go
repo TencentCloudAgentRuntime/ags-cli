@@ -70,6 +70,7 @@ Port syntax:
 			{Name: "affinity-id", Usage: "Initial affinity ID for a Deployment with affinity enabled", Type: command.FlagString},
 			{Name: "verbose", Usage: "Log request paths as-is; queries and access tokens are omitted", Type: command.FlagBool},
 		},
+		Failures: []string{"AFFINITY_DISABLED", "INVALID_ADDRESS", "INVALID_PORT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

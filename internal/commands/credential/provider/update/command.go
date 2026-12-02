@@ -38,6 +38,7 @@ A provider must be DISABLED before deletion.`,
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"update:credential-provider"}},
+		Failures:     []string{"NO_UPDATE_FIELDS", "INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

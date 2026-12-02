@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/revision/publish"
@@ -21,6 +22,10 @@ func Module() command.Module {
 			harnesscli.BoolFlag("publish", "Publish the new revision after creating it"),
 			resourcewait.Flag(),
 		)
+		// The generated builder rejects a non-object --request and reads @file
+		// input through the shared flag reader, reporting INVALID_REQUEST_JSON
+		// and INVALID_REQUEST_INPUT; no revision reference is parsed here.
+		spec.Failures = slices.Concat([]string{"WAIT_REQUIRES_PUBLISH"}, resourcewait.FailureCodes())
 		spec.Output.Effects = append(spec.Output.Effects, "update:harness-revision")
 		spec.Output.DataType = "HarnessRevisionCreateData"
 		spec.Output.Description = "Created revision; with --publish its publish state."

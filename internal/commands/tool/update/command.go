@@ -27,7 +27,7 @@ func Module() command.Module {
 		Description: "Sandbox tool update response.",
 		Effects:     []string{"update:tool"},
 	}
-	spec.Failures = []string{"MISSING_REQUIRED_FLAG"}
+	spec.Failures = append([]string{"MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"}, resourcewait.StatusFailureCodes()...)
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,

@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestModuleDescriptor(t *testing.T) {
@@ -41,7 +42,7 @@ func TestRunADBStreamsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
-	if !result.StreamDone || result.ExitCode != 7 {
+	if !result.StreamDone || result.ExitCode != 7 || result.Failure == nil || result.Failure.Kind != output.KindRemoteExecFailed {
 		t.Fatalf("result = %#v", result)
 	}
 	if got := strings.Join(store.streamingArgs, " "); got != "-s 127.0.0.1:5555 shell pwd" {
@@ -60,7 +61,8 @@ func TestRunADBReturnsBufferedJSONResult(t *testing.T) {
 		t.Fatalf("Run returned error: %v", err)
 	}
 	data := result.Data.(map[string]any)
-	if result.ExitCode != 9 || data["Stdout"] != "out" || data["Stderr"] != "err" {
+	if result.ExitCode != 9 || result.Failure == nil || result.Failure.Kind != output.KindRemoteExecFailed ||
+		data["Stdout"] != "out" || data["Stderr"] != "err" {
 		t.Fatalf("result = %#v", result)
 	}
 }

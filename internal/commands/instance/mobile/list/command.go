@@ -36,6 +36,7 @@ func Module() command.Module {
 		Use:          "list",
 		Short:        "List active mobile instance connections",
 		SupportsJSON: true,
+		LocalOnly:    true,
 		Flags:        []command.FlagSpec{{Name: "prune", Usage: "Remove unreachable connections (kill tunnel, adb disconnect)", Type: command.FlagBool}},
 		Output:       command.OutputSpec{DataType: "MobileConnectionList"},
 	}

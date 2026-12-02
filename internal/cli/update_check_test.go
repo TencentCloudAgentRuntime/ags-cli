@@ -5,10 +5,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("extractCommandToken", func() {
+var _ = Describe("rawArgs.commandToken", func() {
 	DescribeTable("extracts the first positional subcommand",
 		func(args []string, expected string) {
-			Expect(extractCommandToken(args)).To(Equal(expected))
+			Expect(parseRawArgs(args, true).commandToken()).To(Equal(expected))
 		},
 		Entry("simple subcommand", []string{"instance", "list"}, "instance"),
 		Entry("flags before subcommand", []string{"--config", "foo.toml", "update"}, "update"),
@@ -42,7 +42,7 @@ var _ = Describe("shouldRunUpdateCheck", func() {
 
 	DescribeTable("determines whether to run background update check",
 		func(args []string, expected bool) {
-			Expect(shouldRunUpdateCheck(args)).To(Equal(expected))
+			Expect(shouldRunUpdateCheck(args, parseRawArgs(args, true))).To(Equal(expected))
 		},
 		Entry("normal command", []string{"instance", "list"}, true),
 		Entry("bare agr (no subcommand)", []string{}, true),
@@ -56,6 +56,7 @@ var _ = Describe("shouldRunUpdateCheck", func() {
 		Entry("--config before version", []string{"--config", "c.toml", "version"}, false),
 		Entry("--debug-log before version", []string{"--debug-log", "logs/run.log", "version"}, false),
 		Entry("--config before normal cmd", []string{"--config", "c.toml", "tool"}, true),
+		Entry("explicit JSON skipped", []string{"status", "-o", "json"}, false),
 		Entry("-v among other flags (no subcommand)", []string{"--debug", "-v"}, false),
 		Entry("--version after --config (no subcommand)", []string{"--config", "c.toml", "--version"}, false),
 		Entry("-v after subcommand is not misinterpreted", []string{"tool", "create", "-v"}, true),
@@ -63,6 +64,7 @@ var _ = Describe("shouldRunUpdateCheck", func() {
 
 	It("returns false when nonInteractive is set", func() {
 		nonInteractive = true
-		Expect(shouldRunUpdateCheck([]string{"instance", "list"})).To(BeFalse())
+		args := []string{"instance", "list"}
+		Expect(shouldRunUpdateCheck(args, parseRawArgs(args, true))).To(BeFalse())
 	})
 })

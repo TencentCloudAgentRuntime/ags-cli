@@ -22,6 +22,7 @@ var filters = []harnesscli.FilterFlag{
 func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.FilterFlags(filters)...)
+		spec.Failures = harnesscli.ListFailureCodes()
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		return harnesscli.List(ctx, req, env, harnesscli.ListOptions{
 			Filters: filters, SetField: "HarnessSet", Exclusive: [2]string{"name", "name-like"},

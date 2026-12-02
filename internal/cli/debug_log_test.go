@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/spf13/cobra"
 )
 
 func TestDebugLogProcess(t *testing.T) {
@@ -221,12 +222,10 @@ func TestDebugLogGlobalSchemaAndEarlyArguments(t *testing.T) {
 		{"--debug-log=support log.log", "instance", "get"},
 	} {
 		debugFlag, debugLogFlag = false, ""
-		applyRawGlobalArgs(args)
-		if !debugFlag || debugLogFlag != "support log.log" || inferRequestedCommandID(args) != "instance.get" {
+		raw := parseRawArgs(args, true)
+		applyRawGlobalArgs(raw)
+		if !debugFlag || debugLogFlag != "support log.log" || strings.Join(raw.commandTokens(), ".") != "instance.get" {
 			t.Fatalf("early debug log arguments failed: %v", args)
-		}
-		if strings.Join(extractHelpTopics(args), " ") != "instance get" {
-			t.Fatalf("log path leaked into help topic: %v", args)
 		}
 	}
 	result, err := schemaFn(rootCmd, nil)
@@ -244,6 +243,34 @@ func TestDebugLogGlobalSchemaAndEarlyArguments(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("global flag missing or stale in schema: %s", name)
+		}
+	}
+}
+
+func TestDebugFlagAfterResolvingLeaf(t *testing.T) {
+	group := &cobra.Command{Use: "debug-raw"}
+	leaf := &cobra.Command{Use: "leaf"}
+	leaf.Flags().String("description", "", "")
+	group.AddCommand(leaf)
+	rootCmd.AddCommand(group)
+	t.Cleanup(func() { rootCmd.RemoveCommand(group) })
+
+	oldDebug, oldExplicit, oldPath := debugFlag, debugFlagExplicit, debugLogFlag
+	t.Cleanup(func() { debugFlag, debugFlagExplicit, debugLogFlag = oldDebug, oldExplicit, oldPath })
+	for _, tc := range []struct {
+		args              []string
+		explicit, enabled bool
+	}{
+		{args: []string{"debug-raw", "--description", "--debug", "leaf"}},
+		{args: []string{"debug-raw", "--description", "--debug-log", "leaf"}},
+		{args: []string{"debug-raw", "--description", "--", "leaf", "--debug"}, explicit: true, enabled: true},
+		{args: []string{"--description", "--debug", "debug-raw", "leaf", "--debug=false"}, explicit: true},
+	} {
+		debugFlag, debugFlagExplicit, debugLogFlag = false, false, ""
+		applyRawGlobalArgs(parseRawArgs(tc.args, true))
+		if debugFlag != tc.enabled || debugFlagExplicit != tc.explicit || debugLogFlag != "" {
+			t.Errorf("%v enabled=%t explicit=%t log=%q, want enabled=%t explicit=%t and no log path",
+				tc.args, debugFlag, debugFlagExplicit, debugLogFlag, tc.enabled, tc.explicit)
 		}
 	}
 }

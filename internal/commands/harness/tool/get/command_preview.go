@@ -35,7 +35,8 @@ func Module() command.Module {
 		Flags: []command.FlagSpec{
 			harnesscli.StringFlag("compatible-with", "Harness ID to check this tool against"),
 		},
-		Output: command.OutputSpec{DataType: "HarnessTool", Description: "Tool reference, compatibility, MCP endpoint and credential needs, and the flags to add it.", Effects: []string{"read:registry-record-version"}},
+		Output:   command.OutputSpec{DataType: "HarnessTool", Description: "Tool reference, compatibility, MCP endpoint and credential needs, and the flags to add it.", Effects: []string{"read:registry-record-version"}},
+		Failures: []string{"INVALID_TOOL_REFERENCE"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.ToolGroups(harnesscli.GroupsOf(harnessget.APIDescriptor(), 1)), Source: command.SourceWorkflow},

@@ -38,7 +38,7 @@ func Module() command.Module {
 		Description: "Instance create result with normalized instance data.",
 		Effects:     []string{"create:instance"},
 	}
-	spec.Failures = []string{"INVALID_TOOL", "CLIENT_TOKEN_CONFLICT", "CONFLICTING_FLAGS", "MISSING_REQUIRED_FLAG"}
+	spec.Failures = append([]string{"CLIENT_TOKEN_CONFLICT", "CONFLICTING_FLAGS", "INTERNAL_ERROR", "INSTANCE_NOT_FOUND"}, resourcewait.FailureCodes()...)
 	spec.Idempotency = "client_token_cloud_only"
 	spec.RequestAnyOf = [][]string{{"ToolName"}, {"ToolId"}, {"SourceInstanceId"}, {"SnapshotId"}}
 	spec.RequestPropertyEnums = map[string][]string{"AuthMode": {"DEFAULT", "TOKEN", "NONE", "PUBLIC"}}

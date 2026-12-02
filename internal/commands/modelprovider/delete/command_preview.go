@@ -17,6 +17,7 @@ import (
 func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.YesFlag())
+		spec.Failures = []string{"CONFIRMATION_REQUIRED"}
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(harnesscli.WithoutFlags(req, "yes"))
 		if err != nil {

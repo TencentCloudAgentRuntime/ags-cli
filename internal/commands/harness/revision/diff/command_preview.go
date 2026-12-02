@@ -37,7 +37,8 @@ func Module() command.Module {
 			{Name: "from", Required: true, Description: "Revision number, live, latest or draft."},
 			{Name: "to", Required: true, Description: "Revision number, live, latest or draft."},
 		},
-		Output: command.OutputSpec{DataType: "HarnessRevisionDiffData", Description: "Resolved sides, Changed flag and field-level changes.", Effects: []string{"read:harness"}},
+		Output:   command.OutputSpec{DataType: "HarnessRevisionDiffData", Description: "Resolved sides, Changed flag and field-level changes.", Effects: []string{"read:harness"}},
+		Failures: []string{"INVALID_REVISION_REF", "REVISION_NOT_FOUND"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 2), Source: command.SourceWorkflow},

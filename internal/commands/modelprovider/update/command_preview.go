@@ -15,6 +15,14 @@ func Module() command.Module {
 	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.ProviderFlags(true)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
+		// The surface codes are listed first so their published order stays
+		// stable: schema derivation would otherwise append them after the
+		// shortcut codes below.
+		spec.Failures = harnesscli.MergeFailureCodes(
+			[]string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "MISSING_CLOUD_CREDENTIALS", "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON"},
+			harnesscli.ProviderFailureCodes(), harnesscli.ProviderUpdateFailureCodes(),
+			harnesscli.ModelInputFailureCodes(), harnesscli.TagFailureCodes(),
+		)
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := harnesscli.BuildProviderRequest(req, env, true)
 		if err != nil {

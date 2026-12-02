@@ -37,6 +37,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"create:secret"}},
+		Failures:     []string{"CONFLICTING_INPUTS", "INVALID_SECRET", "MISSING_SECRET", "INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{

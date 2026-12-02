@@ -78,6 +78,11 @@ type Spec struct {
 	// configuration file, without cloud credentials. Cloud-backed mutations
 	// declare Output.Effects instead, which also requires authentication.
 	LocalMutation bool
+	// LocalOnly marks a workflow that needs no cloud credentials.
+	LocalOnly bool
+	// AggregatesCloudFailures marks workflows that report per-resource cloud
+	// errors in a summary instead of returning them as the envelope failure.
+	AggregatesCloudFailures bool
 	// Unattended marks a command that runs without a terminal even though it
 	// cannot emit JSON or NDJSON, such as `completion` writing a shell script.
 	Unattended bool

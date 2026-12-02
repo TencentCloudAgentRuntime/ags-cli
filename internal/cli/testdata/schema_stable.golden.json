@@ -5,7 +5,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -41,11 +43,12 @@
           "MISSING_ACTION",
           "MISSING_REQUIRED_FLAG",
           "INVALID_REQUEST_JSON",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -76,7 +79,9 @@
         ],
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -107,11 +112,11 @@
           "MISSING_REQUIRED_FLAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -174,11 +179,12 @@
           "MISSING_REQUIRED_ARG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -229,8 +235,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -266,8 +272,11 @@
           "agr completion powershell \u003e agr.ps1"
         ],
         "Failures": [
+          "INVALID_SHELL",
           "INVALID_USAGE",
-          "MISSING_REQUIRED_ARG"
+          "MISSING_REQUIRED_ARG",
+          "INVALID_JQ_EXPRESSION",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -286,7 +295,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -316,7 +327,8 @@
         ],
         "Failures": [
           "INVALID_JQ_EXPRESSION",
-          "INVALID_USAGE"
+          "INVALID_USAGE",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -355,9 +367,11 @@
           "INVALID_CONFIG_KEY",
           "INVALID_CONFIG",
           "CONFIG_WRITE_FAILED",
+          "CONFIG_INIT_FAILED",
           "INVALID_JQ_EXPRESSION",
           "INVALID_USAGE",
-          "MISSING_REQUIRED_ARG"
+          "MISSING_REQUIRED_ARG",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "local_config",
         "Interactive": false,
@@ -382,7 +396,8 @@
         ],
         "Failures": [
           "INVALID_JQ_EXPRESSION",
-          "INVALID_USAGE"
+          "INVALID_USAGE",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -402,7 +417,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -427,7 +444,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -457,8 +476,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -528,8 +547,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -560,7 +579,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -592,10 +613,12 @@
           "agr credential provider create --name my-aksk --type AKSK --provider-config @config.json -o json"
         ],
         "Failures": [
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -666,8 +689,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -697,11 +720,12 @@
           "agr credential provider get agc-xxxx -o json"
         ],
         "Failures": [
+          "PROVIDER_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -728,8 +752,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -785,11 +809,14 @@
           "agr credential provider update agc-xxxx --name new-name --tags env=prod -o json"
         ],
         "Failures": [
+          "NO_UPDATE_FIELDS",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -841,7 +868,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -873,8 +902,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -916,8 +945,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -961,8 +990,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1015,10 +1044,15 @@
           "echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --from-stdin"
         ],
         "Failures": [
+          "CONFLICTING_INPUTS",
+          "INVALID_SECRET",
+          "MISSING_SECRET",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1075,7 +1109,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1113,12 +1149,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1243,14 +1280,17 @@
           "agr deployment delete dpl-a1b2c3d4 --wait"
         ],
         "Failures": [
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1313,11 +1353,12 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1369,12 +1410,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1463,10 +1504,14 @@
           "agr deployment proxy dpl-a1b2c3d4 3000:8080 --affinity-id session-a1b2c3d4"
         ],
         "Failures": [
+          "AFFINITY_DISABLED",
+          "INVALID_ADDRESS",
+          "INVALID_PORT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "INVALID_JQ_EXPRESSION",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -1520,12 +1565,13 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1615,8 +1661,10 @@
           "agr doctor -o json"
         ],
         "Failures": [
+          "DOCTOR_CHECKS_FAILED",
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1639,7 +1687,9 @@
           "agr event list --mode Aggregate --limit 20 -o json"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1672,12 +1722,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1804,7 +1854,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1828,7 +1879,9 @@
           "agr gpu spec list -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1853,7 +1906,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -1892,11 +1947,12 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -1945,12 +2001,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2037,11 +2093,13 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2094,7 +2152,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2123,11 +2183,11 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2231,7 +2291,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2260,11 +2322,11 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2354,7 +2416,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2389,8 +2453,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2441,8 +2505,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2472,11 +2536,12 @@
           "agr identity get wi-xxxx -o json"
         ],
         "Failures": [
+          "IDENTITY_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2502,8 +2567,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2547,7 +2612,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2576,8 +2643,8 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2620,11 +2687,12 @@
           "agr identity update wi-xxxx --allowed-oauth2-return-urls https://new.example.com/cb"
         ],
         "Failures": [
+          "NO_UPDATE_FIELDS",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2665,8 +2733,12 @@
           "agr init --overwrite --secret-id \u003cid\u003e --secret-key \u003ckey\u003e"
         ],
         "Failures": [
+          "CONFIG_EXISTS",
+          "CONFIG_INIT_FAILED",
+          "MISSING_CLOUD_CREDENTIALS",
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2702,7 +2774,9 @@
         ],
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2741,7 +2815,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2779,8 +2855,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -2809,7 +2885,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -2854,9 +2932,10 @@
           "CONFLICTING_FLAGS",
           "INVALID_CLEANUP",
           "MISSING_REQUIRED_FLAG",
+          "NDJSON_REQUIRES_STREAM",
+          "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2959,18 +3038,22 @@
           "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json"
         ],
         "Failures": [
-          "INVALID_TOOL",
           "CLIENT_TOKEN_CONFLICT",
           "CONFLICTING_FLAGS",
-          "MISSING_REQUIRED_FLAG",
+          "INTERNAL_ERROR",
+          "INSTANCE_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3211,10 +3294,22 @@
           "agr instance debug"
         ],
         "Failures": [
+          "CONFLICTING_FLAGS",
+          "CLIENT_TOKEN_CONFLICT",
+          "DEBUG_MOUNT_CONFLICT",
+          "DEBUG_ROLE_ARN_REQUIRED",
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "MISSING_REQUIRED_FLAG",
+          "TOOL_NOT_FOUND",
+          "INSTANCE_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3312,16 +3407,15 @@
           "agr instance delete ins-xxxx"
         ],
         "Failures": [
-          "INSTANCE_NOT_FOUND",
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
           "INVALID_USAGE",
-          "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3414,9 +3508,10 @@
           "INVALID_CLEANUP",
           "MISSING_REQUIRED_FLAG",
           "MISSING_COMMAND_SEPARATOR",
+          "NDJSON_REQUIRES_STREAM",
+          "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3494,7 +3589,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -3538,14 +3635,13 @@
           "agr instance file download ins-xxxx \u003cremote-path\u003e \u003clocal-path\u003e"
         ],
         "Failures": [
-          "MISSING_INSTANCE",
           "INVALID_LOCAL_PATH",
           "STDOUT_CONFLICT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3592,13 +3688,12 @@
           "agr instance file upload ins-xxxx \u003clocal-path\u003e \u003cremote-path\u003e"
         ],
         "Failures": [
-          "MISSING_INSTANCE",
           "INVALID_LOCAL_PATH",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3637,10 +3732,12 @@
         "Failures": [
           "INSTANCE_NOT_FOUND",
           "MISSING_REQUIRED_ARG",
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3679,15 +3776,15 @@
           "agr instance list --all"
         ],
         "Failures": [
-          "AUTH_FAILED",
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3830,10 +3927,13 @@
         ],
         "Failures": [
           "TTY_REQUIRED",
+          "DATA_PLANE_SESSION_ERROR",
+          "INSTANCE_NOT_FOUND",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "INVALID_JQ_EXPRESSION",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -3879,11 +3979,11 @@
           "INVALID_REQUEST_INPUT",
           "INTERNAL_ERROR",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -3926,7 +4026,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -3976,9 +4078,8 @@
           "MISSING_SEPARATOR",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
-          "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -3987,7 +4088,7 @@
         "Name": "instance.mobile.adb",
         "Output": "MobileADBResult",
         "RequestSchema": null,
-        "RequiresAuth": true,
+        "RequiresAuth": false,
         "Summary": "Execute adb command on mobile instance by ID",
         "SupportsDryRun": false,
         "SupportsJq": true,
@@ -4016,11 +4117,12 @@
           "TUNNEL_AUTH_FAILED",
           "PORT_IN_USE",
           "TUNNEL_ERROR",
+          "INVALID_PORT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4061,9 +4163,8 @@
         "Failures": [
           "NO_ACTIVE_TUNNEL",
           "INVALID_USAGE",
-          "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4079,7 +4180,7 @@
         "Name": "instance.mobile.disconnect",
         "Output": "MobileDisconnectResult",
         "RequestSchema": null,
-        "RequiresAuth": true,
+        "RequiresAuth": false,
         "Summary": "Disconnect from mobile instance",
         "SupportsDryRun": false,
         "SupportsJq": true,
@@ -4094,9 +4195,8 @@
         ],
         "Failures": [
           "INVALID_USAGE",
-          "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4112,7 +4212,7 @@
         "Name": "instance.mobile.list",
         "Output": "MobileConnectionList",
         "RequestSchema": null,
-        "RequiresAuth": true,
+        "RequiresAuth": false,
         "Summary": "List active mobile instance connections",
         "SupportsDryRun": false,
         "SupportsJq": true,
@@ -4135,13 +4235,18 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4220,7 +4325,8 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED"
+          "INVALID_JQ_EXPRESSION",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -4264,13 +4370,18 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4332,7 +4443,9 @@
           "agr instance snapshot delete snapshot-xxxx -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -4364,12 +4477,12 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4474,11 +4587,12 @@
           "MISSING_REQUIRED_ARG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4541,12 +4655,12 @@
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4653,14 +4767,18 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_ARG",
+          "INSTANCE_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4734,7 +4852,9 @@
           "agr pre-cache-image-cleanup-policy update pccp-example --idle-ttl 7d -o text\nagr pre-cache-image-cleanup-policy delete pccp-example -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -4770,11 +4890,11 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4879,11 +4999,12 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -4936,12 +5057,12 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5044,11 +5165,12 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5144,7 +5266,9 @@
         ],
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -5176,11 +5300,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5272,11 +5397,12 @@
           "CONFLICTING_INPUTS",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5370,12 +5496,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5453,7 +5579,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -5483,7 +5611,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -5511,11 +5641,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5640,12 +5771,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5725,11 +5857,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5782,11 +5915,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5839,12 +5973,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -5907,7 +6041,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -5945,11 +6081,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6032,11 +6169,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6121,12 +6259,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6292,11 +6431,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6377,11 +6517,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6462,12 +6603,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6547,11 +6689,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6632,11 +6775,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6719,11 +6863,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6814,12 +6959,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -6989,7 +7135,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -7020,12 +7168,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7115,7 +7264,9 @@
       {
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -7144,11 +7295,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7229,11 +7381,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7306,11 +7459,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7381,7 +7535,8 @@
         ],
         "Failures": [
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -7405,7 +7560,9 @@
           "agr session event append --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --event @event.json -o text\nagr session get --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 -o text\nagr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --limit 50 -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -7439,12 +7596,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7556,11 +7714,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7632,7 +7791,9 @@
           "agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --offset 50 --limit 50 -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -7662,12 +7823,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7763,11 +7925,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7877,11 +8040,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -7975,12 +8139,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8082,7 +8247,9 @@
           "agr session space create --name customer-support --description 'Customer support sessions' -o text"
         ],
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -8114,12 +8281,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8199,11 +8367,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8256,11 +8425,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8316,12 +8486,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8395,11 +8565,12 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "MISSING_REQUIRED_FLAG",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8471,12 +8642,13 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8572,7 +8744,8 @@
         ],
         "Failures": [
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -8594,7 +8767,9 @@
         ],
         "CreatesResource": false,
         "Failures": [
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -8629,14 +8804,19 @@
         "Failures": [
           "CLIENT_TOKEN_CONFLICT",
           "MISSING_REQUIRED_FLAG",
+          "INTERNAL_ERROR",
+          "TOOL_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8882,10 +9062,11 @@
           "PARTIAL_DELETE_FAILED",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -8959,11 +9140,16 @@
           "MISSING_REQUIRED_ARG",
           "MISSING_REQUIRED_FLAG",
           "TOOL_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "WAIT_FAILED",
+          "WAIT_PREEMPTED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -9188,10 +9374,12 @@
         "Failures": [
           "MISSING_REQUIRED_ARG",
           "TOOL_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -9227,12 +9415,12 @@
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
-          "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -9331,15 +9519,19 @@
         ],
         "Failures": [
           "MISSING_REQUIRED_FLAG",
+          "TOOL_NOT_FOUND",
+          "WAIT_FAILED",
+          "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_JSON_FLAG",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_REQUEST_INPUT",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Flags": [
           {
@@ -9489,8 +9681,10 @@
           "agr update -o json"
         ],
         "Failures": [
+          "UPDATE_CHECK_FAILED",
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -9515,7 +9709,8 @@
         ],
         "Failures": [
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -9547,7 +9742,8 @@
         ],
         "Failures": [
           "INVALID_USAGE",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -9575,6 +9771,10 @@
       "Column": {
         "Description": "Configuration parser column when available.",
         "Type": "integer"
+      },
+      "ConnectCode": {
+        "Description": "Uppercase Connect error code printed on the ConnectCode: stderr line for a failed instance login session, when available.",
+        "Type": "string"
       },
       "Endpoint": {
         "Description": "HTTP/WebSocket destination without user information, query or fragment.",
@@ -9629,6 +9829,7 @@
         "Type": "integer"
       }
     },
+    "FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
     "GlobalFlags": [
       {
         "Description": "Control-plane API endpoint (default: ags.tencentcloudapi.com)",

@@ -86,6 +86,10 @@ func Module() command.Module {
 			Description: "Created debug tool and ready instance details.",
 			Effects:     []string{"create:tool", "create:instance"},
 		},
+		Failures: append([]string{
+			"CONFLICTING_FLAGS", "CLIENT_TOKEN_CONFLICT", "DEBUG_MOUNT_CONFLICT", "DEBUG_ROLE_ARN_REQUIRED",
+			"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT", "MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND", "INSTANCE_NOT_FOUND",
+		}, resourcewait.FailureCodes()...),
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
