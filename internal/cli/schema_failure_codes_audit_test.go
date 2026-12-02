@@ -58,7 +58,6 @@ var failureCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 var derivedFailureCodes = []string{
 	"MISSING_REQUIRED_ARG",
 	"MISSING_CLOUD_CREDENTIALS",
-	"AUTH_FAILED",
 	"REQUEST_FLAG_CONFLICT",
 	"REQUEST_ARG_CONFLICT",
 	"INVALID_REQUEST_JSON",
@@ -67,7 +66,7 @@ var derivedFailureCodes = []string{
 	"INVALID_REQUEST_INPUT",
 	"INVALID_JQ_EXPRESSION",
 	"INVALID_USAGE",
-	"UNSUPPORTED_OUTPUT", // finalizeSchema when the command cannot render JSON or NDJSON.
+	"UNSUPPORTED_OUTPUT", // finalizeSchema when the command cannot render JSON.
 }
 
 // classifierFailureCodes are assigned by output.ClassifyError to whatever raw
@@ -503,7 +502,7 @@ var runtimeMappedCodes = []runtimeMapping{
 
 	// Remote execution surfaces the sandbox data-plane exit status. code.run
 	// reports exit 255 for remote code; exec and mobile adb for remote commands.
-	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "output.ExitRemoteExecFailed"},
+	{Command: "instance.code.run", Code: "REMOTE_CODE_FAILED", Via: "cli.RemoteCodeFailure"},
 	{Command: "instance.exec", Code: "REMOTE_COMMAND_FAILED", Via: "cli.RemoteCommandFailure"},
 	{Command: "instance.mobile.adb", Code: "REMOTE_COMMAND_FAILED", Via: "runADB exit status"},
 
@@ -513,9 +512,6 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "tool.create", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
 	{Command: "tool.fork", Code: "CLIENT_TOKEN_CONFLICT", Via: "request ClientToken"},
 
-	// instance.create resolves --tool-name through the shared tool lookup.
-	{Command: "instance.create", Code: "INVALID_TOOL", Via: "tool selection"},
-
 	// Resource lookups report the SDK not-found code through GetTool/GetInstance.
 	{Command: "tool.get", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
 	{Command: "tool.fork", Code: "TOOL_NOT_FOUND", Via: "GetTool"},
@@ -524,7 +520,6 @@ var runtimeMappedCodes = []runtimeMapping{
 	{Command: "instance.get", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.create", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.login", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
-	{Command: "instance.delete", Code: "INSTANCE_NOT_FOUND", Via: "DeleteInstance"},
 	{Command: "instance.update", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.pause", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
 	{Command: "instance.resume", Code: "INSTANCE_NOT_FOUND", Via: "GetInstance"},
@@ -565,14 +560,12 @@ var viaHints = map[string][]string{
 	"cli.ResolveOverlay":              {"ResolveOverlay("},
 	"cli.ValidateNDJSONOnlyForStream": {"ValidateNDJSONOnlyForStream("},
 	"cli.ValidateStreamNotJSON":       {"ValidateStreamNotJSON("},
-	"output.ExitRemoteExecFailed":     {"ExitRemoteExecFailed"},
+	"cli.RemoteCodeFailure":           {"RemoteCodeFailure("},
 	"cli.RemoteCommandFailure":        {"RemoteCommandFailure("},
 	"runADB exit status":              {"func runADB"},
 	"request ClientToken":             {"ClientToken"},
-	"tool selection":                  {"ToolName"},
 	"GetTool":                         {"GetTool(", "getter.GetTool"},
 	"GetInstance":                     {"GetInstance(", "getter.GetInstance"},
-	"DeleteInstance":                  {"DeleteInstance("},
 	"cli.ValidateListenAddress":       {"ValidateListenAddress("},
 	"integer positional parser":       {"common.default_int", "ParsePositionalInt("},
 	"RejectAliasConflicts":            {"RejectAliasConflicts = true"},

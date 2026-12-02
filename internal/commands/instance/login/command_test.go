@@ -120,7 +120,7 @@ func TestModuleClassifiesDataPlaneConnectError(t *testing.T) {
 	if !ok {
 		t.Fatalf("error=%T %v, want CLIError", err, err)
 	}
-	if cliErr.Failure.Code != "DATA_PLANE_INTERNAL" ||
+	if cliErr.Failure.Code != "DATA_PLANE_SESSION_ERROR" || cliErr.Failure.Details["ConnectCode"] != "INTERNAL" ||
 		!strings.Contains(cliErr.Failure.Message, "envd closed PTY stream") ||
 		!strings.Contains(cliErr.Failure.Hint, "envd data-plane") {
 		t.Fatalf("failure=%#v", cliErr.Failure)

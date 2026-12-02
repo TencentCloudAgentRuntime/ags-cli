@@ -10,6 +10,50 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestFinalizeSchemaDerivesUnsupportedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		supportsJSON bool
+		supportsNDJ  bool
+		want         bool
+	}{
+		{name: "text only", want: true},
+		{name: "NDJSON without JSON", supportsNDJ: true, want: true},
+		{name: "JSON without NDJSON", supportsJSON: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := finalizeSchema(CommandSchema{Kind: "command", SupportsJson: tc.supportsJSON, SupportsNdjson: tc.supportsNDJ})
+			if got := slices.Contains(schema.Failures, "UNSUPPORTED_OUTPUT"); got != tc.want {
+				t.Errorf("UNSUPPORTED_OUTPUT declared = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRequestRequiresFlagWithAnyOf(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		required []string
+		branches []RequirementSchema
+		want     bool
+	}{
+		{name: "all branches require flags", branches: []RequirementSchema{{Required: []string{"ToolName"}}, {Required: []string{"InstanceId", "ToolId"}}}, want: true},
+		{name: "one branch only requires positionals", branches: []RequirementSchema{{Required: []string{"ToolName"}}, {Required: []string{"InstanceId"}}}},
+		{name: "one branch requires nothing", branches: []RequirementSchema{{Required: []string{"ToolName"}}, {}}},
+		{name: "top-level flag is required despite optional branch", required: []string{"ToolName"}, branches: []RequirementSchema{{}}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := CommandSchema{
+				Args:          []ArgSchema{{Name: "InstanceId"}},
+				RequestSchema: &RequestSchema{Required: tc.required, AnyOf: tc.branches},
+			}
+			if got := requestRequiresFlag(schema); got != tc.want {
+				t.Errorf("requestRequiresFlag = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBuildSchemaCatalogUsesRenderedCommandExamples(t *testing.T) {
 	root := &cobra.Command{Use: "agr"}
 	root.AddCommand(&cobra.Command{

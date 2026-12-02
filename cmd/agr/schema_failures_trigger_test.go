@@ -109,6 +109,9 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	if os.Getenv(declaredFailuresHelperEnv) != "1" {
 		return
 	}
+	if os.Getenv(remoteCodeFailureFixtureEnv) == "1" {
+		installRemoteCodeFailureFixture(t)
+	}
 	separator := slices.Index(os.Args, "--")
 	if separator < 0 {
 		t.Fatal("missing CLI arguments after --")
@@ -137,33 +140,22 @@ type cliInvocation struct {
 // JSON output, from the envelope on stdout.
 func runObservedFailureCode(t *testing.T, inv cliInvocation) string {
 	t.Helper()
-	home := t.TempDir()
-	if inv.home != nil {
-		home = *inv.home
-	}
-	stdin := inv.stdin
-	if stdin == nil {
-		stdin = strings.NewReader("")
-	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestDeclaredFailuresHelper$", "--"}, inv.args...)...)
-	cmd.Env = append(isolatedSubprocessEnv(home), inv.env...)
-	cmd.Env = append(cmd.Env, "GOCOVERDIR="+t.TempDir(), declaredFailuresHelperEnv+"=1")
-	cmd.Stdin = stdin
-	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
-		t.Fatalf("run agr %s: %v (stderr=%s)", strings.Join(inv.args, " "), err, stderr.String())
-	}
-	code, ok := failureCodeFromOutput(stdout.String(), stderr.String())
-	if !ok {
-		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout.String(), stderr.String())
-	}
+	code, _, _, _ := runObservedFailureCapture(t, inv)
 	return code
 }
 
 func runObservedFailureCapture(t *testing.T, inv cliInvocation) (code string, exit int, stdout, stderr string) {
+	t.Helper()
+	exit, stdout, stderr = runObservedCLICapture(t, inv)
+	var ok bool
+	code, ok = failureCodeFromOutput(stdout, stderr)
+	if !ok {
+		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout, stderr)
+	}
+	return code, exit, stdout, stderr
+}
+
+func runObservedCLICapture(t *testing.T, inv cliInvocation) (exit int, stdout, stderr string) {
 	t.Helper()
 	home := t.TempDir()
 	if inv.home != nil {
@@ -190,12 +182,7 @@ func runObservedFailureCapture(t *testing.T, inv cliInvocation) (code string, ex
 			t.Fatalf("run agr %s: %v (stderr=%s)", strings.Join(inv.args, " "), err, stderr)
 		}
 	}
-	var ok bool
-	code, ok = failureCodeFromOutput(stdout, stderr)
-	if !ok {
-		t.Fatalf("no Failure.Code for agr %s\nstdout: %s\nstderr: %s", strings.Join(inv.args, " "), stdout, stderr)
-	}
-	return code, exit, stdout, stderr
+	return exit, stdout, stderr
 }
 
 // failureCodeFromStdoutJSON decodes Failure.Code from stdout JSON only.
@@ -524,10 +511,9 @@ func declaredFailuresRuleLanes() []declaredFailuresRuleLane {
 		{
 			code:  "MISSING_CLOUD_CREDENTIALS",
 			label: "no cloud credentials",
-			// Every authenticated command is covered. Validated positionals and
-			// request members are supplied so the command reaches its credential
-			// preflight instead of reporting a missing input first; the only
-			// exemptions are the two commands that never consult credentials.
+			// Supply validated positionals and request members so authenticated
+			// commands reach credential preflight. See ruleLaneExclusions for
+			// commands that cannot exercise this lane.
 			applies:            func(c failureCatalogCommand) bool { return c.RequiresAuth },
 			missingCredentials: true,
 			invoke: func(command failureCatalogCommand) cliInvocation {
@@ -678,7 +664,12 @@ func (c failureCatalogCommand) hasFlagOnlyRequiredMember() bool {
 		}
 		return true
 	}
-	return false
+	for _, branch := range c.RequestSchema.AnyOf {
+		if !slices.ContainsFunc(branch.Required, func(name string) bool { return !hasFailureCatalogArgName(c.Args, name) }) {
+			return false
+		}
+	}
+	return len(c.RequestSchema.AnyOf) > 0
 }
 
 func hasFailureCatalogArgName(args []struct {
@@ -1160,6 +1151,9 @@ var stableFailureTriggers = map[string]failureTrigger{
 		args: commandArgs("identity.update", "wi-invariant"),
 		env:  fakeCloudCredentials,
 	}),
+	"REMOTE_CODE_FAILED": {command: "instance.code.run", run: func(t *testing.T) string {
+		return runObservedFailureCode(t, remoteCodeFailureInvocation("json"))
+	}},
 	"STDOUT_CONFLICT": declaredFailureCLITrigger("instance.file.download", cliInvocation{
 		args: commandArgs("instance.file.download", "ins-invariant", "/remote/file", "-", "-o", "json"),
 		env:  fakeCloudCredentials,
@@ -1287,7 +1281,6 @@ var stableFailureTriggers = map[string]failureTrigger{
 type failureExemption struct {
 	reason string
 	// emitters is the number of production emission sites the reason depends on.
-	// 0 means the code is declaration-only and must not be emitted at all.
 	emitters int
 }
 
@@ -1306,19 +1299,17 @@ var stableFailureExemptions = map[string]failureExemption{
 	// cmd/agr cannot import (nested internal boundary). The internal command
 	// tests shorten it through resourcewait.OptionsKey.
 	"WAIT_TIMEOUT": {reason: "requires shortening the resourcewait poll timeout, unavailable from cmd/agr", emitters: 1},
-	// Declaration-only codes: no production path emits the literal code today.
-	"AUTH_FAILED":        {reason: "declared for authenticated commands, but an API auth rejection keeps its SDK code (for example AuthFailure.SignatureFailure)", emitters: 0},
-	"INVALID_TOOL":       {reason: "declared by instance.create, whose tool validation emits MISSING_REQUIRED_FLAG, CONFLICTING_FLAGS, or a classified cloud error instead", emitters: 0},
-	"REMOTE_CODE_FAILED": {reason: "the canonical remote-code payload is never attached to a result; instance.code.run reports remote failures as exit 255", emitters: 1},
 }
 
 // testDeclaredFailuresExemptionsStayHonest re-derives each exemption's claim
-// from the production sources. A code cannot keep an exemption after its
-// emitter disappears, and a declaration-only code cannot start being emitted
-// without this test failing and demanding a real trigger.
+// from the production sources. Every exemption must have a runtime emitter,
+// and a changed emitter count requires reviewing the trigger or exemption.
 func testDeclaredFailuresExemptionsStayHonest(t *testing.T) {
 	counts := countEmissionSites(t, loadProductionSources(t))
 	for code, exemption := range stableFailureExemptions {
+		if exemption.emitters <= 0 {
+			t.Errorf("stableFailureExemptions[%s] must have a runtime emitter", code)
+		}
 		got := counts[code]
 		if got != exemption.emitters {
 			t.Errorf("stableFailureExemptions[%s] claims %d emission site(s) (%s), found %d: %s",

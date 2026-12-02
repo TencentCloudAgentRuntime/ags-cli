@@ -58,7 +58,7 @@ func Module() command.Module {
 		// stable: schema derivation would otherwise append them after the
 		// prompt and data-plane codes below.
 		Failures: append([]string{
-			"INVALID_USAGE", "MISSING_REQUIRED_ARG", "MISSING_CLOUD_CREDENTIALS", "AUTH_FAILED",
+			"INVALID_USAGE", "MISSING_REQUIRED_ARG", "MISSING_CLOUD_CREDENTIALS",
 			"INVALID_PROMPT_INPUT", "INVALID_TIMEOUT", "PROMPT_FAILED", "PROMPT_TIMEOUT",
 			"SESSION_CREATE_FAILED", "SESSION_RESTORE_FAILED",
 		}, append(harnesscli.DeploymentFailureCodes(), acpclient.FailureCodes()...)...),

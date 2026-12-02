@@ -45,7 +45,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -108,7 +107,6 @@
           "MISSING_REQUIRED_FLAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -176,7 +174,6 @@
           "MISSING_REQUIRED_ARG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -232,7 +229,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -270,9 +266,9 @@
         ],
         "Failures": [
           "INVALID_SHELL",
-          "UNSUPPORTED_OUTPUT",
           "INVALID_USAGE",
-          "MISSING_REQUIRED_ARG"
+          "MISSING_REQUIRED_ARG",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Idempotency": "none",
         "Interactive": false,
@@ -463,7 +459,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -534,7 +529,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -602,7 +596,6 @@
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -674,7 +667,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -709,7 +701,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -737,7 +728,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -800,7 +790,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -885,7 +874,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -928,7 +916,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -973,7 +960,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1034,7 +1020,6 @@
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -1130,7 +1115,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1267,7 +1251,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1335,7 +1318,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1392,7 +1374,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1493,7 +1474,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
@@ -1548,7 +1528,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1702,7 +1681,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1923,7 +1901,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -1977,7 +1954,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2070,7 +2046,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2158,7 +2133,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2296,7 +2270,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2452,7 +2425,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
@@ -2489,7 +2461,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2769,7 +2740,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -2854,7 +2824,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -2919,7 +2888,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -2957,7 +2925,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3021,7 +2988,6 @@
           "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3160,7 +3126,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_PROMPT_INPUT",
           "INVALID_TIMEOUT",
           "PROMPT_FAILED",
@@ -3230,13 +3195,12 @@
           "INVALID_ADDRESS",
           "INVALID_PORT",
           "PROXY_BIND_FAILED",
-          "UNSUPPORTED_OUTPUT",
           "HARNESS_NOT_DEPLOYED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
-          "INVALID_JQ_EXPRESSION"
+          "INVALID_JQ_EXPRESSION",
+          "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
           {
@@ -3324,7 +3288,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3418,7 +3381,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -3460,7 +3422,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3530,7 +3491,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3620,7 +3580,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -3692,7 +3651,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -3758,7 +3716,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3801,7 +3758,6 @@
           "INVALID_TOOL_TYPE",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -3888,7 +3844,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -4124,7 +4079,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4202,7 +4156,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4254,7 +4207,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -4289,7 +4241,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -4316,7 +4267,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4390,7 +4340,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4438,7 +4387,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4597,7 +4545,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4676,7 +4623,6 @@
           "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -4779,10 +4725,8 @@
           "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json"
         ],
         "Failures": [
-          "INVALID_TOOL",
           "CLIENT_TOKEN_CONFLICT",
           "CONFLICTING_FLAGS",
-          "MISSING_REQUIRED_FLAG",
           "INTERNAL_ERROR",
           "INSTANCE_NOT_FOUND",
           "WAIT_FAILED",
@@ -4790,10 +4734,10 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
+          "MISSING_REQUIRED_FLAG",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
@@ -5092,7 +5036,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5191,13 +5134,11 @@
           "agr instance delete ins-xxxx"
         ],
         "Failures": [
-          "INSTANCE_NOT_FOUND",
           "MISSING_REQUIRED_ARG",
           "REQUEST_FLAG_CONFLICT",
           "PARTIAL_DELETE_FAILED",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_REQUEST_INPUT",
@@ -5298,7 +5239,6 @@
           "STREAM_JSON_CONFLICT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5425,7 +5365,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5477,7 +5416,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5521,7 +5459,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5561,7 +5498,6 @@
           "agr instance list --all"
         ],
         "Failures": [
-          "AUTH_FAILED",
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
@@ -5718,7 +5654,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
@@ -5765,7 +5700,6 @@
           "INVALID_REQUEST_INPUT",
           "INTERNAL_ERROR",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -5863,7 +5797,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Idempotency": "none",
@@ -5906,7 +5839,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5949,7 +5881,6 @@
           "NO_ACTIVE_TUNNEL",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -5982,7 +5913,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -6028,7 +5958,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6112,7 +6041,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "UNSUPPORTED_OUTPUT"
         ],
         "Flags": [
@@ -6163,7 +6091,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6262,7 +6189,6 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6373,7 +6299,6 @@
           "MISSING_REQUIRED_ARG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6441,7 +6366,6 @@
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6559,7 +6483,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6714,7 +6637,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6855,7 +6777,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6922,7 +6843,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -6984,7 +6904,6 @@
           "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7134,7 +7053,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7203,7 +7121,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7283,7 +7200,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7450,7 +7366,6 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7560,7 +7475,6 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7618,7 +7532,6 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7727,7 +7640,6 @@
           "INTERNAL_ERROR",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7860,7 +7772,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -7958,7 +7869,6 @@
           "CONFLICTING_INPUTS",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8057,7 +7967,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8199,7 +8108,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8330,7 +8238,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8417,7 +8324,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8476,7 +8382,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8535,7 +8440,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8642,7 +8546,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8731,7 +8634,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8822,7 +8724,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -8995,7 +8896,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9082,7 +8982,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9169,7 +9068,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9256,7 +9154,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9343,7 +9240,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9432,7 +9328,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9529,7 +9424,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9737,7 +9631,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9863,7 +9756,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -9950,7 +9842,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10029,7 +9920,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10164,7 +10054,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10283,7 +10172,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10391,7 +10279,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10494,7 +10381,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10610,7 +10496,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10710,7 +10595,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10851,7 +10735,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10938,7 +10821,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -10997,7 +10879,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -11059,7 +10940,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -11139,7 +11019,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -11217,7 +11096,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -11384,7 +11262,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -11684,7 +11561,6 @@
           "PARTIAL_DELETE_FAILED",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "INVALID_REQUEST_INPUT",
@@ -11768,7 +11644,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION"
@@ -12048,7 +11923,6 @@
           "WAIT_TIMEOUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "INVALID_JQ_EXPRESSION"
         ],
         "Flags": [
@@ -12085,7 +11959,6 @@
           "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12196,7 +12069,6 @@
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12470,7 +12342,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12601,7 +12472,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12670,7 +12540,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12768,7 +12637,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -12873,7 +12741,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -13033,7 +12900,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -13102,7 +12968,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -13200,7 +13065,6 @@
         "Failures": [
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
-          "AUTH_FAILED",
           "REQUEST_FLAG_CONFLICT",
           "REQUEST_ARG_CONFLICT",
           "INVALID_REQUEST_JSON",
@@ -13324,6 +13188,10 @@
       "Column": {
         "Description": "Configuration parser column when available.",
         "Type": "integer"
+      },
+      "ConnectCode": {
+        "Description": "Uppercase Connect error code for a failed instance login session, when available.",
+        "Type": "string"
       },
       "Endpoint": {
         "Description": "HTTP/WebSocket destination without user information, query or fragment.",

@@ -400,7 +400,7 @@ func affectedCommands(code string) []string {
 			continue
 		}
 		for _, f := range s.Failures {
-			if f == code || (code == "INSTANCE_NOT_FOUND" && f == "MISSING_INSTANCE") || (code == "TOOL_NOT_FOUND" && f == "INVALID_TOOL") {
+			if f == code || (code == "INSTANCE_NOT_FOUND" && f == "MISSING_INSTANCE") {
 				out = append(out, s.Name)
 			}
 		}
@@ -420,13 +420,13 @@ func allCommandNames() []string {
 	return uniqueSorted(out)
 }
 
-// commandsWithoutJSONOutput lists the commands the shared output wrapper rejects
-// for -o json and -o ndjson, which is the only way UNSUPPORTED_OUTPUT arises.
+// commandsWithoutJSONOutput lists commands that reject -o json, including
+// commands that support -o ndjson.
 func commandsWithoutJSONOutput() []string {
 	schemas := buildSchemaCatalog(rootCmd).Ordered
 	out := make([]string, 0, len(schemas))
 	for _, s := range schemas {
-		if s.Kind != "command" || s.SupportsJson || s.SupportsNdjson {
+		if s.Kind != "command" || s.SupportsJson {
 			continue
 		}
 		out = append(out, s.Name)
@@ -626,7 +626,7 @@ func meaningForLocalFailure(code string) string {
 	case "SESSION_RESTORE_FAILED":
 		return "The requested ACP session could not be restored."
 	case "DATA_PLANE_SESSION_ERROR":
-		return "The data-plane PTY session failed."
+		return "The data-plane PTY session failed. Failure.Details.ConnectCode carries the uppercase Connect code when available."
 	case "DEPLOYMENT_NOT_ACTIVE":
 		return "The Deployment is not ACTIVE, so the harness cannot serve traffic yet."
 	case "HARNESS_NOT_DEPLOYED":

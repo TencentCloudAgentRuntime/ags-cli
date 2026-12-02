@@ -206,17 +206,48 @@ func TestRunCodeRejectsConflictingInputs(t *testing.T) {
 	}
 }
 
+func TestRunCodeRemoteFailureWithTestDataPlane(t *testing.T) {
+	setupConfig(t)
+	previousOutput, previousSource := config.GetOutput(), config.GetSource("output")
+	config.SetOutput("json")
+	t.Cleanup(func() {
+		config.SetOutput(previousOutput)
+		config.SetSource("output", previousSource)
+	})
+	defer cli.SetTestDataPlaneForTest(&fakeCodeDataPlane{remoteErr: "fixture exception"})()
+
+	runtime, err := Module().Build(command.Deps{IO: testIO()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Handler.Run(t.Context(), command.Request{
+		Args: []string{"ins-1"},
+		Flags: map[string]command.FlagValue{
+			"code":     {Name: "code", Type: command.FlagString, String: "raise ValueError()", Changed: true},
+			"language": {Name: "language", Type: command.FlagString, String: "python"},
+			"cleanup":  {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+		},
+	})
+	if err != nil || result == nil || result.ExitCode != output.ExitRemoteExecFailed || result.Failure == nil || result.Failure.Code != "REMOTE_CODE_FAILED" {
+		t.Fatalf("result = %#v, err = %v", result, err)
+	}
+	if data := result.Data.(*output.CodeRunData); data.Error != "fixture exception" {
+		t.Fatalf("remote exception missing: %#v", data)
+	}
+}
+
 type fakeCodeDataPlane struct {
 	gotInstanceID string
 	gotCode       string
 	gotLanguage   string
+	remoteErr     any
 }
 
 func (f *fakeCodeDataPlane) RunCode(_ context.Context, instanceID, code, language string) (string, string, any, any, int, error) {
 	f.gotInstanceID = instanceID
 	f.gotCode = code
 	f.gotLanguage = language
-	return "ok\n", "", nil, nil, 1, nil
+	return "ok\n", "", nil, f.remoteErr, 1, nil
 }
 
 func (f *fakeCodeDataPlane) Exec(context.Context, string, []string) (string, string, int, any, error) {

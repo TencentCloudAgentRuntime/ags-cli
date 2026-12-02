@@ -13,6 +13,15 @@ All notable changes to this project will be documented in this file.
   from #182, and adds schema invariants for declared failure reachability, after-dash
   argument forwarding, and explain guidance for wait, browser-open, and data-plane
   session failures.
+- Report `instance login` PTY failures as `DATA_PLANE_SESSION_ERROR`, with the
+  uppercase Connect code in `Failure.Details.ConnectCode` when available.
+- Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
+  output from `instance code run`. Remote execution failures still exit with 255.
+- Remove unreachable `AUTH_FAILED` and `INVALID_TOOL` schema declarations and the
+  `INSTANCE_NOT_FOUND` declaration for `instance delete`. Cloud authentication
+  errors retain their SDK codes, and `instance delete` reports per-instance
+  failures through `PARTIAL_DELETE_FAILED`. `agr explain TOOL_NOT_FOUND` lists
+  commands that declare that failure.
 
 ## [0.9.0-preview.1] - 2026-11-20
 

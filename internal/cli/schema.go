@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
@@ -144,13 +145,14 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			"Line":       map[string]string{"Type": "integer", "Description": "Configuration parser line when available."},
 			"Column":     map[string]string{"Type": "integer", "Description": "Configuration parser column when available."},
 
-			"LogPath":    map[string]string{"Type": "string", "Description": "Tunnel log path on startup failure, only when the log file was successfully created."},
-			"TimeoutMs":  map[string]string{"Type": "integer", "Description": "Known request, WebSocket handshake or readiness budget in milliseconds, captured before the operation (not elapsed time). Omitted when no budget is available."},
-			"Endpoint":   map[string]string{"Type": "string", "Description": "HTTP/WebSocket destination without user information, query or fragment."},
-			"RequestId":  map[string]string{"Type": "string", "Description": "Server request identifier when available. HTTP/WebSocket response headers accept X-TC-RequestId, then X-Request-Id; only nonempty printable ASCII values without spaces, at most 256 bytes, are retained. Other response headers and bodies are omitted."},
-			"ExitCode":   map[string]string{"Type": "integer", "Description": "Observed local subprocess exit code. Remote program exits remain business results."},
-			"Stage":      map[string]string{"Type": "string", "Description": "Observed boundary, such as http_request, websocket_handshake, subprocess_start, subprocess_exit, config_read, config_parse, config_decode, config_validate, request_input, request_parse, local_file, file_transfer, remote_connect, remote_execute, local_terminal, remote_start, remote_ready or remote_stream. Tunnel readiness retains start, exit, readiness_protocol and readiness_wait. Proxy logs use http_request, http_response and ws_handshake. No inferred DNS/TCP/TLS stage."},
-			"HTTPStatus": map[string]string{"Type": "integer", "Description": "Observed HTTP response status; absent when no response was received or the SDK does not expose it. Mobile handshake HTTP 401/403 uses TUNNEL_AUTH_FAILED. Proxy metadata appears in diagnostics, not a CLI response envelope."},
+			"LogPath":     map[string]string{"Type": "string", "Description": "Tunnel log path on startup failure, only when the log file was successfully created."},
+			"TimeoutMs":   map[string]string{"Type": "integer", "Description": "Known request, WebSocket handshake or readiness budget in milliseconds, captured before the operation (not elapsed time). Omitted when no budget is available."},
+			"Endpoint":    map[string]string{"Type": "string", "Description": "HTTP/WebSocket destination without user information, query or fragment."},
+			"RequestId":   map[string]string{"Type": "string", "Description": "Server request identifier when available. HTTP/WebSocket response headers accept X-TC-RequestId, then X-Request-Id; only nonempty printable ASCII values without spaces, at most 256 bytes, are retained. Other response headers and bodies are omitted."},
+			"ConnectCode": map[string]string{"Type": "string", "Description": "Uppercase Connect error code for a failed instance login session, when available."},
+			"ExitCode":    map[string]string{"Type": "integer", "Description": "Observed local subprocess exit code. Remote program exits remain business results."},
+			"Stage":       map[string]string{"Type": "string", "Description": "Observed boundary, such as http_request, websocket_handshake, subprocess_start, subprocess_exit, config_read, config_parse, config_decode, config_validate, request_input, request_parse, local_file, file_transfer, remote_connect, remote_execute, local_terminal, remote_start, remote_ready or remote_stream. Tunnel readiness retains start, exit, readiness_protocol and readiness_wait. Proxy logs use http_request, http_response and ws_handshake. No inferred DNS/TCP/TLS stage."},
+			"HTTPStatus":  map[string]string{"Type": "integer", "Description": "Observed HTTP response status; absent when no response was received or the SDK does not expose it. Mobile handshake HTTP 401/403 uses TUNNEL_AUTH_FAILED. Proxy metadata appears in diagnostics, not a CLI response envelope."},
 		},
 	}
 	return OK(data, func(w io.Writer) {
@@ -396,7 +398,7 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 		}
 	}
 	if schema.RequiresAuth {
-		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS", "AUTH_FAILED")
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS")
 	}
 	if schema.SupportsRequest {
 		schema.Failures = appendUniqueStrings(schema.Failures, "REQUEST_FLAG_CONFLICT", "REQUEST_ARG_CONFLICT", "INVALID_REQUEST_JSON")
@@ -417,7 +419,7 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	if schema.SupportsJq {
 		schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_JQ_EXPRESSION")
 	}
-	if schema.Kind == "command" && !schema.SupportsJson && !schema.SupportsNdjson {
+	if schema.Kind == "command" && !schema.SupportsJson {
 		schema.Failures = appendUniqueStrings(schema.Failures, "UNSUPPORTED_OUTPUT")
 	}
 	return schema
@@ -1022,8 +1024,8 @@ func hasFlagType(flags []FlagSchema, typ string) bool {
 	return false
 }
 
-// requestRequiresFlag reports whether a required request member has no
-// positional argument, which makes it a flag-only (or --request-only) input.
+// requestRequiresFlag reports whether every valid request needs a required
+// member that cannot be supplied positionally.
 func requestRequiresFlag(schema CommandSchema) bool {
 	if schema.RequestSchema == nil {
 		return false
@@ -1034,7 +1036,12 @@ func requestRequiresFlag(schema CommandSchema) bool {
 		}
 		return true
 	}
-	return false
+	for _, branch := range schema.RequestSchema.AnyOf {
+		if !slices.ContainsFunc(branch.Required, func(name string) bool { return !hasArgName(schema.Args, name) }) {
+			return false
+		}
+	}
+	return len(schema.RequestSchema.AnyOf) > 0
 }
 
 func hasArgName(args []ArgSchema, name string) bool {

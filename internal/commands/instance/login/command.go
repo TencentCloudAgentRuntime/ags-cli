@@ -160,10 +160,11 @@ func classifySessionError(err error) error {
 	if errors.As(err, &connectErr) {
 		code := strings.ToUpper(strings.ReplaceAll(connectErr.Code().String(), " ", "_"))
 		return output.NewCLIError(&output.Failure{
-			Code:    "DATA_PLANE_" + code,
+			Code:    "DATA_PLANE_SESSION_ERROR",
 			Kind:    output.KindGenericError,
 			Message: "data-plane PTY session failed: " + connectErr.Error(),
 			Hint:    "This error came from the envd data-plane session. Rerun with --debug and share stderr diagnostics if it persists.",
+			Details: map[string]any{"ConnectCode": code},
 		}).WithCause(err)
 	}
 

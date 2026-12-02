@@ -29,6 +29,23 @@ func TestExplainCloudNetworkErrorMatchesClassification(t *testing.T) {
 	}
 }
 
+func TestExplainCompatibilityCodes(t *testing.T) {
+	if got := readExplainData(t, "TOOL_NOT_FOUND"); slices.Contains(got.AffectedCommands, "instance.create") {
+		t.Errorf("TOOL_NOT_FOUND lists instance.create: %v", got.AffectedCommands)
+	}
+	if got := readExplainData(t, "INVALID_TOOL"); got.Kind != output.KindUsage || got.ExitCode != output.ExitUsage || len(got.AffectedCommands) != 0 {
+		t.Errorf("INVALID_TOOL explanation = %+v", got)
+	}
+	if got := readExplainData(t, "DATA_PLANE_INTERNAL"); got.Kind != output.KindGenericError || !slices.Contains(got.AffectedCommands, "instance.login") {
+		t.Errorf("legacy DATA_PLANE_INTERNAL explanation = %+v", got)
+	}
+	for _, code := range []string{"AUTH_FAILED", "4", "AUTHFAILURE.SIGNATUREFAILURE", "UNAUTHORIZEDOPERATION"} {
+		if got := readExplainData(t, code); got.Kind != output.KindAuthOrPermission || got.ExitCode != output.ExitAuthOrPermission || !slices.Contains(got.AffectedCommands, "instance.list") {
+			t.Errorf("%s explanation = %+v", code, got)
+		}
+	}
+}
+
 // TestExplainRegisteredCodesMetadata pins the classification, retry hint and
 // guidance of the codes whose meaning a user relies on.
 func TestExplainRegisteredCodesMetadata(t *testing.T) {

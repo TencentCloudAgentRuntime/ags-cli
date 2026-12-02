@@ -489,14 +489,13 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 		"TIMEOUT":               true,
 		"CANCELED":              true,
 		"COMMAND_FAILED":        true,
-		"UNSUPPORTED_OUTPUT":    true,
 		"DNS_ERROR":             true,
 		"NETWORK_ERROR":         true,
 	}
 
 	checked := 0
 	for _, code := range sortedCodes(declarers) {
-		if wider[code] || strings.HasPrefix(code, "DATA_PLANE_") {
+		if wider[code] {
 			continue
 		}
 		t.Run(code, func(t *testing.T) {
@@ -507,9 +506,8 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 			for _, command := range got {
 				switch {
 				case declarers[code][command]:
-				case (code == "AUTH_FAILED" || code == "MISSING_CLOUD_CREDENTIALS") && authenticated[command]:
+				case code == "MISSING_CLOUD_CREDENTIALS" && authenticated[command]:
 				case code == "INSTANCE_NOT_FOUND": // aliases MISSING_INSTANCE
-				case code == "TOOL_NOT_FOUND": // aliases INVALID_TOOL
 				case !strings.Contains(command, "."): // a declared group, not a leaf
 				default:
 					t.Errorf("%s lists %s, which does not declare it and is not a documented exception", code, command)
