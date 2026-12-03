@@ -106,6 +106,28 @@ func testContract(t *testing.T) *apimeta.Spec {
 	return contract.Spec
 }
 
+func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
+	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
+		t.Run(string(channel), func(t *testing.T) {
+			contract, err := apimeta.LoadContract("../../api/ags/v20250920", channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{
+				"CreatePreCacheImageTask",
+				"DescribePreCacheImageTask",
+				"StartSandboxInstance",
+				"DescribeSandboxInstanceList",
+				"DescribeSandboxInstances",
+			} {
+				if !needsDynamic(contract.Spec, action) {
+					t.Errorf("%s selected typed transport for a contract the current SDK cannot represent", action)
+				}
+			}
+		})
+	}
+}
+
 func TestSDKCompatibilityIncludesNestedRequestsAndResponses(t *testing.T) {
 	type leaf struct {
 		Value *string `json:"Value"`

@@ -15,7 +15,7 @@ func APIDescriptor() apicli.APIDescriptor {
 			Use:          "create --image <image> --image-registry-type <type>",
 			Short:        "Create an image pre-cache task",
 			Long:         "Create an image or image volume pre-cache task. Omit --pre-cache-type to use the service default (image).\n\nFor image pre-caching, use the returned PreCacheImageId with get when supplied. For image volume pre-caching, use the returned ImageDigest, Image and ImageRegistryType with get and --pre-cache-type image_volume. List only shows ordinary image pre-cache resources.",
-			Examples:     []string{"Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json", "Example - Pre-cache an image volume:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json", "Example - Query image volume pre-caching with fields from create:\n  agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json"},
+			Examples:     []string{"Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json", "Example - Clean up the cached image after 30 minutes idle:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json", "Example - Pre-cache an image volume:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json", "Example - Query image volume pre-caching with fields from create:\n  agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json"},
 			SupportsJSON: true,
 			Output: command.OutputSpec{
 				DataType:    "CreatePreCacheImageTaskResponse",
@@ -52,6 +52,13 @@ func APIDescriptor() apicli.APIDescriptor {
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
 					{Name: "pre-cache-type", Flag: "pre-cache-type", Usage: "Pre-cache type: image (service default) or image_volume.", Values: []string{"image", "image_volume"}, Type: command.FlagString},
+				},
+			},
+			{
+				Name:   "IdleTTL",
+				Parser: "common.default_string",
+				Inputs: []apicli.InputSpec{
+					{Name: "idle-ttl", Flag: "idle-ttl", Usage: "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.", Values: []string{"inherit: use the account cleanup policy", "0: never auto-clean", "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"}, Type: command.FlagString},
 				},
 			},
 		},

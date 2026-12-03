@@ -289,12 +289,49 @@ agr instance lookup ins-xxxx ins-yyyy -o text
 agr instance lookup ins-xxxx ins-yyyy -o json --jq '.Data.InstanceSet[] | {InstanceId, Status}'
 ```
 
-点查返回持久化生命周期状态，不查询实时容器健康状态，也不分页或统计总数。
+启用实时健康观测时，`SandboxInstance.Status` 可能返回 `UNHEALTHY`。
+实时观测未启用或不可用时，点查返回持久化生命周期状态。响应不分页，也不统计总数。
 结果顺序和重复 ID 的处理由服务端决定，CLI 保留服务端返回顺序。
 不存在、已删除或无权限的实例会被省略，空结果仍为成功；请求必须提供至少一个 ID。
 调用者需要 `DescribeSandboxInstances` 权限。
 也可以通过 `--request` 传入 inline JSON、`@file` 或 `-`（stdin），
 但不能与位置参数 ID 混用。
+
+## 实例列表的筛选和分页
+
+```bash
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count -o json
+agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
+```
+
+`Status` 条件包含 `RUNNING` 时，去掉 `UNHEALTHY` 后，筛选结果、分页和总数等价。
+该规则适用于 `--offset`/`--limit` 和 `--max-results`/`--next-token`。
+单独查询 `UNHEALTHY` 时，服务端忽略 `--offset`/`--limit`，且不支持令牌分页。
+将 `UNHEALTHY` 与其他状态组合时，若缺少 `RUNNING`（例如 `[PAUSED, UNHEALTHY]`），
+服务端返回 `InvalidParameter`。
+
+滚动发布或回滚期间，请使用等价的生命周期筛选，例如 `[RUNNING]` 或
+`[RUNNING, PAUSED]`。对上面的第一条查询续页时，从 JSON 输出的
+`.Data.Pagination.NextCursor` 读取分页游标并传给 `--next-token`，
+同时保留原有的筛选条件、`--max-results` 和 `--need-total-count`。
+
+```bash
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>' -o json
+```
+
+切换筛选条件时，清空 `NextToken`，从首页重新查询。
+
+## 筛选沙箱工具
+
+```bash
+agr tool list --filters '[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolType","Values":["browser"]},{"Name":"SubAccountUin","Values":["3321337994"]}]'
+```
+
+服务端对多个筛选维度取交集，每个维度可传多个字符串。使用 `ToolId` 或
+`SubAccountUin` 筛选时，`Values` 数组必须非空，且每一项都必须是非空白字符串。
+只要有一项为空或仅包含空白字符，例如 `["3321337994", " "]`，服务端就会返回
+`InvalidParameterValue`。顶层 `--tool-ids`（`--request` 中的 `ToolIds`）非空时，
+服务端优先按顶层 ID 查询并忽略 `Filters`。
 
 ## 沙箱快照、恢复与实例克隆
 
@@ -606,7 +643,7 @@ agr explain <CODE>               解释错误码与修复建议
 
 agr instance create              创建实例
 agr instance list                列出实例
-agr instance lookup <id> [id...] 按 ID 点查实例持久化状态
+agr instance lookup <id> [id...] 按 ID 点查实例健康或生命周期状态
 agr instance snapshot create     创建沙箱快照（Beta）
 agr instance snapshot list       查询沙箱快照（Beta）
 agr instance snapshot delete     请求删除沙箱快照（Beta）
@@ -646,6 +683,10 @@ agr completion bash|zsh|fish|powershell
 ```
 
 `agr pre-cache-image-task create` 省略 `--pre-cache-type` 时，服务端默认使用 `image`。
+`--idle-ttl` 只适用于普通镜像预热（`image`），创建 `image_volume` 任务时请省略
+`--idle-ttl`。省略该参数时，新缓存继承账号清理策略，
+复用已有缓存则保留其 TTL，包括 `0`。显式传入 `--idle-ttl inherit` 可恢复继承。
+
 创建镜像卷预热任务时传 `--pre-cache-type image_volume -o json`，再用创建结果中的
 `ImageDigest`、`Image` 和 `ImageRegistryType` 查询：
 

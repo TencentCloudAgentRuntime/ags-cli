@@ -155,6 +155,9 @@ func TestInstanceLookupSchemaAndHelp(t *testing.T) {
 	if !schema.SupportsRequest || !schema.RequiresAuth || schema.Mutation || schema.Interactive || len(schema.Args) != 1 || !schema.Args[0].Variadic || !schema.Args[0].Required {
 		t.Fatalf("lookup schema lost its input contract: %+v", schema)
 	}
+	if want := "Look up instances by ID (live health may report UNHEALTHY)"; schema.Summary != want {
+		t.Errorf("lookup schema summary = %q, want %q", schema.Summary, want)
+	}
 	property := schema.RequestSchema.Properties["InstanceIds"]
 	if property.Type != "array" || !slices.Contains(schema.RequestSchema.Required, "InstanceIds") {
 		t.Fatalf("lookup request schema lost the ID array: %+v", schema.RequestSchema)
@@ -168,7 +171,7 @@ func TestInstanceLookupSchemaAndHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"lookup <instance-id> [instance-id...]", "1 to 100", "persisted", "determined by the service", "at least one ID", "omitted", "DescribeSandboxInstances", "--request"} {
+	for _, text := range []string{"lookup <instance-id> [instance-id...]", "1 to 100", "SandboxInstance.Status may be UNHEALTHY when live health observation is enabled", "disabled or unavailable", "persisted lifecycle state", "no pagination or total count", "determined by the service", "at least one ID", "omitted", "DescribeSandboxInstances", "--request"} {
 		if !strings.Contains(out, text) {
 			t.Errorf("lookup help omits %q: %s", text, out)
 		}

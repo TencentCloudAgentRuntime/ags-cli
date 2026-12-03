@@ -321,13 +321,52 @@ agr instance lookup ins-xxxx ins-yyyy -o text
 agr instance lookup ins-xxxx ins-yyyy -o json --jq '.Data.InstanceSet[] | {InstanceId, Status}'
 ```
 
-Lookup returns persisted lifecycle states without live container health queries,
-pagination, or a total count. The service determines result order and duplicate
-handling; the CLI preserves the returned order. Missing, deleted, or inaccessible
-instances are omitted, and an empty result is successful. Requests must include
-at least one ID. The caller needs permission for `DescribeSandboxInstances`.
-Use `--request` with inline JSON, `@file`, or `-` for stdin as an alternative to
-positional IDs; the two input modes cannot be combined.
+When live health observation is enabled, `SandboxInstance.Status` may be
+`UNHEALTHY`. If observation is disabled or unavailable, lookup returns the
+persisted lifecycle state. The response has no pagination or total count.
+The service determines result order and duplicate handling, and the CLI preserves
+the returned order. Missing, deleted, or inaccessible instances are omitted, and
+an empty result is successful. Requests must include at least one ID. The caller
+needs permission for `DescribeSandboxInstances`. Use either positional IDs or
+`--request` with inline JSON, `@file`, or `-` for stdin.
+
+## Filter and paginate instances
+
+```bash
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count -o json
+agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
+```
+
+When a `Status` filter includes `RUNNING`, omitting `UNHEALTHY` gives the same
+filtering, total count, and pagination with either `--offset`/`--limit` or
+`--max-results`/`--next-token`. A standalone `UNHEALTHY` filter ignores
+`--offset`/`--limit` and does not support token pagination. Combining `UNHEALTHY`
+with other statuses without `RUNNING`, such as `[PAUSED, UNHEALTHY]`, returns
+`InvalidParameter`.
+
+During a rolling release or rollback, use an equivalent lifecycle filter such as
+`[RUNNING]` or `[RUNNING, PAUSED]`. Continue the first query above by reading the
+cursor from `.Data.Pagination.NextCursor` in the JSON output and passing it to
+`--next-token` with the same filters, `--max-results`, and `--need-total-count`.
+
+```bash
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>' -o json
+```
+
+When changing filters, clear `NextToken` and restart from the first page.
+
+## Filter sandbox tools
+
+```bash
+agr tool list --filters '[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolType","Values":["browser"]},{"Name":"SubAccountUin","Values":["3321337994"]}]'
+```
+
+The service intersects filter dimensions and accepts multiple strings per dimension.
+`ToolId` and `SubAccountUin` each require a non-empty `Values` array with every
+entry non-blank. Any blank or whitespace-only entry, including in
+`["3321337994", " "]`, causes the service to return `InvalidParameterValue`.
+Non-empty top-level `--tool-ids` (`ToolIds` in `--request`) takes precedence and
+the service ignores `Filters`.
 
 ## Sandbox snapshots, restoration, and instance cloning
 
@@ -680,7 +719,7 @@ agr explain <CODE>               Explain errors and fixes
 
 agr instance create              Create a new instance
 agr instance list                List instances
-agr instance lookup <id> [id...] Look up persisted instance states by ID
+agr instance lookup <id> [id...] Look up instances and their health or lifecycle status
 agr instance snapshot create     Create a sandbox snapshot (Beta)
 agr instance snapshot list       List sandbox snapshots (Beta)
 agr instance snapshot delete     Request snapshot deletion (Beta)
@@ -720,7 +759,13 @@ agr completion bash|zsh|fish|powershell
 ```
 
 Omit `--pre-cache-type` on `agr pre-cache-image-task create` to use the service
-default (`image`). For image volume pre-caching, create with
+default (`image`). The service applies `--idle-ttl` only to ordinary `image`
+pre-caches. Omit `--idle-ttl` for `image_volume`. Omitting it inherits the
+account cleanup policy for a new cache and preserves the existing TTL, including
+`0`, when reusing a cache. Pass `--idle-ttl inherit` explicitly to restore
+inheritance.
+
+For image volume pre-caching, create with
 `--pre-cache-type image_volume -o json`, then query with the returned image
 digest, image address and registry type:
 

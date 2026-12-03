@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+- Set `--idle-ttl` on `pre-cache-image-task create` for ordinary `image`
+  pre-caches. Omit it to inherit the account cleanup policy for a new cache or
+  preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`
+  to disable idle cleanup, or a duration to set a custom idle lifetime.
+  `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
+
 ### Bug Fixes
 - Document locally declared failure codes in `agr schema` and `agr explain`,
   align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
@@ -48,6 +55,12 @@ All notable changes to this project will be documented in this file.
   errors retain their SDK codes, and `instance delete` reports per-instance
   failures through `PARTIAL_DELETE_FAILED`. `agr explain TOOL_NOT_FOUND` lists
   commands that declare that failure.
+
+### Docs
+- Document live `UNHEALTHY` status in `instance lookup` and how it interacts with
+  `RUNNING` filters, pagination, and totals in `instance list`. (#185)
+- Document combined `ToolId`, `ToolType`, and `SubAccountUin` filters and
+  top-level `--tool-ids` precedence in `tool list`. (#186)
 
 ## [0.9.0-preview.1] - 2026-11-20
 

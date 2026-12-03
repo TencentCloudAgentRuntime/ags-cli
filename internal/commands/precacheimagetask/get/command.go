@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -45,7 +46,15 @@ func Module() command.Module {
 				if err != nil {
 					return nil, err
 				}
-				result.Text = func(w io.Writer) { fmt.Fprintln(w, "OK") }
+				result.Text = func(w io.Writer) {
+					fmt.Fprintln(w, "OK")
+					response, _ := apivalue.Decode(result.Data)
+					for _, field := range []string{"IdleTTL", "ExpireTime"} {
+						if value, ok := response[field].(string); ok {
+							fmt.Fprintf(w, "%s: %s\n", field, value)
+						}
+					}
+				}
 				return result, nil
 			})}, nil
 		},

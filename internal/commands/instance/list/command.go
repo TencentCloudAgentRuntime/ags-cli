@@ -28,7 +28,7 @@ func Module() command.Module {
 		Description: "Instance list with normalized items and pagination metadata.",
 	}
 	spec.Failures = []string{"INVALID_PAGINATION"}
-	spec.Long = "List sandbox instances with optional filters.\n\nUse --all to fetch every page in the current configured region instead of a single paginated response."
+	spec.Long += "\n\nUse --all to fetch every page in the current configured region."
 	spec.Examples = append(spec.Examples, "agr instance list --all")
 	spec.Flags = append(spec.Flags, command.FlagSpec{
 		Name:     "all",
