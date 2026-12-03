@@ -4022,7 +4022,7 @@
           "Type": "object"
         },
         "RequiresAuth": true,
-        "Summary": "Look up instances by ID. Live health may yield UNHEALTHY, with fallback to persisted status.",
+        "Summary": "Look up instances by ID (live health may report UNHEALTHY)",
         "SupportsDryRun": false,
         "SupportsJq": true,
         "SupportsJson": true,

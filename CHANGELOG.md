@@ -10,8 +10,6 @@ All notable changes to this project will be documented in this file.
   `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
 
 ### Bug Fixes
-- Preserve the returned `SubAccountUin` in JSON from `instance create`,
-  `instance list`, and `instance lookup`. (#184)
 - Document locally declared failure codes in `agr schema` and `agr explain`,
   align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
   structured JSON failure envelope with `Command: "help"` and exit code 2 for

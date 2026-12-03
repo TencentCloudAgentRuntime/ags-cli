@@ -13,7 +13,7 @@ func APIDescriptor() apicli.APIDescriptor {
 			ID:           "instance.lookup",
 			Path:         []string{"instance", "lookup"},
 			Use:          "lookup",
-			Short:        "Look up instances by ID. Live health may yield UNHEALTHY, with fallback to persisted status.",
+			Short:        "Look up instances by ID (live health may report UNHEALTHY)",
 			Long:         "Look up 1 to 100 known sandbox instance IDs in the current region. SandboxInstance.Status may be UNHEALTHY when live health observation is enabled. If live observation is disabled or unavailable, the service returns the persisted lifecycle state. The response has no pagination or total count. Result order and duplicate handling are determined by the service, and the CLI preserves the returned order. Missing, deleted, or inaccessible instances are omitted, and an empty result is successful. Requests must include at least one ID. Direct API callers need permission for DescribeSandboxInstances.",
 			Examples:     []string{"agr instance lookup ins-xxxx -o text", "agr instance lookup ins-xxxx ins-yyyy -o text", "agr instance lookup --request '{\"InstanceIds\":[\"ins-xxxx\",\"ins-yyyy\"]}' -o json", "agr instance lookup --request @lookup.json -o json", "printf '%s' '{\"InstanceIds\":[\"ins-xxxx\"]}' | agr instance lookup --request - -o json"},
 			SupportsJSON: true,

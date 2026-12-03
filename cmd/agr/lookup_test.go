@@ -155,8 +155,8 @@ func TestInstanceLookupSchemaAndHelp(t *testing.T) {
 	if !schema.SupportsRequest || !schema.RequiresAuth || schema.Mutation || schema.Interactive || len(schema.Args) != 1 || !schema.Args[0].Variadic || !schema.Args[0].Required {
 		t.Fatalf("lookup schema lost its input contract: %+v", schema)
 	}
-	if !strings.Contains(schema.Summary, "Live health may yield UNHEALTHY, with fallback to persisted status") {
-		t.Errorf("lookup schema omits live health status and fallback: %q", schema.Summary)
+	if want := "Look up instances by ID (live health may report UNHEALTHY)"; schema.Summary != want {
+		t.Errorf("lookup schema summary = %q, want %q", schema.Summary, want)
 	}
 	property := schema.RequestSchema.Properties["InstanceIds"]
 	if property.Type != "array" || !slices.Contains(schema.RequestSchema.Required, "InstanceIds") {

@@ -68,6 +68,7 @@ func TestInstanceSubAccountUinOutput(t *testing.T) {
 		args                             []string
 	}{
 		{"create", "StartSandboxInstance", `{"ToolId":"sdt-test"}`, "Instance", []string{"--tool-id", "sdt-test"}},
+		{"get", "DescribeSandboxInstanceList", `{"InstanceIds":["ins-test"]}`, "", []string{"ins-test"}},
 		{"list", "DescribeSandboxInstanceList", `{}`, "Items", nil},
 		{"lookup", "DescribeSandboxInstances", `{"InstanceIds":["ins-test"]}`, "InstanceSet", []string{"ins-test"}},
 	} {
@@ -86,20 +87,23 @@ func TestInstanceSubAccountUinOutput(t *testing.T) {
 				args := append([]string{"instance", tc.name}, tc.args...)
 				data := syncedContractData(t, runAGSContractFixture(t, tc.action, tc.request, response, "json", args...))
 				var instances []map[string]json.RawMessage
-				if tc.name == "create" {
+				switch tc.name {
+				case "create":
 					var nested map[string]json.RawMessage
 					if err := json.Unmarshal(data[tc.resultKey], &nested); err != nil {
 						t.Fatal(err)
 					}
 					instances = []map[string]json.RawMessage{data, nested}
-				} else {
+				case "get":
+					instances = []map[string]json.RawMessage{data}
+				default:
 					if err := json.Unmarshal(data[tc.resultKey], &instances); err != nil || len(instances) != 1 {
 						t.Fatalf("expected one instance, got %s: %v", data[tc.resultKey], err)
 					}
 				}
 				for _, got := range instances {
 					if string(got["InstanceId"]) != `"ins-test"` || string(got["Status"]) != `"UNHEALTHY"` || string(got["SubAccountUin"]) != uinCase.want {
-						t.Errorf("instance ID, status, or UIN changed: %s (want UIN %q)", data[tc.resultKey], uinCase.want)
+						t.Errorf("instance ID, status, or UIN changed: ID=%s status=%s UIN=%s (want UIN %q)", got["InstanceId"], got["Status"], got["SubAccountUin"], uinCase.want)
 					}
 				}
 			})
