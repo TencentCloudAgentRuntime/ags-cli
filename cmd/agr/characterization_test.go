@@ -179,7 +179,7 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 	const toolFilterBlankValues = `Blank or whitespace-only entries (for example ["3321337994", " "]) return InvalidParameterValue.`
 	idleTTLDetails := []string{
 		"Idle cleanup for ordinary image pre-caches only.",
-		"The service ignores IdleTTL for image_volume.",
+		"Omit --idle-ttl for image_volume.",
 		"Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse.",
 		"Pass --idle-ttl inherit explicitly to restore inheritance.",
 	}
@@ -228,7 +228,9 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				"Combining UNHEALTHY with another status without RUNNING",
 				"returns InvalidParameter",
 				"RUNNING filter results may be displayed as UNHEALTHY",
-				"Keep Filters unchanged when continuing pagination",
+				"Use -o json and read the next cursor from .Data.Pagination.NextCursor",
+				`--need-total-count -o json`,
+				`--need-total-count --next-token '<token>' -o json`,
 				"Clear NextToken and restart from the first page when changing filters",
 				`[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]`,
 				`[{"Name":"Status","Values":["UNHEALTHY"]}]`,

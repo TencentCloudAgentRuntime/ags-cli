@@ -333,7 +333,7 @@ needs permission for `DescribeSandboxInstances`. Use either positional IDs or
 ## Filter and paginate instances
 
 ```bash
-agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count -o json
 agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
 ```
 
@@ -345,11 +345,12 @@ with other statuses without `RUNNING`, such as `[PAUSED, UNHEALTHY]`, returns
 `InvalidParameter`.
 
 During a rolling release or rollback, use an equivalent lifecycle filter such as
-`[RUNNING]` or `[RUNNING, PAUSED]`. Continue the first query above with the
-returned cursor and the same filters, page size, and total-count option.
+`[RUNNING]` or `[RUNNING, PAUSED]`. Continue the first query above by reading the
+cursor from `.Data.Pagination.NextCursor` in the JSON output and passing it to
+`--next-token` with the same filters, `--max-results`, and `--need-total-count`.
 
 ```bash
-agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>'
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>' -o json
 ```
 
 When changing filters, clear `NextToken` and restart from the first page.
@@ -759,9 +760,10 @@ agr completion bash|zsh|fish|powershell
 
 Omit `--pre-cache-type` on `agr pre-cache-image-task create` to use the service
 default (`image`). The service applies `--idle-ttl` only to ordinary `image`
-pre-caches. Omitting it inherits the account cleanup policy for a new cache and
-preserves the existing TTL, including `0`, when reusing a cache. Pass
-`--idle-ttl inherit` explicitly to restore inheritance.
+pre-caches. Omit `--idle-ttl` for `image_volume`. Omitting it inherits the
+account cleanup policy for a new cache and preserves the existing TTL, including
+`0`, when reusing a cache. Pass `--idle-ttl inherit` explicitly to restore
+inheritance.
 
 For image volume pre-caching, create with
 `--pre-cache-type image_volume -o json`, then query with the returned image

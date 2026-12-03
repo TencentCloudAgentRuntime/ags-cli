@@ -58,7 +58,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Name:   "IdleTTL",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "idle-ttl", Flag: "idle-ttl", Usage: "Idle cleanup for ordinary image pre-caches only. The service ignores IdleTTL for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.", Values: []string{"inherit: use the account cleanup policy", "0: never auto-clean", "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"}, Type: command.FlagString},
+					{Name: "idle-ttl", Flag: "idle-ttl", Usage: "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.", Values: []string{"inherit: use the account cleanup policy", "0: never auto-clean", "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"}, Type: command.FlagString},
 				},
 			},
 		},

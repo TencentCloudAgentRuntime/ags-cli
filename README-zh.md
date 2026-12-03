@@ -300,7 +300,7 @@ agr instance lookup ins-xxxx ins-yyyy -o json --jq '.Data.InstanceSet[] | {Insta
 ## 实例列表的筛选和分页
 
 ```bash
-agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count -o json
 agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
 ```
 
@@ -311,11 +311,12 @@ agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
 服务端返回 `InvalidParameter`。
 
 滚动发布或回滚期间，请使用等价的生命周期筛选，例如 `[RUNNING]` 或
-`[RUNNING, PAUSED]`。对上面的第一条查询续页时，传入返回的分页游标，
-并保留原有的筛选条件、分页大小和总数选项。
+`[RUNNING, PAUSED]`。对上面的第一条查询续页时，从 JSON 输出的
+`.Data.Pagination.NextCursor` 读取分页游标并传给 `--next-token`，
+同时保留原有的筛选条件、`--max-results` 和 `--need-total-count`。
 
 ```bash
-agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>'
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>' -o json
 ```
 
 切换筛选条件时，清空 `NextToken`，从首页重新查询。
@@ -682,7 +683,8 @@ agr completion bash|zsh|fish|powershell
 ```
 
 `agr pre-cache-image-task create` 省略 `--pre-cache-type` 时，服务端默认使用 `image`。
-`--idle-ttl` 只适用于普通镜像预热（`image`）。省略该参数时，新缓存继承账号清理策略，
+`--idle-ttl` 只适用于普通镜像预热（`image`），创建 `image_volume` 任务时请省略
+`--idle-ttl`。省略该参数时，新缓存继承账号清理策略，
 复用已有缓存则保留其 TTL，包括 `0`。显式传入 `--idle-ttl inherit` 可恢复继承。
 
 创建镜像卷预热任务时传 `--pre-cache-type image_volume -o json`，再用创建结果中的

@@ -454,13 +454,13 @@
         },
         "instance.list": {
             "short": "List instances",
-            "long": "List sandbox instances with optional filters.\n\nIf a Status filter includes RUNNING and UNHEALTHY, filtering, pagination and total count are equivalent to omitting UNHEALTHY. This applies to both --offset/--limit and --max-results/--next-token. RUNNING results may be displayed as UNHEALTHY when live health observation is enabled. Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token). Combining UNHEALTHY with another status without RUNNING (for example, PAUSED with UNHEALTHY) returns InvalidParameter.\n\nDuring a rolling release or rollback, use an equivalent lifecycle filter such as [RUNNING] or [RUNNING, PAUSED]. Keep Filters unchanged when continuing pagination. Clear NextToken and restart from the first page when changing filters.",
+            "long": "List sandbox instances with optional filters.\n\nIf a Status filter includes RUNNING and UNHEALTHY, filtering, pagination and total count are equivalent to omitting UNHEALTHY. This applies to both --offset/--limit and --max-results/--next-token. RUNNING results may be displayed as UNHEALTHY when live health observation is enabled. Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token). Combining UNHEALTHY with another status without RUNNING (for example, PAUSED with UNHEALTHY) returns InvalidParameter.\n\nDuring a rolling release or rollback, use an equivalent lifecycle filter such as [RUNNING] or [RUNNING, PAUSED]. Use -o json and read the next cursor from .Data.Pagination.NextCursor; keep Filters, page size, and --need-total-count unchanged when continuing pagination. Clear NextToken and restart from the first page when changing filters.",
             "examples": [
                 "agr instance list",
                 "agr instance list --tool-id sdt-xxxx",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
-                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count",
-                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count --next-token '<token>'",
+                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count -o json",
+                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count --next-token '<token>' -o json",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
                 "agr instance list --offset 0 --limit 50",
                 "agr instance list --max-results 50 --need-total-count",
@@ -1006,10 +1006,10 @@
                     }
                 },
                 "IdleTTL": {
-                    "description": "Idle cleanup for ordinary image pre-caches only. The service ignores IdleTTL for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
+                    "description": "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
                     "inputs": {
                         "idle-ttl": {
-                            "usage": "Idle cleanup for ordinary image pre-caches only. The service ignores IdleTTL for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
+                            "usage": "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
                             "values": [
                                 "inherit: use the account cleanup policy",
                                 "0: never auto-clean",
