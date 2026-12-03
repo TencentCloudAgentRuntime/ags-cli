@@ -125,6 +125,7 @@ func TestCharacterization_PublicCommandSurface(t *testing.T) {
 		{command: "pre-cache-image-task.create", use: "create --image <image> --image-registry-type <type>", flags: map[string]flagExpectation{
 			"image":               {typ: "string"},
 			"image-registry-type": {typ: "string"},
+			"idle-ttl":            {typ: "string"},
 			"request":             {typ: "string"},
 		}},
 		{command: "pre-cache-image-task.get", use: "get [image-digest] [flags]", flags: map[string]flagExpectation{
@@ -214,13 +215,31 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				"Format:",
 				`[{"Name":"<field>","Values":["<value1>","<value2>"]}]`,
 				"Status (persisted): STARTING, RUNNING, STARTING_FAILED, PAUSING, PAUSED, PAUSE_FAILED, RESUME_FAILED, FORK_FAILED, STOPPING, STOPPED, STOPPING_FAILED, FAILED",
-				"Status (derived): UNHEALTHY; use it as the sole Status value; --limit/--offset are ignored",
+				"and UNHEALTHY, filtering, pagination and total count are equivalent to omitting UNHEALTHY",
+				"Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token)",
+				"Combining UNHEALTHY with another status without RUNNING",
+				"returns InvalidParameter",
 				"RUNNING filter results may be displayed as UNHEALTHY",
+				"Keep Filters unchanged when continuing pagination",
+				"Clear NextToken and restart from the first page when changing filters",
+				`[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]`,
+				`[{"Name":"Status","Values":["UNHEALTHY"]}]`,
 				"--max-results int",
 				"--next-token string",
 				"--need-total-count",
 			},
 			notContains: []string{"STOP_FAILED"},
+		},
+		{
+			command: "tool.list",
+			contains: []string{
+				"Filters across dimensions are intersected",
+				"each dimension accepts multiple string values",
+				"ToolId and SubAccountUin each require at least one non-blank value",
+				"InvalidParameterValue",
+				"the service queries by those IDs and ignores Filters",
+				`[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolType","Values":["browser"]},{"Name":"SubAccountUin","Values":["3321337994"]}]`,
+			},
 		},
 		{
 			command: "tool.update",
@@ -250,6 +269,10 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				"--image string",
 				"--image-registry-type string",
 				"--pre-cache-type string",
+				"--idle-ttl string",
+				"inherit: use the account cleanup policy (service default)",
+				"0: never auto-clean",
+				"<positive-int><m|h|d>",
 				"Image registry type: enterprise, personal, or custom (required)",
 			},
 		},
@@ -331,6 +354,7 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				"generate-skeleton":   {typ: "bool"},
 				"image":               {typ: "string"},
 				"image-registry-type": {typ: "string"},
+				"idle-ttl":            {typ: "string"},
 			},
 		},
 		{
@@ -345,6 +369,11 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 		{
 			command: "instance.list",
 			want: map[string]schemaFlagExpectation{
+				"filters": {typ: "json", values: []string{
+					"Status (derived): Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token)",
+					"Status (mixed): With RUNNING, omitting UNHEALTHY gives the same filtering, pagination and total count",
+					"Status (invalid): Combining UNHEALTHY with another status without RUNNING returns InvalidParameter",
+				}},
 				"max-results":       {typ: "integer"},
 				"next-token":        {typ: "string"},
 				"need-total-count":  {typ: "bool"},
@@ -376,6 +405,11 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 		{
 			command: "tool.list",
 			want: map[string]schemaFlagExpectation{
+				"filters": {typ: "json", values: []string{
+					"ToolId: tool IDs, with at least one non-blank value or InvalidParameterValue",
+					"ToolType: browser, code-interpreter, custom, computer, mobile",
+					"SubAccountUin: sub-account UINs, with at least one non-blank value or InvalidParameterValue",
+				}},
 				"request":           {typ: "string"},
 				"generate-skeleton": {typ: "bool"},
 			},
@@ -468,6 +502,8 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				}
 				requireCliFlag(t, schema, "Image", "image")
 				requireCliFlag(t, schema, "ImageRegistryType", "image-registry-type")
+				requireCliFlag(t, schema, "IdleTTL", "idle-ttl")
+				requirePropertyType(t, schema, "IdleTTL", "string")
 			}
 			if tc.command == "pre-cache-image-task.get" {
 				requireFlagAbsent(t, schema, "image-digest")
@@ -500,6 +536,14 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				}
 			}
 			if tc.command == "instance.list" {
+				for _, example := range []string{
+					`agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]'`,
+					`agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'`,
+				} {
+					if !containsString(schema.Flags["filters"].Examples, example) {
+						t.Errorf("filter schema missing example %q", example)
+					}
+				}
 				requireCliFlag(t, schema, "MaxResults", "max-results")
 				requirePropertyType(t, schema, "MaxResults", "integer")
 				requireCliFlag(t, schema, "NextToken", "next-token")
@@ -517,6 +561,15 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				}
 				if !found {
 					t.Fatalf("schema %s is missing a token pagination continuation example", tc.command)
+				}
+			}
+			if tc.command == "tool.list" {
+				if !strings.Contains(schema.Flags["tool-ids"].Description, "--tool-ids takes precedence over Filters") {
+					t.Error("tool-ids schema omits precedence over Filters")
+				}
+				const example = `agr tool list --filters '[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolType","Values":["browser"]},{"Name":"SubAccountUin","Values":["3321337994"]}]'`
+				if !containsString(schema.Flags["filters"].Examples, example) {
+					t.Errorf("filter schema missing example %q", example)
 				}
 			}
 			if tc.command == "instance.exec" {

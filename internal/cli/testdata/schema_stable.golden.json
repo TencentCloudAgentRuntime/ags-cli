@@ -3770,6 +3770,8 @@
           "agr instance list",
           "agr instance list --tool-id sdt-xxxx",
           "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
+          "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count",
+          "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
           "agr instance list --offset 0 --limit 50",
           "agr instance list --max-results 50 --need-total-count",
           "agr instance list --max-results 50 --next-token '\u003ctoken\u003e' --need-total-count",
@@ -3817,6 +3819,8 @@
             "Examples": [
               "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
               "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"STARTING\"]}]'",
+              "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]'",
+              "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
               "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]},{\"Name\":\"ToolName\",\"Values\":[\"my-tool\"]}]'"
             ],
             "Format": "[{\"Name\":\"\u003cfield\u003e\",\"Values\":[\"\u003cvalue1\u003e\",\"\u003cvalue2\u003e\"]}]",
@@ -3824,7 +3828,9 @@
             "Type": "json",
             "Values": [
               "Status (persisted): STARTING, RUNNING, STARTING_FAILED, PAUSING, PAUSED, PAUSE_FAILED, RESUME_FAILED, FORK_FAILED, STOPPING, STOPPED, STOPPING_FAILED, FAILED",
-              "Status (derived): UNHEALTHY; use it as the sole Status value; --limit/--offset are ignored",
+              "Status (derived): Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token)",
+              "Status (mixed): With RUNNING, omitting UNHEALTHY gives the same filtering, pagination and total count",
+              "Status (invalid): Combining UNHEALTHY with another status without RUNNING returns InvalidParameter",
               "RUNNING filter results may be displayed as UNHEALTHY",
               "ToolName: tool name used to create the instance",
               "ToolId: tool ID"
@@ -4016,7 +4022,7 @@
           "Type": "object"
         },
         "RequiresAuth": true,
-        "Summary": "Look up instances by ID",
+        "Summary": "Look up instances by ID. Live health may yield UNHEALTHY, with fallback to persisted status.",
         "SupportsDryRun": false,
         "SupportsJq": true,
         "SupportsJson": true,
@@ -5294,6 +5300,7 @@
         "CreatesResource": true,
         "Examples": [
           "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
+          "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",
           "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
           "agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json"
         ],
@@ -5328,6 +5335,16 @@
             ]
           },
           {
+            "Description": "Idle cleanup policy: inherit (service default), 0, or a positive duration such as 30m",
+            "Name": "idle-ttl",
+            "Type": "string",
+            "Values": [
+              "inherit: use the account cleanup policy (service default)",
+              "0: never auto-clean",
+              "\u003cpositive-int\u003e\u003cm|h|d\u003e: auto-clean after that idle duration, for example 30m"
+            ]
+          },
+          {
             "Description": "Complete request body as JSON, @file, or - for stdin",
             "Name": "request",
             "Type": "string"
@@ -5346,6 +5363,10 @@
         "RequestSchema": {
           "AdditionalProperties": false,
           "Properties": {
+            "IdleTTL": {
+              "CliFlag": "idle-ttl",
+              "Type": "string"
+            },
             "Image": {
               "CliFlag": "image",
               "Type": "string"
@@ -9409,7 +9430,9 @@
         ],
         "CreatesResource": false,
         "Examples": [
-          "agr tool list"
+          "agr tool list",
+          "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy",
+          "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"
         ],
         "Failures": [
           "INVALID_PAGINATION",
@@ -9424,7 +9447,7 @@
         ],
         "Flags": [
           {
-            "Description": "Filter by tool IDs",
+            "Description": "Filter by tool IDs. Non-empty --tool-ids takes precedence over Filters",
             "Examples": [
               "agr tool list --tool-ids sdt-xxxx",
               "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy"
@@ -9448,14 +9471,17 @@
             "Examples": [
               "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"code-interpreter\"]}]'",
               "agr tool list --filters '[{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'",
-              "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'"
+              "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'",
+              "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"
             ],
             "Format": "[{\"Name\":\"\u003cfield\u003e\",\"Values\":[\"\u003cvalue1\u003e\",\"\u003cvalue2\u003e\"]}]",
             "Name": "filters",
             "Type": "json",
             "Values": [
               "ToolName: exact tool name",
+              "ToolId: tool IDs, with at least one non-blank value or InvalidParameterValue",
               "ToolType: browser, code-interpreter, custom, computer, mobile",
+              "SubAccountUin: sub-account UINs, with at least one non-blank value or InvalidParameterValue",
               "Status: CREATING, ACTIVE, DELETING, FAILED"
             ]
           },

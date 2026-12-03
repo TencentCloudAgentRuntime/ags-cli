@@ -1,4 +1,4 @@
-// Package lookup provides precise instance lookups without live health polling.
+// Package lookup provides instance lookups by ID.
 package lookup
 
 import (

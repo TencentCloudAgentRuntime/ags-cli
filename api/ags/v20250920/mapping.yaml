@@ -437,6 +437,11 @@ actions:
     request: CreatePreCacheImageTaskRequest
     response: CreatePreCacheImageTaskResponse
     status: mapped
+    fields:
+      IdleTTL:
+        inputs:
+          - flag: idle-ttl
+            type: string
 
   DeletePreCacheImage:
     status: raw_only

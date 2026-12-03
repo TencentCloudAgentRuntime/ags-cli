@@ -436,8 +436,8 @@
             }
         },
         "instance.lookup": {
-            "short": "Look up instances by ID",
-            "long": "Look up 1 to 100 known sandbox instance IDs in the current region. Returns persisted lifecycle states without querying live container health, pagination, or a total count. Result order and duplicate handling are determined by the service; the CLI preserves the returned order. Missing, deleted, or inaccessible instances are omitted; an empty result is successful. Requests must include at least one ID. Direct API callers need permission for DescribeSandboxInstances. Use instance list for filtering and live health observations where enabled.",
+            "short": "Look up instances by ID. Live health may yield UNHEALTHY, with fallback to persisted status.",
+            "long": "Look up 1 to 100 known sandbox instance IDs in the current region. SandboxInstance.Status may be UNHEALTHY when live health observation is enabled. If live observation is disabled or unavailable, the service returns the persisted lifecycle state. The response has no pagination or total count. Result order and duplicate handling are determined by the service, and the CLI preserves the returned order. Missing, deleted, or inaccessible instances are omitted, and an empty result is successful. Requests must include at least one ID. Direct API callers need permission for DescribeSandboxInstances.",
             "examples": [
                 "agr instance lookup ins-xxxx -o text",
                 "agr instance lookup ins-xxxx ins-yyyy -o text",
@@ -454,11 +454,13 @@
         },
         "instance.list": {
             "short": "List instances",
-            "long": "List sandbox instances with optional filters.",
+            "long": "List sandbox instances with optional filters.\n\nIf a Status filter includes RUNNING and UNHEALTHY, filtering, pagination and total count are equivalent to omitting UNHEALTHY. This applies to both --offset/--limit and --max-results/--next-token. RUNNING results may be displayed as UNHEALTHY when live health observation is enabled. Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token). Combining UNHEALTHY with another status without RUNNING (for example, PAUSED with UNHEALTHY) returns InvalidParameter.\n\nDuring a rolling release or rollback, use an equivalent lifecycle filter such as [RUNNING] or [RUNNING, PAUSED]. Keep Filters unchanged when continuing pagination. Clear NextToken and restart from the first page when changing filters.",
             "examples": [
                 "agr instance list",
                 "agr instance list --tool-id sdt-xxxx",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
+                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count",
+                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
                 "agr instance list --offset 0 --limit 50",
                 "agr instance list --max-results 50 --need-total-count",
                 "agr instance list --max-results 50 --next-token '<token>' --need-total-count"
@@ -493,7 +495,9 @@
                             "format": "[{\"Name\":\"<field>\",\"Values\":[\"<value1>\",\"<value2>\"]}]",
                             "values": [
                                 "Status (persisted): STARTING, RUNNING, STARTING_FAILED, PAUSING, PAUSED, PAUSE_FAILED, RESUME_FAILED, FORK_FAILED, STOPPING, STOPPED, STOPPING_FAILED, FAILED",
-                                "Status (derived): UNHEALTHY; use it as the sole Status value; --limit/--offset are ignored",
+                                "Status (derived): Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token)",
+                                "Status (mixed): With RUNNING, omitting UNHEALTHY gives the same filtering, pagination and total count",
+                                "Status (invalid): Combining UNHEALTHY with another status without RUNNING returns InvalidParameter",
                                 "RUNNING filter results may be displayed as UNHEALTHY",
                                 "ToolName: tool name used to create the instance",
                                 "ToolId: tool ID"
@@ -501,6 +505,8 @@
                             "examples": [
                                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
                                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"STARTING\"]}]'",
+                                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]'",
+                                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
                                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]},{\"Name\":\"ToolName\",\"Values\":[\"my-tool\"]}]'"
                             ]
                         }
@@ -790,12 +796,18 @@
         },
         "tool.list": {
             "short": "List available tools",
+            "long": "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. ToolId and SubAccountUin each require at least one non-blank value when used, or the service returns InvalidParameterValue. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.",
+            "examples": [
+                "agr tool list",
+                "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy",
+                "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"
+            ],
             "fields": {
                 "ToolIds": {
-                    "description": "Filter by tool IDs.",
+                    "description": "When non-empty, top-level ToolIds takes precedence over Filters.",
                     "inputs": {
                         "tool-ids": {
-                            "usage": "Filter by tool IDs",
+                            "usage": "Filter by tool IDs. Non-empty --tool-ids takes precedence over Filters",
                             "format": "--tool-ids <id1> --tool-ids <id2>",
                             "examples": [
                                 "agr tool list --tool-ids sdt-xxxx",
@@ -805,20 +817,23 @@
                     }
                 },
                 "Filters": {
-                    "description": "Additional list filters.",
+                    "description": "The service intersects filter dimensions. Each dimension accepts multiple string values. Non-empty top-level ToolIds takes precedence.",
                     "inputs": {
                         "filters": {
                             "usage": "Additional filters as JSON array, @file, or - for stdin",
                             "format": "[{\"Name\":\"<field>\",\"Values\":[\"<value1>\",\"<value2>\"]}]",
                             "values": [
                                 "ToolName: exact tool name",
+                                "ToolId: tool IDs, with at least one non-blank value or InvalidParameterValue",
                                 "ToolType: browser, code-interpreter, custom, computer, mobile",
+                                "SubAccountUin: sub-account UINs, with at least one non-blank value or InvalidParameterValue",
                                 "Status: CREATING, ACTIVE, DELETING, FAILED"
                             ],
                             "examples": [
                                 "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"code-interpreter\"]}]'",
                                 "agr tool list --filters '[{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'",
-                                "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'"
+                                "agr tool list --filters '[{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"Status\",\"Values\":[\"ACTIVE\"]}]'",
+                                "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"
                             ]
                         }
                     }
@@ -988,11 +1003,25 @@
                             ]
                         }
                     }
+                },
+                "IdleTTL": {
+                    "description": "Idle cleanup policy. Omit to use the service default (inherit).",
+                    "inputs": {
+                        "idle-ttl": {
+                            "usage": "Idle cleanup policy: inherit (service default), 0, or a positive duration such as 30m",
+                            "values": [
+                                "inherit: use the account cleanup policy (service default)",
+                                "0: never auto-clean",
+                                "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"
+                            ]
+                        }
+                    }
                 }
             },
             "long": "Create an image or image volume pre-cache task. Omit --pre-cache-type to use the service default (image).\n\nFor image pre-caching, use the returned PreCacheImageId with get when supplied. For image volume pre-caching, use the returned ImageDigest, Image and ImageRegistryType with get and --pre-cache-type image_volume. List only shows ordinary image pre-cache resources.",
             "examples": [
                 "Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
+                "Example - Clean up the cached image after 30 minutes idle:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",
                 "Example - Pre-cache an image volume:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
                 "Example - Query image volume pre-caching with fields from create:\n  agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json"
             ]
@@ -1181,7 +1210,7 @@
                     }
                 }
             },
-            "long": "Describe an image pre-cache task using either --pre-cache-image-id or the image-digest positional argument together with --image and --image-registry-type.\n\n--pre-cache-type defaults to image. For image_volume, use the complete image triple; task ID lookup is not supported. ReadyTime is optional; when present it is the pre-caching completion timestamp.",
+            "long": "Describe an image pre-cache task using either --pre-cache-image-id or the image-digest positional argument together with --image and --image-registry-type.\n\n--pre-cache-type defaults to image. For image_volume, queries require the complete image triple. The response may include ReadyTime (pre-caching completion time), IdleTTL (idle cleanup policy), and ExpireTime (expected cleanup time).",
             "examples": [
                 "Example - Query by task ID:\n  agr pre-cache-image-task get --pre-cache-image-id cache-example -o json",
                 "Example - Query by image triple:\n  agr pre-cache-image-task get sha256:<digest> --image nginx:latest --image-registry-type personal -o json",
