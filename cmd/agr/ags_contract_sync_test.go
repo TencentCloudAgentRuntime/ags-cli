@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,24 +9,61 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
+
+const preCacheRequestWithIdleTTL = `{"Image":"example:latest","ImageRegistryType":"personal","IdleTTL":"30m"}`
 
 func TestPreCacheCreateIdleTTLWireValue(t *testing.T) {
 	const response = `{"PreCacheImageId":"cache-test","RequestId":"req-test"}`
-	for _, tc := range []struct{ name, ttl string }{
-		{"inherit", "inherit"},
-		{"never clean", "0"},
-		{"duration", "30m"},
-		{"omitted", ""},
+	const imageFields = `"Image":"example:latest","ImageRegistryType":"personal"`
+	for _, tc := range []struct {
+		name, request string
+		flags         []string
+	}{
+		{"inherit", `{` + imageFields + `,"IdleTTL":"inherit"}`, []string{"--idle-ttl", "inherit"}},
+		{"never clean", `{` + imageFields + `,"IdleTTL":"0"}`, []string{"--idle-ttl", "0"}},
+		{"duration", preCacheRequestWithIdleTTL, []string{"--idle-ttl", "30m"}},
+		{"omitted", `{` + imageFields + `}`, nil},
+		{"explicit empty", `{` + imageFields + `,"IdleTTL":""}`, []string{"--idle-ttl="}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"pre-cache-image-task", "create", "--image", "example:latest", "--image-registry-type", "personal"}
-			request := `{"Image":"example:latest","ImageRegistryType":"personal"`
-			if tc.ttl != "" {
-				args = append(args, "--idle-ttl", tc.ttl)
-				request += fmt.Sprintf(`,"IdleTTL":%q`, tc.ttl)
+			runAGSContractFixture(t, "CreatePreCacheImageTask", tc.request, response, "json", append(args, tc.flags...)...)
+		})
+	}
+	t.Run("request JSON", func(t *testing.T) {
+		runAGSContractFixture(t, "CreatePreCacheImageTask", preCacheRequestWithIdleTTL, response, "json",
+			"pre-cache-image-task", "create", "--request", preCacheRequestWithIdleTTL)
+	})
+}
+
+func TestPreCacheCreateIdleTTLRequestConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+	}{
+		{"non-empty", []string{"--idle-ttl", "0"}},
+		{"explicit empty", []string{"--idle-ttl="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+			args := []string{"pre-cache-image-task", "create", "--request", preCacheRequestWithIdleTTL}
+			out, stderr, err := runSnapshotCLI(t, server, "", append(args, tc.flags...)...)
+			if count := calls.Load(); count != 0 {
+				t.Errorf("conflicting flags made %d API calls, want 0", count)
 			}
-			runAGSContractFixture(t, "CreatePreCacheImageTask", request+"}", response, "json", args...)
+			var envelope output.Envelope
+			if exitCodeOf(err) != output.ExitUsage || json.Unmarshal(out, &envelope) != nil ||
+				envelope.Failure == nil || envelope.Failure.Code != "REQUEST_FLAG_CONFLICT" || envelope.Failure.Kind != output.KindUsage {
+				t.Fatalf("expected REQUEST_FLAG_CONFLICT with exit 2: %v\nstdout=%s\nstderr=%s", err, out, stderr)
+			}
 		})
 	}
 }

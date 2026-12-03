@@ -311,7 +311,13 @@ agr instance list --filters '[{"Name":"Status","Values":["UNHEALTHY"]}]'
 服务端返回 `InvalidParameter`。
 
 滚动发布或回滚期间，请使用等价的生命周期筛选，例如 `[RUNNING]` 或
-`[RUNNING, PAUSED]`。使用 `NextToken` 续页时保持 `Filters` 不变。
+`[RUNNING, PAUSED]`。对上面的第一条查询续页时，传入返回的分页游标，
+并保留原有的筛选条件、分页大小和总数选项。
+
+```bash
+agr instance list --filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]' --max-results 50 --need-total-count --next-token '<token>'
+```
+
 切换筛选条件时，清空 `NextToken`，从首页重新查询。
 
 ## 筛选沙箱工具
@@ -321,9 +327,10 @@ agr tool list --filters '[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolT
 ```
 
 服务端对多个筛选维度取交集，每个维度可传多个字符串。使用 `ToolId` 或
-`SubAccountUin` 筛选时，各自至少需要一个非空白值，否则服务端返回
-`InvalidParameterValue`。顶层 `--tool-ids`（`--request` 中的 `ToolIds`）
-非空时，服务端优先按顶层 ID 查询并忽略 `Filters`。
+`SubAccountUin` 筛选时，`Values` 数组必须非空，且每一项都必须是非空白字符串。
+只要有一项为空或仅包含空白字符，例如 `["3321337994", " "]`，服务端就会返回
+`InvalidParameterValue`。顶层 `--tool-ids`（`--request` 中的 `ToolIds`）非空时，
+服务端优先按顶层 ID 查询并忽略 `Filters`。
 
 ## 沙箱快照、恢复与实例克隆
 
@@ -675,6 +682,9 @@ agr completion bash|zsh|fish|powershell
 ```
 
 `agr pre-cache-image-task create` 省略 `--pre-cache-type` 时，服务端默认使用 `image`。
+`--idle-ttl` 只适用于普通镜像预热（`image`）。省略该参数时，新缓存继承账号清理策略，
+复用已有缓存则保留其 TTL，包括 `0`。显式传入 `--idle-ttl inherit` 可恢复继承。
+
 创建镜像卷预热任务时传 `--pre-cache-type image_volume -o json`，再用创建结果中的
 `ImageDigest`、`Image` 和 `ImageRegistryType` 查询：
 

@@ -175,6 +175,14 @@ func TestCharacterization_PublicCommandSurface(t *testing.T) {
 }
 
 func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
+	const toolFilterValues = "ToolId and SubAccountUin each require a non-empty Values array with every entry non-blank."
+	const toolFilterBlankValues = `Blank or whitespace-only entries (for example ["3321337994", " "]) return InvalidParameterValue.`
+	idleTTLDetails := []string{
+		"Idle cleanup for ordinary image pre-caches only.",
+		"The service ignores IdleTTL for image_volume.",
+		"Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse.",
+		"Pass --idle-ttl inherit explicitly to restore inheritance.",
+	}
 	root := contractRoot()
 	helpCases := []struct {
 		command     string
@@ -235,8 +243,8 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			contains: []string{
 				"Filters across dimensions are intersected",
 				"each dimension accepts multiple string values",
-				"ToolId and SubAccountUin each require at least one non-blank value",
-				"InvalidParameterValue",
+				toolFilterValues,
+				toolFilterBlankValues,
 				"the service queries by those IDs and ignores Filters",
 				`[{"Name":"ToolId","Values":["sdt-xxxx"]},{"Name":"ToolType","Values":["browser"]},{"Name":"SubAccountUin","Values":["3321337994"]}]`,
 			},
@@ -264,17 +272,17 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 		},
 		{
 			command: "pre-cache-image-task.create",
-			contains: []string{
+			contains: append([]string{
 				"Create an image or image volume pre-cache task",
 				"--image string",
 				"--image-registry-type string",
 				"--pre-cache-type string",
 				"--idle-ttl string",
-				"inherit: use the account cleanup policy (service default)",
+				"inherit: use the account cleanup policy",
 				"0: never auto-clean",
 				"<positive-int><m|h|d>",
 				"Image registry type: enterprise, personal, or custom (required)",
-			},
+			}, idleTTLDetails...),
 		},
 		{
 			command: "pre-cache-image-task.get",
@@ -406,9 +414,9 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			command: "tool.list",
 			want: map[string]schemaFlagExpectation{
 				"filters": {typ: "json", values: []string{
-					"ToolId: tool IDs, with at least one non-blank value or InvalidParameterValue",
+					"ToolId: tool IDs, non-empty Values array with every entry non-blank",
 					"ToolType: browser, code-interpreter, custom, computer, mobile",
-					"SubAccountUin: sub-account UINs, with at least one non-blank value or InvalidParameterValue",
+					"SubAccountUin: sub-account UINs, non-empty Values array with every entry non-blank",
 				}},
 				"request":           {typ: "string"},
 				"generate-skeleton": {typ: "bool"},
@@ -504,6 +512,11 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				requireCliFlag(t, schema, "ImageRegistryType", "image-registry-type")
 				requireCliFlag(t, schema, "IdleTTL", "idle-ttl")
 				requirePropertyType(t, schema, "IdleTTL", "string")
+				for _, detail := range idleTTLDetails {
+					if !strings.Contains(schema.Flags["idle-ttl"].Description, detail) {
+						t.Errorf("idle-ttl flag schema is missing %q", detail)
+					}
+				}
 			}
 			if tc.command == "pre-cache-image-task.get" {
 				requireFlagAbsent(t, schema, "image-digest")
@@ -550,20 +563,27 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				requirePropertyType(t, schema, "NextToken", "string")
 				requireCliFlag(t, schema, "NeedTotalCount", "need-total-count")
 				requirePropertyType(t, schema, "NeedTotalCount", "bool")
-				found := false
+				foundMixedContinuation := false
 				for _, example := range schema.Examples {
 					if strings.Contains(example, "--next-token") {
-						found = true
 						if !strings.Contains(example, "--max-results 50") || !strings.Contains(example, "--need-total-count") {
 							t.Fatalf("schema %s continuation example changes token pagination parameters: %q", tc.command, example)
 						}
+						if strings.Contains(example, `--filters '[{"Name":"Status","Values":["RUNNING","UNHEALTHY"]}]'`) {
+							foundMixedContinuation = true
+						}
 					}
 				}
-				if !found {
-					t.Fatalf("schema %s is missing a token pagination continuation example", tc.command)
+				if !foundMixedContinuation {
+					t.Fatalf("schema %s is missing a mixed-status continuation example", tc.command)
 				}
 			}
 			if tc.command == "tool.list" {
+				for _, detail := range []string{toolFilterValues, toolFilterBlankValues} {
+					if !strings.Contains(schema.Flags["filters"].Description, detail) {
+						t.Errorf("filters flag schema is missing %q", detail)
+					}
+				}
 				if !strings.Contains(schema.Flags["tool-ids"].Description, "--tool-ids takes precedence over Filters") {
 					t.Error("tool-ids schema omits precedence over Filters")
 				}

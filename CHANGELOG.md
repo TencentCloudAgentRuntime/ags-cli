@@ -5,8 +5,10 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
-- Set `--idle-ttl` on `pre-cache-image-task create` to inherit the account
-  cleanup policy, keep the cache indefinitely, or apply a custom idle duration.
+- Set `--idle-ttl` on `pre-cache-image-task create` for ordinary `image`
+  pre-caches. Omit it to inherit the account cleanup policy for a new cache or
+  preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`
+  to disable idle cleanup, or a duration to set a custom idle lifetime.
   `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
 
 ### Bug Fixes

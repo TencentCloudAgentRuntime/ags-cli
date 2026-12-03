@@ -460,6 +460,7 @@
                 "agr instance list --tool-id sdt-xxxx",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\"]}]'",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count",
+                "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"RUNNING\",\"UNHEALTHY\"]}]' --max-results 50 --need-total-count --next-token '<token>'",
                 "agr instance list --filters '[{\"Name\":\"Status\",\"Values\":[\"UNHEALTHY\"]}]'",
                 "agr instance list --offset 0 --limit 50",
                 "agr instance list --max-results 50 --need-total-count",
@@ -796,7 +797,7 @@
         },
         "tool.list": {
             "short": "List available tools",
-            "long": "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. ToolId and SubAccountUin each require at least one non-blank value when used, or the service returns InvalidParameterValue. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.",
+            "long": "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.",
             "examples": [
                 "agr tool list",
                 "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy",
@@ -817,16 +818,16 @@
                     }
                 },
                 "Filters": {
-                    "description": "The service intersects filter dimensions. Each dimension accepts multiple string values. Non-empty top-level ToolIds takes precedence.",
+                    "description": "The service intersects filter dimensions. Each dimension accepts multiple string values. ToolId and SubAccountUin each require a non-empty Values array with every entry non-blank. Blank or whitespace-only entries (for example [\"3321337994\", \" \"]) return InvalidParameterValue. Non-empty top-level ToolIds takes precedence.",
                     "inputs": {
                         "filters": {
-                            "usage": "Additional filters as JSON array, @file, or - for stdin",
+                            "usage": "Additional filters as a JSON array, @file, or - for stdin. ToolId and SubAccountUin each require a non-empty Values array with every entry non-blank. Blank or whitespace-only entries (for example [\"3321337994\", \" \"]) return InvalidParameterValue.",
                             "format": "[{\"Name\":\"<field>\",\"Values\":[\"<value1>\",\"<value2>\"]}]",
                             "values": [
                                 "ToolName: exact tool name",
-                                "ToolId: tool IDs, with at least one non-blank value or InvalidParameterValue",
+                                "ToolId: tool IDs, non-empty Values array with every entry non-blank",
                                 "ToolType: browser, code-interpreter, custom, computer, mobile",
-                                "SubAccountUin: sub-account UINs, with at least one non-blank value or InvalidParameterValue",
+                                "SubAccountUin: sub-account UINs, non-empty Values array with every entry non-blank",
                                 "Status: CREATING, ACTIVE, DELETING, FAILED"
                             ],
                             "examples": [
@@ -1005,12 +1006,12 @@
                     }
                 },
                 "IdleTTL": {
-                    "description": "Idle cleanup policy. Omit to use the service default (inherit).",
+                    "description": "Idle cleanup for ordinary image pre-caches only. The service ignores IdleTTL for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
                     "inputs": {
                         "idle-ttl": {
-                            "usage": "Idle cleanup policy: inherit (service default), 0, or a positive duration such as 30m",
+                            "usage": "Idle cleanup for ordinary image pre-caches only. The service ignores IdleTTL for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
                             "values": [
-                                "inherit: use the account cleanup policy (service default)",
+                                "inherit: use the account cleanup policy",
                                 "0: never auto-clean",
                                 "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"
                             ]
