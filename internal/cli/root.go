@@ -557,6 +557,7 @@ func initDefaultHelpFlags(cmd *cobra.Command) {
 // parseRawArgs reads flag occurrences without changing the live flag values.
 // Cobra resolves the command path, then pflag parses exactly the remaining args.
 func parseRawArgs(args []string, allowUnknown bool) rawArgs {
+	rootCmd.InitDefaultHelpCmd()
 	initDefaultHelpFlags(rootCmd)
 	target, remaining, findErr := rootCmd.Find(args)
 	raw := rawArgs{target: target, findErr: findErr}
@@ -885,7 +886,7 @@ func canSkipConfigDiskRead(raw rawArgs) bool {
 		return true
 	}
 	switch canonicalCommandID(raw.target) {
-	case "version", "schema", "explain", "completion":
+	case "help", "version", "schema", "explain", "completion":
 		return true
 	}
 	enabled, err := strconv.ParseBool(raw.flagValue("version"))

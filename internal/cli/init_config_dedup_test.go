@@ -226,7 +226,10 @@ func TestCanSkipConfigDiskRead(t *testing.T) {
 		{name: "schema json", args: []string{"schema", "-o", "json"}, want: true},
 		{name: "explain json", args: []string{"explain", "TIMEOUT", "-o", "json"}, want: true},
 		{name: "completion json", args: []string{"completion", "bash", "-o", "json"}, want: true},
-		{name: "help json", args: []string{"explain", "--help", "-o", "json"}, want: true},
+		{name: "help flag json", args: []string{"explain", "--help", "-o", "json"}, want: true},
+		{name: "help subcommand text", args: []string{"help", "version", "-o", "text"}, want: true},
+		{name: "help subcommand json", args: []string{"help", "version", "-o", "json"}, want: true},
+		{name: "help subcommand without output", args: []string{"help", "version"}, want: false},
 		{name: "no explicit output", args: []string{"version"}, want: false},
 		{name: "with config file", args: []string{"version", "-o", "json", "--config", "/tmp/x.toml"}, want: false},
 		{name: "with explicit empty config file", args: []string{"version", "-o", "json", "--config", ""}, want: false},
@@ -371,6 +374,7 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 		state := snapshotConfigTestState()
 		t.Cleanup(func() { restoreConfigTestState(state) })
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("TENCENTCLOUD_SECRET_ID", "")
 		t.Setenv("TENCENTCLOUD_SECRET_KEY", "")
 		t.Setenv("TENCENTCLOUD_TOKEN", "")
@@ -399,6 +403,28 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
+	isolatedEnv := func(homeDir string, extra ...string) []string {
+		strip := map[string]bool{
+			"HOME":                    true,
+			"USERPROFILE":             true,
+			"TENCENTCLOUD_SECRET_ID":  true,
+			"TENCENTCLOUD_SECRET_KEY": true,
+			"TENCENTCLOUD_TOKEN":      true,
+			"AGR_CONFIG":              true,
+			"AGR_DEBUG":               true,
+			"AGR_OUTPUT":              true,
+		}
+		env := make([]string, 0, len(os.Environ())+len(extra)+2)
+		for _, kv := range os.Environ() {
+			if k, _, ok := strings.Cut(kv, "="); ok && strip[k] {
+				continue
+			}
+			env = append(env, kv)
+		}
+		env = append(env, "HOME="+homeDir, "USERPROFILE="+homeDir)
+		return append(env, extra...)
+	}
+
 	for _, tc := range []struct {
 		name   string
 		secret string
@@ -408,31 +434,37 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 		{
 			name:   "config secret json",
 			secret: cfgValue,
-			env:    []string{"HOME=" + home},
+			env:    isolatedEnv(home),
 			args:   []string{"schema", cfgValue, "-o", "json"},
 		},
 		{
 			name:   "config secret text",
 			secret: cfgValue,
-			env:    []string{"HOME=" + home},
+			env:    isolatedEnv(home),
 			args:   []string{"schema", cfgValue, "-o", "text"},
+		},
+		{
+			name:   "config secret help subcommand",
+			secret: cfgValue,
+			env:    isolatedEnv(home),
+			args:   []string{"help", cfgValue, "-o", "json"},
 		},
 		{
 			name:   "env secret json",
 			secret: envValue,
-			env:    []string{"HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=" + envValue},
+			env:    isolatedEnv(t.TempDir(), "TENCENTCLOUD_SECRET_ID="+envValue),
 			args:   []string{"schema", envValue, "-o", "json"},
 		},
 		{
 			name:   "env secret text",
 			secret: envValue,
-			env:    []string{"HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=" + envValue},
+			env:    isolatedEnv(t.TempDir(), "TENCENTCLOUD_SECRET_ID="+envValue),
 			args:   []string{"schema", envValue, "-o", "text"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(bin, tc.args...)
-			cmd.Env = append(os.Environ(), tc.env...)
+			cmd.Env = tc.env
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr

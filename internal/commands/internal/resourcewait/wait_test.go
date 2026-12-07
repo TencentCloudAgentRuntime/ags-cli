@@ -3,7 +3,10 @@ package resourcewait
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 func TestDefaults(t *testing.T) {
@@ -543,6 +547,143 @@ func TestWaitStopsWhenParentContextIsCanceled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
+}
+
+func TestWaitRetriesTransientRateLimitAcrossConcurrentWaiters(t *testing.T) {
+	// Simulate 7 concurrent waiters sharing a strict per-window rate limit so
+	// several read-only polls hit RequestLimitExceeded before succeeding.
+	const (
+		waiters       = 7
+		windowBudget  = 6
+		windowLength  = 15 * time.Millisecond
+		successOnCall = 3
+	)
+	var (
+		mu          sync.Mutex
+		windowStart = time.Now()
+		windowCount int
+		throttled   atomic.Int32
+	)
+	pollCounts := make([]atomic.Int32, waiters)
+
+	var wg sync.WaitGroup
+	errs := make([]error, waiters)
+	for i := range waiters {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			id := fmt.Sprintf("ins-%d", idx)
+			_, errs[idx] = WaitForInstanceWithPolicy(
+				context.Background(),
+				id,
+				func(context.Context, string) (*ags.SandboxInstance, error) {
+					mu.Lock()
+					now := time.Now()
+					if now.Sub(windowStart) >= windowLength {
+						windowStart = now
+						windowCount = 0
+					}
+					if windowCount >= windowBudget {
+						mu.Unlock()
+						throttled.Add(1)
+						if idx%2 == 0 {
+							return nil, output.NewCLIError(&output.Failure{
+								Code:      "RequestLimitExceeded",
+								Kind:      output.KindRateLimit,
+								Message:   "rate limited",
+								Retryable: true,
+							})
+						}
+						return nil, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded.UinLimitExceeded", "rate limited", "req-1")
+					}
+					windowCount++
+					mu.Unlock()
+
+					n := pollCounts[idx].Add(1)
+					status := "STARTING"
+					if n >= successOnCall {
+						status = "RUNNING"
+					}
+					return &ags.SandboxInstance{Status: &status}, nil
+				},
+				InstancePolicy(OperationCreate),
+				Options{
+					InitialInterval: 5 * time.Millisecond,
+					Interval:        20 * time.Millisecond,
+					JitterFraction:  DefaultJitterFraction,
+					Timeout:         2 * time.Second,
+				},
+			)
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("waiter %d failed on transient rate limit: %v", i, err)
+		}
+	}
+	if throttled.Load() == 0 {
+		t.Fatal("expected test to exercise at least one RequestLimitExceeded response")
+	}
+}
+
+func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testing.T) {
+	t.Run("sustained rate limit times out cleanly", func(t *testing.T) {
+		var calls int
+		_, err := WaitForInstanceWithPolicy(
+			context.Background(),
+			"ins-1",
+			func(context.Context, string) (*ags.SandboxInstance, error) {
+				calls++
+				return nil, output.NewCLIError(&output.Failure{
+					Code:      "RequestLimitExceeded",
+					Kind:      output.KindRateLimit,
+					Message:   "rate limited",
+					Retryable: true,
+				})
+			},
+			InstancePolicy(OperationCreate),
+			Options{
+				InitialInterval: 5 * time.Millisecond,
+				Interval:        10 * time.Millisecond,
+				Timeout:         25 * time.Millisecond,
+			},
+		)
+		assertWaitError(t, err, "WAIT_TIMEOUT", "", OperationCreate)
+		if calls < 2 {
+			t.Fatalf("calls = %d, want >= 2 before timeout", calls)
+		}
+	})
+
+	t.Run("quota LimitExceeded fails immediately without retrying", func(t *testing.T) {
+		var calls int
+		_, err := WaitForInstanceWithPolicy(
+			context.Background(),
+			"ins-1",
+			func(context.Context, string) (*ags.SandboxInstance, error) {
+				calls++
+				return nil, output.NewCLIError(&output.Failure{
+					Code:      "LimitExceeded.Quota",
+					Kind:      output.KindRateLimit,
+					Message:   "quota exceeded",
+					Retryable: true,
+				})
+			},
+			InstancePolicy(OperationCreate),
+			Options{
+				InitialInterval: 5 * time.Millisecond,
+				Interval:        20 * time.Millisecond,
+				Timeout:         200 * time.Millisecond,
+			},
+		)
+		if err == nil {
+			t.Fatal("expected quota error to fail immediately")
+		}
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1 (non-throttle error must not retry)", calls)
+		}
+	})
 }
 
 func instanceStatusGetter(status string) func(context.Context, string) (*ags.SandboxInstance, error) {

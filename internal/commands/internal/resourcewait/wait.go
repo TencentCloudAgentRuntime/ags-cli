@@ -3,6 +3,7 @@ package resourcewait
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 const (
@@ -390,6 +392,18 @@ func waitFor[T any](
 			if policy.NotFoundIsSuccess && options.IsNotFound != nil && options.IsNotFound(err) {
 				return zero, nil
 			}
+			// Read-only status queries can hit transient API throttling when
+			// multiple --wait callers run concurrently. Back off and retry
+			// within the existing wait deadline rather than abandoning an
+			// in-flight server mutation.
+			if isRateLimitPollError(err) {
+				delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
+				if waitErr := waitForNextPoll(waitCtx, delay); waitErr != nil {
+					return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
+				}
+				interval = nextBackoffInterval(interval, options.Interval)
+				continue
+			}
 			return zero, annotateWaitError(err, resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt)
 		}
 
@@ -424,6 +438,22 @@ func nextBackoffInterval(current, maxInterval time.Duration) time.Duration {
 		return maxInterval
 	}
 	return current * 2
+}
+
+func isRateLimitPollError(err error) bool {
+	var cliErr *output.CLIError
+	if errors.As(err, &cliErr) && cliErr.Failure != nil {
+		return isRequestLimitExceededCode(cliErr.Failure.Code)
+	}
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	if errors.As(err, &sdkErr) {
+		return isRequestLimitExceededCode(sdkErr.GetCode())
+	}
+	return false
+}
+
+func isRequestLimitExceededCode(code string) bool {
+	return code == "RequestLimitExceeded" || strings.HasPrefix(code, "RequestLimitExceeded.")
 }
 
 func jitteredInterval(interval, maxInterval time.Duration, fraction float64) time.Duration {
