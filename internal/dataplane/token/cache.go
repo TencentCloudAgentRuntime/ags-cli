@@ -13,6 +13,7 @@ package token
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,6 +34,10 @@ const (
 	// lockRetryDelay is the interval between lock acquisition attempts.
 	lockRetryDelay = 100 * time.Millisecond
 )
+
+// errCorruptCache marks unparseable cache content so readers can distinguish it
+// from missing or unreadable files and fall back to the locked quarantine path.
+var errCorruptCache = errors.New("token cache is corrupted")
 
 // TokenEntry represents a cached access token
 type TokenEntry struct {
@@ -86,6 +91,38 @@ func (c *Cache) withLock(fn func() error) error {
 	}
 	defer func() { _ = fl.Unlock() }()
 	return fn()
+}
+
+// readUnlocked reads the cache file without acquiring the file lock. Writes are
+// published with an atomic rename, so a concurrent reader observes either the
+// previous or the next complete file. Corruption is reported as an error so the
+// caller can retry under the lock and run the quarantine path.
+func (c *Cache) readUnlocked() (*CacheData, error) {
+	if info, err := os.Lstat(c.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("token cache file is a symlink (rejected for security): %s", c.path)
+	}
+	data, err := os.ReadFile(c.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &CacheData{
+				Version: CacheVersion,
+				Tokens:  make(map[string]*TokenEntry),
+			}, nil
+		}
+		return nil, fmt.Errorf("failed to read cache file: %w", err)
+	}
+
+	var cache CacheData
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return nil, fmt.Errorf("%w: %w", errCorruptCache, err)
+	}
+	if cache.Version < CacheVersion {
+		cache.Version = CacheVersion
+	}
+	if cache.Tokens == nil {
+		cache.Tokens = make(map[string]*TokenEntry)
+	}
+	return &cache, nil
 }
 
 // loadLocked reads the cache file and returns the cache data.
@@ -169,21 +206,15 @@ func (c *Cache) saveLocked(cache *CacheData) error {
 // Get retrieves the access token for an instance.
 // Returns the token and true if found, empty string and false otherwise.
 func (c *Cache) Get(instanceID string) (string, bool) {
-	var token string
-	var found bool
-	_ = c.withLock(func() error {
-		cache, err := c.loadLocked()
-		if err != nil {
-			return err
-		}
-		entry, ok := cache.Tokens[instanceID]
-		if ok && entry != nil {
-			token = entry.AccessToken
-			found = true
-		}
-		return nil
-	})
-	return token, found
+	cache, err := c.read()
+	if err != nil {
+		return "", false
+	}
+	entry, ok := cache.Tokens[instanceID]
+	if !ok || entry == nil {
+		return "", false
+	}
+	return entry.AccessToken, true
 }
 
 // Set stores the access token for an instance.
@@ -226,17 +257,31 @@ func (c *Cache) Clear() error {
 
 // List returns all cached instance IDs.
 func (c *Cache) List() ([]string, error) {
-	var ids []string
+	cache, err := c.read()
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(cache.Tokens))
+	for id := range cache.Tokens {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (c *Cache) read() (*CacheData, error) {
+	if lockFreeReadSupported {
+		cache, err := c.readUnlocked()
+		if !errors.Is(err, errCorruptCache) {
+			return cache, err
+		}
+		// Recheck under the lock before quarantining a file a writer may
+		// already have replaced.
+	}
+	var cache *CacheData
 	err := c.withLock(func() error {
-		cache, err := c.loadLocked()
-		if err != nil {
-			return err
-		}
-		ids = make([]string, 0, len(cache.Tokens))
-		for id := range cache.Tokens {
-			ids = append(ids, id)
-		}
-		return nil
+		var err error
+		cache, err = c.loadLocked()
+		return err
 	})
-	return ids, err
+	return cache, err
 }

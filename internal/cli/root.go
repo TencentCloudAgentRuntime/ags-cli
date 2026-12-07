@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -43,6 +44,11 @@ var (
 	configCommandErr error
 	configuredOutput string
 )
+
+// configInitLoader loads configuration from defaults, file, and environment.
+// It is injectable so tests can count how often a single command run reaches
+// the filesystem.
+var configInitLoader = config.Init
 
 var rootCmd = &cobra.Command{
 	Use:           "agr",
@@ -214,7 +220,24 @@ func Execute() {
 	rootCmd.InitDefaultHelpCmd()
 	args := os.Args[1:]
 	raw := parseRawArgs(args, true)
+	// Raw-argument values are applied before Cobra parses, so "explicitly set"
+	// must be tracked here rather than read from PersistentFlags().Changed.
+	cloudEndpointExplicit = false
+	debugFlagExplicit = false
 	applyRawGlobalArgs(raw)
+
+	// Config deduplication and the offline fast path apply to one command run
+	// only, so they can never leak a stale configuration into a later in-process
+	// Execute() (tests re-run commands in the same process).
+	execConfigScopeActive = true
+	execConfigLoaded = false
+	execConfigSkipDiskRead = canSkipConfigDiskRead(raw)
+	defer func() {
+		execConfigScopeActive = false
+		execConfigLoaded = false
+		execConfigSkipDiskRead = false
+	}()
+
 	initConfig()
 	startDebugLog()
 	defer closeDebugLog()
@@ -637,6 +660,10 @@ func hasExplicitJSONOutput(cmd *cobra.Command) bool {
 // A raw --debug value overrides AGR_DEBUG before Cobra parses flags.
 var debugFlagExplicit bool
 
+// A raw --cloud-endpoint value is applied before Cobra parses flags, so an
+// explicit empty or non-default endpoint must be tracked alongside the value.
+var cloudEndpointExplicit bool
+
 func applyRawErrorFlags(raw rawArgs) {
 	for _, flag := range raw.flags {
 		switch flag.name {
@@ -668,6 +695,7 @@ func applyRawGlobalArgs(raw rawArgs) {
 			domain = flag.value
 		case "cloud-endpoint":
 			cloudEndpoint = flag.value
+			cloudEndpointExplicit = true
 		case "debug":
 			// Invalid values are left for Cobra to reject.
 			if value, err := strconv.ParseBool(flag.value); err == nil {
@@ -754,27 +782,29 @@ func shouldSkipConfigPreflight(cmd *cobra.Command) bool {
 }
 
 func initConfig() {
+	applyEnvBehaviorFlags()
+	if execConfigScopeActive {
+		if execConfigLoaded && currentGlobalFlagSnapshot() == execConfigSnapshot {
+			// Execute() already ran initConfig(): Cobra's OnInitialize hook and
+			// the help callback must not reload the file.
+			return
+		}
+		defer func() {
+			execConfigLoaded = true
+			execConfigSnapshot = currentGlobalFlagSnapshot()
+		}()
+	}
 	configInitErr = nil
 	configBasicsErr = nil
 	configCommandErr = nil
 	configuredOutput = ""
 	config.SetConfigFile(cfgFile)
-	if err := config.Init(); err != nil {
-		configInitErr = output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err)
-	}
-	// Merge env vars into interactive/color flags
-	if os.Getenv("NO_COLOR") != "" {
-		noColor = true
-	}
-	if os.Getenv("TERM") == "dumb" {
-		noColor = true
-		nonInteractive = true
-	}
-	if os.Getenv("AGR_NON_INTERACTIVE") == "1" {
-		nonInteractive = true
-	}
-	if os.Getenv("AGR_DEBUG") == "1" && !debugFlagExplicit || debugLogFlag != "" {
-		debugFlag = true
+	// Offline commands with an explicit -o cannot observe anything from
+	// ~/.agr/config.toml, so they do not read it at all.
+	if !execConfigSkipDiskRead {
+		if err := configInitLoader(); err != nil {
+			configInitErr = output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err)
+		}
 	}
 
 	if secretID != "" {
@@ -792,7 +822,7 @@ func initConfig() {
 	if domain != "" {
 		config.SetDomain(domain)
 	}
-	if rootCmd.PersistentFlags().Changed("cloud-endpoint") {
+	if rootCmd.PersistentFlags().Changed("cloud-endpoint") || cloudEndpointExplicit {
 		config.SetCloudEndpoint(cloudEndpoint)
 	}
 	configuredOutput = config.GetOutput()
@@ -820,8 +850,99 @@ func initConfig() {
 	}
 }
 
+func applyEnvBehaviorFlags() {
+	dumbTerminal := os.Getenv("TERM") == "dumb"
+	noColor = noColor || dumbTerminal || os.Getenv("NO_COLOR") != ""
+	nonInteractive = nonInteractive || dumbTerminal || os.Getenv("AGR_NON_INTERACTIVE") == "1"
+	debugFlag = effectiveDebug()
+}
+
+func effectiveDebug() bool {
+	return debugFlag || debugLogFlag != "" || (!debugFlagExplicit && os.Getenv("AGR_DEBUG") == "1")
+}
+
 // RootCmd returns the configured root cobra command. Maintainer-only
 // tools (e.g. cmd/internal/docgen) use this entry point to render
 // markdown / man pages without exposing a user-facing `agr docs`
 // command (NextPlan §9.5).
 func RootCmd() *cobra.Command { return rootCmd }
+
+// canSkipConfigDiskRead reports whether this command run does not depend on the
+// contents of the config file: an offline command, no --config, and an explicit
+// -o so config/env output cannot change what it prints. Nothing else in these
+// commands reads region, domain, credentials, or sandbox defaults.
+func canSkipConfigDiskRead(raw rawArgs) bool {
+	if raw.findErr != nil || raw.parseErr != nil || cfgFile != "" || outputFmt == "" ||
+		slices.ContainsFunc(raw.flags, func(flag rawFlag) bool { return flag.name == "config" }) {
+		return false
+	}
+	// Diagnostics print the resolved region/domain/endpoint, so they need the
+	// real file values.
+	if effectiveDebug() {
+		return false
+	}
+	if raw.hasEnabledHelpFlag() {
+		return true
+	}
+	switch canonicalCommandID(raw.target) {
+	case "version", "schema", "explain", "completion":
+		return true
+	}
+	enabled, err := strconv.ParseBool(raw.flagValue("version"))
+	return raw.target == rootCmd && err == nil && enabled
+}
+
+// globalFlagSnapshot captures the inputs that affect configuration loading and
+// overrides. Environment-driven behavior flags are reapplied on every call.
+type globalFlagSnapshot struct {
+	cfgFile              string
+	outputFmt            string
+	region               string
+	domain               string
+	cloudEndpoint        string
+	cloudEndpointChanged bool
+	secretID             string
+	secretKey            string
+	tokenFlag            string
+	skipDiskRead         bool
+}
+
+// executeConfigScope bounds config deduplication to one Execute() invocation.
+// Direct rootCmd.ExecuteC() calls in tests stay outside the scope so each
+// initConfig() still reloads the file they just wrote or the env they just set.
+var (
+	execConfigScopeActive  bool
+	execConfigLoaded       bool
+	execConfigSnapshot     globalFlagSnapshot
+	execConfigSkipDiskRead bool
+	redactionConfigMu      sync.Mutex
+)
+
+// ensureSecretsLoadedForRedaction lazily loads config and credential env vars
+// when an error/redaction path runs after an offline command skipped config
+// disk reads on startup. Success paths stay zero-disk-read.
+func ensureSecretsLoadedForRedaction() {
+	redactionConfigMu.Lock()
+	defer redactionConfigMu.Unlock()
+	if !execConfigScopeActive || !execConfigSkipDiskRead {
+		return
+	}
+	execConfigSkipDiskRead = false
+	config.SetConfigFile(cfgFile)
+	_ = configInitLoader()
+}
+
+func currentGlobalFlagSnapshot() globalFlagSnapshot {
+	return globalFlagSnapshot{
+		cfgFile:              cfgFile,
+		outputFmt:            outputFmt,
+		region:               region,
+		domain:               domain,
+		cloudEndpoint:        cloudEndpoint,
+		cloudEndpointChanged: rootCmd.PersistentFlags().Changed("cloud-endpoint") || cloudEndpointExplicit,
+		secretID:             secretID,
+		secretKey:            secretKey,
+		tokenFlag:            tokenFlag,
+		skipDiskRead:         execConfigSkipDiskRead,
+	}
+}

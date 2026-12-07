@@ -14,7 +14,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 	"github.com/spf13/cobra"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -394,7 +393,6 @@ func printTableWithPagination(w io.Writer, headers []string, rows [][]string, sh
 // PascalCase converters
 // ═══════════════════════════════════════════════════════════════════════════
 
-func strPtr(s string) *string { return &s }
 func int64Ptr(i int64) *int64 { return &i }
 
 func derefString(s *string) string {
@@ -409,71 +407,6 @@ func derefInt64(i *int64) int {
 		return 0
 	}
 	return int(*i)
-}
-
-func isAuthModeNone(authMode *string) bool {
-	return authMode != nil && *authMode == "NONE"
-}
-
-func sdkTagsToMap(tags []*ags.Tag) map[string]string {
-	result := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		if tag != nil && tag.Key != nil && tag.Value != nil {
-			result[*tag.Key] = *tag.Value
-		}
-	}
-	return result
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Canonical resource converters — shared by list and get commands
-// ═══════════════════════════════════════════════════════════════════════════
-
-func toCanonicalInstanceData(inst *ags.SandboxInstance) map[string]any {
-	data := map[string]any{
-		"InstanceId":          derefString(inst.InstanceId),
-		"ToolId":              derefString(inst.ToolId),
-		"ToolName":            derefString(inst.ToolName),
-		"Status":              derefString(inst.Status),
-		"Persistent":          inst.Persistent,
-		"TimeoutSeconds":      inst.TimeoutSeconds,
-		"ExpiresAt":           derefString(inst.ExpiresAt),
-		"StopReason":          derefString(inst.StopReason),
-		"CreateTime":          derefString(inst.CreateTime),
-		"MountOptions":        inst.MountOptions,
-		"CustomConfiguration": inst.CustomConfiguration,
-		"NetworkMode":         derefString(inst.NetworkMode),
-		"Metadata":            inst.Metadata,
-		"AuthMode":            derefString(inst.AuthMode),
-	}
-	if inst.UpdateTime != nil {
-		data["UpdateTime"] = derefString(inst.UpdateTime)
-	}
-	if inst.TimeoutSeconds != nil {
-		data["TimeoutSeconds"] = *inst.TimeoutSeconds
-	}
-	return data
-}
-
-func toCanonicalToolData(t *ags.SandboxTool) map[string]any {
-	return map[string]any{
-		"ToolId":                derefString(t.ToolId),
-		"ToolName":              derefString(t.ToolName),
-		"ToolType":              derefString(t.ToolType),
-		"Status":                derefString(t.Status),
-		"StatusReason":          derefString(t.StatusReason),
-		"Persistent":            t.Persistent,
-		"DefaultTimeoutSeconds": t.DefaultTimeoutSeconds,
-		"NetworkConfiguration":  t.NetworkConfiguration,
-		"Description":           derefString(t.Description),
-		"Tags":                  sdkTagsToMap(t.Tags),
-		"CreateTime":            derefString(t.CreateTime),
-		"UpdateTime":            derefString(t.UpdateTime),
-		"RoleArn":               derefString(t.RoleArn),
-		"StorageMounts":         t.StorageMounts,
-		"CustomConfiguration":   t.CustomConfiguration,
-		"LogConfiguration":      t.LogConfiguration,
-	}
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

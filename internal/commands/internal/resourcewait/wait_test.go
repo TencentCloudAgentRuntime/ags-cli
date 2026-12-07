@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -16,9 +17,153 @@ func TestDefaults(t *testing.T) {
 	if DefaultInterval != 5*time.Second {
 		t.Fatalf("DefaultInterval = %s, want 5s", DefaultInterval)
 	}
+	if DefaultInitialInterval != 250*time.Millisecond {
+		t.Fatalf("DefaultInitialInterval = %s, want 250ms", DefaultInitialInterval)
+	}
 	if DefaultTimeout != 10*time.Minute {
 		t.Fatalf("DefaultTimeout = %s, want 10m", DefaultTimeout)
 	}
+}
+
+func TestOptionsFromDepsInitialInterval(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		options := OptionsFromDeps(command.Deps{})
+		if options.InitialInterval != DefaultInitialInterval {
+			t.Fatalf("InitialInterval = %s, want %s", options.InitialInterval, DefaultInitialInterval)
+		}
+		if options.Interval != DefaultInterval || options.Timeout != DefaultTimeout {
+			t.Fatalf("options = %#v", options)
+		}
+		if options.JitterFraction != DefaultJitterFraction {
+			t.Fatalf("JitterFraction = %f, want %f", options.JitterFraction, DefaultJitterFraction)
+		}
+	})
+
+	t.Run("interval override alone stays fixed", func(t *testing.T) {
+		options := OptionsFromDeps(depsWithOptions(Options{Interval: 3 * time.Millisecond}))
+		if options.InitialInterval != 3*time.Millisecond || options.Interval != 3*time.Millisecond || options.JitterFraction != 0 {
+			t.Fatalf("options = %#v", options)
+		}
+	})
+
+	t.Run("explicit initial interval and timeout", func(t *testing.T) {
+		options := OptionsFromDeps(depsWithOptions(Options{
+			InitialInterval: 5 * time.Millisecond,
+			Interval:        20 * time.Millisecond,
+			Timeout:         time.Second,
+			JitterFraction:  0.2,
+		}))
+		if options.InitialInterval != 5*time.Millisecond || options.Interval != 20*time.Millisecond {
+			t.Fatalf("options = %#v", options)
+		}
+		if options.Timeout != time.Second {
+			t.Fatalf("Timeout = %s, want 1s", options.Timeout)
+		}
+		if options.JitterFraction != 0.2 {
+			t.Fatalf("JitterFraction = %f, want 0.2", options.JitterFraction)
+		}
+	})
+}
+
+func TestBackoffIntervalDoesNotOverflow(t *testing.T) {
+	const capInterval = time.Duration(1 << 62)
+	for _, current := range []time.Duration{1<<61 + 1, capInterval} {
+		if got := nextBackoffInterval(current, capInterval); got != capInterval {
+			t.Errorf("nextBackoffInterval(%s, %s) = %s", current, capInterval, got)
+		}
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		_, err := waitFor(t.Context(), "instance", "ins-1",
+			func(context.Context, string) (string, error) {
+				calls++
+				if calls > 2 {
+					t.Fatalf("unexpected third poll at %s", time.Since(start))
+				}
+				return "STARTING", nil
+			}, func(status string) string { return status }, nil, InstancePolicy(OperationCreate),
+			Options{Interval: capInterval, Timeout: capInterval + time.Second},
+		)
+		if err == nil || output.ClassifyError(err).Failure.Code != "WAIT_TIMEOUT" || calls != 2 {
+			t.Fatalf("calls=%d error=%v; want two polls and a timeout", calls, err)
+		}
+	})
+}
+
+func TestJitteredIntervalStaysWithinBounds(t *testing.T) {
+	const capInterval = 5 * time.Second
+	for _, base := range []time.Duration{1, time.Second, 4800 * time.Millisecond, capInterval} {
+		lower, upper := max(1, base-base/10), min(capInterval, base+base/10)
+		for range 1000 {
+			delay := jitteredInterval(base, capInterval, DefaultJitterFraction)
+			if delay < lower || delay > upper {
+				t.Fatalf("delay %s for base %s outside [%s, %s]", delay, base, lower, upper)
+			}
+		}
+	}
+	const maxDuration = time.Duration(1<<63 - 1)
+	for range 1000 {
+		if delay := jitteredInterval(maxDuration, maxDuration, DefaultJitterFraction); delay <= 0 || delay > maxDuration {
+			t.Fatalf("jitter overflowed maximum duration: %s", delay)
+		}
+	}
+}
+
+func TestWaitForBacksOffExponentiallyUpToInterval(t *testing.T) {
+	const (
+		initial  = 10 * time.Millisecond
+		maxDelay = 40 * time.Millisecond
+	)
+	statuses := []string{"STARTING", "STARTING", "STARTING", "STARTING", "STARTING", "RUNNING"}
+	calls := 0
+	var polls []time.Time
+	_, err := WaitForInstanceWithPolicy(
+		context.Background(),
+		"ins-1",
+		func(context.Context, string) (*ags.SandboxInstance, error) {
+			polls = append(polls, time.Now())
+			status := statuses[calls]
+			calls++
+			return &ags.SandboxInstance{Status: &status}, nil
+		},
+		InstancePolicy(OperationCreate),
+		Options{InitialInterval: initial, Interval: maxDelay, Timeout: 5 * time.Second},
+	)
+	if err != nil {
+		t.Fatalf("WaitForInstanceWithPolicy returned error: %v", err)
+	}
+	if len(polls) != len(statuses) {
+		t.Fatalf("polls = %d, want %d", len(polls), len(statuses))
+	}
+
+	gaps := make([]time.Duration, 0, len(polls)-1)
+	for i := 1; i < len(polls); i++ {
+		gaps = append(gaps, polls[i].Sub(polls[i-1]))
+	}
+	// Expected schedule: 10ms, 20ms, 40ms, 40ms, 40ms. Timers never fire early,
+	// so each gap has a safe lower bound; the cap check keeps the upper bound
+	// generous enough for loaded CI machines.
+	want := []time.Duration{initial, 2 * initial, maxDelay, maxDelay, maxDelay}
+	if len(gaps) != len(want) {
+		t.Fatalf("gaps = %v, want %d delays", gaps, len(want))
+	}
+	for i, delay := range want {
+		if gaps[i] < delay*9/10 {
+			t.Fatalf("gap[%d] = %s, want at least %s: %v", i, gaps[i], delay, gaps)
+		}
+		if gaps[i] > 8*delay {
+			t.Fatalf("gap[%d] = %s, want near %s: %v", i, gaps[i], delay, gaps)
+		}
+	}
+	if gaps[0] >= maxDelay {
+		t.Fatalf("first poll delay = %s, want below cap %s", gaps[0], maxDelay)
+	}
+}
+
+func depsWithOptions(options Options) command.Deps {
+	return command.Deps{Values: map[string]any{OptionsKey: options}}
 }
 
 func TestWaitFlagAndRequested(t *testing.T) {
