@@ -373,11 +373,20 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 	t.Run("in-process lazy load", func(t *testing.T) {
 		state := snapshotConfigTestState()
 		t.Cleanup(func() { restoreConfigTestState(state) })
+		for _, kv := range os.Environ() {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			upper := strings.ToUpper(k)
+			if strings.HasPrefix(upper, "AGR_") || strings.HasPrefix(upper, "TENCENTCLOUD_") {
+				key, val := k, v
+				_ = os.Unsetenv(key)
+				t.Cleanup(func() { _ = os.Setenv(key, val) })
+			}
+		}
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
-		t.Setenv("TENCENTCLOUD_SECRET_ID", "")
-		t.Setenv("TENCENTCLOUD_SECRET_KEY", "")
-		t.Setenv("TENCENTCLOUD_TOKEN", "")
 		cfgFile, outputFmt, region, domain, cloudEndpoint = "", "json", "", "", ""
 		cloudEndpointExplicit, debugFlagExplicit, debugLogFlag = false, false, ""
 		secretID, secretKey, tokenFlag = "", "", ""
@@ -404,19 +413,15 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 	}
 
 	isolatedEnv := func(homeDir string, extra ...string) []string {
-		strip := map[string]bool{
-			"HOME":                    true,
-			"USERPROFILE":             true,
-			"TENCENTCLOUD_SECRET_ID":  true,
-			"TENCENTCLOUD_SECRET_KEY": true,
-			"TENCENTCLOUD_TOKEN":      true,
-			"AGR_CONFIG":              true,
-			"AGR_DEBUG":               true,
-			"AGR_OUTPUT":              true,
-		}
 		env := make([]string, 0, len(os.Environ())+len(extra)+2)
 		for _, kv := range os.Environ() {
-			if k, _, ok := strings.Cut(kv, "="); ok && strip[k] {
+			k, _, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			upper := strings.ToUpper(k)
+			if upper == "HOME" || upper == "USERPROFILE" ||
+				strings.HasPrefix(upper, "AGR_") || strings.HasPrefix(upper, "TENCENTCLOUD_") {
 				continue
 			}
 			env = append(env, kv)
