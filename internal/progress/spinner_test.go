@@ -3,6 +3,7 @@ package progress
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -318,6 +319,37 @@ func TestSpinnerNarrowTerminalFramesAndCleanup(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+type wrappedWriter struct{ io.Writer }
+
+func (w *wrappedWriter) Unwrap() io.Writer { return w.Writer }
+
+type fdProbeWriter struct {
+	io.Writer
+	called bool
+}
+
+func (w *fdProbeWriter) Fd() uintptr {
+	w.called = true
+	return ^uintptr(0) // An invalid descriptor still lets us observe the lookup.
+}
+
+func TestWriterTerminalWidthUnwrapsWriter(t *testing.T) {
+	probe := &fdProbeWriter{Writer: io.Discard}
+	wrapped := &wrappedWriter{Writer: &wrappedWriter{Writer: probe}}
+	if got := writerTerminalWidth(wrapped); got != 0 || !probe.called {
+		t.Fatalf("terminal width = %d, Fd called = %t; want unknown width after querying Fd", got, probe.called)
+	}
+
+	cycle := &wrappedWriter{}
+	cycle.Writer = cycle
+	if got := writerTerminalWidth(cycle); got != 0 {
+		t.Errorf("terminal width for a self-wrapping writer = %d, want 0", got)
+	}
+	if got := writerTerminalWidth(&wrappedWriter{}); got != 0 {
+		t.Errorf("terminal width for a nil wrapped writer = %d, want 0", got)
 	}
 }
 

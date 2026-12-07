@@ -213,10 +213,18 @@ func (s *Spinner) clearLine(lastWidth, termWidth int) {
 }
 
 func writerTerminalWidth(w io.Writer) int {
-	if file, ok := w.(interface{ Fd() uintptr }); ok {
-		if cols, _, err := term.GetSize(int(file.Fd())); err == nil {
-			return cols
+	// Bound traversal so cycles cannot stall rendering or cleanup.
+	for range 32 {
+		if wrapper, ok := w.(interface{ Unwrap() io.Writer }); ok {
+			w = wrapper.Unwrap()
+			continue
 		}
+		if file, ok := w.(interface{ Fd() uintptr }); ok {
+			if cols, _, err := term.GetSize(int(file.Fd())); err == nil {
+				return cols
+			}
+		}
+		break
 	}
 	return 0
 }

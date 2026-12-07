@@ -74,10 +74,11 @@ func TestFetchAllWithShortPagesAndMissingTotals(t *testing.T) {
 		total                int64
 	}
 	for _, tt := range []struct {
-		name      string
-		pages     []pageSpec
-		wantCount int
-		wantTotal int64
+		name        string
+		pages       []pageSpec
+		concurrency int
+		wantCount   int
+		wantTotal   int64
 	}{
 		{
 			name: "short middle page",
@@ -110,6 +111,22 @@ func TestFetchAllWithShortPagesAndMissingTotals(t *testing.T) {
 			wantCount: 250, wantTotal: 250,
 		},
 		{
+			name:      "short final planned page without total",
+			pages:     []pageSpec{{0, limit, 100, 180}, {100, limit, 40, 0}, {140, limit, 40, 0}},
+			wantCount: 180, wantTotal: 180,
+		},
+		{
+			name:        "serial short page without total",
+			pages:       []pageSpec{{0, limit, 100, 180}, {100, limit, 40, 0}, {140, limit, 40, 0}},
+			concurrency: 1,
+			wantCount:   180, wantTotal: 180,
+		},
+		{
+			name:      "short final planned page after total grows",
+			pages:     []pageSpec{{0, limit, 100, 250}, {100, limit, 100, 280}, {200, limit, 50, 0}, {250, limit, 30, 0}},
+			wantCount: 280, wantTotal: 280,
+		},
+		{
 			name:      "full final planned page without total",
 			pages:     []pageSpec{{0, limit, 100, 200}, {100, limit, 100, 0}, {200, limit, 1, 0}},
 			wantCount: 201, wantTotal: 200,
@@ -127,7 +144,7 @@ func TestFetchAllWithShortPagesAndMissingTotals(t *testing.T) {
 					}
 				}
 				return Page[int]{}, fmt.Errorf("unexpected offset=%d, limit=%d", offset, limit)
-			}, Options[int]{PageLimit: limit, MaxPages: len(tt.pages), KeyFunc: strconv.Itoa})
+			}, Options[int]{PageLimit: limit, Concurrency: tt.concurrency, MaxPages: len(tt.pages), KeyFunc: strconv.Itoa})
 			if err != nil || len(got.Items) != tt.wantCount || got.TotalCount != tt.wantTotal ||
 				got.PagesFetched != len(tt.pages) || got.LastMeta != tt.pages[len(tt.pages)-1].offset {
 				t.Fatalf("FetchAll = %+v, %v; want %d items, total %d, %d pages", got, err, tt.wantCount, tt.wantTotal, len(tt.pages))
@@ -138,6 +155,39 @@ func TestFetchAllWithShortPagesAndMissingTotals(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFetchAllRecoversGapAfterDuplicatePage(t *testing.T) {
+	pages := map[int]struct{ limit, start, count int }{
+		0:   {100, 0, 100},
+		100: {100, 100, 50},
+		150: {50, 125, 25},
+		175: {25, 175, 25},
+		200: {100, 200, 50},
+	}
+	got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+		spec, ok := pages[offset]
+		if !ok || limit != spec.limit {
+			return Page[int]{}, fmt.Errorf("unexpected offset=%d, limit=%d", offset, limit)
+		}
+		items := make([]int, spec.count)
+		for i := range items {
+			items[i] = spec.start + i
+		}
+		return Page[int]{Items: items, TotalCount: 250}, nil
+	}, Options[int]{KeyFunc: strconv.Itoa, MaxPages: len(pages)})
+	if err != nil || len(got.Items) != 225 || got.Deduplicated != 25 || got.PagesFetched != 5 || got.TotalCount != 250 {
+		t.Fatalf("FetchAll returned %d items, %d duplicates, %d pages, total %d, error %v; want 225 items, 25 duplicates, 5 pages, total 250", len(got.Items), got.Deduplicated, got.PagesFetched, got.TotalCount, err)
+	}
+	for i, item := range got.Items {
+		want := i
+		if i >= 150 {
+			want += 25
+		}
+		if item != want {
+			t.Fatalf("item %d = %d, want %d", i, item, want)
+		}
 	}
 }
 
@@ -515,8 +565,8 @@ func TestFetchAllUsesLastPageTotalWhenKnown(t *testing.T) {
 		wantTotal int64
 	}{
 		{name: "shrinking total", lastTotal: 200, wantTotal: 200},
-		{name: "missing total", wantTotal: 300},
-		{name: "negative total", lastTotal: -1, wantTotal: 300},
+		{name: "missing total", wantTotal: 200},
+		{name: "negative total", lastTotal: -1, wantTotal: 200},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const limit = 100
@@ -634,6 +684,40 @@ func TestFetchAllProgress(t *testing.T) {
 			}
 			if !slices.IsSorted(visible) || !slices.Equal(slices.Compact(visible), []int{1, 2, 3}) {
 				t.Fatalf("progress did not show monotonic page counts: %q", stderr)
+			}
+		})
+	})
+	t.Run("gap recovery refreshes progress before the next request finishes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var stderr bytes.Buffer
+			var duringGap string
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+				count, total := limit, int64(250)
+				switch offset {
+				case 100, 200:
+					count = 50
+				case 150:
+					count = 30
+					total = 0
+				case 180:
+					time.Sleep(DefaultProgressDelay + 80*time.Millisecond)
+					synctest.Wait()
+					duringGap = stderr.String()
+				}
+				items := make([]int, count)
+				for i := range items {
+					items[i] = offset + i
+				}
+				return Page[int]{Items: items, TotalCount: total}, nil
+			}, Options[int]{Spinner: progress.New(&stderr), ResourceLabel: "records", MaxPages: 5})
+			if err != nil || len(got.Items) != 250 || got.PagesFetched != 5 {
+				t.Fatalf("FetchAll returned %d items, %d pages, error %v; want 250 items and 5 pages", len(got.Items), got.PagesFetched, err)
+			}
+			if !strings.Contains(duringGap, "Fetching records: 230/250 (4 pages)...") {
+				t.Fatalf("progress during gap request = %q, want 230/250 (4 pages)", duringGap)
+			}
+			if !strings.HasSuffix(stderr.String(), "\r\033[K") {
+				t.Fatalf("spinner did not clear stderr: %q", stderr.String())
 			}
 		})
 	})

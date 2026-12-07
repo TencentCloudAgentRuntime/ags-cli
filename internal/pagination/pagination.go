@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,7 +86,7 @@ func FetchAll[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T
 		return Result[T]{}, err
 	}
 	pages := []Page[T]{first}
-	if opts.SinglePageOnly || pageComplete(first, 0, opts.PageLimit) {
+	if opts.SinglePageOnly || pageComplete(first, 0, opts.PageLimit, 0) {
 		return mergePages(pages, opts.KeyFunc), nil
 	}
 	var totalPages int
@@ -106,7 +107,7 @@ func FetchAll[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T
 
 		last := pages[len(pages)-1]
 		lastOffset := (totalPages - 1) * opts.PageLimit
-		if pageComplete(last, lastOffset, opts.PageLimit) {
+		if pageComplete(last, lastOffset, opts.PageLimit, lastPositiveTotal(pages[:len(pages)-1])) {
 			return mergePages(pages, opts.KeyFunc), nil
 		}
 		// Follow the tail serially when the final planned page does not
@@ -150,11 +151,25 @@ func (opts Options[T]) withDefaults() Options[T] {
 	return opts
 }
 
-func pageComplete[T any](page Page[T], offset, limit int) bool {
+func pageComplete[T any](page Page[T], offset, limit int, knownTotal int64) bool {
 	count := len(page.Items)
-	return count == 0 || count > limit ||
-		(page.TotalCount > 0 && int64(count) >= page.TotalCount-int64(offset)) ||
-		(page.TotalCount <= 0 && count < limit)
+	if count == 0 || count > limit {
+		return true
+	}
+	if page.TotalCount > 0 {
+		return int64(count) >= page.TotalCount-int64(offset)
+	}
+	// A full page without a total leaves room for the list to have grown.
+	return count < limit && (knownTotal <= 0 || int64(count) >= knownTotal-int64(offset))
+}
+
+func lastPositiveTotal[T any](pages []Page[T]) int64 {
+	for _, page := range slices.Backward(pages) {
+		if page.TotalCount > 0 {
+			return page.TotalCount
+		}
+	}
+	return 0
 }
 
 func fetchConcurrent[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T], first Page[T], totalPages int) ([]Page[T], error) {
@@ -221,15 +236,9 @@ func fetchConcurrent[T any](ctx context.Context, fetch FetchPageFunc[T], opts Op
 func fillPageGaps[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T], pages []Page[T], fetchedItems int) ([]Page[T], error) {
 	ordered := make([]Page[T], 0, len(pages))
 	fetchedPages := len(pages)
-	var seen map[string]struct{}
-	if opts.KeyFunc != nil {
-		seen = make(map[string]struct{})
-	}
+	effectiveTotal := lastPositiveTotal(pages)
 	for i, page := range pages {
 		ordered = append(ordered, page)
-		if seen != nil {
-			recordPageKeys(page.Items, opts.KeyFunc, seen)
-		}
 		count := len(page.Items)
 		if i == len(pages)-1 || count == 0 || count >= opts.PageLimit {
 			continue
@@ -250,9 +259,13 @@ func fillPageGaps[T any](ctx context.Context, fetch FetchPageFunc[T], opts Optio
 			}
 			ordered = append(ordered, gapPage)
 			fetchedPages++
-			fetchedItems += len(gapPage.Items)
 			gapCount := len(gapPage.Items)
-			if gapCount == 0 || gapCount > limit || (seen != nil && recordPageKeys(gapPage.Items, opts.KeyFunc, seen)) {
+			fetchedItems += gapCount
+			if gapPage.TotalCount > 0 {
+				effectiveTotal = gapPage.TotalCount
+			}
+			updateSerialProgress(opts, fetchedItems, fetchedPages, effectiveTotal)
+			if gapCount == 0 || gapCount > limit {
 				break
 			}
 			offset += gapCount
@@ -267,10 +280,9 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 		seen = make(map[string]struct{})
 	}
 	fetchedItems := 0
-	var effectiveTotal int64
+	knownTotal := lastPositiveTotal(pages)
 	for _, page := range pages {
 		fetchedItems += len(page.Items)
-		effectiveTotal = max(effectiveTotal, page.TotalCount)
 		if seen != nil {
 			recordPageKeys(page.Items, opts.KeyFunc, seen)
 		}
@@ -278,13 +290,7 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 
 	limit := opts.PageLimit
 	for len(pages) < opts.MaxPages {
-		if effectiveTotal > 0 {
-			opts.Spinner.Update(fmt.Sprintf("Fetching %s: %d/%d (%d pages)...",
-				opts.ResourceLabel, fetchedItems, effectiveTotal, len(pages)))
-		} else {
-			opts.Spinner.Update(fmt.Sprintf("Fetching %s: %d fetched (%d pages)...",
-				opts.ResourceLabel, fetchedItems, len(pages)))
-		}
+		updateSerialProgress(opts, fetchedItems, len(pages), knownTotal)
 
 		page, err := fetchWithRetry(ctx, offset, limit, fetch, opts)
 		if err != nil {
@@ -295,7 +301,7 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 		}
 		// Keep the last successful response's metadata, even for an empty page.
 		pages = append(pages, page)
-		if pageComplete(page, offset, limit) || (seen != nil && recordPageKeys(page.Items, opts.KeyFunc, seen)) {
+		if pageComplete(page, offset, limit, knownTotal) || (seen != nil && recordPageKeys(page.Items, opts.KeyFunc, seen)) {
 			return pages, nil
 		}
 		if offset > math.MaxInt-len(page.Items) {
@@ -303,9 +309,21 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 		}
 		offset += len(page.Items)
 		fetchedItems += len(page.Items)
-		effectiveTotal = max(effectiveTotal, page.TotalCount)
+		if page.TotalCount > 0 {
+			knownTotal = page.TotalCount
+		}
 	}
-	return nil, paginationLimitError(opts, len(pages), fetchedItems, effectiveTotal)
+	return nil, paginationLimitError(opts, len(pages), fetchedItems, knownTotal)
+}
+
+func updateSerialProgress[T any](opts Options[T], fetchedItems, fetchedPages int, totalCount int64) {
+	if totalCount > 0 {
+		opts.Spinner.Update(fmt.Sprintf("Fetching %s: %d/%d (%d pages)...",
+			opts.ResourceLabel, fetchedItems, totalCount, fetchedPages))
+		return
+	}
+	opts.Spinner.Update(fmt.Sprintf("Fetching %s: %d fetched (%d pages)...",
+		opts.ResourceLabel, fetchedItems, fetchedPages))
 }
 
 // pagesForTotal rounds up a positive total without overflowing.
@@ -359,12 +377,8 @@ func recordPageKeys[T any](items []T, keyFunc func(T) string, seen map[string]st
 
 func mergePages[T any](pages []Page[T], keyFunc func(T) string) Result[T] {
 	first, last := pages[0], pages[len(pages)-1]
-	totalCount := last.TotalCount
-	if totalCount <= 0 {
-		totalCount = max(0, first.TotalCount)
-	}
 	result := Result[T]{
-		TotalCount:   totalCount,
+		TotalCount:   lastPositiveTotal(pages),
 		PagesFetched: len(pages),
 		FirstMeta:    first.Meta,
 		LastMeta:     last.Meta,

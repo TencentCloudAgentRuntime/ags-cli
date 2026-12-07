@@ -426,6 +426,30 @@ func TestToolVersionsAllWithShortPages(t *testing.T) {
 	}
 }
 
+func TestToolVersionsAllRecoversGapAfterDuplicatePage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const totalCount, limit = 250, 100
+		cp := &listTestControlPlane{
+			action: toolVersionsAction, limit: limit,
+			pageLimits: map[int]int{150: 50, 175: 25},
+			pages: map[int]listTestPage{
+				0:   marketListPage(0, 100, totalCount, time.Millisecond),
+				100: marketListPage(100, 50, totalCount, time.Millisecond),
+				150: marketListPage(125, 25, totalCount, time.Millisecond),
+				175: marketListPage(175, 25, totalCount, time.Millisecond),
+				200: marketListPage(200, 50, totalCount, time.Millisecond),
+			},
+		}
+		items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, limit, true, nil)
+		if err != nil || len(items) != 225 || total != totalCount {
+			t.Fatalf("ToolVersions returned %d items, total %d, error %v; want 225 items, total %d", len(items), total, err, totalCount)
+		}
+		assertMarketVersions(t, items[:150], 0, 150)
+		assertMarketVersions(t, items[150:], 175, 75)
+		cp.assertCalls(t, 2, 0, 100, 150, 175, 200)
+	})
+}
+
 func TestToolVersionsAllKeepsEntriesWithoutIDs(t *testing.T) {
 	cp := &listTestControlPlane{
 		action: toolVersionsAction, limit: 1,
