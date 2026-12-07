@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
@@ -14,6 +15,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
@@ -50,6 +53,7 @@ func Module() command.Module {
 			Source: command.SourceMixedAPI,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
+			deps = deps.WithDefaults()
 			builder := apicli.NewRequestBuilder(api)
 			executor := apicli.NewExecutor(api, deps.ControlPlane)
 			return command.Runtime{
@@ -67,7 +71,7 @@ func Module() command.Module {
 						return nil, err
 					}
 					if boolFlag(req, "all") {
-						return listAllInstances(ctx, executor, apiReq)
+						return listAllInstances(ctx, executor, apiReq, deps.Spinner())
 					}
 					result, err := executor.Execute(ctx, apiReq)
 					if err != nil {
@@ -150,50 +154,109 @@ func paginationFlagsChanged(req command.Request) bool {
 	return false
 }
 
-func listAllInstances(ctx context.Context, executor *apicli.Executor, baseRequest map[string]any) (*command.Result, error) {
-	request := cloneRequest(baseRequest)
-	request["Limit"] = allPageLimit
-	request["Offset"] = 0
+type instanceListExecutor interface {
+	Execute(context.Context, map[string]any) (*command.Result, error)
+}
 
-	var all []apivalue.Object
-	var total int
-	var base *command.Result
-	for {
-		result, err := executor.Execute(ctx, request)
+func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRequest map[string]any, sp *progress.Spinner) (*command.Result, error) {
+	type pageMeta struct {
+		result   *command.Result
+		response apivalue.Object
+	}
+	concurrency := pagination.DefaultConcurrency
+	if isNonPaginatedInstanceRequest(baseRequest) {
+		// Some selectors ignore Offset. Fetch serially to detect repeated pages.
+		concurrency = 1
+	}
+	fetch := func(pageCtx context.Context, offset, limit int) (pagination.Page[apivalue.Object], error) {
+		request := cloneRequest(baseRequest)
+		request["Limit"] = limit
+		request["Offset"] = offset
+		result, err := executor.Execute(pageCtx, request)
 		if err != nil {
-			return nil, err
+			return pagination.Page[apivalue.Object]{}, err
 		}
-		if base == nil {
-			base = result
-		}
-		response, decodeErr := apivalue.Decode(result.Data)
-		if decodeErr != nil {
-			return nil, decodeErr
+		response, err := apivalue.Decode(result.Data)
+		if err != nil {
+			return pagination.Page[apivalue.Object]{}, err
 		}
 		instances, err := response.ReadObjects("InstanceSet")
 		if err != nil {
-			return nil, err
+			return pagination.Page[apivalue.Object]{}, err
 		}
-		all = append(all, instances...)
-		total = int(response.Int64("TotalCount"))
-		if len(instances) == 0 || (total > 0 && len(all) >= total) || len(instances) < allPageLimit {
-			response["InstanceSet"] = all
-			response["TotalCount"] = total
-			return instanceListResult(response, 0, intPtr(allPageLimit), base, listRenderOptions{
-				All:    true,
-				Region: config.GetRegion(),
-			})
-		}
-		request["Offset"] = len(all)
+		return pagination.Page[apivalue.Object]{
+			Items:      instances,
+			TotalCount: response.Int64("TotalCount"),
+			Meta:       pageMeta{result: result, response: response},
+		}, nil
 	}
+	res, err := pagination.FetchAll(ctx, fetch, pagination.Options[apivalue.Object]{
+		PageLimit:     allPageLimit,
+		Concurrency:   concurrency,
+		KeyFunc:       func(item apivalue.Object) string { return item.String("InstanceId") },
+		Spinner:       sp,
+		ResourceLabel: "instances",
+		FilterHint:    "Narrow the query with --tool-id, --filters, or --instance-ids.",
+	})
+	if err != nil {
+		return nil, err
+	}
+	first, last := res.FirstMeta.(pageMeta), res.LastMeta.(pageMeta)
+	last.response["InstanceSet"] = res.Items
+	total := int(res.TotalCount)
+	if res.TotalCount <= 0 {
+		total = len(res.Items)
+	}
+	last.response["TotalCount"] = total
+	return instanceListResult(last.response, 0, intPtr(allPageLimit), first.result, listRenderOptions{
+		All:    true,
+		Region: config.GetRegion(),
+	})
 }
 
 func cloneRequest(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in)+2)
-	for key, value := range in {
-		out[key] = value
+	if in == nil {
+		return make(map[string]any)
 	}
-	return out
+	return maps.Clone(in)
+}
+
+func isNonPaginatedInstanceRequest(req map[string]any) bool {
+	switch ids := req["InstanceIds"].(type) {
+	case []string:
+		if len(ids) > 0 {
+			return true
+		}
+	case []any:
+		if len(ids) > 0 {
+			return true
+		}
+	}
+	filters, err := apivalue.Object(req).ReadObjects("Filters")
+	if err != nil {
+		return true
+	}
+	var unhealthy, running bool
+	for _, filter := range filters {
+		if !strings.EqualFold(filter.String("Name"), "status") {
+			continue
+		}
+		// ReadObjects normalizes typed slices to []any.
+		values, _ := filter["Values"].([]any)
+		for _, value := range values {
+			status, ok := value.(string)
+			if !ok {
+				return true
+			}
+			switch strings.ToUpper(strings.TrimSpace(status)) {
+			case "UNHEALTHY":
+				unhealthy = true
+			case "RUNNING":
+				running = true
+			}
+		}
+	}
+	return unhealthy && !running
 }
 
 func intPtr(value int) *int {
@@ -236,6 +299,9 @@ func instanceListResult(response apivalue.Object, offset int, limit *int, base *
 	data := map[string]any{
 		"Items":      items,
 		"Pagination": pagination,
+	}
+	if requestID := response.String("RequestId"); renderOpts.All && requestID != "" {
+		data["RequestId"] = requestID
 	}
 	apivalue.ExtendResponse(data, response, "InstanceSet", "TotalCount", "NextToken", "RequestId")
 	return &command.Result{

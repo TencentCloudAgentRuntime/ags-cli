@@ -15,6 +15,7 @@ import (
 	"io"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // frames is the Braille dots spinner animation (10 frames, matching AgentCore).
@@ -25,13 +26,15 @@ var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "�
 // Nop() for JSON/non-interactive mode.
 type Spinner struct {
 	w       io.Writer
-	mu      sync.Mutex
-	msg     string
-	stop    chan struct{}
-	stopped chan struct{}
-	active  bool
-	started bool // tracks whether Start was ever called
-	noColor bool // when true, skip ANSI escape sequences
+	noColor bool
+
+	lifecycleMu sync.Mutex
+	stop        chan struct{}
+	stopped     chan struct{}
+	started     bool // tracks whether a run was ever started
+
+	msgMu sync.Mutex
+	msg   string
 }
 
 // New creates a new Spinner that writes to the given writer (typically stderr).
@@ -70,38 +73,46 @@ func NewForCLI(w io.Writer, jsonOutput, nonInteractive, isTTY, noColor bool) *Sp
 // Can be called multiple times for multi-step flows (each call resets the
 // spinner to the new step, matching AgentCore's startStep() pattern).
 func (s *Spinner) Start(msg string) {
+	s.StartAfter(0, msg)
+}
+
+// StartAfter starts the spinner after delay. Stopping a pending run before the
+// first frame leaves the terminal line untouched.
+func (s *Spinner) StartAfter(delay time.Duration, msg string) {
 	if s.w == nil {
 		return
 	}
-	s.mu.Lock()
-	if s.active {
-		// Already running — stop the current animation before starting new one.
-		s.mu.Unlock()
-		s.stopInternal()
-		s.mu.Lock()
-	}
-	s.msg = msg
-	s.active = true
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.stopInternal()
+	s.Update(msg)
 	s.started = true
 	s.stop = make(chan struct{})
 	s.stopped = make(chan struct{})
-	s.mu.Unlock()
+	go s.run(delay, s.stop, s.stopped)
+}
 
-	go s.run()
+// Update changes the message of a running or pending spinner in place.
+func (s *Spinner) Update(msg string) {
+	if s.w == nil {
+		return
+	}
+	s.msgMu.Lock()
+	s.msg = msg
+	s.msgMu.Unlock()
 }
 
 // Stop stops the spinner and prints a final status line.
 // status is typically "✓" (success) or "✗" (error).
-// If Start was never called, Stop is a no-op (prevents orphan status lines).
+// If no run was ever started, Stop is a no-op (prevents orphan status lines).
 // This matches AgentCore's endStep(status) pattern.
 func (s *Spinner) Stop(status string, msg string) {
 	if s.w == nil {
 		return
 	}
-	s.mu.Lock()
-	wasStarted := s.started
-	s.mu.Unlock()
-	if !wasStarted {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if !s.started {
 		return
 	}
 	s.stopInternal()
@@ -116,51 +127,75 @@ func (s *Spinner) Cleanup() {
 	if s.w == nil {
 		return
 	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	s.stopInternal()
 }
 
+// stopInternal must be called with lifecycleMu held.
 func (s *Spinner) stopInternal() {
-	s.mu.Lock()
-	if !s.active {
-		s.mu.Unlock()
+	if s.stop == nil {
 		return
 	}
-	s.active = false
-	s.mu.Unlock()
-
 	close(s.stop)
 	<-s.stopped
+	s.stop = nil
+	s.stopped = nil
 }
 
-func (s *Spinner) run() {
-	defer close(s.stopped)
+func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh chan<- struct{}) {
+	defer close(stoppedCh)
+	rendered := false
+	maxWidth := 0
+	frame := 0
+	render := func() {
+		s.msgMu.Lock()
+		msg := s.msg
+		s.msgMu.Unlock()
+		s.clearLine(maxWidth)
+		fmt.Fprintf(s.w, "\r%s %s", frames[frame], msg)
+		maxWidth = max(maxWidth, utf8.RuneCountInString(msg)+2)
+		rendered = true
+		frame = (frame + 1) % len(frames)
+	}
+
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		// The run may have been stopped before the goroutine got to render.
+		select {
+		case <-stopCh:
+			return
+		default:
+			render()
+		}
+	}
+
 	ticker := time.NewTicker(80 * time.Millisecond)
 	defer ticker.Stop()
-
-	i := 0
 	for {
 		select {
-		case <-s.stop:
-			// Clear the spinner line before returning.
-			s.clearLine()
+		case <-stopCh:
+			if rendered {
+				s.clearLine(maxWidth)
+			}
 			return
 		case <-ticker.C:
-			s.mu.Lock()
-			msg := s.msg
-			s.mu.Unlock()
-			s.clearLine()
-			fmt.Fprintf(s.w, "\r%s %s", frames[i%len(frames)], msg)
-			i++
+			render()
 		}
 	}
 }
 
 // clearLine moves cursor to start and clears the line. When noColor is set,
 // uses spaces padding instead of ANSI escape \033[K.
-func (s *Spinner) clearLine() {
+func (s *Spinner) clearLine(maxWidth int) {
 	if s.noColor {
-		// Overwrite with spaces (80 chars should cover most lines).
-		fmt.Fprintf(s.w, "\r%-80s\r", "")
+		fmt.Fprintf(s.w, "\r%*s\r", max(80, maxWidth), "")
 	} else {
 		fmt.Fprintf(s.w, "\r\033[K")
 	}

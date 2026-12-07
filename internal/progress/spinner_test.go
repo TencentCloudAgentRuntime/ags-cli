@@ -3,14 +3,19 @@ package progress
 import (
 	"bytes"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+	"unicode/utf8"
 )
 
 func TestNopSpinnerDoesNothing(t *testing.T) {
 	sp := Nop()
 	// Should not panic.
 	sp.Start("hello")
+	sp.StartAfter(time.Second, "pending")
+	sp.Update("updated")
 	sp.Stop("✓", "done")
 	sp.Cleanup()
 }
@@ -160,4 +165,149 @@ func TestSpinnerCleanupWithoutStartIsNoop(t *testing.T) {
 	if output != "" {
 		t.Fatalf("expected no output, got: %q", output)
 	}
+}
+
+func TestSpinnerCleanupBeforeDelayWritesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		sp := New(&buf)
+		sp.StartAfter(time.Second, "pending")
+		synctest.Wait()
+		time.Sleep(500 * time.Millisecond)
+		sp.Cleanup()
+		time.Sleep(time.Second)
+		if got := buf.String(); got != "" {
+			t.Fatalf("cleanup before delay wrote %q", got)
+		}
+	})
+}
+
+func TestSpinnerStopBeforeDelayWritesStatusOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		sp := New(&buf)
+		sp.StartAfter(time.Second, "pending")
+		synctest.Wait()
+		sp.Stop("✓", "done")
+		if got := buf.String(); got != "✓ done\n" {
+			t.Fatalf("output before delay = %q, want status line only", got)
+		}
+	})
+}
+
+func TestSpinnerStartAfterRendersLatestMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf spinnerOutput
+		sp := New(&buf)
+		defer sp.Cleanup()
+		sp.StartAfter(time.Second, "initial")
+		synctest.Wait()
+		time.Sleep(500 * time.Millisecond)
+		sp.Update("pending update")
+		synctest.Wait()
+		if got := buf.String(); got != "" {
+			t.Fatalf("spinner rendered before delay: %q", got)
+		}
+
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if got := buf.String(); !strings.HasSuffix(got, frames[0]+" pending update") {
+			t.Fatalf("frame at delay = %q, want first frame with pending update", got)
+		}
+
+		sp.Update("active update")
+		time.Sleep(80 * time.Millisecond)
+		synctest.Wait()
+		if got := buf.String(); !strings.HasSuffix(got, frames[1]+" active update") {
+			t.Fatalf("frame after Update = %q, want next frame with active update", got)
+		}
+	})
+}
+
+type spinnerOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *spinnerOutput) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *spinnerOutput) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func TestSpinnerUpdateDoesNotStartInactiveRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		sp := New(&buf)
+		sp.Update("inactive")
+		time.Sleep(time.Second)
+		sp.Stop("✓", "done")
+		if got := buf.String(); got != "" {
+			t.Fatalf("update of inactive spinner wrote %q", got)
+		}
+	})
+}
+
+func TestSpinnerNoColorClearsLongestFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		sp := NewForCLI(&buf, false, false, true, true)
+		defer sp.Cleanup()
+		long := strings.Repeat("é", 100)
+		sp.StartAfter(time.Millisecond, long)
+		synctest.Wait()
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		sp.Update("short")
+		time.Sleep(80 * time.Millisecond)
+		synctest.Wait()
+		sp.Cleanup()
+
+		clear := "\r" + strings.Repeat(" ", utf8.RuneCountInString(frames[0]+" "+long)) + "\r"
+		got := buf.String()
+		if strings.Contains(got, "\033") || !strings.Contains(got, long+clear+"\r"+frames[1]+" short") || !strings.HasSuffix(got, "short"+clear) {
+			t.Fatalf("no-color output did not clear the longest frame: %q", got)
+		}
+	})
+}
+
+func TestSpinnerConcurrentLifecycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		sp := New(&buf)
+		var wg sync.WaitGroup
+		for worker := range 12 {
+			wg.Go(func() {
+				for step := range 100 {
+					switch (worker + step) % 5 {
+					case 0:
+						sp.Start("active")
+					case 1:
+						sp.StartAfter(time.Millisecond, "pending")
+					case 2:
+						sp.Update("updated")
+					case 3:
+						sp.Stop("✓", "done")
+					case 4:
+						sp.Cleanup()
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+		wg.Wait()
+		sp.Cleanup()
+		before := buf.String()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := buf.String(); got != before {
+			t.Fatal("spinner wrote after cleanup")
+		}
+	})
 }

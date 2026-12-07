@@ -25,8 +25,12 @@ func Module() command.Module {
 		spec.Failures = harnesscli.ListFailureCodes()
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		return harnesscli.List(ctx, req, env, harnesscli.ListOptions{
-			Filters: filters, SetField: "HarnessSet", Exclusive: [2]string{"name", "name-like"},
-			Render: func(w io.Writer, items []harnesscli.Item, total int) { harnesscli.RenderHarnessList(w, items, total) },
+			Filters:       filters,
+			SetField:      "HarnessSet",
+			IDField:       "HarnessId",
+			ResourceLabel: "harnesses",
+			Exclusive:     [2]string{"name", "name-like"},
+			Render:        func(w io.Writer, items []harnesscli.Item, total int) { harnesscli.RenderHarnessList(w, items, total) },
 		})
 	})
 }

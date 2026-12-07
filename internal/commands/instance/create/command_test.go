@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
@@ -395,6 +396,13 @@ func stderrIO(stderrTTY bool) (*iostreams.IOStreams, *bytes.Buffer) {
 	return ios, stderr
 }
 
+// testSpinner mirrors the registry factory for a text-mode interactive run.
+func testSpinner(ios *iostreams.IOStreams) func() *progress.Spinner {
+	return func() *progress.Spinner {
+		return progress.NewForCLI(ios.ErrOut, false, false, ios.IsStderrTTY(), false)
+	}
+}
+
 func TestSpinnerWritesSuccessLineWhenStderrIsTTY(t *testing.T) {
 	// In a real interactive terminal (stderr is a TTY, text mode, interactive),
 	// the spinner must run and emit the final "✓ Instance created" status line
@@ -408,7 +416,7 @@ func TestSpinnerWritesSuccessLineWhenStderrIsTTY(t *testing.T) {
 		},
 	}}
 	ios, stderrBuf := stderrIO(true)
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios, NewSpinner: testSpinner(ios)})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -447,7 +455,7 @@ func TestSpinnerIsNopWhenStderrIsNotTTY(t *testing.T) {
 		},
 	}}
 	ios, stderrBuf := stderrIO(false)
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios, NewSpinner: testSpinner(ios)})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

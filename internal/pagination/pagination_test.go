@@ -1,0 +1,533 @@
+package pagination
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+)
+
+func TestFetchAllSinglePage(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		items []int
+		total int64
+	}{
+		{name: "empty", total: 100},
+		{name: "short", items: []int{1}, total: 100},
+		{name: "exact total", items: []int{1, 2}, total: 2},
+		{name: "oversized", items: []int{1, 2, 3}, total: 100},
+		{name: "negative total", items: []int{1}, total: -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var offsets []int
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+				offsets = append(offsets, offset)
+				if offset != 0 || limit != 2 {
+					return Page[int]{}, fmt.Errorf("unexpected offset=%d, limit=%d", offset, limit)
+				}
+				return Page[int]{Items: tt.items, TotalCount: tt.total, Meta: "first"}, nil
+			}, Options[int]{PageLimit: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(offsets, []int{0}) || !slices.Equal(got.Items, tt.items) || got.TotalCount != max(0, tt.total) ||
+				got.PagesFetched != 1 || got.FirstMeta != "first" || got.LastMeta != "first" {
+				t.Fatalf("offsets = %v, result = %+v", offsets, got)
+			}
+		})
+	}
+}
+
+func TestFetchAllBoundsConcurrencyAndMergesByOffset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var completed []int
+		inFlight, peak := 0, 0
+		got, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+			mu.Lock()
+			inFlight++
+			peak = max(peak, inFlight)
+			mu.Unlock()
+
+			if offset == 2 {
+				time.Sleep(100 * time.Millisecond)
+			} else {
+				time.Sleep(10 * time.Millisecond)
+			}
+			mu.Lock()
+			completed = append(completed, offset)
+			inFlight--
+			mu.Unlock()
+			return Page[int]{Items: []int{offset, offset + 1}, TotalCount: 10, Meta: offset}, nil
+		}, Options[int]{PageLimit: 2, Concurrency: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if peak != 2 || !slices.Equal(completed, []int{0, 4, 6, 8, 2}) {
+			t.Fatalf("peak concurrency = %d, completion order = %v", peak, completed)
+		}
+		if !slices.Equal(got.Items, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) ||
+			got.TotalCount != 10 || got.PagesFetched != 5 || got.FirstMeta != 0 || got.LastMeta != 8 {
+			t.Fatalf("unexpected result: %+v", got)
+		}
+	})
+}
+
+func TestFetchAllDeduplicatesOnlyAcrossPages(t *testing.T) {
+	pages := [][]string{{"a", "a", "", "b"}, {"a", "c", "c", ""}, {"c", "b", ""}}
+	got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[string], error) {
+		return Page[string]{Items: pages[offset/limit], TotalCount: 11}, nil
+	}, Options[string]{PageLimit: 4, KeyFunc: func(s string) string { return s }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a", "a", "", "b", "c", "c", "", ""}
+	if !slices.Equal(got.Items, want) || got.Deduplicated != 3 || got.TotalCount != 11 || got.PagesFetched != 3 {
+		t.Fatalf("result = %+v, want items %v and three deduplicated", got, want)
+	}
+}
+
+func TestFetchAllRetriesRateLimitsWithCappedExponentialBackoff(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{name: "CLI kind", err: output.NewCLIError(&output.Failure{Code: "LimitExceeded.Quota", Kind: output.KindRateLimit, Message: "limited"})},
+		{name: "SDK suffix", err: sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded.UinLimitExceeded", "limited", "req-1")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var attempts []time.Time
+				got, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+					if offset == 1 {
+						attempts = append(attempts, time.Now())
+						if len(attempts) <= 3 {
+							return Page[int]{}, fmt.Errorf("fetch: %w", tt.err)
+						}
+					}
+					return Page[int]{Items: []int{offset}, TotalCount: 2}, nil
+				}, Options[int]{PageLimit: 1, RetryMaxDelay: 600 * time.Millisecond, JitterFraction: -1})
+				if err != nil || !slices.Equal(got.Items, []int{0, 1}) || len(attempts) != 4 {
+					t.Fatalf("result = %+v, err = %v, attempts = %d", got, err, len(attempts))
+				}
+				want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, 600 * time.Millisecond}
+				for i, delay := range want {
+					if got := attempts[i+1].Sub(attempts[i]); got != delay {
+						t.Errorf("retry %d delay = %s, want %s", i+1, got, delay)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFetchAllExhaustedRetriesPreserveFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := output.NewCLIError(&output.Failure{
+			Code: "RequestLimitExceeded.UinLimitExceeded", Kind: output.KindRateLimit,
+			Message: "quota reached", Hint: "Wait until the quota resets.", Retryable: true,
+			Details: map[string]any{"RequestId": "req-42", "Quota": 12},
+		})
+		attempts := 0
+		result, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+			if offset == 0 {
+				return Page[int]{Items: []int{1}, TotalCount: 2}, nil
+			}
+			attempts++
+			return Page[int]{}, fmt.Errorf("fetch: %w", root)
+		}, Options[int]{PageLimit: 1, MaxRetries: 2, FilterHint: "Filter by --tool-id."})
+		if !errors.Is(err, root) || attempts != 3 || result.PagesFetched != 0 {
+			t.Fatalf("result = %+v, err = %v, attempts = %d", result, err, attempts)
+		}
+		want := map[string]any{
+			"PagesFetched": 1, "ItemsFetched": 1, "FailedOffset": 1, "TotalPages": 2,
+			"FilterHint": "Filter by --tool-id.", "RequestId": "req-42", "Quota": 12,
+		}
+		checkPaginationFailure(t, err, root, want)
+		if !maps.Equal(root.Failure.Details, map[string]any{"RequestId": "req-42", "Quota": 12}) {
+			t.Fatalf("source details were modified: %+v", root.Failure.Details)
+		}
+	})
+}
+
+func TestFetchAllProbeFailureIsReturnedDirectly(t *testing.T) {
+	root := output.NewCLIError(&output.Failure{Code: "RequestLimitExceeded", Kind: output.KindRateLimit, Message: "limited"})
+	calls := 0
+	got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+		calls++
+		if offset != 0 || limit != DefaultPageLimit {
+			t.Errorf("offset = %d, limit = %d", offset, limit)
+		}
+		return Page[int]{}, root
+	}, Options[int]{MaxRetries: -1, FilterHint: "Filter the query."})
+	if err != root || calls != 1 || got.PagesFetched != 0 {
+		t.Fatalf("result = %+v, err = %v, calls = %d", got, err, calls)
+	}
+}
+
+func TestFetchAllCancelsSiblingsAndReturnsFirstError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := output.NewAuthError("UnauthorizedOperation", "permission denied", "Check permissions for this project.")
+		root.Failure.Details = map[string]any{"RequestId": "req-denied"}
+		siblingStarted := make(chan struct{})
+		var siblingCanceled atomic.Bool
+		var calls atomic.Int32
+		got, err := FetchAll(t.Context(), func(ctx context.Context, offset, _ int) (Page[int], error) {
+			calls.Add(1)
+			switch offset {
+			case 0:
+				return Page[int]{Items: []int{0}, TotalCount: 5}, nil
+			case 1:
+				<-siblingStarted
+				return Page[int]{}, fmt.Errorf("fetch: %w", root)
+			case 2:
+				close(siblingStarted)
+				<-ctx.Done()
+				siblingCanceled.Store(true)
+				return Page[int]{}, fmt.Errorf("sibling: %w", ctx.Err())
+			default:
+				return Page[int]{}, fmt.Errorf("unexpected fetch at offset %d", offset)
+			}
+		}, Options[int]{PageLimit: 1, Concurrency: 2, FilterHint: "Filter by --instance-ids."})
+		if !siblingCanceled.Load() || calls.Load() != 3 || got.PagesFetched != 0 ||
+			!errors.Is(err, root) || errors.Is(err, context.Canceled) {
+			t.Fatalf("result = %+v, err = %v, calls = %d, sibling canceled = %t", got, err, calls.Load(), siblingCanceled.Load())
+		}
+		checkPaginationFailure(t, err, root, map[string]any{
+			"PagesFetched": 1, "ItemsFetched": 1, "FailedOffset": 1, "TotalPages": 5,
+			"FilterHint": "Filter by --instance-ids.", "RequestId": "req-denied",
+		})
+	})
+}
+
+func checkPaginationFailure(t *testing.T, err error, root *output.CLIError, details map[string]any) {
+	t.Helper()
+	var as *output.CLIError
+	if !errors.As(err, &as) || as == root || !maps.Equal(as.Failure.Details, details) {
+		t.Fatalf("errors.As did not find annotated failure: %+v", as)
+	}
+	classified := output.ClassifyError(err)
+	if classified.ExitCode != root.ExitCode || classified.Failure.Code != root.Failure.Code ||
+		classified.Failure.Kind != root.Failure.Kind || classified.Failure.Message != root.Failure.Message ||
+		classified.Failure.Hint != root.Failure.Hint || classified.Failure.Retryable != root.Failure.Retryable ||
+		!maps.Equal(classified.Failure.Details, details) {
+		t.Fatalf("classified failure = %+v, exit code = %d", classified.Failure, classified.ExitCode)
+	}
+}
+
+func TestFetchAllSerialErrorAddsFilterHint(t *testing.T) {
+	root := output.NewCLIError(&output.Failure{Code: "Unavailable", Kind: output.KindGenericError, Message: "try later"})
+	_, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+		if offset == 0 {
+			return Page[int]{Items: []int{0}}, nil
+		}
+		return Page[int]{}, root
+	}, Options[int]{PageLimit: 1, FilterHint: "Filter by --filters."})
+	if !errors.Is(err, root) {
+		t.Fatalf("error = %v, want original cause", err)
+	}
+	classified := output.ClassifyError(err)
+	want := map[string]any{"PagesFetched": 1, "ItemsFetched": 1, "FailedOffset": 1, "FilterHint": "Filter by --filters."}
+	if classified.Failure.Hint != "Filter by --filters." || !maps.Equal(classified.Failure.Details, want) || root.Failure.Hint != "" {
+		t.Fatalf("classified failure = %+v, source hint = %q", classified.Failure, root.Failure.Hint)
+	}
+}
+
+func TestFetchAllPreservesRawSDKErrorDetails(t *testing.T) {
+	root := sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded.UinLimitExceeded", "quota reached", "req-42")
+	_, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+		if offset == 0 {
+			return Page[int]{Items: []int{0}}, nil
+		}
+		return Page[int]{}, fmt.Errorf("fetch: %w", root)
+	}, Options[int]{PageLimit: 1, MaxRetries: -1})
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	if !errors.As(err, &sdkErr) || sdkErr != root {
+		t.Fatalf("error = %v, want the original SDK error in the cause chain", err)
+	}
+	classified := output.ClassifyError(err)
+	if classified.Failure.Code != sdkErr.GetCode() || classified.Failure.Message != sdkErr.GetMessage() ||
+		classified.Failure.Details["RequestId"] != sdkErr.GetRequestId() {
+		t.Fatalf("classified failure = %+v", classified.Failure)
+	}
+}
+
+func TestFetchAllParentCancellation(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		concurrency int
+		retry       bool
+	}{
+		{name: "serial", concurrency: 1},
+		{name: "concurrent", concurrency: 2},
+		{name: "during retry backoff", concurrency: 1, retry: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				got, err := FetchAll(ctx, func(ctx context.Context, offset, _ int) (Page[int], error) {
+					if offset == 0 {
+						return Page[int]{Items: []int{0}, TotalCount: 4}, nil
+					}
+					if tt.retry {
+						return Page[int]{}, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "limited", "req-1")
+					}
+					<-ctx.Done()
+					return Page[int]{}, fmt.Errorf("fetch: %w", ctx.Err())
+				}, Options[int]{PageLimit: 1, Concurrency: tt.concurrency, RetryBaseDelay: time.Hour, RetryMaxDelay: time.Hour})
+				if err != ctx.Err() || !errors.Is(err, context.DeadlineExceeded) || got.PagesFetched != 0 {
+					t.Fatalf("result = %+v, err = %v, context error = %v", got, err, ctx.Err())
+				}
+			})
+		})
+	}
+}
+
+func TestFetchAllSerialWhenTotalIsUnknown(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		last  []int
+		total int64
+	}{
+		{name: "short page", last: []int{4}},
+		{name: "empty page"},
+		{name: "oversized page", last: []int{4, 5, 6}},
+		{name: "later total", last: []int{4, 5}, total: 6},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var offsets []int
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+				offsets = append(offsets, offset)
+				if offset == 4 {
+					return Page[int]{Items: tt.last, Meta: offset, TotalCount: tt.total}, nil
+				}
+				if offset > 4 {
+					return Page[int]{}, fmt.Errorf("unexpected offset %d", offset)
+				}
+				return Page[int]{Items: []int{offset, offset + 1}, Meta: offset}, nil
+			}, Options[int]{PageLimit: 2, MaxPages: 3})
+			want := append([]int{0, 1, 2, 3}, tt.last...)
+			if err != nil || !slices.Equal(offsets, []int{0, 2, 4}) || !slices.Equal(got.Items, want) ||
+				got.TotalCount != tt.total || got.PagesFetched != 3 || got.FirstMeta != 0 || got.LastMeta != 4 {
+				t.Fatalf("offsets = %v, result = %+v, err = %v", offsets, got, err)
+			}
+		})
+	}
+}
+
+func TestFetchAllStopsOnSerialPageWithOnlyPreviouslySeenKeys(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		total       int64
+		concurrency int
+	}{
+		{name: "forced serial", total: 8, concurrency: 1},
+		{name: "unknown total"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pages := [][]string{{"a", "b"}, {"b", "c"}, {"c", "a"}}
+			var offsets []int
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[string], error) {
+				offsets = append(offsets, offset)
+				if offset/limit >= len(pages) {
+					return Page[string]{}, fmt.Errorf("unexpected offset %d", offset)
+				}
+				return Page[string]{Items: pages[offset/limit], TotalCount: tt.total, Meta: offset}, nil
+			}, Options[string]{PageLimit: 2, Concurrency: tt.concurrency, KeyFunc: func(s string) string { return s }})
+			if err != nil || !slices.Equal(offsets, []int{0, 2, 4}) || !slices.Equal(got.Items, []string{"a", "b", "c"}) ||
+				got.Deduplicated != 3 || got.PagesFetched != 3 || got.LastMeta != 4 {
+				t.Fatalf("offsets = %v, result = %+v, err = %v", offsets, got, err)
+			}
+		})
+	}
+}
+
+func TestFetchAllEmptyKeysDoNotStopSerialPagination(t *testing.T) {
+	got, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[string], error) {
+		if offset == 2 {
+			return Page[string]{}, nil
+		}
+		return Page[string]{Items: []string{""}}, nil
+	}, Options[string]{PageLimit: 1, MaxPages: 3, KeyFunc: func(s string) string { return s }})
+	if err != nil || !slices.Equal(got.Items, []string{"", ""}) || got.PagesFetched != 3 || got.Deduplicated != 0 {
+		t.Fatalf("result = %+v, err = %v", got, err)
+	}
+}
+
+func TestFetchAllConcurrentTailGrowth(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		total       int64
+		wantOffsets []int
+	}{
+		{name: "exact multiple", total: 4, wantOffsets: []int{0, 2}},
+		{name: "growing tail", total: 7, wantOffsets: []int{0, 2, 4, 6}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var offsets []int
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+				offsets = append(offsets, offset)
+				if offset == 0 {
+					return Page[int]{Items: []int{0, 1}, TotalCount: 4}, nil
+				}
+				items := make([]int, 0, 2)
+				for i := offset; i < min(offset+2, int(tt.total)); i++ {
+					items = append(items, i)
+				}
+				return Page[int]{Items: items, TotalCount: tt.total, Meta: offset}, nil
+			}, Options[int]{PageLimit: 2, MaxPages: len(tt.wantOffsets)})
+			if err != nil || !slices.Equal(offsets, tt.wantOffsets) || len(got.Items) != int(tt.total) ||
+				got.TotalCount != tt.total || got.PagesFetched != len(offsets) || got.LastMeta != offsets[len(offsets)-1] {
+				t.Fatalf("offsets = %v, result = %+v, err = %v", offsets, got, err)
+			}
+		})
+	}
+}
+
+func TestFetchAllUsesLastPageTotalWhenKnown(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		lastTotal int64
+		wantTotal int64
+	}{
+		{name: "shrinking total", lastTotal: 101, wantTotal: 101},
+		{name: "missing total", wantTotal: 300},
+		{name: "negative total", lastTotal: -1, wantTotal: 300},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const limit = 100
+			pages := []Page[int]{
+				{Items: make([]int, limit), TotalCount: 300},
+				{Items: []int{100}, TotalCount: 101},
+				{TotalCount: tt.lastTotal},
+			}
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, pageLimit int) (Page[int], error) {
+				return pages[offset/pageLimit], nil
+			}, Options[int]{PageLimit: limit})
+			if err != nil || got.TotalCount != tt.wantTotal || got.PagesFetched != 3 || len(got.Items) != 101 {
+				t.Fatalf("TotalCount = %d, PagesFetched = %d, items = %d, err = %v; want total %d, 3 pages, 101 items", got.TotalCount, got.PagesFetched, len(got.Items), err, tt.wantTotal)
+			}
+		})
+	}
+}
+
+func TestFetchAllReportsPageLimit(t *testing.T) {
+	const filterHint = "Filter by --tool-id."
+	for _, tt := range []struct {
+		name      string
+		maxPages  int
+		total     int64
+		wantPages int64
+		calls     int32
+		hint      string
+	}{
+		{name: "one item over capacity", maxPages: DefaultMaxPages, total: DefaultMaxPages*DefaultPageLimit + 1, wantPages: DefaultMaxPages + 1, calls: 1, hint: filterHint},
+		{name: "largest total", maxPages: DefaultMaxPages, total: math.MaxInt64, wantPages: math.MaxInt64/DefaultPageLimit + 1, calls: 1, hint: filterHint},
+		{name: "unknown total", maxPages: 3, calls: 3, hint: filterHint},
+		{name: "default hint", maxPages: 3, calls: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			items := make([]int, DefaultPageLimit)
+			got, err := FetchAll(t.Context(), func(_ context.Context, _, _ int) (Page[int], error) {
+				calls.Add(1)
+				return Page[int]{Items: items, TotalCount: tt.total}, nil
+			}, Options[int]{MaxPages: tt.maxPages, FilterHint: tt.hint})
+			limitErr, ok := err.(*output.CLIError)
+			if !ok || calls.Load() != tt.calls || got.PagesFetched != 0 {
+				t.Fatalf("calls = %d, result = %+v, err = %T %v; want %d calls and a *output.CLIError", calls.Load(), got, err, err, tt.calls)
+			}
+			wantDetails := map[string]any{
+				"MaxPages":     tt.maxPages,
+				"PagesFetched": int(tt.calls),
+				"ItemsFetched": int(tt.calls) * DefaultPageLimit,
+			}
+			if tt.total > 0 {
+				wantDetails["TotalCount"] = tt.total
+				wantDetails["TotalPages"] = tt.wantPages
+			}
+			wantHint := "Narrow the query with filter flags, or paginate with --offset and --limit."
+			if tt.hint != "" {
+				wantHint = tt.hint
+				wantDetails["FilterHint"] = tt.hint
+			}
+			failure := limitErr.Failure
+			if failure.Code != "INVALID_PAGINATION" || failure.Kind != output.KindUsage || failure.Retryable || limitErr.ExitCode != output.ExitUsage {
+				t.Errorf("failure = %+v, exit code = %d", failure, limitErr.ExitCode)
+			}
+			if !strings.Contains(failure.Message, fmt.Sprintf("limit of %d pages", tt.maxPages)) {
+				t.Errorf("message = %q, want a limit of %d pages", failure.Message, tt.maxPages)
+			}
+			if failure.Hint != wantHint || !maps.Equal(failure.Details, wantDetails) {
+				t.Errorf("hint = %q, details = %#v; want %q and %#v", failure.Hint, failure.Details, wantHint, wantDetails)
+			}
+		})
+	}
+}
+
+func TestFetchAllProgress(t *testing.T) {
+	t.Run("fast page leaves stderr untouched", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var buf bytes.Buffer
+			sp := progress.New(&buf)
+			_, err := FetchAll(t.Context(), func(_ context.Context, _, _ int) (Page[int], error) {
+				time.Sleep(100 * time.Millisecond)
+				return Page[int]{Items: []int{0}}, nil
+			}, Options[int]{Spinner: sp})
+			time.Sleep(DefaultProgressDelay)
+			if err != nil || buf.Len() != 0 {
+				t.Fatalf("stderr = %q, err = %v", buf.String(), err)
+			}
+		})
+	})
+	t.Run("concurrent progress stays monotonic and clears", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var buf bytes.Buffer
+			sp := progress.New(&buf)
+			delays := []time.Duration{0, 850 * time.Millisecond, 530 * time.Millisecond, 690 * time.Millisecond}
+			_, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+				time.Sleep(delays[offset/limit])
+				return Page[int]{Items: []int{offset, offset + 1}, TotalCount: 8}, nil
+			}, Options[int]{PageLimit: 2, Spinner: sp, ResourceLabel: "records"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stderr := buf.String()
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if buf.String() != stderr || !strings.HasSuffix(stderr, "\r\033[K") || strings.Contains(stderr, "\n") {
+				t.Fatalf("spinner output was not cleared: %q", stderr)
+			}
+			pattern := regexp.MustCompile(`Fetching records: (\d+)/8 \((\d+)/4 pages\)\.\.\.`)
+			var visible []int
+			for _, match := range pattern.FindAllStringSubmatch(stderr, -1) {
+				items, _ := strconv.Atoi(match[1])
+				pages, _ := strconv.Atoi(match[2])
+				if items != 2*pages {
+					t.Fatalf("inconsistent progress counts: %q", match[0])
+				}
+				visible = append(visible, pages)
+			}
+			if !slices.IsSorted(visible) || !slices.Equal(slices.Compact(visible), []int{1, 2, 3}) {
+				t.Fatalf("progress did not show monotonic page counts: %q", stderr)
+			}
+		})
+	})
+}
