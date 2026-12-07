@@ -163,9 +163,11 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 		result   *command.Result
 		response apivalue.Object
 	}
+	idCount := instanceIDCount(baseRequest)
+	singlePageOnly := hasStandaloneUnhealthyStatus(baseRequest) || (idCount > 0 && idCount <= allPageLimit)
 	concurrency := pagination.DefaultConcurrency
-	if isNonPaginatedInstanceRequest(baseRequest) {
-		// Some selectors ignore Offset. Fetch serially to detect repeated pages.
+	if idCount > allPageLimit {
+		// Large ID lists may ignore Offset. Fetch serially to detect repeated pages.
 		concurrency = 1
 	}
 	fetch := func(pageCtx context.Context, offset, limit int) (pagination.Page[apivalue.Object], error) {
@@ -191,12 +193,13 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 		}, nil
 	}
 	res, err := pagination.FetchAll(ctx, fetch, pagination.Options[apivalue.Object]{
-		PageLimit:     allPageLimit,
-		Concurrency:   concurrency,
-		KeyFunc:       func(item apivalue.Object) string { return item.String("InstanceId") },
-		Spinner:       sp,
-		ResourceLabel: "instances",
-		FilterHint:    "Narrow the query with --tool-id, --filters, or --instance-ids.",
+		PageLimit:      allPageLimit,
+		Concurrency:    concurrency,
+		SinglePageOnly: singlePageOnly,
+		KeyFunc:        func(item apivalue.Object) string { return item.String("InstanceId") },
+		Spinner:        sp,
+		ResourceLabel:  "instances",
+		FilterHint:     "Narrow the query with --tool-id, --filters, or --instance-ids.",
 	})
 	if err != nil {
 		return nil, err
@@ -221,22 +224,22 @@ func cloneRequest(in map[string]any) map[string]any {
 	return maps.Clone(in)
 }
 
-func isNonPaginatedInstanceRequest(req map[string]any) bool {
+func instanceIDCount(req map[string]any) int {
 	switch ids := req["InstanceIds"].(type) {
 	case []string:
-		if len(ids) > 0 {
-			return true
-		}
+		return len(ids)
 	case []any:
-		if len(ids) > 0 {
-			return true
-		}
+		return len(ids)
 	}
+	return 0
+}
+
+func hasStandaloneUnhealthyStatus(req map[string]any) bool {
 	filters, err := apivalue.Object(req).ReadObjects("Filters")
 	if err != nil {
-		return true
+		return false
 	}
-	var unhealthy, running bool
+	var unhealthy bool
 	for _, filter := range filters {
 		if !strings.EqualFold(filter.String("Name"), "status") {
 			continue
@@ -245,18 +248,13 @@ func isNonPaginatedInstanceRequest(req map[string]any) bool {
 		values, _ := filter["Values"].([]any)
 		for _, value := range values {
 			status, ok := value.(string)
-			if !ok {
-				return true
+			if !ok || !strings.EqualFold(strings.TrimSpace(status), "UNHEALTHY") {
+				return false
 			}
-			switch strings.ToUpper(strings.TrimSpace(status)) {
-			case "UNHEALTHY":
-				unhealthy = true
-			case "RUNNING":
-				running = true
-			}
+			unhealthy = true
 		}
 	}
-	return unhealthy && !running
+	return unhealthy
 }
 
 func intPtr(value int) *int {

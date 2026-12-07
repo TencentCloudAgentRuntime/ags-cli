@@ -398,26 +398,45 @@ func TestModuleListAllInstanceFilters(t *testing.T) {
 			peak:  1, offsets: []int{0}, wantItems: 150, wantTotal: 150,
 		},
 		{
-			name: "repeated full unhealthy page", filters: unhealthy,
-			pages: map[int]instancePageFunc{0: instancePage(0, 100, 450, 0), 100: instancePage(0, 100, 450, 0)},
-			peak:  1, offsets: []int{0, 100}, wantItems: 100, wantTotal: 450,
+			name: "full unhealthy page without total", filters: unhealthy,
+			pages: map[int]instancePageFunc{0: instancePage(0, 100, 0, 0)},
+			peak:  1, offsets: []int{0}, wantItems: 100, wantTotal: 100,
 		},
 		{
 			name: "running and unhealthy paginate concurrently", filters: runningAndUnhealthy,
 			pages: instancePages(350, 350), peak: 3, offsets: []int{0, 100, 200, 300}, wantItems: 350, wantTotal: 350,
 		},
 		{
-			name: "instance IDs repeat when offset is ignored", instanceIDs: 100,
-			pages: map[int]instancePageFunc{0: instancePage(0, 100, 0, 0), 100: instancePage(0, 100, 0, 0)},
-			peak:  1, offsets: []int{0, 100}, wantItems: 100, wantTotal: 100,
+			name: "up to one page of instance IDs", instanceIDs: 100,
+			pages: map[int]instancePageFunc{0: instancePage(0, 100, 0, 0)},
+			peak:  1, offsets: []int{0}, wantItems: 100, wantTotal: 100,
 		},
 		{
-			name: "instance IDs can paginate", instanceIDs: 250,
+			name: "large instance IDs list can paginate", instanceIDs: 250,
 			pages: instancePages(250, 250), peak: 1, offsets: []int{0, 100, 200}, wantItems: 250, wantTotal: 250,
+		},
+		{
+			name: "large instance IDs list ignores offset", instanceIDs: 250,
+			pages: map[int]instancePageFunc{0: instancePage(0, 100, 250, 0), 100: instancePage(0, 100, 250, 0)},
+			peak:  1, offsets: []int{0, 100}, wantItems: 100, wantTotal: 250,
+		},
+		{
+			name: "large instance IDs list returns all IDs in one response", instanceIDs: 250,
+			pages: map[int]instancePageFunc{0: instancePage(0, 250, 250, 0)},
+			peak:  1, offsets: []int{0}, wantItems: 250, wantTotal: 250,
 		},
 		{
 			name: "zero total continues serially", pages: instancePages(250, 0),
 			peak: 1, offsets: []int{0, 100, 200}, wantItems: 250, wantTotal: 250,
+		},
+		{
+			name: "full final planned page without total",
+			pages: map[int]instancePageFunc{
+				0:   instancePage(0, 100, 200, 0),
+				100: instancePage(100, 100, 0, 0),
+				200: instancePage(200, 1, 0, 0),
+			},
+			peak: 1, offsets: []int{0, 100, 200}, wantItems: 201, wantTotal: 200,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -445,15 +464,27 @@ func TestModuleListAllInstanceFilters(t *testing.T) {
 	}
 }
 
-func TestIsNonPaginatedInstanceRequest(t *testing.T) {
+func TestInstanceIDCount(t *testing.T) {
+	for _, tt := range []struct {
+		ids  any
+		want int
+	}{
+		{ids: []string{}},
+		{ids: []string{"ins-1"}, want: 1},
+		{ids: []any{"ins-1", "ins-2"}, want: 2},
+	} {
+		if got := instanceIDCount(map[string]any{"InstanceIds": tt.ids}); got != tt.want {
+			t.Errorf("instanceIDCount(%v) = %d, want %d", tt.ids, got, tt.want)
+		}
+	}
+}
+
+func TestHasStandaloneUnhealthyStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		req  map[string]any
 		want bool
 	}{
-		{name: "empty IDs", req: map[string]any{"InstanceIds": []string{}}},
-		{name: "typed IDs", req: map[string]any{"InstanceIds": []string{"ins-1"}}, want: true},
-		{name: "JSON IDs", req: map[string]any{"InstanceIds": []any{"ins-1"}}, want: true},
 		{name: "typed filters and values", req: map[string]any{"Filters": []map[string]any{
 			{"Name": "StAtUs", "Values": []string{" unhealthy "}},
 		}}, want: true},
@@ -467,11 +498,14 @@ func TestIsNonPaginatedInstanceRequest(t *testing.T) {
 		}}, want: true},
 		{name: "non-string status value", req: map[string]any{"Filters": []any{
 			map[string]any{"Name": "Status", "Values": []any{"RUNNING", "UNHEALTHY", 1}},
-		}}, want: true},
+		}}},
+		{name: "paused and unhealthy", req: map[string]any{"Filters": []any{
+			map[string]any{"Name": "Status", "Values": []any{"PAUSED", "UNHEALTHY"}},
+		}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isNonPaginatedInstanceRequest(tc.req); got != tc.want {
-				t.Errorf("isNonPaginatedInstanceRequest(%#v) = %v, want %v", tc.req, got, tc.want)
+			if got := hasStandaloneUnhealthyStatus(tc.req); got != tc.want {
+				t.Errorf("hasStandaloneUnhealthyStatus(%#v) = %v, want %v", tc.req, got, tc.want)
 			}
 		})
 	}

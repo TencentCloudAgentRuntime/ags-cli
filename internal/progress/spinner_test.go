@@ -2,6 +2,7 @@ package progress
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -254,7 +255,7 @@ func TestSpinnerUpdateDoesNotStartInactiveRun(t *testing.T) {
 	})
 }
 
-func TestSpinnerNoColorClearsLongestFrame(t *testing.T) {
+func TestSpinnerNoColorClearsPreviousFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var buf bytes.Buffer
 		sp := NewForCLI(&buf, false, false, true, true)
@@ -269,12 +270,74 @@ func TestSpinnerNoColorClearsLongestFrame(t *testing.T) {
 		synctest.Wait()
 		sp.Cleanup()
 
-		clear := "\r" + strings.Repeat(" ", utf8.RuneCountInString(frames[0]+" "+long)) + "\r"
+		clearLong := "\r" + strings.Repeat(" ", utf8.RuneCountInString(frames[0]+" "+long)) + "\r"
+		clearShort := "\r       \r"
 		got := buf.String()
-		if strings.Contains(got, "\033") || !strings.Contains(got, long+clear+"\r"+frames[1]+" short") || !strings.HasSuffix(got, "short"+clear) {
-			t.Fatalf("no-color output did not clear the longest frame: %q", got)
+		want := "\r" + frames[0] + " " + long + clearLong + "\r" + frames[1] + " short" + clearShort
+		if got != want {
+			t.Fatalf("no-color output = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestSpinnerNarrowTerminalFramesAndCleanup(t *testing.T) {
+	for _, tt := range []struct {
+		cols    int
+		noColor bool
+	}{
+		{cols: 40}, {cols: 40, noColor: true}, {cols: 60}, {cols: 60, noColor: true},
+	} {
+		t.Run(fmt.Sprintf("cols=%d/no-color=%t", tt.cols, tt.noColor), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var buf bytes.Buffer
+				sp := NewForCLI(&buf, false, false, true, tt.noColor)
+				sp.widthFn = func() int { return tt.cols }
+				defer sp.Cleanup()
+				msg := "Waiting for harness revision " + strings.Repeat("x", 64) + " (DEPLOYING, 3s)..."
+				sp.StartAfter(time.Millisecond, msg)
+				synctest.Wait()
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				sp.Update("界" + strings.Repeat("y", 64))
+				time.Sleep(80 * time.Millisecond)
+				synctest.Wait()
+				sp.Cleanup()
+
+				maxCols := tt.cols - 1
+				// Both lines use exactly maxCols, including the two columns for 界.
+				first := "\r" + frames[0] + " " + msg[:maxCols-5] + "..."
+				second := "\r" + frames[1] + " 界" + strings.Repeat("y", maxCols-7) + "..."
+				clear := "\r\033[K"
+				want := clear + first + clear + second + clear
+				if tt.noColor {
+					clear = "\r" + strings.Repeat(" ", maxCols) + "\r"
+					want = first + clear + second + clear
+				}
+				if got := buf.String(); got != want {
+					t.Fatalf("terminal output = %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestFitFrameColumnWidths(t *testing.T) {
+	for _, tt := range []struct {
+		line        string
+		limit       int
+		want        string
+		wantColumns int
+	}{
+		{line: "⠋ 界e\u0301", want: "⠋ 界e\u0301", wantColumns: 5},
+		{line: "⠋ 界e\u0301", limit: 5, want: "⠋ 界e\u0301", wantColumns: 5},
+		{line: "⠋ 界", limit: 1, want: "⠋", wantColumns: 1},
+		{line: "⠋ 界ab", limit: 3, want: "⠋ ", wantColumns: 2},
+		{line: "⠋ 界abc", limit: 6, want: "⠋ ...", wantColumns: 5},
+	} {
+		if got, columns := fitFrame(tt.line, tt.limit); got != tt.want || columns != tt.wantColumns {
+			t.Errorf("fitFrame(%q, %d) = %q, %d, want %q, %d", tt.line, tt.limit, got, columns, tt.want, tt.wantColumns)
+		}
+	}
 }
 
 func TestSpinnerConcurrentLifecycle(t *testing.T) {

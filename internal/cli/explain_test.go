@@ -317,6 +317,23 @@ func TestExplainRemoteCommandTextShowsVariableExit(t *testing.T) {
 	}
 }
 
+func TestExplainInvalidPaginationPageLimit(t *testing.T) {
+	const pageLimit = "Failure.Details.MaxPages"
+	got := readExplainData(t, "INVALID_PAGINATION")
+	if got.Kind != output.KindUsage || got.ExitCode != output.ExitUsage ||
+		!strings.Contains(got.Meaning, "pagination flags are invalid") ||
+		!strings.Contains(got.Meaning, "--all") || !strings.Contains(got.Meaning, pageLimit) {
+		t.Fatalf("unexpected INVALID_PAGINATION explanation: %+v", got)
+	}
+	if !slices.ContainsFunc(got.Fix, func(fix string) bool {
+		return strings.Contains(fix, "--all") && strings.Contains(fix, pageLimit) &&
+			strings.Contains(fix, "narrow the query with filters") &&
+			strings.Contains(fix, "--offset and --limit")
+	}) {
+		t.Errorf("Fix = %v, want filtering and manual pagination guidance for --all", got.Fix)
+	}
+}
+
 func TestExplainExitCodeVaries(t *testing.T) {
 	for _, tc := range []struct {
 		code   string

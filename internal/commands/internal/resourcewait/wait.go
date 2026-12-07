@@ -454,14 +454,14 @@ func waitFor[T any](
 }
 
 func formatWaitProgress(resourceType, resourceID, status string, elapsed time.Duration) string {
-	elapsedSec := elapsed.Truncate(time.Second)
+	roundedElapsed := elapsed.Truncate(time.Second)
 	if status == "" {
-		if elapsedSec <= 0 {
+		if roundedElapsed <= 0 {
 			return fmt.Sprintf("Waiting for %s %s...", resourceType, resourceID)
 		}
-		return fmt.Sprintf("Waiting for %s %s (%s)...", resourceType, resourceID, elapsedSec)
+		return fmt.Sprintf("Waiting for %s %s (%s)...", resourceType, resourceID, roundedElapsed)
 	}
-	return fmt.Sprintf("Waiting for %s %s (%s, %s)...", resourceType, resourceID, status, elapsedSec)
+	return fmt.Sprintf("Waiting for %s %s (%s, %s)...", resourceType, resourceID, status, roundedElapsed)
 }
 
 func nextBackoffInterval(current, maxInterval time.Duration) time.Duration {

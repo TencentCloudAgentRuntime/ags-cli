@@ -288,6 +288,7 @@ type listTestControlPlane struct {
 	mu          sync.Mutex
 	action      string
 	limit       int
+	pageLimits  map[int]int
 	pages       map[int]listTestPage
 	requests    []map[string]any
 	completed   []int
@@ -298,7 +299,11 @@ type listTestControlPlane struct {
 func (cp *listTestControlPlane) Call(ctx context.Context, action string, request map[string]any) (any, error) {
 	offset, ok := request["Offset"].(int)
 	page := cp.pages[offset]
-	if action != cp.action || !ok || page == nil || request["Limit"] != cp.limit {
+	limit := cp.limit
+	if pageLimit, exists := cp.pageLimits[offset]; exists {
+		limit = pageLimit
+	}
+	if action != cp.action || !ok || page == nil || request["Limit"] != limit {
 		return nil, fmt.Errorf("unexpected API call: %s %#v", action, request)
 	}
 	cp.mu.Lock()

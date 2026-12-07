@@ -526,7 +526,7 @@ func meaningForCLIUsageCode(code string) string {
 	case "INVALID_ADDRESS":
 		return "The requested local bind address is invalid."
 	case "INVALID_PAGINATION":
-		return "One or more pagination flags are invalid."
+		return "One or more pagination flags are invalid, or --all needs more pages than allowed by Failure.Details.MaxPages."
 	case "INVALID_PORT":
 		return "The requested port or port specification is invalid."
 	case "INVALID_LOCAL_PATH":
@@ -593,7 +593,10 @@ func fixForCLIUsageCode(code string) []string {
 	case "INVALID_ADDRESS":
 		return []string{"Use localhost, 127.0.0.1, ::1, or another valid IP address."}
 	case "INVALID_PAGINATION":
-		return []string{"Use non-negative values for --offset and --limit."}
+		return []string{
+			"Use non-negative values for --offset and --limit.",
+			"If --all exceeds Failure.Details.MaxPages, narrow the query with filters or paginate manually with --offset and --limit.",
+		}
 	case "INVALID_PORT":
 		return []string{"Provide ports in the range 1-65535."}
 	case "INVALID_LOCAL_PATH":

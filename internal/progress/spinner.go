@@ -15,7 +15,10 @@ import (
 	"io"
 	"sync"
 	"time"
-	"unicode/utf8"
+	"unicode"
+
+	"golang.org/x/term"
+	"golang.org/x/text/width"
 )
 
 // frames is the Braille dots spinner animation (10 frames, matching AgentCore).
@@ -27,6 +30,7 @@ var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "�
 type Spinner struct {
 	w       io.Writer
 	noColor bool
+	widthFn func() int
 
 	lifecycleMu sync.Mutex
 	stop        chan struct{}
@@ -40,7 +44,7 @@ type Spinner struct {
 // New creates a new Spinner that writes to the given writer (typically stderr).
 // If w is nil, the spinner is a no-op.
 func New(w io.Writer) *Spinner {
-	return &Spinner{w: w}
+	return &Spinner{w: w, widthFn: func() int { return writerTerminalWidth(w) }}
 }
 
 // Nop returns a no-op Spinner that does nothing.
@@ -145,17 +149,21 @@ func (s *Spinner) stopInternal() {
 
 func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh chan<- struct{}) {
 	defer close(stoppedCh)
-	rendered := false
-	maxWidth := 0
+	lastWidth := 0
 	frame := 0
 	render := func() {
 		s.msgMu.Lock()
 		msg := s.msg
 		s.msgMu.Unlock()
-		s.clearLine(maxWidth)
-		fmt.Fprintf(s.w, "\r%s %s", frames[frame], msg)
-		maxWidth = max(maxWidth, utf8.RuneCountInString(msg)+2)
-		rendered = true
+		termWidth := s.widthFn()
+		maxCols := 0
+		if termWidth > 0 {
+			maxCols = max(1, termWidth-1)
+		}
+		line, renderedWidth := fitFrame(frames[frame]+" "+msg, maxCols)
+		s.clearLine(lastWidth, termWidth)
+		fmt.Fprintf(s.w, "\r%s", line)
+		lastWidth = renderedWidth
 		frame = (frame + 1) % len(frames)
 	}
 
@@ -181,8 +189,8 @@ func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh cha
 	for {
 		select {
 		case <-stopCh:
-			if rendered {
-				s.clearLine(maxWidth)
+			if lastWidth > 0 {
+				s.clearLine(lastWidth, s.widthFn())
 			}
 			return
 		case <-ticker.C:
@@ -191,12 +199,56 @@ func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh cha
 	}
 }
 
-// clearLine moves cursor to start and clears the line. When noColor is set,
-// uses spaces padding instead of ANSI escape \033[K.
-func (s *Spinner) clearLine(maxWidth int) {
-	if s.noColor {
-		fmt.Fprintf(s.w, "\r%*s\r", max(80, maxWidth), "")
-	} else {
+// clearLine clears the previous frame with ANSI or with spaces in no-color mode.
+func (s *Spinner) clearLine(lastWidth, termWidth int) {
+	if !s.noColor {
 		fmt.Fprintf(s.w, "\r\033[K")
+	} else if lastWidth > 0 {
+		clearCols := lastWidth
+		if termWidth > 0 {
+			clearCols = min(clearCols, max(1, termWidth-1))
+		}
+		fmt.Fprintf(s.w, "\r%*s\r", clearCols, "")
+	}
+}
+
+func writerTerminalWidth(w io.Writer) int {
+	if file, ok := w.(interface{ Fd() uintptr }); ok {
+		if cols, _, err := term.GetSize(int(file.Fd())); err == nil {
+			return cols
+		}
+	}
+	return 0
+}
+
+// fitFrame returns the rendered text and its column width. A zero limit leaves
+// the frame intact when the writer has no known terminal size.
+func fitFrame(line string, maxCols int) (string, int) {
+	suffix := ""
+	if maxCols >= 4 {
+		suffix = "..."
+	}
+	var columns, prefixEnd, prefixWidth int
+	for i, r := range line {
+		if columns <= maxCols-len(suffix) {
+			prefixEnd, prefixWidth = i, columns
+		}
+		columns += runeColumns(r)
+		if maxCols > 0 && columns > maxCols {
+			return line[:prefixEnd] + suffix, prefixWidth + len(suffix)
+		}
+	}
+	return line, columns
+}
+
+func runeColumns(r rune) int {
+	if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+		return 0
+	}
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianFullwidth, width.EastAsianWide:
+		return 2
+	default:
+		return 1
 	}
 }

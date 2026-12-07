@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -385,20 +386,44 @@ func TestToolVersionsAllZeroTotalContinuesSerially(t *testing.T) {
 	})
 }
 
-func TestToolVersionsAllStopsOnShortFirstPage(t *testing.T) {
-	cp := &listTestControlPlane{
-		action: toolVersionsAction, limit: 5,
-		pages: map[int]listTestPage{0: marketListPage(0, 2, 25, 0)},
+func TestToolVersionsAllWithShortPages(t *testing.T) {
+	const count, limit = 250, 100
+	for _, tt := range []struct {
+		name       string
+		pageCounts map[int]int
+		pageLimits map[int]int
+		peak       int
+	}{
+		{
+			name: "short middle page", pageCounts: map[int]int{0: 100, 100: 50, 150: 50, 200: 50},
+			pageLimits: map[int]int{150: 50}, peak: 2,
+		},
+		{
+			name: "short first page", pageCounts: map[int]int{0: 50, 50: 50, 100: 50, 150: 50, 200: 50}, peak: 1,
+		},
+		{
+			name: "short final planned page", pageCounts: map[int]int{0: 100, 100: 100, 200: 30, 230: 20}, peak: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pages := make(map[int]listTestPage, len(tt.pageCounts))
+				for offset, items := range tt.pageCounts {
+					pages[offset] = marketListPage(offset, items, count, time.Millisecond)
+				}
+				cp := &listTestControlPlane{action: toolVersionsAction, limit: limit, pageLimits: tt.pageLimits, pages: pages}
+				items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, limit, true, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertMarketVersions(t, items, 0, count)
+				if total != count {
+					t.Errorf("TotalCount = %d, want %d", total, count)
+				}
+				cp.assertCalls(t, tt.peak, slices.Sorted(maps.Keys(tt.pageCounts))...)
+			})
+		})
 	}
-	items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, 5, true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertMarketVersions(t, items, 0, 2)
-	if total != 25 {
-		t.Errorf("TotalCount = %d, want reported count 25", total)
-	}
-	cp.assertCalls(t, 1, 0)
 }
 
 func TestToolVersionsAllKeepsEntriesWithoutIDs(t *testing.T) {

@@ -29,7 +29,7 @@ func TestFetchAllSinglePage(t *testing.T) {
 		total int64
 	}{
 		{name: "empty", total: 100},
-		{name: "short", items: []int{1}, total: 100},
+		{name: "short unknown total", items: []int{1}},
 		{name: "exact total", items: []int{1, 2}, total: 2},
 		{name: "oversized", items: []int{1, 2, 3}, total: 100},
 		{name: "negative total", items: []int{1}, total: -1},
@@ -51,6 +51,113 @@ func TestFetchAllSinglePage(t *testing.T) {
 				t.Fatalf("offsets = %v, result = %+v", offsets, got)
 			}
 		})
+	}
+}
+
+func TestFetchAllSinglePageOnlyBypassesPageLimit(t *testing.T) {
+	got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+		if offset != 0 || limit != 2 {
+			return Page[int]{}, fmt.Errorf("unexpected offset=%d, limit=%d", offset, limit)
+		}
+		return Page[int]{Items: []int{1, 2}, TotalCount: 5000, Meta: "first"}, nil
+	}, Options[int]{PageLimit: 2, MaxPages: 1, SinglePageOnly: true})
+	if err != nil || !slices.Equal(got.Items, []int{1, 2}) || got.TotalCount != 5000 ||
+		got.PagesFetched != 1 || got.FirstMeta != "first" || got.LastMeta != "first" {
+		t.Fatalf("FetchAll = %+v, %v", got, err)
+	}
+}
+
+func TestFetchAllWithShortPagesAndMissingTotals(t *testing.T) {
+	const limit = 100
+	type pageSpec struct {
+		offset, limit, count int
+		total                int64
+	}
+	for _, tt := range []struct {
+		name      string
+		pages     []pageSpec
+		wantCount int
+		wantTotal int64
+	}{
+		{
+			name: "short middle page",
+			pages: []pageSpec{
+				{0, limit, 100, 250}, {100, limit, 50, 250}, {150, 50, 50, 250}, {200, limit, 50, 250},
+			},
+			wantCount: 250, wantTotal: 250,
+		},
+		{
+			name: "short gap response",
+			pages: []pageSpec{
+				{0, limit, 100, 250}, {100, limit, 50, 250}, {150, 50, 30, 250},
+				{180, 20, 20, 250}, {200, limit, 50, 250},
+			},
+			wantCount: 250, wantTotal: 250,
+		},
+		{
+			name: "short first page",
+			pages: []pageSpec{
+				{0, limit, 50, 250}, {50, limit, 50, 250}, {100, limit, 50, 250},
+				{150, limit, 50, 250}, {200, limit, 50, 250},
+			},
+			wantCount: 250, wantTotal: 250,
+		},
+		{
+			name: "short final planned page",
+			pages: []pageSpec{
+				{0, limit, 100, 250}, {100, limit, 100, 250}, {200, limit, 30, 250}, {230, limit, 20, 250},
+			},
+			wantCount: 250, wantTotal: 250,
+		},
+		{
+			name:      "full final planned page without total",
+			pages:     []pageSpec{{0, limit, 100, 200}, {100, limit, 100, 0}, {200, limit, 1, 0}},
+			wantCount: 201, wantTotal: 200,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+				for _, spec := range tt.pages {
+					if offset == spec.offset && limit == spec.limit {
+						items := make([]int, spec.count)
+						for i := range items {
+							items[i] = offset + i
+						}
+						return Page[int]{Items: items, TotalCount: spec.total, Meta: offset}, nil
+					}
+				}
+				return Page[int]{}, fmt.Errorf("unexpected offset=%d, limit=%d", offset, limit)
+			}, Options[int]{PageLimit: limit, MaxPages: len(tt.pages), KeyFunc: strconv.Itoa})
+			if err != nil || len(got.Items) != tt.wantCount || got.TotalCount != tt.wantTotal ||
+				got.PagesFetched != len(tt.pages) || got.LastMeta != tt.pages[len(tt.pages)-1].offset {
+				t.Fatalf("FetchAll = %+v, %v; want %d items, total %d, %d pages", got, err, tt.wantCount, tt.wantTotal, len(tt.pages))
+			}
+			for i, item := range got.Items {
+				if item != i {
+					t.Fatalf("item %d = %d", i, item)
+				}
+			}
+		})
+	}
+}
+
+func TestFetchAllGapRespectsPageLimit(t *testing.T) {
+	const maxPages = 3
+	var calls atomic.Int32
+	_, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+		calls.Add(1)
+		if offset == 2 {
+			limit = 1
+		}
+		return Page[int]{Items: make([]int, limit), TotalCount: 6}, nil
+	}, Options[int]{PageLimit: 2, MaxPages: maxPages})
+	if err == nil {
+		t.Fatal("FetchAll succeeded with a missing item")
+	}
+	failure := output.ClassifyError(err).Failure
+	if calls.Load() != maxPages || failure.Code != "INVALID_PAGINATION" ||
+		failure.Details["PagesFetched"] != maxPages || failure.Details["ItemsFetched"] != 5 {
+		t.Fatalf("calls = %d, failure = %+v", calls.Load(), failure)
 	}
 }
 
@@ -407,7 +514,7 @@ func TestFetchAllUsesLastPageTotalWhenKnown(t *testing.T) {
 		lastTotal int64
 		wantTotal int64
 	}{
-		{name: "shrinking total", lastTotal: 101, wantTotal: 101},
+		{name: "shrinking total", lastTotal: 200, wantTotal: 200},
 		{name: "missing total", wantTotal: 300},
 		{name: "negative total", lastTotal: -1, wantTotal: 300},
 	} {
@@ -415,14 +522,14 @@ func TestFetchAllUsesLastPageTotalWhenKnown(t *testing.T) {
 			const limit = 100
 			pages := []Page[int]{
 				{Items: make([]int, limit), TotalCount: 300},
-				{Items: []int{100}, TotalCount: 101},
+				{Items: make([]int, limit), TotalCount: 200},
 				{TotalCount: tt.lastTotal},
 			}
 			got, err := FetchAll(t.Context(), func(_ context.Context, offset, pageLimit int) (Page[int], error) {
 				return pages[offset/pageLimit], nil
 			}, Options[int]{PageLimit: limit})
-			if err != nil || got.TotalCount != tt.wantTotal || got.PagesFetched != 3 || len(got.Items) != 101 {
-				t.Fatalf("TotalCount = %d, PagesFetched = %d, items = %d, err = %v; want total %d, 3 pages, 101 items", got.TotalCount, got.PagesFetched, len(got.Items), err, tt.wantTotal)
+			if err != nil || got.TotalCount != tt.wantTotal || got.PagesFetched != 3 || len(got.Items) != 200 {
+				t.Fatalf("TotalCount = %d, PagesFetched = %d, items = %d, err = %v; want total %d, 3 pages, 200 items", got.TotalCount, got.PagesFetched, len(got.Items), err, tt.wantTotal)
 			}
 		})
 	}

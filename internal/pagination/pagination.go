@@ -50,6 +50,8 @@ type Options[T any] struct {
 	RetryBaseDelay time.Duration
 	RetryMaxDelay  time.Duration
 	JitterFraction float64
+	// SinglePageOnly stops after the initial response for non-paginated queries.
+	SinglePageOnly bool
 	// KeyFunc optionally identifies items across pages. Empty keys are kept.
 	KeyFunc       func(T) string
 	Spinner       *progress.Spinner
@@ -78,9 +80,13 @@ func FetchAll[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T
 
 	// Probe serially to determine the page plan and ensure lazy control-plane
 	// client initialization completes before concurrent workers start.
-	first, err := fetchWithRetry(ctx, 0, fetch, opts)
+	first, err := fetchWithRetry(ctx, 0, opts.PageLimit, fetch, opts)
 	if err != nil {
 		return Result[T]{}, err
+	}
+	pages := []Page[T]{first}
+	if opts.SinglePageOnly || pageComplete(first, 0, opts.PageLimit) {
+		return mergePages(pages, opts.KeyFunc), nil
 	}
 	var totalPages int
 	if first.TotalCount > int64(len(first.Items)) {
@@ -90,28 +96,25 @@ func FetchAll[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T
 		}
 		totalPages = int(totalPages64)
 	}
-	pages := []Page[T]{first}
-	if pageComplete(first, 0, opts.PageLimit) {
-		return mergePages(pages, opts.KeyFunc), nil
-	}
 	offset := len(first.Items)
-	if opts.Concurrency > 1 && totalPages > 1 && totalPages-1 <= math.MaxInt/opts.PageLimit {
+	if opts.Concurrency > 1 && len(first.Items) == opts.PageLimit &&
+		totalPages > 1 && totalPages-1 <= math.MaxInt/opts.PageLimit {
 		pages, err = fetchConcurrent(ctx, fetch, opts, first, totalPages)
 		if err != nil {
 			return Result[T]{}, err
 		}
 
-		last := pages[totalPages-1]
+		last := pages[len(pages)-1]
 		lastOffset := (totalPages - 1) * opts.PageLimit
-		if last.TotalCount <= 0 || pageComplete(last, lastOffset, opts.PageLimit) {
+		if pageComplete(last, lastOffset, opts.PageLimit) {
 			return mergePages(pages, opts.KeyFunc), nil
 		}
-		// The final planned page reports more items. Follow the growing tail
-		// serially so each response can determine whether another page is needed.
-		if lastOffset > math.MaxInt-opts.PageLimit {
+		// Follow the tail serially when the final planned page does not
+		// establish that the list is complete.
+		if lastOffset > math.MaxInt-len(last.Items) {
 			return Result[T]{}, fmt.Errorf("pagination offset exceeds maximum supported value")
 		}
-		offset = lastOffset + opts.PageLimit
+		offset = lastOffset + len(last.Items)
 	}
 
 	pages, err = fetchSerial(ctx, fetch, opts, pages, offset, totalPages)
@@ -148,8 +151,10 @@ func (opts Options[T]) withDefaults() Options[T] {
 }
 
 func pageComplete[T any](page Page[T], offset, limit int) bool {
-	return len(page.Items) != limit ||
-		(page.TotalCount > 0 && int64(len(page.Items)) >= page.TotalCount-int64(offset))
+	count := len(page.Items)
+	return count == 0 || count > limit ||
+		(page.TotalCount > 0 && int64(count) >= page.TotalCount-int64(offset)) ||
+		(page.TotalCount <= 0 && count < limit)
 }
 
 func fetchConcurrent[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T], first Page[T], totalPages int) ([]Page[T], error) {
@@ -178,7 +183,7 @@ func fetchConcurrent[T any](ctx context.Context, fetch FetchPageFunc[T], opts Op
 					return
 				}
 				offset := int(pageIndex) * opts.PageLimit
-				page, err := fetchWithRetry(workCtx, offset, fetch, opts)
+				page, err := fetchWithRetry(workCtx, offset, opts.PageLimit, fetch, opts)
 				if err != nil {
 					progressMu.Lock()
 					if firstErr == nil && workCtx.Err() == nil {
@@ -204,7 +209,56 @@ func fetchConcurrent[T any](ctx context.Context, fetch FetchPageFunc[T], opts Op
 	if firstErr != nil {
 		return nil, annotatePaginationError(firstErr, completedPages, fetchedItems, totalPages, failedOffset, opts.FilterHint)
 	}
+	for _, page := range pages[1 : totalPages-1] {
+		if count := len(page.Items); count > 0 && count < opts.PageLimit {
+			return fillPageGaps(ctx, fetch, opts, pages, fetchedItems)
+		}
+	}
 	return pages, nil
+}
+
+// fillPageGaps inserts any missing ranges between the fixed concurrent offsets.
+func fillPageGaps[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T], pages []Page[T], fetchedItems int) ([]Page[T], error) {
+	ordered := make([]Page[T], 0, len(pages))
+	fetchedPages := len(pages)
+	var seen map[string]struct{}
+	if opts.KeyFunc != nil {
+		seen = make(map[string]struct{})
+	}
+	for i, page := range pages {
+		ordered = append(ordered, page)
+		if seen != nil {
+			recordPageKeys(page.Items, opts.KeyFunc, seen)
+		}
+		count := len(page.Items)
+		if i == len(pages)-1 || count == 0 || count >= opts.PageLimit {
+			continue
+		}
+		nextStart := (i + 1) * opts.PageLimit
+		for offset := i*opts.PageLimit + count; offset < nextStart; {
+			// The remaining planned pages have already been fetched.
+			if fetchedPages >= opts.MaxPages {
+				return nil, paginationLimitError(opts, fetchedPages, fetchedItems, pages[0].TotalCount)
+			}
+			limit := nextStart - offset
+			gapPage, err := fetchWithRetry(ctx, offset, limit, fetch, opts)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return nil, annotatePaginationError(err, fetchedPages, fetchedItems, len(pages), offset, opts.FilterHint)
+			}
+			ordered = append(ordered, gapPage)
+			fetchedPages++
+			fetchedItems += len(gapPage.Items)
+			gapCount := len(gapPage.Items)
+			if gapCount == 0 || gapCount > limit || (seen != nil && recordPageKeys(gapPage.Items, opts.KeyFunc, seen)) {
+				break
+			}
+			offset += gapCount
+		}
+	}
+	return ordered, nil
 }
 
 func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Options[T], pages []Page[T], offset, totalPages int) ([]Page[T], error) {
@@ -222,6 +276,7 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 		}
 	}
 
+	limit := opts.PageLimit
 	for len(pages) < opts.MaxPages {
 		if effectiveTotal > 0 {
 			opts.Spinner.Update(fmt.Sprintf("Fetching %s: %d/%d (%d pages)...",
@@ -231,7 +286,7 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 				opts.ResourceLabel, fetchedItems, len(pages)))
 		}
 
-		page, err := fetchWithRetry(ctx, offset, fetch, opts)
+		page, err := fetchWithRetry(ctx, offset, limit, fetch, opts)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -240,7 +295,7 @@ func fetchSerial[T any](ctx context.Context, fetch FetchPageFunc[T], opts Option
 		}
 		// Keep the last successful response's metadata, even for an empty page.
 		pages = append(pages, page)
-		if pageComplete(page, offset, opts.PageLimit) || (seen != nil && recordPageKeys(page.Items, opts.KeyFunc, seen)) {
+		if pageComplete(page, offset, limit) || (seen != nil && recordPageKeys(page.Items, opts.KeyFunc, seen)) {
 			return pages, nil
 		}
 		if offset > math.MaxInt-len(page.Items) {
@@ -345,13 +400,13 @@ func mergePages[T any](pages []Page[T], keyFunc func(T) string) Result[T] {
 	return result
 }
 
-func fetchWithRetry[T any](ctx context.Context, offset int, fetch FetchPageFunc[T], opts Options[T]) (Page[T], error) {
+func fetchWithRetry[T any](ctx context.Context, offset, limit int, fetch FetchPageFunc[T], opts Options[T]) (Page[T], error) {
 	delay := min(opts.RetryBaseDelay, opts.RetryMaxDelay)
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return Page[T]{}, err
 		}
-		page, err := fetch(ctx, offset, opts.PageLimit)
+		page, err := fetch(ctx, offset, limit)
 		if err == nil {
 			return page, nil
 		}
