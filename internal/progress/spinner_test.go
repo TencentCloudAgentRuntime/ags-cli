@@ -18,6 +18,10 @@ func TestNopSpinnerDoesNothing(t *testing.T) {
 	sp.Start("hello")
 	sp.StartAfter(time.Second, "pending")
 	sp.Update("updated")
+	sp.UpdateFunc(func() string {
+		t.Error("no-op spinner evaluated its message callback")
+		return ""
+	})
 	sp.Stop("✓", "done")
 	sp.Cleanup()
 }
@@ -226,6 +230,76 @@ func TestSpinnerStartAfterRendersLatestMessage(t *testing.T) {
 	})
 }
 
+func TestSpinnerUpdateFuncRendersEachFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf spinnerOutput
+		sp := New(&buf)
+		defer sp.Cleanup()
+		started := time.Now()
+		sp.StartAfter(80*time.Millisecond, "pending")
+		sp.UpdateFunc(func() string { return time.Since(started).String() })
+		for _, want := range []string{"80ms", "160ms", "240ms"} {
+			time.Sleep(80 * time.Millisecond)
+			synctest.Wait()
+			if got := buf.String(); !strings.HasSuffix(got, " "+want) {
+				t.Fatalf("output = %q, want frame with %s", got, want)
+			}
+		}
+
+		sp.Update("static message")
+		time.Sleep(80 * time.Millisecond)
+		synctest.Wait()
+		if got := buf.String(); !strings.HasSuffix(got, " static message") {
+			t.Fatalf("output = %q, want static message", got)
+		}
+
+		sp.UpdateFunc(func() string { return "previous run" })
+		sp.Start("new run")
+		synctest.Wait()
+		time.Sleep(80 * time.Millisecond)
+		synctest.Wait()
+		if got := buf.String(); !strings.HasSuffix(got, " new run") {
+			t.Fatalf("output = %q, want message from Start", got)
+		}
+	})
+}
+
+func TestSpinnerCleanupJoinsMessageCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf spinnerOutput
+		sp := New(&buf)
+		entered, release, cleaned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var calls int
+		sp.StartAfter(time.Millisecond, "pending")
+		sp.UpdateFunc(func() string {
+			calls++
+			if calls == 1 {
+				close(entered)
+				<-release
+			}
+			return "frame"
+		})
+		<-entered
+		go func() {
+			sp.Cleanup()
+			close(cleaned)
+		}()
+		synctest.Wait()
+		select {
+		case <-cleaned:
+			t.Error("Cleanup returned while the message callback was running")
+		default:
+		}
+		close(release)
+		<-cleaned
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("message callback called %d times, want one call before Cleanup returned", calls)
+		}
+	})
+}
+
 type spinnerOutput struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -380,7 +454,7 @@ func TestSpinnerConcurrentLifecycle(t *testing.T) {
 		for worker := range 12 {
 			wg.Go(func() {
 				for step := range 100 {
-					switch (worker + step) % 5 {
+					switch (worker + step) % 6 {
 					case 0:
 						sp.Start("active")
 					case 1:
@@ -391,6 +465,8 @@ func TestSpinnerConcurrentLifecycle(t *testing.T) {
 						sp.Stop("✓", "done")
 					case 4:
 						sp.Cleanup()
+					case 5:
+						sp.UpdateFunc(func() string { return fmt.Sprintf("worker %d step %d", worker, step) })
 					}
 					time.Sleep(time.Millisecond)
 				}

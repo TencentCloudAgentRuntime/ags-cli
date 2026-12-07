@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,7 +47,11 @@ func TestFetchAllSinglePage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(offsets, []int{0}) || !slices.Equal(got.Items, tt.items) || got.TotalCount != max(0, tt.total) ||
+			wantTotal := max(0, tt.total)
+			if len(tt.items) == 0 {
+				wantTotal = 0
+			}
+			if !slices.Equal(offsets, []int{0}) || !slices.Equal(got.Items, tt.items) || got.TotalCount != wantTotal ||
 				got.PagesFetched != 1 || got.FirstMeta != "first" || got.LastMeta != "first" {
 				t.Fatalf("offsets = %v, result = %+v", offsets, got)
 			}
@@ -192,23 +197,60 @@ func TestFetchAllRecoversGapAfterDuplicatePage(t *testing.T) {
 }
 
 func TestFetchAllGapRespectsPageLimit(t *testing.T) {
-	const maxPages = 3
-	var calls atomic.Int32
-	_, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
-		calls.Add(1)
-		if offset == 2 {
-			limit = 1
+	synctest.Test(t, func(t *testing.T) {
+		const maxPages = 3
+		var calls atomic.Int32
+		_, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+			calls.Add(1)
+			if offset == 2 {
+				time.Sleep(time.Millisecond)
+				limit = 1
+			}
+			return Page[int]{Items: make([]int, limit), TotalCount: 6}, nil
+		}, Options[int]{PageLimit: 2, MaxPages: maxPages})
+		if err == nil {
+			t.Fatal("FetchAll succeeded with a missing item")
 		}
-		return Page[int]{Items: make([]int, limit), TotalCount: 6}, nil
-	}, Options[int]{PageLimit: 2, MaxPages: maxPages})
-	if err == nil {
-		t.Fatal("FetchAll succeeded with a missing item")
-	}
-	failure := output.ClassifyError(err).Failure
-	if calls.Load() != maxPages || failure.Code != "INVALID_PAGINATION" ||
-		failure.Details["PagesFetched"] != maxPages || failure.Details["ItemsFetched"] != 5 {
-		t.Fatalf("calls = %d, failure = %+v", calls.Load(), failure)
-	}
+		failure := output.ClassifyError(err).Failure
+		if calls.Load() != maxPages || failure.Code != "INVALID_PAGINATION" ||
+			failure.Details["PagesFetched"] != maxPages || failure.Details["ItemsFetched"] != 5 {
+			t.Fatalf("calls = %d, failure = %+v", calls.Load(), failure)
+		}
+	})
+}
+
+func TestFetchAllPageLimitCancelsPendingWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, stopped := make(chan struct{}), make(chan struct{})
+		_, err := FetchAll(t.Context(), func(ctx context.Context, off, _ int) (Page[int], error) {
+			switch off {
+			case 0:
+				return Page[int]{Items: []int{0}, TotalCount: 3}, nil
+			case 1:
+				<-started
+				return Page[int]{Items: []int{1}, TotalCount: 4}, nil
+			case 2:
+				close(started)
+				<-ctx.Done()
+				close(stopped)
+				return Page[int]{}, ctx.Err()
+			default:
+				return Page[int]{}, fmt.Errorf("unexpected offset %d", off)
+			}
+		}, Options[int]{PageLimit: 1, MaxPages: 3})
+		if err == nil {
+			t.Fatal("FetchAll exceeded the request budget")
+		}
+		failure := output.ClassifyError(err).Failure
+		if failure.Code != "INVALID_PAGINATION" || failure.Details["PagesFetched"] != 2 || failure.Details["TotalCount"] != int64(4) {
+			t.Fatalf("failure = %+v, want a limit error after two successful pages", failure)
+		}
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("FetchAll returned before the blocked worker stopped")
+		}
+	})
 }
 
 func TestFetchAllBoundsConcurrencyAndMergesByOffset(t *testing.T) {
@@ -489,28 +531,21 @@ func TestFetchAllSerialWhenTotalIsUnknown(t *testing.T) {
 	}
 }
 
-func TestFetchAllStopsOnSerialPageWithOnlyPreviouslySeenKeys(t *testing.T) {
-	for _, tt := range []struct {
-		name        string
-		total       int64
-		concurrency int
-	}{
-		{name: "forced serial", total: 8, concurrency: 1},
-		{name: "unknown total"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			pages := [][]string{{"a", "b"}, {"b", "c"}, {"c", "a"}}
+func TestFetchAllDuplicateOnlyPagesRespectPageLimit(t *testing.T) {
+	for _, total := range []int64{0, 10} {
+		t.Run(fmt.Sprintf("total=%d", total), func(t *testing.T) {
 			var offsets []int
-			got, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[string], error) {
+			_, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[string], error) {
 				offsets = append(offsets, offset)
-				if offset/limit >= len(pages) {
-					return Page[string]{}, fmt.Errorf("unexpected offset %d", offset)
+				page := Page[string]{Items: []string{"a", "b"}}
+				if offset > 0 {
+					page.TotalCount = total
 				}
-				return Page[string]{Items: pages[offset/limit], TotalCount: tt.total, Meta: offset}, nil
-			}, Options[string]{PageLimit: 2, Concurrency: tt.concurrency, KeyFunc: func(s string) string { return s }})
-			if err != nil || !slices.Equal(offsets, []int{0, 2, 4}) || !slices.Equal(got.Items, []string{"a", "b", "c"}) ||
-				got.Deduplicated != 3 || got.PagesFetched != 3 || got.LastMeta != 4 {
-				t.Fatalf("offsets = %v, result = %+v, err = %v", offsets, got, err)
+				return page, nil
+			}, Options[string]{PageLimit: 2, MaxPages: 4, Concurrency: 1, KeyFunc: func(s string) string { return s }})
+			if err == nil || output.ClassifyError(err).Failure.Code != "INVALID_PAGINATION" ||
+				!slices.Equal(offsets, []int{0, 2, 4, 6}) {
+				t.Fatalf("offsets = %v, err = %v, want four fetches before the page limit", offsets, err)
 			}
 		})
 	}
@@ -538,9 +573,12 @@ func TestFetchAllConcurrentTailGrowth(t *testing.T) {
 		{name: "growing tail", total: 7, wantOffsets: []int{0, 2, 4, 6}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
 			var offsets []int
 			got, err := FetchAll(t.Context(), func(_ context.Context, offset, _ int) (Page[int], error) {
+				mu.Lock()
 				offsets = append(offsets, offset)
+				mu.Unlock()
 				if offset == 0 {
 					return Page[int]{Items: []int{0, 1}, TotalCount: 4}, nil
 				}
@@ -550,8 +588,9 @@ func TestFetchAllConcurrentTailGrowth(t *testing.T) {
 				}
 				return Page[int]{Items: items, TotalCount: tt.total, Meta: offset}, nil
 			}, Options[int]{PageLimit: 2, MaxPages: len(tt.wantOffsets)})
+			slices.Sort(offsets)
 			if err != nil || !slices.Equal(offsets, tt.wantOffsets) || len(got.Items) != int(tt.total) ||
-				got.TotalCount != tt.total || got.PagesFetched != len(offsets) || got.LastMeta != offsets[len(offsets)-1] {
+				got.TotalCount != tt.total || got.PagesFetched != len(offsets) || got.LastMeta != tt.wantOffsets[len(tt.wantOffsets)-1] {
 				t.Fatalf("offsets = %v, result = %+v, err = %v", offsets, got, err)
 			}
 		})
@@ -713,12 +752,210 @@ func TestFetchAllProgress(t *testing.T) {
 			if err != nil || len(got.Items) != 250 || got.PagesFetched != 5 {
 				t.Fatalf("FetchAll returned %d items, %d pages, error %v; want 250 items and 5 pages", len(got.Items), got.PagesFetched, err)
 			}
-			if !strings.Contains(duringGap, "Fetching records: 230/250 (4 pages)...") {
-				t.Fatalf("progress during gap request = %q, want 230/250 (4 pages)", duringGap)
+			if !strings.Contains(duringGap, "Fetching records: 230/250 (4/4 pages)...") {
+				t.Fatalf("progress during gap request = %q, want 230/250 (4/4 pages)", duringGap)
 			}
 			if !strings.HasSuffix(stderr.String(), "\r\033[K") {
 				t.Fatalf("spinner did not clear stderr: %q", stderr.String())
 			}
 		})
 	})
+}
+
+func TestFetchAllIntervalCoverageRegressions(t *testing.T) {
+	type pageSpec struct {
+		limit, start, count int
+		total               int64
+		delay               time.Duration
+	}
+	for _, tc := range []struct {
+		name        string
+		concurrency int
+		pages       map[int]pageSpec
+		wantItems   []int
+		wantTotal   int64
+		lastOffset  int
+	}{
+		{
+			name: "short probe followed by duplicate-only page",
+			pages: map[int]pageSpec{
+				0:   {100, 0, 50, 120, 0},
+				50:  {100, 0, 25, 120, 0},
+				75:  {100, 50, 25, 120, 0},
+				100: {100, 75, 20, 120, 0},
+			},
+			wantItems: itemRange(0, 95), wantTotal: 120, lastOffset: 100,
+		},
+		{
+			name: "gap expands the known tail despite a later lower total",
+			pages: map[int]pageSpec{
+				0:   {100, 0, 100, 250, 0},
+				100: {100, 100, 50, 250, 0},
+				150: {50, 150, 50, 280, 0},
+				200: {100, 200, 50, 250, time.Millisecond},
+				250: {100, 250, 30, 0, 0},
+			},
+			wantItems: itemRange(0, 280), wantTotal: 250, lastOffset: 250,
+		},
+		{
+			name:        "serial duplicate-only page still covers its interval",
+			concurrency: 1,
+			pages: map[int]pageSpec{
+				0:   {100, 0, 100, 500, 0},
+				100: {100, 0, 100, 500, 0},
+				200: {100, 200, 100, 500, 0},
+				300: {100, 300, 100, 500, 0},
+				400: {100, 400, 100, 500, 0},
+			},
+			wantItems: append(itemRange(0, 100), itemRange(200, 300)...), wantTotal: 500, lastOffset: 400,
+		},
+		{
+			name: "empty frontier retains later fetched segments",
+			pages: map[int]pageSpec{
+				0:   {100, 0, 100, 300, 0},
+				100: {100, 0, 0, 0, 0},
+				200: {100, 200, 50, 250, time.Millisecond},
+			},
+			wantItems: append(itemRange(0, 100), itemRange(200, 50)...), wantTotal: 250, lastOffset: 200,
+		},
+		{
+			name: "early empty tail waits for a pending prefix",
+			pages: map[int]pageSpec{
+				0:   {100, 0, 100, 300, 0},
+				100: {100, 100, 100, 200, time.Millisecond},
+				200: {100, 0, 0, 0, 0},
+			},
+			wantItems: itemRange(0, 200), wantTotal: 200, lastOffset: 200,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				got, err := FetchAll(t.Context(), func(_ context.Context, off, lim int) (Page[int], error) {
+					p, ok := tc.pages[off]
+					if !ok || p.limit != lim {
+						return Page[int]{}, fmt.Errorf("unexpected request at offset %d with limit %d", off, lim)
+					}
+					time.Sleep(p.delay)
+					return Page[int]{Items: itemRange(p.start, p.count), TotalCount: p.total, Meta: off}, nil
+				}, Options[int]{Concurrency: tc.concurrency, KeyFunc: strconv.Itoa, MaxPages: len(tc.pages) + 1})
+				if err != nil || !slices.Equal(got.Items, tc.wantItems) || got.TotalCount != tc.wantTotal ||
+					got.PagesFetched != len(tc.pages) || got.FirstMeta != 0 || got.LastMeta != tc.lastOffset {
+					t.Fatalf("FetchAll returned %d items, total %d, %d pages, metadata %v..%v, error %v; want %d items, total %d and %d pages",
+						len(got.Items), got.TotalCount, got.PagesFetched, got.FirstMeta, got.LastMeta, err, len(tc.wantItems), tc.wantTotal, len(tc.pages))
+				}
+			})
+		})
+	}
+}
+
+func TestFetchAllStaticServerProperty(t *testing.T) {
+	for seed := range 250 {
+		rng := rand.New(rand.NewPCG(uint64(seed), 1))
+		n, limit := rng.IntN(651), 5+rng.IntN(46)
+		capacity := 1 + rng.IntN(2*limit)
+		capFirstPage := rng.IntN(2) == 0
+		for _, concurrency := range []int{1, 4} {
+			got, err := FetchAll(t.Context(), func(_ context.Context, off, lim int) (Page[int], error) {
+				count := min(lim, max(0, n-off))
+				if capFirstPage || off > 0 {
+					count = min(count, capacity)
+				}
+				total := int64(n)
+				pageRNG := rand.New(rand.NewPCG(uint64(seed), uint64(off)))
+				// A nonfinal short page needs a known total to distinguish it
+				// from EOF. For capped servers, advertise it on the probe.
+				if pageRNG.IntN(3) == 0 && (off > 0 || capacity >= limit || n <= capacity) {
+					total = 0
+				}
+				return Page[int]{Items: itemRange(off, count), TotalCount: total}, nil
+			}, Options[int]{PageLimit: limit, Concurrency: concurrency})
+			if err != nil || !slices.Equal(got.Items, itemRange(0, n)) {
+				t.Fatalf("seed %d, concurrency %d, limit %d, cap %d: got %d items, want %d consecutive items, err = %v",
+					seed, concurrency, limit, capacity, len(got.Items), n, err)
+			}
+		}
+	}
+}
+
+func TestFetchAllAdversarialServerProperty(t *testing.T) {
+	const maxPages = 24
+	for seed := range 320 {
+		synctest.Test(t, func(t *testing.T) {
+			type observation struct {
+				off, lim, count int
+				total           int64
+			}
+			var mu sync.Mutex
+			var observed []observation
+			var active atomic.Int32
+			rng := rand.New(rand.NewPCG(uint64(seed), 2))
+			limit, size := 5+rng.IntN(46), 20+rng.IntN(400)
+			concurrency := 1 + rng.IntN(4)
+			got, err := FetchAll(t.Context(), func(_ context.Context, off, lim int) (Page[int], error) {
+				active.Add(1)
+				defer active.Add(-1)
+				rng := rand.New(rand.NewPCG(uint64(seed), uint64(off)*64+uint64(lim)))
+				total := max(0, size+rng.IntN(101)-50)
+				count := min(lim, max(0, total-off))
+				if off > 0 && rng.IntN(3) == 0 {
+					count = rng.IntN(count + 1)
+				}
+				if rng.IntN(3) == 0 {
+					total = 0
+				}
+				start := off
+				if rng.IntN(3) == 0 {
+					start = max(0, off-lim)
+				}
+				time.Sleep(time.Duration(rng.IntN(10)) * time.Millisecond)
+				mu.Lock()
+				observed = append(observed, observation{off, lim, count, int64(total)})
+				mu.Unlock()
+				return Page[int]{Items: itemRange(start, count), TotalCount: int64(total), Meta: off}, nil
+			}, Options[int]{PageLimit: limit, Concurrency: concurrency, MaxPages: maxPages, KeyFunc: strconv.Itoa})
+			if active.Load() != 0 || len(observed) > maxPages || len(observed) == 0 {
+				t.Fatalf("seed %d: %d active workers, %d responses", seed, active.Load(), len(observed))
+			}
+			if err != nil {
+				if failure := output.ClassifyError(err).Failure; failure.Code != "INVALID_PAGINATION" {
+					t.Fatalf("seed %d: unexpected failure %+v", seed, failure)
+				}
+				return
+			}
+			covered, endsAt, emptyAt := map[int]bool{}, map[int]bool{}, map[int]bool{}
+			var maxTotal int64
+			lastOff := 0
+			for _, obs := range observed {
+				lastOff = max(lastOff, obs.off)
+				maxTotal = max(maxTotal, obs.total)
+				if obs.count == 0 {
+					emptyAt[obs.off] = true
+				} else if obs.count < obs.lim || obs.total > 0 {
+					endsAt[obs.off+obs.count] = true
+				}
+				for pos := range obs.count {
+					covered[obs.off+pos] = true
+				}
+			}
+			f := 0
+			for covered[f] {
+				f++
+			}
+			if !emptyAt[f] && (int64(f) < maxTotal || !endsAt[f]) {
+				t.Fatalf("seed %d: stopped at frontier %d with maxTotal %d, observations = %+v", seed, f, maxTotal, observed)
+			}
+			if got.PagesFetched != len(observed) || got.FirstMeta != 0 || got.LastMeta != lastOff {
+				t.Fatalf("seed %d: %d pages, metadata = %v..%v, observations = %+v",
+					seed, got.PagesFetched, got.FirstMeta, got.LastMeta, observed)
+			}
+		})
+	}
+}
+
+func itemRange(start, count int) []int {
+	items := make([]int, count)
+	for i := range items {
+		items[i] = start + i
+	}
+	return items
 }

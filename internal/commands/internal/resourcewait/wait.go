@@ -397,6 +397,12 @@ func waitFor[T any](
 
 	startedAt := time.Now()
 	sp.StartAfter(DefaultProgressDelay, formatWaitProgress(resourceType, resourceID, "", 0))
+	setWaitProgress := func(status string) {
+		sp.UpdateFunc(func() string {
+			return formatWaitProgress(resourceType, resourceID, status, time.Since(startedAt))
+		})
+	}
+	setWaitProgress("")
 	lastStatus := ""
 	attempts := 0
 	inProgressObserved := false
@@ -416,7 +422,7 @@ func waitFor[T any](
 			// in-flight server mutation.
 			if client.IsRequestLimitExceeded(err) {
 				delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
-				sp.Update(formatWaitProgress(resourceType, resourceID, lastStatus, time.Since(startedAt)))
+				setWaitProgress(lastStatus)
 				if waitErr := waitForNextPoll(waitCtx, delay); waitErr != nil {
 					return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
 				}
@@ -444,7 +450,7 @@ func waitFor[T any](
 		case Continue:
 		}
 
-		sp.Update(formatWaitProgress(resourceType, resourceID, lastStatus, time.Since(startedAt)))
+		setWaitProgress(lastStatus)
 		delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
 		if err := waitForNextPoll(waitCtx, delay); err != nil {
 			return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)

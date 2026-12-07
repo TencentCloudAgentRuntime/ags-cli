@@ -842,6 +842,61 @@ func TestWaitForProgressLineFollowsStatusTransitions(t *testing.T) {
 	})
 }
 
+func TestWaitForProgressUpdatesWhilePollBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		polling := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			calls := 0
+			_, err := waitFor(t.Context(), "instance", "ins-1",
+				func(context.Context, string) (string, error) {
+					calls++
+					if calls == 1 {
+						return "PAUSING", nil
+					}
+					close(polling)
+					time.Sleep(3 * time.Second)
+					return "PAUSED", nil
+				},
+				func(status string) string { return status },
+				nil,
+				InstancePolicy(OperationPause),
+				Options{
+					Interval:   500 * time.Millisecond,
+					Timeout:    5 * time.Second,
+					NewSpinner: func() *progress.Spinner { return progress.New(&stderr) },
+				},
+			)
+			done <- err
+		}()
+		<-polling
+		time.Sleep(560 * time.Millisecond)
+		for elapsed := 1; elapsed <= 3; elapsed++ {
+			synctest.Wait()
+			want := fmt.Sprintf("Waiting for instance ins-1 (PAUSING, %ds)...", elapsed)
+			if got := stderr.String(); !strings.HasSuffix(got, want) {
+				t.Errorf("progress during blocked poll = %q, want a frame ending in %q", got, want)
+			}
+			if elapsed < 3 {
+				time.Sleep(time.Second)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := stderr.String()
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Fatalf("progress line was not cleared: %q", got)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if stderr.String() != got {
+			t.Fatal("progress rendered after wait returned")
+		}
+	})
+}
+
 func TestWaitForProgressStaysSilentBeforeDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stderr syncBuffer

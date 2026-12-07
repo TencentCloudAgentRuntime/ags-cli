@@ -412,20 +412,6 @@ func TestModuleListAllInstanceFilters(t *testing.T) {
 			peak:  1, offsets: []int{0}, wantItems: 100, wantTotal: 100,
 		},
 		{
-			name: "large instance IDs list can paginate", instanceIDs: 250,
-			pages: instancePages(250, 250), peak: 1, offsets: []int{0, 100, 200}, wantItems: 250, wantTotal: 250,
-		},
-		{
-			name: "large instance IDs list ignores offset", instanceIDs: 250,
-			pages: map[int]instancePageFunc{0: instancePage(0, 100, 250, 0), 100: instancePage(0, 100, 250, 0)},
-			peak:  1, offsets: []int{0, 100}, wantItems: 100, wantTotal: 250,
-		},
-		{
-			name: "large instance IDs list returns all IDs in one response", instanceIDs: 250,
-			pages: map[int]instancePageFunc{0: instancePage(0, 250, 250, 0)},
-			peak:  1, offsets: []int{0}, wantItems: 250, wantTotal: 250,
-		},
-		{
 			name: "zero total continues serially", pages: instancePages(250, 0),
 			peak: 1, offsets: []int{0, 100, 200}, wantItems: 250, wantTotal: 250,
 		},
@@ -459,9 +445,88 @@ func TestModuleListAllInstanceFilters(t *testing.T) {
 				}
 				assertInstanceList(t, result, tc.wantItems, tc.wantTotal)
 				assertInstancePages(t, cp, tc.peak, tc.offsets...)
+				if tc.instanceIDs != 0 {
+					want := flags["instance-ids"].Strings
+					if got := cp.requests[0]["InstanceIds"].([]string); !slices.Equal(got, want) {
+						t.Errorf("InstanceIds = %v, want %v", got, want)
+					}
+				}
 			})
 		})
 	}
+}
+
+func TestModuleListAllChunksInstanceIDs(t *testing.T) {
+	const count = 150
+	ids := make([]string, count)
+	for i := range ids {
+		ids[i] = testInstanceID(i)
+	}
+	// Repeat an ID across the chunk boundary.
+	for i := allPageLimit; i < len(ids); i++ {
+		ids[i] = testInstanceID(i - 1)
+	}
+	first, _ := instancePage(0, allPageLimit, allPageLimit, 0)(t.Context())
+	last, _ := instancePage(allPageLimit-1, count-allPageLimit, count-allPageLimit, 0)(t.Context())
+	cp := &fakeMixedControlPlane{responses: []any{first, last}}
+	flags := instanceAllFlags()
+	flags["instance-ids"] = command.FlagValue{Type: command.FlagStringArray, Strings: ids, Changed: true}
+	result, err := runInstanceList(t, command.Deps{ControlPlane: cp}, flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := assertInstanceList(t, result, count-1, count-1)
+	if data["RequestId"] != "request-99" {
+		t.Errorf("RequestId = %v, want request-99", data["RequestId"])
+	}
+	if len(cp.requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(cp.requests))
+	}
+	for i, wantIDs := range [][]string{ids[:allPageLimit], ids[allPageLimit:]} {
+		req := cp.requests[i]
+		if req["Offset"] != 0 || req["Limit"] != allPageLimit || !slices.Equal(req["InstanceIds"].([]string), wantIDs) {
+			t.Errorf("batch %d request = %#v, want offset 0, limit %d and IDs %v", i, req, allPageLimit, wantIDs)
+		}
+	}
+}
+
+func TestListAllInstanceIDsRetriesAndAnnotatesBatchFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ids := make([]string, allPageLimit+1)
+		for i := range ids {
+			ids[i] = testInstanceID(i)
+		}
+		denied := sdkerrors.NewTencentCloudSDKError("UnauthorizedOperation", "permission denied", "failed-batch")
+		var sizes []int
+		executor := instanceListExecutorFunc(func(ctx context.Context, request map[string]any) (*command.Result, error) {
+			sizes = append(sizes, len(request["InstanceIds"].([]string)))
+			switch len(sizes) {
+			case 1:
+				data, err := instancePage(0, allPageLimit, allPageLimit, 0)(ctx)
+				return &command.Result{Data: data}, err
+			case 2:
+				return nil, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "rate limited", "retry-batch")
+			default:
+				return nil, denied
+			}
+		})
+		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, nil)
+		if result != nil || !errors.Is(err, denied) || !slices.Equal(sizes, []int{allPageLimit, 1, 1}) {
+			t.Fatalf("result = %v, err = %v, request sizes = %v", result, err, sizes)
+		}
+		failure := output.ClassifyError(err).Failure
+		want := map[string]any{
+			"RequestId":    "failed-batch",
+			"PagesFetched": 1,
+			"ItemsFetched": allPageLimit,
+			"TotalPages":   2,
+			"FailedOffset": allPageLimit,
+			"FilterHint":   "Narrow the query with --tool-id, --filters, or --instance-ids.",
+		}
+		if failure.Code != "UnauthorizedOperation" || !maps.Equal(failure.Details, want) {
+			t.Fatalf("failure = %+v, want original cloud error with pagination details %v", failure, want)
+		}
+	})
 }
 
 func TestInstanceIDCount(t *testing.T) {

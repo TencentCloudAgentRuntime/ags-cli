@@ -39,6 +39,7 @@ type Spinner struct {
 
 	msgMu sync.Mutex
 	msg   string
+	msgFn func() string
 }
 
 // New creates a new Spinner that writes to the given writer (typically stderr).
@@ -103,6 +104,19 @@ func (s *Spinner) Update(msg string) {
 	}
 	s.msgMu.Lock()
 	s.msg = msg
+	s.msgFn = nil
+	s.msgMu.Unlock()
+}
+
+// UpdateFunc sets a message callback for each frame of a running or pending
+// spinner. The callback runs on the rendering goroutine and should return
+// promptly. Cleanup waits for any running callback to finish.
+func (s *Spinner) UpdateFunc(fn func() string) {
+	if s.w == nil {
+		return
+	}
+	s.msgMu.Lock()
+	s.msgFn = fn
 	s.msgMu.Unlock()
 }
 
@@ -153,8 +167,11 @@ func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh cha
 	frame := 0
 	render := func() {
 		s.msgMu.Lock()
-		msg := s.msg
+		msg, fn := s.msg, s.msgFn
 		s.msgMu.Unlock()
+		if fn != nil {
+			msg = fn()
+		}
 		termWidth := s.widthFn()
 		maxCols := 0
 		if termWidth > 0 {
