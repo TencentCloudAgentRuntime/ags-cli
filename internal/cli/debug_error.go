@@ -50,6 +50,7 @@ func MaskSecret(secret string) {
 
 // knownSecrets returns the non-empty raw and URL-encoded credential values.
 func knownSecrets() []string {
+	ensureSecretsLoadedForRedaction()
 	runtimeSecrets.Lock()
 	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, runtimeSecrets.values...)
 	runtimeSecrets.Unlock()

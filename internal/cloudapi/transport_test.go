@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,4 +75,71 @@ func TestJSONTransportNeverResendsBusinessFailure(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("cancelled request reached server")
 	}
+}
+
+func TestNewWithTokenSharesPooledTransport(t *testing.T) {
+	var newConns atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"Response":{"RequestId":"test"}}`)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	t.Setenv("AGR_INSECURE_SKIP_VERIFY", "1")
+	endpoint := strings.TrimPrefix(server.URL, "https://")
+
+	first, err := NewWithToken("id", "key", "", "region", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewWithToken("id", "key", "", "region", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, caller := range []*Caller{first, second} {
+		if _, err := caller.Call(t.Context(), "DescribeSandboxInstance", []byte(`{}`)); err != nil {
+			t.Fatalf("call %d failed: %v", i, err)
+		}
+	}
+	if got := newConns.Load(); got != 1 {
+		t.Fatalf("server saw %d new connections, want 1 (connection was not reused)", got)
+	}
+}
+
+func TestNewWithTokenUsesCurrentDefaultTransport(t *testing.T) {
+	t.Setenv("AGR_INSECURE_SKIP_VERIFY", "0")
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+
+	for _, id := range []string{"one", "two"} {
+		http.DefaultTransport = requestIDTransport(id)
+		caller, err := NewWithToken("id", "key", "", "region", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := caller.Call(t.Context(), "DescribeSandboxInstance", []byte(`{}`))
+		want := `{"Response":{"RequestId":"` + id + `"}}`
+		if err != nil || string(response) != want {
+			t.Fatalf("Call() = %s, %v; want %s", response, err, want)
+		}
+	}
+}
+
+type requestIDTransport string
+
+func (id requestIDTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(`{"Response":{"RequestId":"` + string(id) + `"}}`)),
+	}, nil
 }

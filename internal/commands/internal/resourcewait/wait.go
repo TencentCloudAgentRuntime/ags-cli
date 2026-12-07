@@ -3,18 +3,28 @@ package resourcewait
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 const (
+	// DefaultInterval is the maximum polling interval reached by exponential
+	// backoff.
 	DefaultInterval = 5 * time.Second
-	DefaultTimeout  = 10 * time.Minute
+	// DefaultInitialInterval is the first polling delay before exponential
+	// backoff doubles it toward DefaultInterval.
+	DefaultInitialInterval = 250 * time.Millisecond
+	// DefaultJitterFraction varies polling delays by up to ten percent.
+	DefaultJitterFraction = 0.1
+	DefaultTimeout        = 10 * time.Minute
 
 	// OptionsKey allows focused tests to replace the default timing through
 	// command.Deps.Values without exposing timing flags to CLI users.
@@ -66,9 +76,15 @@ type Policy struct {
 
 // Options controls one wait operation.
 type Options struct {
-	Interval   time.Duration
-	Timeout    time.Duration
-	IsNotFound func(error) bool
+	// InitialInterval is the first polling delay; backoff doubles it up to
+	// Interval. Zero selects DefaultInitialInterval in production defaults and
+	// Interval when only Interval is set.
+	InitialInterval time.Duration
+	Interval        time.Duration
+	Timeout         time.Duration
+	IsNotFound      func(error) bool
+	// JitterFraction is the maximum relative variation in each polling delay.
+	JitterFraction float64
 }
 
 // InstanceGetter is the control-plane capability needed by Instance waiters.
@@ -117,10 +133,26 @@ func PreserveMutationMetadata(finalResult, mutationResult *command.Result) *comm
 // OptionsFromDeps returns production timing defaults, with a test-only
 // dependency override when supplied by a command module test.
 func OptionsFromDeps(deps command.Deps) Options {
-	options := Options{Interval: DefaultInterval, Timeout: DefaultTimeout}
+	options := Options{
+		InitialInterval: DefaultInitialInterval,
+		Interval:        DefaultInterval,
+		Timeout:         DefaultTimeout,
+		JitterFraction:  DefaultJitterFraction,
+	}
 	if configured, ok := deps.Values[OptionsKey].(Options); ok {
+		if configured.Interval > 0 || configured.JitterFraction > 0 {
+			options.JitterFraction = configured.JitterFraction
+		}
 		if configured.Interval > 0 {
 			options.Interval = configured.Interval
+			// Tests that override only Interval keep a fixed interval instead of
+			// paying the production backoff ramp.
+			if configured.InitialInterval <= 0 {
+				options.InitialInterval = configured.Interval
+			}
+		}
+		if configured.InitialInterval > 0 {
+			options.InitialInterval = configured.InitialInterval
 		}
 		if configured.Timeout > 0 {
 			options.Timeout = configured.Timeout
@@ -337,6 +369,11 @@ func waitFor[T any](
 	if options.Timeout <= 0 {
 		options.Timeout = DefaultTimeout
 	}
+	// Exponential backoff: start at InitialInterval and double up to Interval.
+	interval := options.InitialInterval
+	if interval <= 0 || interval > options.Interval {
+		interval = options.Interval
+	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
@@ -354,6 +391,18 @@ func waitFor[T any](
 			}
 			if policy.NotFoundIsSuccess && options.IsNotFound != nil && options.IsNotFound(err) {
 				return zero, nil
+			}
+			// Read-only status queries can hit transient API throttling when
+			// multiple --wait callers run concurrently. Back off and retry
+			// within the existing wait deadline rather than abandoning an
+			// in-flight server mutation.
+			if isRateLimitPollError(err) {
+				delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
+				if waitErr := waitForNextPoll(waitCtx, delay); waitErr != nil {
+					return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
+				}
+				interval = nextBackoffInterval(interval, options.Interval)
+				continue
 			}
 			return zero, annotateWaitError(err, resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt)
 		}
@@ -376,10 +425,52 @@ func waitFor[T any](
 		case Continue:
 		}
 
-		if err := waitForNextPoll(waitCtx, options.Interval); err != nil {
+		delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
+		if err := waitForNextPoll(waitCtx, delay); err != nil {
 			return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
 		}
+		interval = nextBackoffInterval(interval, options.Interval)
 	}
+}
+
+func nextBackoffInterval(current, maxInterval time.Duration) time.Duration {
+	if current > maxInterval/2 {
+		return maxInterval
+	}
+	return current * 2
+}
+
+func isRateLimitPollError(err error) bool {
+	var cliErr *output.CLIError
+	if errors.As(err, &cliErr) && cliErr.Failure != nil {
+		return isRequestLimitExceededCode(cliErr.Failure.Code)
+	}
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	if errors.As(err, &sdkErr) {
+		return isRequestLimitExceededCode(sdkErr.GetCode())
+	}
+	return false
+}
+
+func isRequestLimitExceededCode(code string) bool {
+	return code == "RequestLimitExceeded" || strings.HasPrefix(code, "RequestLimitExceeded.")
+}
+
+func jitteredInterval(interval, maxInterval time.Duration, fraction float64) time.Duration {
+	if fraction > 0 {
+		offset := float64(interval) * ((2*rand.Float64() - 1) * fraction)
+		// Check the bounds before converting back to time.Duration or adding
+		// the offset, since the upper bound can be close to MaxInt64.
+		switch {
+		case offset <= float64(1-interval):
+			return 1
+		case offset >= float64(maxInterval-interval):
+			return maxInterval
+		default:
+			return interval + time.Duration(offset)
+		}
+	}
+	return interval
 }
 
 type annotatedWaitError struct {

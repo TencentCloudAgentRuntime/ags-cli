@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	tchttp "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/http"
@@ -62,16 +64,51 @@ func NewWithToken(secretID, secretKey, token, region, cloudEndpoint string) (*Ca
 	cpf.DisableRegionBreaker = true
 
 	client := common.NewCommonClient(credential, region, cpf)
-
-	// Support AGR_INSECURE_SKIP_VERIFY=1 for integration tests with self-signed certs.
-	// Only effective when endpoint is localhost to prevent misuse in production.
-	if os.Getenv("AGR_INSECURE_SKIP_VERIFY") == "1" && isLoopbackEndpoint(cloudEndpoint) {
-		client.WithHttpTransport(&http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test-only, localhost guard
-		})
-	}
+	client.WithHttpTransport(transportForEndpoint(cloudEndpoint))
 
 	return &Caller{client: client}, nil
+}
+
+// transportForEndpoint shares connection pools for the standard transport and
+// respects a caller's replacement of http.DefaultTransport.
+func transportForEndpoint(cloudEndpoint string) http.RoundTripper {
+	base := http.DefaultTransport
+	// Support AGR_INSECURE_SKIP_VERIFY=1 for integration tests with self-signed certs.
+	// Only effective when endpoint is localhost to prevent misuse in production.
+	insecure := os.Getenv("AGR_INSECURE_SKIP_VERIFY") == "1" && isLoopbackEndpoint(cloudEndpoint)
+	if base == stdDefaultTransport {
+		if insecure {
+			return sharedInsecureLoopbackTransport()
+		}
+		return sharedDefaultTransport()
+	}
+	if transport, ok := base.(*http.Transport); insecure && ok {
+		return insecureTransport(transport.Clone())
+	}
+	return base
+}
+
+var (
+	stdDefaultTransport             = http.DefaultTransport
+	sharedDefaultTransport          = sync.OnceValue(cloneStandardTransport)
+	sharedInsecureLoopbackTransport = sync.OnceValue(func() *http.Transport {
+		return insecureTransport(cloneStandardTransport())
+	})
+)
+
+func cloneStandardTransport() *http.Transport {
+	cloned := stdDefaultTransport.(*http.Transport).Clone()
+	cloned.IdleConnTimeout = 30 * time.Second
+	cloned.ForceAttemptHTTP2 = true
+	return cloned
+}
+
+func insecureTransport(transport *http.Transport) *http.Transport {
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // test-only, loopback guard
+	return transport
 }
 
 // isLoopbackEndpoint checks if the endpoint is localhost/127.0.0.1/[::1].

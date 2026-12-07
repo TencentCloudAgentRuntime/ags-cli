@@ -69,10 +69,23 @@ func ConnectWithToken(ctx context.Context, instanceID string, accessToken string
 	return sandbox, nil
 }
 
+type instanceTokenCache interface {
+	Get(instanceID string) (string, bool)
+	Set(instanceID, accessToken string) error
+}
+
+var newTokenCache = func() (instanceTokenCache, error) {
+	cache, err := token.NewCache()
+	if err != nil {
+		return nil, err
+	}
+	return cache, nil
+}
+
 // acquireInstanceToken acquires an access token for the given instance
 // by checking cache first, then calling the control plane API.
 func acquireInstanceToken(ctx context.Context, instanceID string) (string, error) {
-	tokenCache, err := token.NewCache()
+	tokenCache, err := newTokenCache()
 	if err == nil {
 		if cachedToken, ok := tokenCache.Get(instanceID); ok && cachedToken != "" {
 			MaskSecret(cachedToken)
@@ -80,6 +93,43 @@ func acquireInstanceToken(ctx context.Context, instanceID string) (string, error
 		}
 	}
 
+	accessToken, err := fetchInstanceTokenFromControlPlane(ctx, instanceID)
+	if err != nil {
+		return "", err
+	}
+
+	if tokenCache != nil {
+		_ = tokenCache.Set(instanceID, accessToken)
+	}
+
+	return accessToken, nil
+}
+
+// GetCachedTokenOrAcquire gets the access token from cache, or acquires a new one.
+func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, error) {
+	tokenCache, err := newTokenCache()
+	if err != nil {
+		return "", fmt.Errorf("failed to create token cache: %w", err)
+	}
+
+	if cachedToken, found := tokenCache.Get(instanceID); found {
+		MaskSecret(cachedToken)
+		return cachedToken, nil
+	}
+
+	accessToken, err := fetchInstanceTokenFromControlPlane(ctx, instanceID)
+	if err != nil {
+		return "", err
+	}
+
+	_ = tokenCache.Set(instanceID, accessToken)
+	return accessToken, nil
+}
+
+// fetchInstanceTokenFromControlPlane requests a new access token and registers
+// it with the output redactor. It neither reads nor writes the token cache, so
+// each caller decides its own cache policy without a second lookup.
+func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) (string, error) {
 	apiClient, err := newCloudClient()
 	if err != nil {
 		return "", fmt.Errorf("failed to create API client: %w", err)
@@ -93,32 +143,6 @@ func acquireInstanceToken(ctx context.Context, instanceID string) (string, error
 	}
 	accessToken := derefString(resp.Token)
 	MaskSecret(accessToken)
-
-	if tokenCache != nil {
-		_ = tokenCache.Set(instanceID, accessToken)
-	}
-
-	return accessToken, nil
-}
-
-// GetCachedTokenOrAcquire gets the access token from cache, or acquires a new one.
-func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, error) {
-	tokenCache, err := token.NewCache()
-	if err != nil {
-		return "", fmt.Errorf("failed to create token cache: %w", err)
-	}
-
-	if cachedToken, found := tokenCache.Get(instanceID); found {
-		MaskSecret(cachedToken)
-		return cachedToken, nil
-	}
-
-	accessToken, err := acquireInstanceToken(ctx, instanceID)
-	if err != nil {
-		return "", err
-	}
-
-	_ = tokenCache.Set(instanceID, accessToken)
 	return accessToken, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"unicode/utf8"
 )
 
 // Object retains the complete wire object, including fields unknown to the SDK.
@@ -44,8 +45,13 @@ func Extend(normalized map[string]any, value any) map[string]any {
 }
 
 func Decode(value any) (Object, error) {
-	if v, ok := value.(Object); ok {
+	switch v := value.(type) {
+	case Object:
 		return maps.Clone(v), nil
+	case map[string]any:
+		if isCanonicalJSONMap(v, canonicalDepthLimit) {
+			return cloneCanonicalMap(v), nil
+		}
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -65,6 +71,9 @@ func Decode(value any) (Object, error) {
 
 func (o Object) String(name string) string { value, _ := o[name].(string); return value }
 func (o Object) Object(name string) Object {
+	if value, ok := o[name].(Object); ok && isCanonicalJSONMap(value, canonicalDepthLimit) {
+		return cloneCanonicalMap(value)
+	}
 	value, err := Decode(o[name])
 	if err != nil {
 		return nil
@@ -81,6 +90,22 @@ func (o Object) Objects(name string) []Object {
 // ReadObjects validates a resource list before it is used as a successful result.
 // Missing/null lists retain the SDK's empty-list behavior; malformed members do not.
 func (o Object) ReadObjects(name string) ([]Object, error) {
+	var objects []Object
+	var canonical bool
+	switch value := o[name].(type) {
+	case nil:
+		return nil, nil
+	case []Object:
+		objects, canonical = cloneCanonicalObjects(value)
+	case []map[string]any:
+		objects, canonical = cloneCanonicalObjects(value)
+	case []any:
+		objects, canonical = cloneCanonicalObjects(value)
+	}
+	if canonical {
+		return objects, nil
+	}
+
 	raw, err := json.Marshal(o[name])
 	if err != nil {
 		return nil, fmt.Errorf("invalid %s: %w", name, err)
@@ -142,4 +167,137 @@ func ExtendResponse(normalized map[string]any, response Object, consumed ...stri
 		}
 	}
 	return normalized
+}
+
+// Bound the fast path's recursion so that cycles and deeply nested values
+// fall back to encoding/json's own validation.
+const canonicalDepthLimit = 100
+
+func isCanonicalJSONMap(m map[string]any, depth int) bool {
+	if m == nil || depth == 0 {
+		return false
+	}
+	for key, value := range m {
+		if !utf8.ValidString(key) || !isCanonicalJSONValue(value, depth-1) {
+			return false
+		}
+	}
+	return true
+}
+
+func isCanonicalJSONValue(v any, depth int) bool {
+	switch value := v.(type) {
+	case nil, bool:
+		return true
+	case string:
+		return utf8.ValidString(value)
+	case json.Number:
+		return isValidJSONNumber(string(value))
+	case map[string]any:
+		return isCanonicalJSONMap(value, depth)
+	case []any:
+		if value == nil || depth == 0 {
+			return false
+		}
+		for _, elem := range value {
+			if !isCanonicalJSONValue(elem, depth-1) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// isValidJSONNumber recognizes the RFC 8259 number grammar without converting
+// the number, preserving the precision and spelling of valid json.Number values.
+func isValidJSONNumber(s string) bool {
+	if len(s) > 0 && s[0] == '-' {
+		s = s[1:]
+	}
+	if len(s) == 0 {
+		return false
+	}
+	if s[0] == '0' {
+		s = s[1:]
+	} else {
+		i := jsonDigits(s)
+		if i == 0 {
+			return false
+		}
+		s = s[i:]
+	}
+	if len(s) > 0 && s[0] == '.' {
+		s = s[1:]
+		i := jsonDigits(s)
+		if i == 0 {
+			return false
+		}
+		s = s[i:]
+	}
+	if len(s) > 0 && (s[0] == 'e' || s[0] == 'E') {
+		s = s[1:]
+		if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
+			s = s[1:]
+		}
+		i := jsonDigits(s)
+		if i == 0 {
+			return false
+		}
+		s = s[i:]
+	}
+	return len(s) == 0
+}
+
+func jsonDigits(s string) int {
+	i := 0
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	return i
+}
+
+func cloneCanonicalMap(m map[string]any) Object {
+	cloned := maps.Clone(Object(m))
+	for key, value := range cloned {
+		cloned[key] = cloneCanonicalValue(value)
+	}
+	return cloned
+}
+
+func cloneCanonicalValue(v any) any {
+	switch value := v.(type) {
+	case map[string]any:
+		return map[string]any(cloneCanonicalMap(value))
+	case []any:
+		cloned := make([]any, len(value))
+		for i, elem := range value {
+			cloned[i] = cloneCanonicalValue(elem)
+		}
+		return cloned
+	default:
+		return v
+	}
+}
+
+func cloneCanonicalObjects[T any](items []T) ([]Object, bool) {
+	if items == nil {
+		return nil, true
+	}
+	result := make([]Object, len(items))
+	for i, item := range items {
+		var m map[string]any
+		switch value := any(item).(type) {
+		case Object:
+			m = value
+		case map[string]any:
+			m = value
+		}
+		if !isCanonicalJSONMap(m, canonicalDepthLimit) {
+			return nil, false
+		}
+		result[i] = cloneCanonicalMap(m)
+	}
+	return result, true
 }
