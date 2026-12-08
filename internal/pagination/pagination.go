@@ -171,15 +171,15 @@ func (r *coordinator[T]) run(ctx context.Context, fetch FetchPageFunc[T], opts O
 			return err
 		}
 		for len(r.pending) < concurrency {
+			if r.requests >= opts.MaxPages {
+				break
+			}
 			off, lim, ok := r.next(opts.PageLimit)
 			if !ok {
 				break
 			}
 			if off > math.MaxInt-lim {
 				return fmt.Errorf("pagination offset exceeds maximum supported value")
-			}
-			if r.requests >= opts.MaxPages {
-				return paginationLimitError(opts, r.completedPages, r.fetchedItems, r.maxTotal)
 			}
 			r.requests++
 			r.pending[off] = lim
@@ -190,7 +190,10 @@ func (r *coordinator[T]) run(ctx context.Context, fetch FetchPageFunc[T], opts O
 		}
 
 		if len(r.pending) == 0 {
-			return nil
+			if r.complete() {
+				return nil
+			}
+			return paginationLimitError(opts, r.completedPages, r.fetchedItems, r.maxTotal)
 		}
 		select {
 		case <-ctx.Done():
@@ -240,6 +243,12 @@ func (r *coordinator[T]) frontier() (end int) {
 		end = max(end, s.off+len(s.Items))
 	}
 	return end
+}
+
+func (r *coordinator[T]) complete() bool {
+	frontier := r.frontier()
+	_, empty := r.emptyAt[frontier]
+	return empty || (int64(frontier) >= r.maxTotal && r.endsAt[frontier])
 }
 
 func (r *coordinator[T]) next(pageLimit int) (off, lim int, ok bool) {

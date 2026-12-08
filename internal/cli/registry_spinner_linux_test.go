@@ -58,6 +58,9 @@ func TestRegistryRuntimeDepsSpinnerWithDebugLogPTY(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		sp := registryRuntimeDeps("instance.create").Spinner()
+		if got := sp.MaxMessageWidth(); got != cols-3 {
+			t.Errorf("message width with debug log = %d, want %d", got, cols-3)
+		}
 		sp.StartAfter(time.Millisecond, "Creating instance "+strings.Repeat("x", 100))
 		time.Sleep(100 * time.Millisecond)
 		synctest.Wait()

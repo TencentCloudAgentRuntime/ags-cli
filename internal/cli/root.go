@@ -421,7 +421,7 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 	}
 	for _, field := range []string{
 		"Stage", "Operation", "Program", "Path", "Field", "Endpoint", "HTTPStatus", "ConnectCode", "TimeoutMs", "ExitCode", "Line", "Column",
-		"PagesFetched", "ItemsFetched", "TotalPages", "FailedOffset", "MaxPages", "TotalCount",
+		"PagesFetched", "ItemsFetched", "TotalPages", "FailedOffset", "FailedBatch", "MaxPages", "TotalCount",
 	} {
 		if value, ok := failure.Details[field]; ok {
 			fmt.Fprintf(w, "%s: %v\n", field, value)

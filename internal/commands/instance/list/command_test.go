@@ -492,39 +492,84 @@ func TestModuleListAllChunksInstanceIDs(t *testing.T) {
 
 func TestListAllInstanceIDsRetriesAndAnnotatesBatchFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ids := make([]string, allPageLimit+1)
+		ids := make([]string, 2*allPageLimit+1)
 		for i := range ids {
 			ids[i] = testInstanceID(i)
 		}
+		ids[allPageLimit] = ids[allPageLimit-1]
 		denied := sdkerrors.NewTencentCloudSDKError("UnauthorizedOperation", "permission denied", "failed-batch")
 		var sizes []int
 		executor := instanceListExecutorFunc(func(ctx context.Context, request map[string]any) (*command.Result, error) {
+			if request["Offset"] != 0 {
+				t.Errorf("request offset = %v, want 0", request["Offset"])
+			}
 			sizes = append(sizes, len(request["InstanceIds"].([]string)))
 			switch len(sizes) {
 			case 1:
 				data, err := instancePage(0, allPageLimit, allPageLimit, 0)(ctx)
 				return &command.Result{Data: data}, err
 			case 2:
+				data, err := instancePage(allPageLimit-1, allPageLimit, allPageLimit, 0)(ctx)
+				return &command.Result{Data: data}, err
+			case 3:
 				return nil, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "rate limited", "retry-batch")
 			default:
 				return nil, denied
 			}
 		})
 		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, nil)
-		if result != nil || !errors.Is(err, denied) || !slices.Equal(sizes, []int{allPageLimit, 1, 1}) {
+		if result != nil || !errors.Is(err, denied) || !slices.Equal(sizes, []int{allPageLimit, allPageLimit, 1, 1}) {
 			t.Fatalf("result = %v, err = %v, request sizes = %v", result, err, sizes)
 		}
 		failure := output.ClassifyError(err).Failure
 		want := map[string]any{
 			"RequestId":    "failed-batch",
-			"PagesFetched": 1,
-			"ItemsFetched": allPageLimit,
-			"TotalPages":   2,
-			"FailedOffset": allPageLimit,
+			"PagesFetched": 2,
+			"ItemsFetched": 2 * allPageLimit,
+			"TotalPages":   3,
+			"FailedBatch":  3,
 			"FilterHint":   "Narrow the query with --tool-id, --filters, or --instance-ids.",
 		}
 		if failure.Code != "UnauthorizedOperation" || !maps.Equal(failure.Details, want) {
 			t.Fatalf("failure = %+v, want original cloud error with pagination details %v", failure, want)
+		}
+	})
+}
+
+func TestListAllInstanceIDsSharesDelayedSpinner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ids := make([]string, 2*allPageLimit+1)
+		for i := range ids {
+			ids[i] = testInstanceID(i)
+		}
+		var stderr bytes.Buffer
+		sp := progress.NewForCLI(&stderr, false, false, true, false)
+		fetched := 0
+		executor := instanceListExecutorFunc(func(ctx context.Context, request map[string]any) (*command.Result, error) {
+			count := len(request["InstanceIds"].([]string))
+			data, err := instancePage(fetched, count, count, 300*time.Millisecond)(ctx)
+			fetched += count
+			return &command.Result{Data: data}, err
+		})
+		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, sp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertInstanceList(t, result, len(ids), len(ids))
+
+		got := stderr.String()
+		for _, want := range []string{"Fetching instances: 100 fetched (batch 1/3)...", "Fetching instances: 200 fetched (batch 2/3)..."} {
+			if !strings.Contains(got, want) {
+				t.Errorf("stderr = %q, want progress %q", got, want)
+			}
+		}
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Errorf("stderr = %q, want the spinner line cleared before return", got)
+		}
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		if stderr.String() != got {
+			t.Errorf("stderr changed after return: %q", stderr.String())
 		}
 	})
 }

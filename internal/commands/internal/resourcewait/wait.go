@@ -396,10 +396,10 @@ func waitFor[T any](
 	defer sp.Cleanup()
 
 	startedAt := time.Now()
-	sp.StartAfter(DefaultProgressDelay, formatWaitProgress(resourceType, resourceID, "", 0))
+	sp.StartAfter(DefaultProgressDelay, formatWaitProgress(resourceType, resourceID, "", 0, sp.MaxMessageWidth()))
 	setWaitProgress := func(status string) {
 		sp.UpdateFunc(func() string {
-			return formatWaitProgress(resourceType, resourceID, status, time.Since(startedAt))
+			return formatWaitProgress(resourceType, resourceID, status, time.Since(startedAt), sp.MaxMessageWidth())
 		})
 	}
 	setWaitProgress("")
@@ -459,15 +459,33 @@ func waitFor[T any](
 	}
 }
 
-func formatWaitProgress(resourceType, resourceID, status string, elapsed time.Duration) string {
+func formatWaitProgress(resourceType, resourceID, status string, elapsed time.Duration, maxWidth int) string {
+	prefix := fmt.Sprintf("Waiting for %s ", resourceType)
 	roundedElapsed := elapsed.Truncate(time.Second)
-	if status == "" {
-		if roundedElapsed <= 0 {
-			return fmt.Sprintf("Waiting for %s %s...", resourceType, resourceID)
-		}
-		return fmt.Sprintf("Waiting for %s %s (%s)...", resourceType, resourceID, roundedElapsed)
+	tail := "..."
+	switch {
+	case status != "":
+		tail = fmt.Sprintf(" (%s, %s)...", status, roundedElapsed)
+	case roundedElapsed > 0:
+		tail = fmt.Sprintf(" (%s)...", roundedElapsed)
 	}
-	return fmt.Sprintf("Waiting for %s %s (%s, %s)...", resourceType, resourceID, status, roundedElapsed)
+	message := prefix + resourceID + tail
+	if maxWidth <= 0 || progress.DisplayWidth(message) <= maxWidth {
+		return message
+	}
+
+	tailWidth := progress.DisplayWidth(tail)
+	if available := maxWidth - progress.DisplayWidth(prefix) - tailWidth; available >= 4 {
+		return prefix + progress.TruncateToWidth(resourceID, available) + tail
+	}
+	const shortPrefix = "Waiting "
+	if available := maxWidth - len(shortPrefix) - tailWidth; available >= 4 {
+		return shortPrefix + progress.TruncateToWidth(resourceID, available) + tail
+	}
+	if maxWidth >= len("Waiting")+tailWidth {
+		return "Waiting" + tail
+	}
+	return strings.TrimLeft(tail, " ")
 }
 
 func nextBackoffInterval(current, maxInterval time.Duration) time.Duration {

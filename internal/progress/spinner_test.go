@@ -355,6 +355,29 @@ func TestSpinnerNoColorClearsPreviousFrame(t *testing.T) {
 	})
 }
 
+func TestSpinnerMaxMessageWidth(t *testing.T) {
+	if got := New(nil).MaxMessageWidth(); got != 0 {
+		t.Errorf("nil writer message width = %d, want 0", got)
+	}
+	sp := New(io.Discard)
+	if got := sp.MaxMessageWidth(); got != 0 {
+		t.Errorf("unknown terminal message width = %d, want 0", got)
+	}
+	for _, tt := range []struct{ cols, want int }{
+		{cols: -1, want: 0},
+		{cols: 1, want: 1},
+		{cols: 2, want: 1},
+		{cols: 3, want: 1},
+		{cols: 4, want: 1},
+		{cols: 60, want: 57},
+	} {
+		sp.widthFn = func() int { return tt.cols }
+		if got := sp.MaxMessageWidth(); got != tt.want {
+			t.Errorf("message width at %d terminal columns = %d, want %d", tt.cols, got, tt.want)
+		}
+	}
+}
+
 func TestSpinnerNarrowTerminalFramesAndCleanup(t *testing.T) {
 	for _, tt := range []struct {
 		cols    int

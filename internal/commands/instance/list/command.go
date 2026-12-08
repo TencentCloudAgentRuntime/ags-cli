@@ -215,6 +215,14 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 		request := cloneRequest(baseRequest)
 		seen := make(map[string]struct{}, idCount)
 		batches := (idCount-1)/allPageLimit + 1
+		if sp == nil {
+			sp = progress.Nop()
+		}
+		defer sp.Cleanup()
+		sp.StartAfter(pagination.DefaultProgressDelay, fmt.Sprintf("Fetching instances (batch 1/%d)...", batches))
+		opts.Spinner = progress.Nop()
+
+		rawItemsFetched := 0
 		for batch := range batches {
 			start := batch * allPageLimit
 			end := start + min(allPageLimit, idCount-start)
@@ -224,7 +232,6 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 			case []any:
 				request["InstanceIds"] = slices.Clip(ids[start:end])
 			}
-			opts.ResourceLabel = fmt.Sprintf("instances (batch %d/%d)", batch+1, batches)
 			res, err := fetchAll(request, opts)
 			if err != nil {
 				if batch == 0 || ctx.Err() != nil {
@@ -232,12 +239,13 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 				}
 				return nil, output.WithContext(client.ClassifyCloudError(err), map[string]any{
 					"PagesFetched": batch,
-					"ItemsFetched": len(items),
+					"ItemsFetched": rawItemsFetched,
 					"TotalPages":   batches,
-					"FailedOffset": start,
+					"FailedBatch":  batch + 1,
 					"FilterHint":   opts.FilterHint,
 				})
 			}
+			rawItemsFetched += len(res.Items)
 			last = res.LastMeta.(pageMeta)
 			if batch == 0 {
 				first = res.FirstMeta.(pageMeta)
@@ -254,6 +262,7 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 				items = append(items, item)
 			}
 			maps.Copy(seen, batchKeys)
+			sp.Update(fmt.Sprintf("Fetching instances: %d fetched (batch %d/%d)...", rawItemsFetched, batch+1, batches))
 		}
 	}
 	last.response["InstanceSet"] = items

@@ -161,6 +161,7 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			"ItemsFetched": map[string]string{"Type": "integer", "Description": "Number of items fetched before pagination failed, counted before deduplication."},
 			"TotalPages":   map[string]string{"Type": "integer", "Description": "Estimated page count based on a reported item total and the requested page size."},
 			"FailedOffset": map[string]string{"Type": "integer", "Description": "Zero-based item offset of the failed page request."},
+			"FailedBatch":  map[string]string{"Type": "integer", "Description": "One-based batch number of the failed chunked ID query."},
 			"MaxPages":     map[string]string{"Type": "integer", "Description": "Maximum number of pages allowed for an --all query."},
 			"TotalCount":   map[string]string{"Type": "integer", "Description": "Reported total number of matching items, when available for a page-limit error."},
 			"FilterHint":   map[string]string{"Type": "string", "Description": "Guidance for narrowing a paginated query with filters."},

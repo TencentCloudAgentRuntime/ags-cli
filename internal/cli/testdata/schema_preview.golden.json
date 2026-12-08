@@ -13383,6 +13383,10 @@
         "Description": "Observed local subprocess exit code. Remote program exits remain business results.",
         "Type": "integer"
       },
+      "FailedBatch": {
+        "Description": "One-based batch number of the failed chunked ID query.",
+        "Type": "integer"
+      },
       "FailedOffset": {
         "Description": "Zero-based item offset of the failed page request.",
         "Type": "integer"

@@ -121,6 +121,17 @@ var _ = Describe("error rendering", func() {
 			))
 		})
 
+		It("renders the failed batch number for a chunked ID query", func() {
+			var buf bytes.Buffer
+			writeFailureText(&buf, &output.Failure{
+				Code:    "UnauthorizedOperation",
+				Kind:    output.KindAuthOrPermission,
+				Message: "permission denied",
+				Details: map[string]any{"FailedBatch": 3},
+			})
+			Expect(buf.String()).To(ContainSubstring("FailedBatch: 3\n"))
+		})
+
 		It("renders page-limit details and prints repeated guidance once", func() {
 			var buf bytes.Buffer
 			const hint = "Narrow the query with --tool-id."

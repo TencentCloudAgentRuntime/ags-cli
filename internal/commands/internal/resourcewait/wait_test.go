@@ -757,8 +757,34 @@ func TestFormatWaitProgress(t *testing.T) {
 		{name: "status without elapsed", status: "PAUSING", want: "Waiting for instance ins-1 (PAUSING, 0s)..."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := formatWaitProgress("instance", "ins-1", tc.status, tc.elapsed); got != tc.want {
+			if got := formatWaitProgress("instance", "ins-1", tc.status, tc.elapsed, 0); got != tc.want {
 				t.Fatalf("formatWaitProgress() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatWaitProgressPreservesStatusAndElapsed(t *testing.T) {
+	const (
+		resourceID = "hns-12345678/12"
+		tail       = " (PUBLISHING, 3s)..."
+	)
+	for _, tt := range []struct {
+		name, id string
+		maxWidth int
+		want     string
+	}{
+		{name: "full message fits", id: resourceID, maxWidth: 64, want: "Waiting for harness revision " + resourceID + tail},
+		{name: "shorten ID", id: resourceID, maxWidth: 57, want: "Waiting for harness revision hns-1..." + tail},
+		{name: "wide ID", id: "界界界界界界界界", maxWidth: 57, want: "Waiting for harness revision 界界..." + tail},
+		{name: "shorten prefix", id: resourceID, maxWidth: 36, want: "Waiting hns-1..." + tail},
+		{name: "drop ID", id: resourceID, maxWidth: 27, want: "Waiting" + tail},
+		{name: "status and elapsed only", id: resourceID, maxWidth: 19, want: "(PUBLISHING, 3s)..."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := formatWaitProgress("harness revision", tt.id, "PUBLISHING", 3*time.Second, tt.maxWidth)
+			if got != tt.want || progress.DisplayWidth(got) > tt.maxWidth {
+				t.Errorf("formatWaitProgress() = %q, want %q within %d columns", got, tt.want, tt.maxWidth)
 			}
 		})
 	}

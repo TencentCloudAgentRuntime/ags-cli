@@ -219,38 +219,48 @@ func TestFetchAllGapRespectsPageLimit(t *testing.T) {
 	})
 }
 
-func TestFetchAllPageLimitCancelsPendingWorker(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		started, stopped := make(chan struct{}), make(chan struct{})
-		_, err := FetchAll(t.Context(), func(ctx context.Context, off, _ int) (Page[int], error) {
-			switch off {
-			case 0:
-				return Page[int]{Items: []int{0}, TotalCount: 3}, nil
-			case 1:
-				<-started
-				return Page[int]{Items: []int{1}, TotalCount: 4}, nil
-			case 2:
-				close(started)
-				<-ctx.Done()
-				close(stopped)
-				return Page[int]{}, ctx.Err()
-			default:
-				return Page[int]{}, fmt.Errorf("unexpected offset %d", off)
-			}
-		}, Options[int]{PageLimit: 1, MaxPages: 3})
-		if err == nil {
-			t.Fatal("FetchAll exceeded the request budget")
-		}
-		failure := output.ClassifyError(err).Failure
-		if failure.Code != "INVALID_PAGINATION" || failure.Details["PagesFetched"] != 2 || failure.Details["TotalCount"] != int64(4) {
-			t.Fatalf("failure = %+v, want a limit error after two successful pages", failure)
-		}
-		select {
-		case <-stopped:
-		default:
-			t.Fatal("FetchAll returned before the blocked worker stopped")
-		}
-	})
+func TestFetchAllPageLimitDrainsPendingPage(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		lastItems int
+	}{
+		{name: "empty page completes fetch"},
+		{name: "full page still exceeds budget", lastItems: 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := make(chan struct{})
+				got, err := FetchAll(t.Context(), func(ctx context.Context, off, _ int) (Page[int], error) {
+					switch off {
+					case 0:
+						return Page[int]{Items: make([]int, 100), TotalCount: 250}, nil
+					case 100:
+						<-started
+						return Page[int]{Items: make([]int, 100), TotalCount: 350}, nil
+					case 200:
+						close(started)
+						time.Sleep(time.Millisecond)
+						return Page[int]{Items: make([]int, tt.lastItems), TotalCount: 350}, ctx.Err()
+					default:
+						return Page[int]{}, fmt.Errorf("unexpected offset %d", off)
+					}
+				}, Options[int]{PageLimit: 100, MaxPages: 3, Concurrency: 4})
+				if tt.lastItems == 0 {
+					if err != nil || got.PagesFetched != 3 || len(got.Items) != 200 {
+						t.Fatalf("FetchAll returned %d pages, %d items, error %v; want 3 pages and 200 items", got.PagesFetched, len(got.Items), err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("FetchAll succeeded before reaching the end")
+				}
+				failure := output.ClassifyError(err).Failure
+				if failure.Code != "INVALID_PAGINATION" || failure.Details["PagesFetched"] != 3 || failure.Details["ItemsFetched"] != 300 {
+					t.Fatalf("failure = %+v, want a limit error after 3 pages and 300 items", failure)
+				}
+			})
+		})
+	}
 }
 
 func TestFetchAllBoundsConcurrencyAndMergesByOffset(t *testing.T) {

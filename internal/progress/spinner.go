@@ -74,6 +74,19 @@ func NewForCLI(w io.Writer, jsonOutput, nonInteractive, isTTY, noColor bool) *Sp
 	return Nop()
 }
 
+// MaxMessageWidth returns the available message columns, or zero when the
+// terminal width is unknown or the spinner is disabled.
+func (s *Spinner) MaxMessageWidth() int {
+	if s.w == nil {
+		return 0
+	}
+	maxCols := frameWidth(s.widthFn())
+	if maxCols == 0 {
+		return 0
+	}
+	return max(1, maxCols-2) // Leave two columns for the frame glyph and space.
+}
+
 // Start begins the spinner animation with the given message.
 // Can be called multiple times for multi-step flows (each call resets the
 // spinner to the new step, matching AgentCore's startStep() pattern).
@@ -173,11 +186,7 @@ func (s *Spinner) run(delay time.Duration, stopCh <-chan struct{}, stoppedCh cha
 			msg = fn()
 		}
 		termWidth := s.widthFn()
-		maxCols := 0
-		if termWidth > 0 {
-			maxCols = max(1, termWidth-1)
-		}
-		line, renderedWidth := fitFrame(frames[frame]+" "+msg, maxCols)
+		line, renderedWidth := fitFrame(frames[frame]+" "+msg, frameWidth(termWidth))
 		s.clearLine(lastWidth, termWidth)
 		fmt.Fprintf(s.w, "\r%s", line)
 		lastWidth = renderedWidth
@@ -222,11 +231,18 @@ func (s *Spinner) clearLine(lastWidth, termWidth int) {
 		fmt.Fprintf(s.w, "\r\033[K")
 	} else if lastWidth > 0 {
 		clearCols := lastWidth
-		if termWidth > 0 {
-			clearCols = min(clearCols, max(1, termWidth-1))
+		if maxCols := frameWidth(termWidth); maxCols > 0 {
+			clearCols = min(clearCols, maxCols)
 		}
 		fmt.Fprintf(s.w, "\r%*s\r", clearCols, "")
 	}
+}
+
+func frameWidth(termWidth int) int {
+	if termWidth <= 0 {
+		return 0
+	}
+	return max(1, termWidth-1)
 }
 
 func writerTerminalWidth(w io.Writer) int {
@@ -264,6 +280,21 @@ func fitFrame(line string, maxCols int) (string, int) {
 		}
 	}
 	return line, columns
+}
+
+// DisplayWidth counts the columns occupied by text using the spinner's rules.
+func DisplayWidth(text string) (columns int) {
+	for _, r := range text {
+		columns += runeColumns(r)
+	}
+	return columns
+}
+
+// TruncateToWidth fits text in maxCols columns, adding "..." when space allows.
+// A nonpositive limit leaves the text intact.
+func TruncateToWidth(text string, maxCols int) string {
+	line, _ := fitFrame(text, maxCols)
+	return line
 }
 
 func runeColumns(r rune) int {
