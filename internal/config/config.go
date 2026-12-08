@@ -190,12 +190,7 @@ func Init() error {
 
 func readDefaultConfigFile(path string) ([]byte, error) {
 	info, err := os.Stat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist), errors.Is(err, os.ErrPermission):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	case !info.Mode().IsRegular():
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, nil
 	}
 	data, err := os.ReadFile(path)

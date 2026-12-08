@@ -630,6 +630,29 @@ func TestConfigDefaultDirectoryIsIgnored(t *testing.T) {
 	assertConfigReadError(t, path, config.Init())
 }
 
+func TestConfigDefaultParentFileIsIgnored(t *testing.T) {
+	home := isolateConfig(t)
+	parent := filepath.Join(home, ".agr")
+	if err := os.WriteFile(parent, []byte("not a directory\n"), 0o600); err != nil {
+		t.Fatalf("write parent file: %v", err)
+	}
+	t.Setenv("AGR_REGION", "ap-shanghai")
+	initOK(t, "")
+	if got := config.GetRegion(); got != "ap-shanghai" {
+		t.Fatalf("region = %q, want ap-shanghai", got)
+	}
+	if got := config.GetSource("region"); got != "AGR_REGION" {
+		t.Fatalf("region source = %q, want AGR_REGION", got)
+	}
+	if config.ConfigFileFound() || config.ConfigFileLoaded() {
+		t.Fatal("a non-directory default parent path should be ignored")
+	}
+
+	path := filepath.Join(parent, "config.toml")
+	config.SetConfigFile(path)
+	assertConfigReadError(t, path, config.Init())
+}
+
 func TestConfigUnsearchableDefaultDirIsIgnored(t *testing.T) {
 	requireUnixConfigPermissions(t)
 	home := isolateConfig(t)
