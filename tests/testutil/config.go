@@ -1,13 +1,14 @@
 package testutil
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/spf13/viper"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 )
 
 // LiveConfig is the live-test configuration loaded from environment variables
@@ -80,22 +81,47 @@ func loadUserAGRConfig() userAGRConfig {
 	if err != nil {
 		return userAGRConfig{}
 	}
-	path := filepath.Join(home, ".agr", "config.toml")
-	if _, err := os.Stat(path); err != nil {
+	data, err := os.ReadFile(filepath.Join(home, ".agr", "config.toml"))
+	if err != nil {
 		return userAGRConfig{}
 	}
-
-	v := viper.New()
-	v.SetConfigFile(path)
-	if err := v.ReadInConfig(); err != nil {
+	parsed, err := config.ParseTOML(data)
+	if err != nil {
 		return userAGRConfig{}
+	}
+	auth, _ := parsed["auth"].(map[string]any)
+	credential := func(name string) string {
+		value, ok := auth[name]
+		if !ok {
+			value = parsed["auth."+name]
+		}
+		return userAGRValue(value)
 	}
 	return userAGRConfig{
-		SecretID:      strings.TrimSpace(v.GetString("auth.secret_id")),
-		SecretKey:     strings.TrimSpace(v.GetString("auth.secret_key")),
-		Region:        strings.TrimSpace(v.GetString("region")),
-		Domain:        strings.TrimSpace(v.GetString("domain")),
-		CloudEndpoint: strings.TrimSpace(v.GetString("cloud_endpoint")),
+		SecretID:      credential("secret_id"),
+		SecretKey:     credential("secret_key"),
+		Region:        userAGRValue(parsed["region"]),
+		Domain:        userAGRValue(parsed["domain"]),
+		CloudEndpoint: userAGRValue(parsed["cloud_endpoint"]),
+	}
+}
+
+func userAGRValue(value any) string {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case fmt.Stringer: // time.Time and TOML local date/time values.
+		return strings.TrimSpace(v.String())
+	default:
+		return ""
 	}
 }
 
