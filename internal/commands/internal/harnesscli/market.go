@@ -551,7 +551,7 @@ func toolNote(tool Tool) string {
 			return "Each <value> is stored in the harness as plain text; a managed credential fills only one ${credential} per MCP server."
 		}
 		if strings.Contains(flag, "<credential-provider-id>") {
-			return "Store the secret first: 'agr credential provider create --type SecretMultiUser', then 'agr credential secret set'."
+			return "Store the secret first: 'agr credential provider create --type SecretMultiUser', then 'agr credential secret set --scope <scope>'."
 		}
 	}
 	return ""

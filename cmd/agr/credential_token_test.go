@@ -20,7 +20,7 @@ func TestCredentialTokenOwnership(t *testing.T) {
 		name, action string
 		args         []string
 	}{
-		{"secret", "GetManagedSecret", []string{"credential", "secret", "get", "--credential-provider-id", "agc-fixture"}},
+		{"secret", "GetManagedSecret", []string{"credential", "secret", "get", "--credential-provider-id", "agc-fixture", "--scope", "read:user"}},
 		{"oauth2", "AcquireOAuth2AccessToken", []string{"credential", "oauth2", "acquire", "--credential-provider-id", "agc-fixture", "--flow", "AUTHORIZATION_CODE"}},
 	} {
 		for _, tc := range []struct {

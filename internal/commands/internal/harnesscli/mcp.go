@@ -191,7 +191,7 @@ func attachCredentials(byName map[string]map[string]any, values []string) error 
 		parts := strings.Split(strings.TrimSpace(ref), "/")
 		if !found || name == "" || len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 			return output.NewUsageError("INVALID_MCP_CREDENTIAL", fmt.Sprintf("--mcp-credential %q must be <name>=<credential-provider-id>/<user-id>/<scope>", value),
-				"Create a SecretMultiUser provider with 'agr credential provider create --type SecretMultiUser' and store the secret with 'agr credential secret set'.")
+				"Create a SecretMultiUser provider with 'agr credential provider create --type SecretMultiUser' and store the secret with 'agr credential secret set --scope <scope>'.")
 		}
 		server, err := serverFor(byName, "mcp-credential", name)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/internal/credentialinput"
 )
 
 // Cloud API Action: AcquireOAuth2AccessToken
@@ -21,13 +22,14 @@ func Module() command.Module {
 
 If the user already has an active authorization, the token is returned directly.
 Otherwise an AuthorizationUrl and SessionUri are returned to start the 3LO flow.
-Use "agr credential oauth2 acquire --session-uri <uri>" to poll the session.
+To poll the session, pass --session-uri along with --workload-identity-token,
+--credential-provider-id, and --flow, as shown in the second example.
 
 Use --workload-identity-token for the business WorkloadIdentityToken.
 For cloud authentication, use the global --token flag for the STS session token,
 TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 		Examples: []string{
-			"agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --scopes read:user --return-url https://example.com/cb",
+			`agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --scopes read:user --return-url https://example.com/cb --custom-parameters '[{"Key":"prompt","Value":"consent"}]'`,
 			"agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --session-uri urn:ietf:... -o json",
 		},
 		Flags: []command.FlagSpec{
@@ -37,11 +39,13 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			{Name: "scopes", Usage: "OAuth2 scopes (repeatable)", Type: command.FlagStringArray},
 			{Name: "return-url", Usage: "OAuth2 return URL (must be in AllowedOAuth2ReturnUrls)", Type: command.FlagString},
 			{Name: "custom-state", Usage: "Custom state for return URL callback", Type: command.FlagString},
+			{Name: "custom-parameters", Usage: "Custom OAuth2 parameters as JSON array of {Key,Value} or @file", Type: command.FlagString, Format: "json", Examples: []string{`[{"Key":"prompt","Value":"consent"}]`}},
 			{Name: "force-authentication", Usage: "Force re-authentication", Type: command.FlagBool},
 			{Name: "session-uri", Usage: "Existing session URI to poll status", Type: command.FlagString},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "AcquireOAuth2Result"},
+		Failures:     []string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -72,6 +76,13 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 				if state := req.Flags["custom-state"]; state.Changed {
 					params["CustomState"] = state.String
 				}
+				if custom := req.Flags["custom-parameters"]; custom.Changed {
+					parameters, err := credentialinput.ParseObjectArrayFlag("custom-parameters", custom.String, "Key")
+					if err != nil {
+						return nil, err
+					}
+					params["CustomParameters"] = parameters
+				}
 				if req.Flags["force-authentication"].Bool {
 					params["ForceAuthentication"] = true
 				}
@@ -97,7 +108,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 					}
 					if sessionURI, _ := data["SessionUri"].(string); sessionURI != "" {
 						fmt.Fprintf(w, "Session URI: %s\n", sessionURI)
-						fmt.Fprintln(w, "Poll with: agr credential oauth2 acquire --session-uri <uri> ...")
+						fmt.Fprintln(w, "To poll, run agr credential oauth2 acquire with --session-uri and the same --workload-identity-token, --credential-provider-id, and --flow.")
 					}
 					if token, _ := data["AccessToken"].(string); token != "" {
 						if len(token) > 12 {

@@ -2,6 +2,20 @@
 
 本项目的所有重要更改都将记录在此文件中。
 
+## Unreleased
+
+### 新功能
+- `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入自定义 OAuth2
+  参数。可以传入由 `Key`/`Value` 对象组成的 JSON 数组、通过 `@file` 读取文件，
+  或使用 `-` 从标准输入读取。 (#99)
+
+### Bug 修复
+- `credential secret set` 和 `credential secret get` 要求提供非空白的 `--scope`。
+  `credential secret delete` 会在本地拒绝显式传入的空白 `--scope`，省略时会删除该用户
+  所有作用域下的密钥。`credential oauth2 complete` 要求提供非空白的 `--user-id`，并拒绝
+  空白的 `--session-uri`。`--provider-config`、`--metadata` 和 `--custom-parameters` 在
+  JSON 对象包含未知键，或数组及其元素被替换为 `null` 时，会在本地返回 `INVALID_JSON_FLAG`。 (#99)
+
 ## [0.9.0-preview.1] - 2026-11-20
 
 ### 破坏性变更

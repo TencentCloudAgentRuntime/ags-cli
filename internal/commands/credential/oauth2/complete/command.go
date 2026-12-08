@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // Cloud API Action: CompleteOAuth2AccessTokenAuth
@@ -25,9 +27,10 @@ has been received. This finalizes the session so AccessToken can be obtained.`,
 		},
 		Flags: []command.FlagSpec{
 			{Name: "session-uri", Usage: "OAuth2 session URI (required)", Type: command.FlagString, Required: true},
-			{Name: "user-id", Usage: "Current logged-in user ID", Type: command.FlagString},
+			{Name: "user-id", Usage: "Current logged-in user ID (required)", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
+		Failures:     []string{"INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -42,21 +45,27 @@ has been received. This finalizes the session so AccessToken can be obtained.`,
 			deps = deps.WithDefaults()
 			cp := deps.ControlPlane.(credential.ControlPlane)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-				params := map[string]any{
-					"SessionUri": req.Flags["session-uri"].String,
+				sessionURI := req.Flags["session-uri"].String
+				if strings.TrimSpace(sessionURI) == "" {
+					return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--session-uri must not be empty", "Pass the session URI returned by agr credential oauth2 acquire.")
 				}
-				if uid := req.Flags["user-id"]; uid.Changed {
-					params["UserId"] = uid.String
+				userID := req.Flags["user-id"].String
+				if strings.TrimSpace(userID) == "" {
+					return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--user-id must not be empty", "Pass the current logged-in user ID.")
+				}
+				params := map[string]any{
+					"SessionUri": sessionURI,
+					"UserId":     userID,
 				}
 				_, err := cp.Call(ctx, "CompleteOAuth2AccessTokenAuth", params)
 				if err != nil {
 					return nil, err
 				}
 				return &command.Result{
-					Data: map[string]any{"SessionUri": params["SessionUri"], "Completed": true},
+					Data: map[string]any{"SessionUri": sessionURI, "Completed": true},
 					Text: func(w io.Writer) {
 						fmt.Fprintln(w, "OAuth2 session completed.")
-						fmt.Fprintln(w, "You can now acquire the AccessToken with 'agr credential oauth2 acquire --session-uri ...'")
+						fmt.Fprintln(w, "To acquire the access token, run agr credential oauth2 acquire with --session-uri and the same --workload-identity-token, --credential-provider-id, and --flow.")
 					},
 				}, nil
 			})}, nil

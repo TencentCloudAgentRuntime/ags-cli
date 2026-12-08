@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/internal/credentialinput"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -22,16 +23,16 @@ func Module() command.Module {
 
 The secret value is accepted via --secret or --from-stdin (piped input).`,
 		Examples: []string{
-			"agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'mysecret'",
+			"agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'mysecret' --scope read:user",
 			"agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'new' --scope read:user --overwrite-allowed",
-			"echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --from-stdin",
+			"echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --scope read:user --from-stdin",
 		},
 		Flags: []command.FlagSpec{
 			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID (required)", Type: command.FlagString, Required: true},
 			{Name: "user-id", Usage: "User ID (required, max 128 bytes)", Type: command.FlagString, Required: true},
 			{Name: "secret", Usage: "Secret value (max 65536 bytes, mutually exclusive with --from-stdin)", Type: command.FlagString},
 			{Name: "from-stdin", Usage: "Read secret from stdin", Type: command.FlagBool},
-			{Name: "scope", Usage: "Secret scope (max 128 bytes)", Type: command.FlagString},
+			{Name: "scope", Usage: "Secret scope (required, max 128 bytes)", Type: command.FlagString, Required: true},
 			{Name: "overwrite-allowed", Usage: "Allow overwriting existing secret with same scope", Type: command.FlagBool},
 			{Name: "metadata", Usage: "Metadata as JSON array of {Name,Value} or @file (max 20 items)", Type: command.FlagString, Format: "json"},
 		},
@@ -52,9 +53,14 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			deps = deps.WithDefaults()
 			cp := deps.ControlPlane.(credential.ControlPlane)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+				scope := req.Flags["scope"].String
+				if strings.TrimSpace(scope) == "" {
+					return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass a scope such as --scope read:user.")
+				}
 				params := map[string]any{
 					"CredentialProviderId": req.Flags["credential-provider-id"].String,
 					"UserId":               req.Flags["user-id"].String,
+					"Scope":                scope,
 				}
 				if s := req.Flags["secret"]; s.Changed {
 					if req.Flags["from-stdin"].Bool {
@@ -78,15 +84,12 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 				} else {
 					return nil, output.NewUsageError("MISSING_SECRET", "must provide --secret or --from-stdin", "Provide the secret via --secret or pipe it with --from-stdin.")
 				}
-				if scope := req.Flags["scope"]; scope.Changed {
-					params["Scope"] = scope.String
-				}
 				if req.Flags["overwrite-allowed"].Bool {
 					params["OverwriteAllowed"] = true
 				}
 				if meta := req.Flags["metadata"]; meta.Changed {
-					var metadata []map[string]string
-					if err := request.ParseJSONFlagValue("metadata", meta.String, &metadata); err != nil {
+					metadata, err := credentialinput.ParseObjectArrayFlag("metadata", meta.String, "Name")
+					if err != nil {
 						return nil, err
 					}
 					params["Metadata"] = metadata

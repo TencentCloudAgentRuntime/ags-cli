@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // Cloud API Action: GetManagedSecret
@@ -27,16 +29,17 @@ Use --workload-identity-token for the business WorkloadIdentityToken.
 For cloud authentication, use the global --token flag for the STS session token,
 TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 		Examples: []string{
-			"agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ...",
+			"agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ... --scope read:user",
 			"agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ... --scope read:user -o json",
 		},
 		Flags: []command.FlagSpec{
 			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID (required)", Type: command.FlagString, Required: true},
 			{Name: "workload-identity-token", Usage: "WorkloadIdentityToken (required)", Type: command.FlagString, Required: true},
-			{Name: "scope", Usage: "Secret scope filter", Type: command.FlagString},
+			{Name: "scope", Usage: "Secret scope (required, max 128 bytes)", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "ManagedSecret"},
+		Failures:     []string{"INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -51,14 +54,16 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			deps = deps.WithDefaults()
 			cp := deps.ControlPlane.(credential.ControlPlane)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+				scope := req.Flags["scope"].String
+				if strings.TrimSpace(scope) == "" {
+					return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope used to store the secret.")
+				}
 				token := req.Flags["workload-identity-token"].String
 				cli.MaskSecret(token)
 				params := map[string]any{
 					"CredentialProviderId":  req.Flags["credential-provider-id"].String,
 					"WorkloadIdentityToken": token,
-				}
-				if scope := req.Flags["scope"]; scope.Changed {
-					params["Scope"] = scope.String
+					"Scope":                 scope,
 				}
 				resp, err := cp.Call(ctx, "GetManagedSecret", params)
 				if err != nil {

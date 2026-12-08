@@ -3,6 +3,7 @@ package identity_test
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -61,11 +62,15 @@ func TestIdentityCreate(t *testing.T) {
 // --- identity list ---
 
 func TestIdentityList(t *testing.T) {
+	item := map[string]any{
+		"WorkloadIdentityId":      "wi-1",
+		"Name":                    "agent-1",
+		"AllowedOAuth2ReturnUrls": []any{"https://example.com/callback"},
+		"Tags":                    []any{map[string]any{"Key": "env", "Value": "test"}},
+	}
 	fake := &fakeCP{resp: map[string]any{
-		"WorkloadIdentitySet": []any{
-			map[string]any{"WorkloadIdentityId": "wi-1", "Name": "agent-1"},
-		},
-		"TotalCount": 1,
+		"WorkloadIdentitySet": []any{item},
+		"TotalCount":          1,
 	}}
 	mod := identitylist.Module()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
@@ -84,8 +89,9 @@ func TestIdentityList(t *testing.T) {
 	ids := fake.request["WorkloadIdentityIds"].([]string)
 	assertEqual(t, "ids count", fmt.Sprint(len(ids)), "2")
 	data := result.Data.(map[string]any)
-	set := data["WorkloadIdentitySet"].([]any)
-	assertEqual(t, "set count", fmt.Sprint(len(set)), "1")
+	if got := data["WorkloadIdentitySet"]; !reflect.DeepEqual(got, []any{item}) {
+		t.Errorf("WorkloadIdentitySet = %#v, want %#v", got, []any{item})
+	}
 }
 
 // --- identity get ---

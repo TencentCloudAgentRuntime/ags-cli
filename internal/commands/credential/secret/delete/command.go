@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
@@ -32,6 +33,7 @@ If omitted, all secrets for the user are deleted.`,
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"delete:secret"}},
+		Failures:     []string{"INVALID_REQUEST_INPUT"},
 	}
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -51,6 +53,9 @@ If omitted, all secrets for the user are deleted.`,
 					"UserId":               req.Flags["user-id"].String,
 				}
 				if scope := req.Flags["scope"]; scope.Changed {
+					if strings.TrimSpace(scope.String) == "" {
+						return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope to delete, or omit --scope to delete all scopes for this user.")
+					}
 					params["Scope"] = scope.String
 				}
 				_, err := cp.Call(ctx, "DeleteManagedSecret", params)

@@ -562,7 +562,7 @@ func meaningForCLIUsageCode(code string) string {
 	case "TOOL_NOT_FOUND":
 		return "The referenced sandbox tool does not exist."
 	case "INVALID_REQUEST_INPUT":
-		return "The provided request input does not match the expected request shape."
+		return "A request flag value is invalid, the request input could not be read, or the input has an unexpected shape."
 	case "INVALID_IDLE_TTL":
 		return "The idle TTL is not a positive integer followed by a single unit: m, h, or d."
 	default:
@@ -636,7 +636,7 @@ func fixForCLIUsageCode(code string) []string {
 	case "TOOL_NOT_FOUND":
 		return []string{"agr tool list", "Verify the tool ID is correct and the tool has not been deleted."}
 	case "INVALID_REQUEST_INPUT":
-		return []string{"Review the command schema or request skeleton and retry with a matching JSON shape.", "agr schema -o json"}
+		return []string{"Review the command schema for valid flag values or the expected JSON shape.", "agr schema -o json"}
 	case "INVALID_IDLE_TTL":
 		return []string{"Use a whole number with one unit, for example --idle-ttl 30m, --idle-ttl 12h, or --idle-ttl 3d.", "agr schema pre-cache-image-cleanup-policy.create -o json"}
 	default:

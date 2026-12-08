@@ -195,6 +195,8 @@ var frameworkCodeEmitters = map[frameworkEmissionSite][]string{
 	{"internal/cli/request/request.go", "ValidatePayload"}:      {"INVALID_REQUEST_JSON"},
 	{"internal/cli/request/request.go", "ParseError"}:           {"INVALID_REQUEST_JSON"},
 
+	{"internal/commands/credential/internal/credentialinput/objects.go", "ParseObjectArrayFlag"}: {"INVALID_JSON_FLAG"},
+
 	// Applicability for these sites comes from descriptorCodePredicates.
 	{"internal/config/config.go", "Validate"}:                    {"MISSING_CLOUD_CREDENTIALS"},
 	{"internal/cmdtree/build.go", "readFlagValue"}:               {"CONFLICTING_FLAGS"},
@@ -238,6 +240,7 @@ var frameworkSources = []string{
 	"internal/cli/overlay",
 	"internal/cli/request",
 	"internal/config",
+	"internal/commands/credential/internal/credentialinput",
 }
 
 // TestSharedHelperFailureCodesComplete asserts each shared helper package
@@ -1185,6 +1188,7 @@ var runtimeBridges = map[runtimeEdge]bool{
 	{"internal/cli/request/request.go", "ReadFlag", "internal/cli/request", "ReadFlagFrom"}:                                                          true,
 	{"internal/cli/request/request.go", "ParseFlag", "internal/cli/request", "ReadFlag"}:                                                             true,
 	{"internal/cli/request/request.go", "ParseJSONFlagValue", "internal/cli/request", "ReadFlag"}:                                                    true,
+	{"internal/commands/credential/internal/credentialinput/objects.go", "ParseObjectArrayFlag", "internal/cli/request", "ParseJSONFlagValue"}:       true,
 	{"internal/cli/request/request.go", "MergePositional", "internal/cli/request", "ReadFlag"}:                                                       true,
 	{"internal/cli/cmdutil.go", "readRequestFlag", "internal/cli/request", "ReadFlag"}:                                                               true,
 	{"internal/cli/cmdutil.go", "parseRequestFlag", "internal/cli/request", "ParseFlag"}:                                                             true,
