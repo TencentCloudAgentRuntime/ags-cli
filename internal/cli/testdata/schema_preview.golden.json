@@ -13428,7 +13428,7 @@
         "Type": "string"
       },
       "PagesFetched": {
-        "Description": "Number of pages fetched successfully before pagination failed.",
+        "Description": "Number of pages or ID batches fetched successfully before pagination failed.",
         "Type": "integer"
       },
       "Path": {
@@ -13456,7 +13456,7 @@
         "Type": "integer"
       },
       "TotalPages": {
-        "Description": "Estimated page count based on a reported item total and the requested page size.",
+        "Description": "Estimated page count based on a reported item total and the requested page size, or planned batch count for a chunked ID query.",
         "Type": "integer"
       }
     },
