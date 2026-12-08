@@ -276,9 +276,18 @@ func (r *coordinator[T]) next(pageLimit int) (off, lim int, ok bool) {
 		}
 		c = max(c, in.end)
 	}
+	minEmpty, hasMinEmpty := 0, false
+	for emptyOff := range r.emptyAt {
+		if emptyOff > f && (!hasMinEmpty || emptyOff < minEmpty) {
+			minEmpty, hasMinEmpty = emptyOff, true
+		}
+	}
 	if int64(c) < r.maxTotal {
-		// Let earlier requests settle before considering an already empty offset.
-		if _, empty := r.emptyAt[c]; !empty {
+		// Wait for in-flight requests before probing at or beyond a known empty offset.
+		if !hasMinEmpty || c < minEmpty {
+			if hasMinEmpty {
+				limit = min(limit, minEmpty-c)
+			}
 			return c, limit, true
 		}
 	}

@@ -86,4 +86,29 @@ var _ = Describe("ClassifyCloudError", func() {
 		Expect(cliErr.Failure.Hint).To(ContainSubstring("STS refresh"))
 		Expect(cliErr.Failure.Hint).To(ContainSubstring("retry"))
 	})
+
+	It("classifies RequestLimitExceeded subcodes as retryable rate limits", func() {
+		err := sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded.UinLimitExceeded", "rate limited", "req-456")
+
+		classified := ClassifyCloudError(err)
+
+		var cliErr *output.CLIError
+		Expect(errors.As(classified, &cliErr)).To(BeTrue())
+		Expect(cliErr.Failure.Kind).To(Equal(output.KindRateLimit))
+		Expect(cliErr.Failure.Code).To(Equal("RequestLimitExceeded.UinLimitExceeded"))
+		Expect(cliErr.Failure.Retryable).To(BeTrue())
+		Expect(cliErr.Failure.Hint).To(Equal("Safe to retry after a brief wait."))
+		Expect(cliErr.Failure.Details).To(HaveKeyWithValue("RequestId", "req-456"))
+	})
+
+	It("does not classify similar non-dotted RequestLimitExceeded codes as rate limits", func() {
+		err := sdkerrors.NewTencentCloudSDKError("RequestLimitExceededOther", "other error", "req-789")
+
+		classified := ClassifyCloudError(err)
+
+		var cliErr *output.CLIError
+		Expect(errors.As(classified, &cliErr)).To(BeTrue())
+		Expect(cliErr.Failure.Kind).To(Equal(output.KindGenericError))
+		Expect(cliErr.Failure.Retryable).To(BeFalse())
+	})
 })

@@ -962,6 +962,108 @@ func TestFetchAllAdversarialServerProperty(t *testing.T) {
 	}
 }
 
+func TestFetchAllStopsProbingBeyondKnownEmptyOnShrinkingList(t *testing.T) {
+	t.Parallel()
+
+	// Coordinator unit check: clamp limit to minEmpty-c and do not dispatch at/past minEmpty.
+	c := &coordinator[int]{
+		segs: []segment[int]{
+			{off: 0, lim: 100, Page: Page[int]{Items: itemRange(0, 100), TotalCount: 600}},
+			{off: 100, lim: 100, Page: Page[int]{Items: itemRange(100, 50), TotalCount: 150}},
+		},
+		pending:  map[int]int{300: 100, 400: 100},
+		endsAt:   map[int]bool{100: true, 150: true},
+		emptyAt:  map[int]any{200: 200},
+		maxTotal: 600,
+	}
+	off, lim, ok := c.next(100)
+	if !ok || off != 150 || lim != 50 {
+		t.Fatalf("first next(100) = (%d, %d, %t), want (150, 50, true)", off, lim, ok)
+	}
+	c.pending[off] = lim
+	if off2, lim2, ok2 := c.next(100); ok2 {
+		t.Fatalf("second next(100) = (%d, %d, true), want no dispatch past empty offset 200", off2, lim2)
+	}
+
+	// End-to-end FetchAll check: page 0 reports TotalCount=600, concurrency 4 dispatches
+	// 100/200/300/400; offset 200 returns empty first, offset 100 returns 50 items.
+	// FetchAll must clamp the gap probe to (150, 50) and never probe offsets > 400 or 250/350.
+	synctest.Test(t, func(t *testing.T) {
+		type call struct{ off, lim int }
+		var (
+			mu             sync.Mutex
+			calls          []call
+			got            Result[int]
+			fetchErr       error
+			done           = make(chan struct{})
+			release100     = make(chan struct{})
+			release150     = make(chan struct{})
+			release300_400 = make(chan struct{})
+		)
+		go func() {
+			defer close(done)
+			got, fetchErr = FetchAll(t.Context(), func(_ context.Context, off, lim int) (Page[int], error) {
+				mu.Lock()
+				calls = append(calls, call{off: off, lim: lim})
+				mu.Unlock()
+
+				switch off {
+				case 0:
+					return Page[int]{Items: itemRange(0, 100), TotalCount: 600, Meta: 0}, nil
+				case 200:
+					return Page[int]{TotalCount: 150, Meta: 200}, nil
+				case 100:
+					<-release100
+					return Page[int]{Items: itemRange(100, 50), TotalCount: 150, Meta: 100}, nil
+				case 150:
+					<-release150
+					return Page[int]{TotalCount: 150, Meta: 150}, nil
+				case 300, 400:
+					<-release300_400
+					return Page[int]{TotalCount: 150, Meta: off}, nil
+				default:
+					t.Errorf("unexpected probe beyond known empty offset 200: off=%d lim=%d", off, lim)
+					return Page[int]{TotalCount: 150, Meta: off}, nil
+				}
+			}, Options[int]{PageLimit: 100, Concurrency: 4, MaxPages: 10})
+		}()
+
+		// Wait until page 0, empty 200, and dispatches 100/300/400 have all settled in the coordinator.
+		synctest.Wait()
+		close(release100)
+		// Wait until 100 is folded and the coordinator finishes dispatching any follow-up work.
+		// With the fix, only (150, 50) is dispatched; without it, 250/350 would also be dispatched here.
+		synctest.Wait()
+		close(release150)
+		close(release300_400)
+		<-done
+
+		if fetchErr != nil {
+			t.Fatalf("FetchAll() error = %v", fetchErr)
+		}
+		if len(got.Items) != 150 || got.TotalCount != 150 {
+			t.Fatalf("FetchAll() = %d items (total=%d), want 150 (total=150)", len(got.Items), got.TotalCount)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		sawClamped150 := false
+		for _, req := range calls {
+			if req.off == 150 {
+				if req.lim != 50 {
+					t.Fatalf("gap probe at offset 150 had lim=%d, want 50", req.lim)
+				}
+				sawClamped150 = true
+			}
+			if req.off == 250 || req.off == 350 || req.off >= 450 {
+				t.Fatalf("unexpected probe past empty offset 200: %+v (all calls: %+v)", req, calls)
+			}
+		}
+		if !sawClamped150 {
+			t.Fatalf("expected clamped probe (150, 50), got calls %+v", calls)
+		}
+	})
+}
+
 func itemRange(start, count int) []int {
 	items := make([]int, count)
 	for i := range items {

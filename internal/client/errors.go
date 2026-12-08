@@ -76,7 +76,7 @@ func ClassifyCloudError(err error) (result error) {
 		return newCloudCLIError(output.KindAuthOrPermission, code, msg, "Check your permissions.", false, requestID)
 	case strings.HasPrefix(code, "InvalidParameter") || strings.HasPrefix(code, "MissingParameter") || strings.HasPrefix(code, "InvalidParameterValue"):
 		return newCloudCLIError(output.KindUsage, code, msg, "Check the command flags or request payload and try again.", false, requestID)
-	case code == "RequestLimitExceeded":
+	case isRequestLimitExceededCode(code):
 		return newCloudCLIError(output.KindRateLimit, code, msg, "Safe to retry after a brief wait.", true, requestID)
 	case code == "ClientError.NetworkError":
 		// The SDK discards the transport error, so a refused connection cannot be
