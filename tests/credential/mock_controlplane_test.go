@@ -465,13 +465,13 @@ func TestMockWorkflowContracts(t *testing.T) {
 			response: `{"WorkloadAccessToken":"eyJ-super-secret-token-value"}`, wantData: `{"WorkloadAccessToken":"eyJ-super-secret-token-value"}`,
 		},
 		{
-			name: "provider create", args: []string{"credential", "provider", "create", "--name", "provider", "--type", "OAuth2", "--provider-config", `[{"Key":"client_id","Value":"one"}]`},
-			action: "CreateCredentialProvider", request: `{"Name":"provider","Type":"OAuth2","Config":[{"Key":"client_id","Value":"one"}]}`,
+			name: "provider create", args: []string{"credential", "provider", "create", "--name", "provider", "--type", "OAuth2", "--provider-config", `[{"Key":"client_id","Value":"one"},{"Key":"description","Value":""}]`},
+			action: "CreateCredentialProvider", request: `{"Name":"provider","Type":"OAuth2","Config":[{"Key":"client_id","Value":"one"},{"Key":"description","Value":""}]}`,
 			response: `{"ProviderId":"agc-1"}`, wantData: `{"ProviderId":"agc-1"}`,
 		},
 		{
-			name: "provider update", args: []string{"credential", "provider", "update", "agc-1", "--provider-config", `[{"Key":"client_id","Value":"two"}]`},
-			action: "UpdateCredentialProvider", request: `{"ProviderId":"agc-1","Config":[{"Key":"client_id","Value":"two"}]}`,
+			name: "provider update", args: []string{"credential", "provider", "update", "agc-1", "--provider-config", `[{"Key":"client_id","Value":"two"},{"Key":"description","Value":""}]`},
+			action: "UpdateCredentialProvider", request: `{"ProviderId":"agc-1","Config":[{"Key":"client_id","Value":"two"},{"Key":"description","Value":""}]}`,
 			response: `{}`, wantData: `{"ProviderId":"agc-1","Updated":true}`,
 		},
 		{
@@ -486,8 +486,8 @@ func TestMockWorkflowContracts(t *testing.T) {
 			wantData: `{"ProviderSet":[{"ProviderId":"agc-1","Name":"provider","Type":"OAuth2","Status":"ACTIVE"}],"TotalCount":1}`,
 		},
 		{
-			name: "secret set", args: []string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--secret", "example", "--scope", "read:user", "--overwrite-allowed", "--metadata", `[{"Name":"env","Value":"test"}]`},
-			action: "SetManagedSecret", request: `{"CredentialProviderId":"agc-1","UserId":"user-1","Secret":"example","Scope":"read:user","OverwriteAllowed":true,"Metadata":[{"Name":"env","Value":"test"}]}`,
+			name: "secret set", args: []string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--secret", "example", "--scope", "read:user", "--overwrite-allowed", "--metadata", `[{"Name":"env","Value":"test"},{"Name":"k","Value":""}]`},
+			action: "SetManagedSecret", request: `{"CredentialProviderId":"agc-1","UserId":"user-1","Secret":"example","Scope":"read:user","OverwriteAllowed":true,"Metadata":[{"Name":"env","Value":"test"},{"Name":"k","Value":""}]}`,
 			response: `{}`, wantData: `{"CredentialProviderId":"agc-1","UserId":"user-1","Set":true}`,
 		},
 		{
@@ -551,6 +551,12 @@ func TestMockOAuth2Acquire(t *testing.T) {
 			assertContractData(t, runAGR(t, ts.URL, tc.stdin, args...), initialResponse)
 		})
 	}
+	t.Run("empty custom parameter value", func(t *testing.T) {
+		const wantRequest = `{"WorkloadIdentityToken":"token","CredentialProviderId":"agc-1","OAuth2Flow":"AUTHORIZATION_CODE","CustomParameters":[{"Key":"prompt","Value":""}]}`
+		ts := strictContractServer(t, "AcquireOAuth2AccessToken", wantRequest, initialResponse)
+		args := append(slices.Clone(baseArgs), "--custom-parameters", `[{"Key":"prompt","Value":""}]`, "-o", "json")
+		assertContractData(t, runAGR(t, ts.URL, "", args...), initialResponse)
+	})
 
 	for _, tc := range []struct {
 		name, response string
@@ -671,7 +677,7 @@ func TestMockWorkflowErrors(t *testing.T) {
 }
 
 func TestMockCredentialRejectsInvalidFlags(t *testing.T) {
-	const invalidPair = `[{"foo":"bar"}]`
+	acquireArgs := []string{"credential", "oauth2", "acquire", "--workload-identity-token", "token", "--credential-provider-id", "agc-1", "--flow", "AUTHORIZATION_CODE"}
 	var requests atomic.Int32
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -679,31 +685,42 @@ func TestMockCredentialRejectsInvalidFlags(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	for _, tc := range []struct {
-		name, flag, code string
-		args, values     []string
+		name, flag, code, fieldKey string
+		args                       []string
 	}{
-		{"oauth2 acquire", "custom-parameters", "INVALID_JSON_FLAG",
-			[]string{"credential", "oauth2", "acquire", "--workload-identity-token", "token", "--credential-provider-id", "agc-1", "--flow", "AUTHORIZATION_CODE"},
-			[]string{invalidPair, "null"}},
-		{"secret set metadata", "metadata", "INVALID_JSON_FLAG",
-			[]string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--scope", "read:user", "--secret", "example"},
-			[]string{`[{"Key":"k","Value":"v"}]`, "null"}},
-		{"provider create", "provider-config", "INVALID_JSON_FLAG",
-			[]string{"credential", "provider", "create", "--name", "example", "--type", "OAuth2"}, []string{invalidPair, "null"}},
-		{"provider update", "provider-config", "INVALID_JSON_FLAG",
-			[]string{"credential", "provider", "update", "agc-1"}, []string{invalidPair, "null"}},
-		{"secret set scope", "scope", "INVALID_REQUEST_INPUT",
-			[]string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--secret", "example"}, []string{"", "   "}},
-		{"secret get", "scope", "INVALID_REQUEST_INPUT",
-			[]string{"credential", "secret", "get", "--credential-provider-id", "agc-1", "--workload-identity-token", "token"}, []string{"", "   "}},
-		{"secret delete", "scope", "INVALID_REQUEST_INPUT",
-			[]string{"credential", "secret", "delete", "--credential-provider-id", "agc-1", "--user-id", "user-1"}, []string{"", "   "}},
-		{"oauth2 complete session", "session-uri", "INVALID_REQUEST_INPUT",
-			[]string{"credential", "oauth2", "complete", "--user-id", "user-1"}, []string{"", "   "}},
-		{"oauth2 complete user", "user-id", "INVALID_REQUEST_INPUT",
-			[]string{"credential", "oauth2", "complete", "--session-uri", "urn:example:session"}, []string{"", "   "}},
+		{"oauth2 acquire", "custom-parameters", "INVALID_JSON_FLAG", "Key", acquireArgs},
+		{"secret set metadata", "metadata", "INVALID_JSON_FLAG", "Name",
+			[]string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--scope", "read:user", "--secret", "example"}},
+		{"provider create", "provider-config", "INVALID_JSON_FLAG", "Key",
+			[]string{"credential", "provider", "create", "--name", "example", "--type", "OAuth2"}},
+		{"provider update", "provider-config", "INVALID_JSON_FLAG", "Key",
+			[]string{"credential", "provider", "update", "agc-1"}},
+		{"secret set scope", "scope", "INVALID_REQUEST_INPUT", "",
+			[]string{"credential", "secret", "set", "--credential-provider-id", "agc-1", "--user-id", "user-1", "--secret", "example"}},
+		{"secret get", "scope", "INVALID_REQUEST_INPUT", "",
+			[]string{"credential", "secret", "get", "--credential-provider-id", "agc-1", "--workload-identity-token", "token"}},
+		{"secret delete", "scope", "INVALID_REQUEST_INPUT", "",
+			[]string{"credential", "secret", "delete", "--credential-provider-id", "agc-1", "--user-id", "user-1"}},
+		{"oauth2 complete session", "session-uri", "INVALID_REQUEST_INPUT", "",
+			[]string{"credential", "oauth2", "complete", "--user-id", "user-1"}},
+		{"oauth2 complete user", "user-id", "INVALID_REQUEST_INPUT", "",
+			[]string{"credential", "oauth2", "complete", "--session-uri", "urn:example:session"}},
 	} {
-		for _, value := range tc.values {
+		values := []string{"", "   "}
+		if tc.fieldKey != "" {
+			values = []string{
+				fmt.Sprintf(`[{%q:"k","Value":"v","Extra":"x"}]`, tc.fieldKey),
+				`null`,
+				`[null]`,
+				`[{}]`,
+				`[{"Value":"v"}]`,
+				fmt.Sprintf(`[{%q:"k"}]`, tc.fieldKey),
+				fmt.Sprintf(`[{%q:null,"Value":"v"}]`, tc.fieldKey),
+				fmt.Sprintf(`[{%q:"k","Value":null}]`, tc.fieldKey),
+				fmt.Sprintf(`[{%q:"k","Value":123}]`, tc.fieldKey),
+			}
+		}
+		for _, value := range values {
 			t.Run(fmt.Sprintf("%s/%q", tc.name, value), func(t *testing.T) {
 				before := requests.Load()
 				args := append(slices.Clone(tc.args), "--"+tc.flag, value, "-o", "json")
@@ -723,6 +740,24 @@ func TestMockCredentialRejectsInvalidFlags(t *testing.T) {
 			})
 		}
 	}
+	t.Run("oauth2 acquire missing custom parameters file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing.json")
+		before := requests.Load()
+		args := append(slices.Clone(acquireArgs), "--custom-parameters", "@"+path, "-o", "json")
+		r := runAGR(t, ts.URL, "", args...)
+		if got := requests.Load() - before; got != 0 {
+			t.Errorf("expected no HTTP requests, got %d", got)
+		}
+		envelope := contractCLIEnvelope(t, r)
+		failure := envelope.Failure
+		if r.exitCode != 2 || envelope.Status != "failed" || failure == nil || failure.Code != "INVALID_REQUEST_INPUT" || failure.Kind != "usage" {
+			t.Fatalf("expected INVALID_REQUEST_INPUT (usage, exit 2), got exit %d: %s", r.exitCode, r.stdout)
+		}
+		if failure.Details["Field"] != "custom-parameters" || failure.Details["Path"] != path || failure.Details["Stage"] != "request_input" ||
+			!strings.HasPrefix(failure.Message, "failed to read --custom-parameters file ") {
+			t.Errorf("missing file and flag context: %s", r.stdout)
+		}
+	})
 }
 
 type contractOutput struct {

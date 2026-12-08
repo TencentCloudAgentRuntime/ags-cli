@@ -10,8 +10,8 @@ import (
 
 // ParseObjectArrayFlag parses a JSON array of objects with keyName and Value fields.
 func ParseObjectArrayFlag(flagName, raw, keyName string) ([]map[string]string, error) {
-	var items []map[string]string
-	if err := request.ParseJSONFlagValue(flagName, raw, &items); err != nil {
+	var rawItems []map[string]any
+	if err := request.ParseJSONFlagValue(flagName, raw, &rawItems); err != nil {
 		return nil, err
 	}
 	invalid := func(problem string) error {
@@ -23,10 +23,11 @@ func ParseObjectArrayFlag(flagName, raw, keyName string) ([]map[string]string, e
 			Details: map[string]any{"Stage": "request_parse", "Field": flagName},
 		})
 	}
-	if items == nil {
+	if rawItems == nil {
 		return nil, invalid("must be a JSON array")
 	}
-	for i, item := range items {
+	items := make([]map[string]string, 0, len(rawItems))
+	for i, item := range rawItems {
 		if item == nil {
 			return nil, invalid(fmt.Sprintf("item %d must be an object", i+1))
 		}
@@ -35,6 +36,17 @@ func ParseObjectArrayFlag(flagName, raw, keyName string) ([]map[string]string, e
 				return nil, invalid(fmt.Sprintf("item %d contains an unknown key", i+1))
 			}
 		}
+		keyValue, hasKey := item[keyName]
+		value, hasValue := item["Value"]
+		if !hasKey || !hasValue {
+			return nil, invalid(fmt.Sprintf("item %d must contain both %q and %q", i+1, keyName, "Value"))
+		}
+		keyString, keyIsString := keyValue.(string)
+		valueString, valueIsString := value.(string)
+		if !keyIsString || !valueIsString {
+			return nil, invalid(fmt.Sprintf("item %d must have string values for %q and %q", i+1, keyName, "Value"))
+		}
+		items = append(items, map[string]string{keyName: keyString, "Value": valueString})
 	}
 	return items, nil
 }

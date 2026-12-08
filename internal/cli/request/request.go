@@ -17,31 +17,48 @@ import (
 
 // ReadFlag reads a --request-style value from inline JSON, @file, or stdin.
 func ReadFlag(value string) ([]byte, error) {
-	return ReadFlagFrom(value, os.Stdin)
+	return readFlagFrom("request", value, os.Stdin)
 }
 
 // ReadFlagFrom reads a --request-style value from inline JSON, @file, or the provided stdin reader.
 func ReadFlagFrom(value string, stdin io.Reader) ([]byte, error) {
+	return readFlagFrom("request", value, stdin)
+}
+
+func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
+	inputName := "--" + flagName
+	if flagName == "request" {
+		inputName = "request"
+	}
 	switch {
 	case value == "-":
+		hint := "Provide valid JSON via stdin, an inline string, or @file."
+		if flagName != "request" {
+			hint = fmt.Sprintf("Provide valid JSON for --%s via stdin, an inline string, or @file.", flagName)
+		}
+		details := map[string]any{"Stage": "request_input", "Field": flagName, "Path": "stdin"}
 		if stdin == nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT",
-				"stdin is not available for --request",
-				"Provide valid JSON via stdin, an inline string, or @file.")
+			return nil, output.NewCLIError(&output.Failure{
+				Code:    "INVALID_REQUEST_INPUT",
+				Kind:    output.KindUsage,
+				Message: fmt.Sprintf("stdin is not available for --%s", flagName),
+				Hint:    hint,
+				Details: details,
+			})
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return nil, output.NewUsageError("INVALID_REQUEST_INPUT",
-				fmt.Sprintf("failed to read request from stdin: %v", err),
-				"Provide valid JSON via stdin, an inline string, or @file.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": "request", "Path": "stdin"}))
+				fmt.Sprintf("failed to read %s from stdin: %v", inputName, err),
+				hint).WithCause(output.WithContext(err, details))
 		}
 		return data, nil
 	case strings.HasPrefix(value, "@"):
 		data, err := os.ReadFile(value[1:])
 		if err != nil {
 			return nil, output.NewUsageError("INVALID_REQUEST_INPUT",
-				fmt.Sprintf("failed to read request file %s: %v", value[1:], err),
-				"Check that the request file exists and is readable.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": "request"}))
+				fmt.Sprintf("failed to read %s file %s: %v", inputName, value[1:], err),
+				fmt.Sprintf("Check that the %s file exists and is readable.", inputName)).WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flagName}))
 		}
 		return data, nil
 	default:
@@ -72,7 +89,7 @@ func ParseFlag(value string) (map[string]any, error) {
 
 // ParseJSONFlagValue reads a JSON-valued flag from inline JSON, @file, or stdin.
 func ParseJSONFlagValue(flagName, value string, target any) error {
-	data, err := ReadFlag(value)
+	data, err := readFlagFrom(flagName, value, os.Stdin)
 	if err != nil {
 		return err
 	}

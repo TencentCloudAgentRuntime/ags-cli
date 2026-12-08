@@ -354,20 +354,35 @@ func TestOAuth2Complete(t *testing.T) {
 	assertEqual(t, "UserId", fake.request["UserId"], "user-1")
 }
 
-func TestCredentialRejectsInvalidObjectArraysBeforeCallingAPI(t *testing.T) {
+func TestCredentialObjectArrayFlags(t *testing.T) {
 	for _, tc := range []struct {
-		module                  command.Module
-		flag, invalid, fieldKey string
+		module                           command.Module
+		flag, property, fieldKey, sample string
 	}{
-		{credoauth2acquire.Module(), "custom-parameters", `[{"foo":"bar"}]`, "Key"},
-		{credsecretset.Module(), "metadata", `[{"Key":"k","Value":"v"}]`, "Name"},
-		{credprovidercreate.Module(), "provider-config", `[{"foo":"bar"}]`, "Key"},
-		{credproviderupdate.Module(), "provider-config", `[{"foo":"bar"}]`, "Key"},
+		{credoauth2acquire.Module(), "custom-parameters", "CustomParameters", "Key", "prompt"},
+		{credsecretset.Module(), "metadata", "Metadata", "Name", "k"},
+		{credprovidercreate.Module(), "provider-config", "Config", "Key", "description"},
+		{credproviderupdate.Module(), "provider-config", "Config", "Key", "description"},
 	} {
-		for _, input := range []struct{ name, value string }{
-			{"unknown key", tc.invalid},
-			{"null array", `null`},
-			{"null item", `[{},null]`},
+		for _, input := range []struct {
+			name, value string
+			want        []map[string]string
+		}{
+			{"unknown key", fmt.Sprintf(`[{%q:%q,"Value":"v","Extra":"x"}]`, tc.fieldKey, tc.sample), nil},
+			{"null array", `null`, nil},
+			{"null item", fmt.Sprintf(`[{%q:%q,"Value":"v"},null]`, tc.fieldKey, tc.sample), nil},
+			{"missing both members", `[{}]`, nil},
+			{"missing key", `[{"Value":"v"}]`, nil},
+			{"missing value", fmt.Sprintf(`[{%q:%q}]`, tc.fieldKey, tc.sample), nil},
+			{"null key", fmt.Sprintf(`[{%q:null,"Value":"v"}]`, tc.fieldKey), nil},
+			{"null value", fmt.Sprintf(`[{%q:%q,"Value":null}]`, tc.fieldKey, tc.sample), nil},
+			{"numeric value", fmt.Sprintf(`[{%q:%q,"Value":123}]`, tc.fieldKey, tc.sample), nil},
+			{"boolean key", fmt.Sprintf(`[{%q:true,"Value":"v"}]`, tc.fieldKey), nil},
+			{"object value", fmt.Sprintf(`[{%q:%q,"Value":{}}]`, tc.fieldKey, tc.sample), nil},
+			{"array value", fmt.Sprintf(`[{%q:%q,"Value":[]}]`, tc.fieldKey, tc.sample), nil},
+			{"empty array", `[]`, []map[string]string{}},
+			{"empty strings", fmt.Sprintf(`[{%q:%q,"Value":""},{%q:"","Value":"v"}]`, tc.fieldKey, tc.sample, tc.fieldKey),
+				[]map[string]string{{tc.fieldKey: tc.sample, "Value": ""}, {tc.fieldKey: "", "Value": "v"}}},
 		} {
 			t.Run(tc.module.Descriptor.Spec.ID+"/"+input.name, func(t *testing.T) {
 				fake := &fakeCP{}
@@ -383,6 +398,15 @@ func TestCredentialRejectsInvalidObjectArraysBeforeCallingAPI(t *testing.T) {
 						tc.flag:  {String: input.value, Changed: true},
 					},
 				})
+				if input.want != nil {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := fake.request[tc.property]; !reflect.DeepEqual(got, input.want) {
+						t.Errorf("%s = %#v, want %#v", tc.property, got, input.want)
+					}
+					return
+				}
 				failure := assertUsageError(t, err, "INVALID_JSON_FLAG")
 				wantExample := fmt.Sprintf(`{"%s":"...","Value":"..."}`, tc.fieldKey)
 				if failure.Details["Field"] != tc.flag || failure.Details["Stage"] != "request_parse" || !strings.Contains(failure.Hint, wantExample) {
