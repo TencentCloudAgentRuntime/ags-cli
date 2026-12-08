@@ -13,6 +13,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
@@ -722,4 +723,285 @@ func testOptions() Options {
 		Interval: time.Millisecond,
 		Timeout:  50 * time.Millisecond,
 	}
+}
+
+// syncBuffer collects spinner output written from its own goroutine.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestFormatWaitProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  string
+		elapsed time.Duration
+		want    string
+	}{
+		{name: "no status no elapsed", want: "Waiting for instance ins-1..."},
+		{name: "no status with elapsed", elapsed: 12 * time.Second, want: "Waiting for instance ins-1 (12s)..."},
+		{name: "sub-second elapsed truncates", elapsed: 900 * time.Millisecond, want: "Waiting for instance ins-1..."},
+		{name: "status with elapsed", status: "PAUSING", elapsed: 12 * time.Second, want: "Waiting for instance ins-1 (PAUSING, 12s)..."},
+		{name: "status without elapsed", status: "PAUSING", want: "Waiting for instance ins-1 (PAUSING, 0s)..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatWaitProgress("instance", "ins-1", tc.status, tc.elapsed, 0); got != tc.want {
+				t.Fatalf("formatWaitProgress() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatWaitProgressPreservesStatusAndElapsed(t *testing.T) {
+	const (
+		resourceID = "hns-12345678/12"
+		tail       = " (PUBLISHING, 3s)..."
+	)
+	for _, tt := range []struct {
+		name, id string
+		maxWidth int
+		want     string
+	}{
+		{name: "full message fits", id: resourceID, maxWidth: 64, want: "Waiting for harness revision " + resourceID + tail},
+		{name: "shorten ID", id: resourceID, maxWidth: 57, want: "Waiting for harness revision hns-1..." + tail},
+		{name: "wide ID", id: "界界界界界界界界", maxWidth: 57, want: "Waiting for harness revision 界界..." + tail},
+		{name: "shorten prefix", id: resourceID, maxWidth: 36, want: "Waiting hns-1..." + tail},
+		{name: "drop ID", id: resourceID, maxWidth: 27, want: "Waiting" + tail},
+		{name: "status and elapsed only", id: resourceID, maxWidth: 19, want: "(PUBLISHING, 3s)..."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := formatWaitProgress("harness revision", tt.id, "PUBLISHING", 3*time.Second, tt.maxWidth)
+			if got != tt.want || progress.DisplayWidth(got) > tt.maxWidth {
+				t.Errorf("formatWaitProgress() = %q, want %q within %d columns", got, tt.want, tt.maxWidth)
+			}
+		})
+	}
+}
+
+func TestOptionsFromDepsForwardsSpinner(t *testing.T) {
+	t.Run("forwards deps factory", func(t *testing.T) {
+		want := progress.New(&syncBuffer{})
+		deps := command.Deps{NewSpinner: func() *progress.Spinner { return want }}
+		options := OptionsFromDeps(deps)
+		if options.NewSpinner == nil || options.NewSpinner() != want {
+			t.Fatalf("OptionsFromDeps did not forward deps.NewSpinner")
+		}
+	})
+
+	t.Run("defaults to no-op when unset", func(t *testing.T) {
+		options := OptionsFromDeps(command.Deps{})
+		if options.NewSpinner == nil {
+			t.Fatal("OptionsFromDeps left NewSpinner nil")
+		}
+		sp := options.NewSpinner()
+		if sp == nil {
+			t.Fatal("default spinner factory returned nil")
+		}
+		// A no-op spinner tolerates a full lifecycle without writing anywhere.
+		sp.Start("ignored")
+		sp.Cleanup()
+	})
+
+	t.Run("configured spinner overrides deps factory", func(t *testing.T) {
+		configured := progress.New(&syncBuffer{})
+		deps := command.Deps{
+			NewSpinner: func() *progress.Spinner { return progress.New(&syncBuffer{}) },
+			Values:     map[string]any{OptionsKey: Options{NewSpinner: func() *progress.Spinner { return configured }}},
+		}
+		options := OptionsFromDeps(deps)
+		if options.NewSpinner == nil || options.NewSpinner() != configured {
+			t.Fatalf("OptionsFromDeps ignored the configured NewSpinner")
+		}
+	})
+}
+
+func TestWaitForProgressLineFollowsStatusTransitions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		statuses := []string{"STARTING", "STARTING", "PAUSING", "PAUSED"}
+		calls := 0
+		_, err := waitFor(t.Context(), "instance", "ins-1",
+			func(context.Context, string) (string, error) {
+				status := statuses[calls]
+				calls++
+				return status, nil
+			},
+			func(status string) string { return status },
+			nil,
+			InstancePolicy(OperationPause),
+			Options{
+				InitialInterval: 500 * time.Millisecond,
+				Interval:        500 * time.Millisecond,
+				Timeout:         5 * time.Second,
+				NewSpinner:      func() *progress.Spinner { return progress.New(&stderr) },
+			},
+		)
+		if err != nil {
+			t.Fatalf("waitFor returned error: %v", err)
+		}
+		if calls != len(statuses) {
+			t.Fatalf("polls = %d, want %d", calls, len(statuses))
+		}
+
+		got := stderr.String()
+		if !strings.Contains(got, "Waiting for instance ins-1 (STARTING, ") {
+			t.Fatalf("stderr = %q, want a STARTING progress line", got)
+		}
+		if !strings.Contains(got, "Waiting for instance ins-1 (PAUSING, ") {
+			t.Fatalf("stderr = %q, want a PAUSING progress line", got)
+		}
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Fatalf("stderr = %q, want the spinner line cleared on return", got)
+		}
+	})
+}
+
+func TestWaitForProgressUpdatesWhilePollBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		polling := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			calls := 0
+			_, err := waitFor(t.Context(), "instance", "ins-1",
+				func(context.Context, string) (string, error) {
+					calls++
+					if calls == 1 {
+						return "PAUSING", nil
+					}
+					close(polling)
+					time.Sleep(3 * time.Second)
+					return "PAUSED", nil
+				},
+				func(status string) string { return status },
+				nil,
+				InstancePolicy(OperationPause),
+				Options{
+					Interval:   500 * time.Millisecond,
+					Timeout:    5 * time.Second,
+					NewSpinner: func() *progress.Spinner { return progress.New(&stderr) },
+				},
+			)
+			done <- err
+		}()
+		<-polling
+		time.Sleep(560 * time.Millisecond)
+		for elapsed := 1; elapsed <= 3; elapsed++ {
+			synctest.Wait()
+			want := fmt.Sprintf("Waiting for instance ins-1 (PAUSING, %ds)...", elapsed)
+			if got := stderr.String(); !strings.HasSuffix(got, want) {
+				t.Errorf("progress during blocked poll = %q, want a frame ending in %q", got, want)
+			}
+			if elapsed < 3 {
+				time.Sleep(time.Second)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := stderr.String()
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Fatalf("progress line was not cleared: %q", got)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if stderr.String() != got {
+			t.Fatal("progress rendered after wait returned")
+		}
+	})
+}
+
+func TestWaitForProgressStaysSilentBeforeDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		_, err := waitFor(t.Context(), "tool", "tool-1",
+			func(context.Context, string) (string, error) { return "ACTIVE", nil },
+			func(status string) string { return status },
+			nil,
+			ToolPolicy(OperationCreate),
+			Options{
+				Interval:   time.Second,
+				Timeout:    5 * time.Second,
+				NewSpinner: func() *progress.Spinner { return progress.New(&stderr) },
+			},
+		)
+		if err != nil {
+			t.Fatalf("waitFor returned error: %v", err)
+		}
+		if got := stderr.String(); got != "" {
+			t.Fatalf("stderr = %q, want no output for a wait faster than %s", got, DefaultProgressDelay)
+		}
+	})
+}
+
+func TestWaitForProgressClearsLineOnFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		statuses := []string{"STARTING", "FAILED"}
+		calls := 0
+		_, err := waitFor(t.Context(), "instance", "ins-1",
+			func(context.Context, string) (string, error) {
+				status := statuses[calls]
+				calls++
+				return status, nil
+			},
+			func(status string) string { return status },
+			nil,
+			InstancePolicy(OperationCreate),
+			Options{
+				InitialInterval: 500 * time.Millisecond,
+				Interval:        500 * time.Millisecond,
+				Timeout:         5 * time.Second,
+				NewSpinner:      func() *progress.Spinner { return progress.New(&stderr) },
+			},
+		)
+		assertWaitError(t, err, "WAIT_FAILED", "FAILED", OperationCreate)
+
+		got := stderr.String()
+		if !strings.Contains(got, "Waiting for instance ins-1 (STARTING, ") {
+			t.Fatalf("stderr = %q, want a progress line before the failure", got)
+		}
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Fatalf("stderr = %q, want the spinner line cleared before returning the error", got)
+		}
+	})
+}
+
+func TestWaitForProgressClearsLineOnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr syncBuffer
+		_, err := waitFor(t.Context(), "instance", "ins-1",
+			func(context.Context, string) (string, error) { return "STARTING", nil },
+			func(status string) string { return status },
+			nil,
+			InstancePolicy(OperationCreate),
+			Options{
+				InitialInterval: 500 * time.Millisecond,
+				Interval:        500 * time.Millisecond,
+				Timeout:         1500 * time.Millisecond,
+				NewSpinner:      func() *progress.Spinner { return progress.New(&stderr) },
+			},
+		)
+		assertWaitError(t, err, "WAIT_TIMEOUT", "STARTING", OperationCreate)
+
+		got := stderr.String()
+		if !strings.Contains(got, "Waiting for instance ins-1 (STARTING, ") {
+			t.Fatalf("stderr = %q, want a progress line during the wait", got)
+		}
+		if !strings.HasSuffix(got, "\r\033[K") {
+			t.Fatalf("stderr = %q, want the spinner line cleared on timeout", got)
+		}
+	})
 }

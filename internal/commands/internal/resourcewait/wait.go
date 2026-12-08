@@ -3,16 +3,16 @@ package resourcewait
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
 const (
@@ -25,6 +25,9 @@ const (
 	// DefaultJitterFraction varies polling delays by up to ten percent.
 	DefaultJitterFraction = 0.1
 	DefaultTimeout        = 10 * time.Minute
+	// DefaultProgressDelay postpones the first progress line so fast waits
+	// finish without writing to stderr at all.
+	DefaultProgressDelay = 400 * time.Millisecond
 
 	// OptionsKey allows focused tests to replace the default timing through
 	// command.Deps.Values without exposing timing flags to CLI users.
@@ -85,6 +88,8 @@ type Options struct {
 	IsNotFound      func(error) bool
 	// JitterFraction is the maximum relative variation in each polling delay.
 	JitterFraction float64
+	// NewSpinner builds the progress spinner; nil keeps waiting silent.
+	NewSpinner func() *progress.Spinner
 }
 
 // InstanceGetter is the control-plane capability needed by Instance waiters.
@@ -138,8 +143,12 @@ func OptionsFromDeps(deps command.Deps) Options {
 		Interval:        DefaultInterval,
 		Timeout:         DefaultTimeout,
 		JitterFraction:  DefaultJitterFraction,
+		NewSpinner:      deps.Spinner,
 	}
 	if configured, ok := deps.Values[OptionsKey].(Options); ok {
+		if configured.NewSpinner != nil {
+			options.NewSpinner = configured.NewSpinner
+		}
 		if configured.Interval > 0 || configured.JitterFraction > 0 {
 			options.JitterFraction = configured.JitterFraction
 		}
@@ -378,7 +387,22 @@ func waitFor[T any](
 	waitCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
 
+	sp := progress.Nop()
+	if options.NewSpinner != nil {
+		if s := options.NewSpinner(); s != nil {
+			sp = s
+		}
+	}
+	defer sp.Cleanup()
+
 	startedAt := time.Now()
+	sp.StartAfter(DefaultProgressDelay, formatWaitProgress(resourceType, resourceID, "", 0, sp.MaxMessageWidth()))
+	setWaitProgress := func(status string) {
+		sp.UpdateFunc(func() string {
+			return formatWaitProgress(resourceType, resourceID, status, time.Since(startedAt), sp.MaxMessageWidth())
+		})
+	}
+	setWaitProgress("")
 	lastStatus := ""
 	attempts := 0
 	inProgressObserved := false
@@ -396,8 +420,9 @@ func waitFor[T any](
 			// multiple --wait callers run concurrently. Back off and retry
 			// within the existing wait deadline rather than abandoning an
 			// in-flight server mutation.
-			if isRateLimitPollError(err) {
+			if client.IsRequestLimitExceeded(err) {
 				delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
+				setWaitProgress(lastStatus)
 				if waitErr := waitForNextPoll(waitCtx, delay); waitErr != nil {
 					return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
 				}
@@ -425,6 +450,7 @@ func waitFor[T any](
 		case Continue:
 		}
 
+		setWaitProgress(lastStatus)
 		delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
 		if err := waitForNextPoll(waitCtx, delay); err != nil {
 			return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
@@ -433,27 +459,40 @@ func waitFor[T any](
 	}
 }
 
+func formatWaitProgress(resourceType, resourceID, status string, elapsed time.Duration, maxWidth int) string {
+	prefix := fmt.Sprintf("Waiting for %s ", resourceType)
+	roundedElapsed := elapsed.Truncate(time.Second)
+	tail := "..."
+	switch {
+	case status != "":
+		tail = fmt.Sprintf(" (%s, %s)...", status, roundedElapsed)
+	case roundedElapsed > 0:
+		tail = fmt.Sprintf(" (%s)...", roundedElapsed)
+	}
+	message := prefix + resourceID + tail
+	if maxWidth <= 0 || progress.DisplayWidth(message) <= maxWidth {
+		return message
+	}
+
+	tailWidth := progress.DisplayWidth(tail)
+	if available := maxWidth - progress.DisplayWidth(prefix) - tailWidth; available >= 4 {
+		return prefix + progress.TruncateToWidth(resourceID, available) + tail
+	}
+	const shortPrefix = "Waiting "
+	if available := maxWidth - len(shortPrefix) - tailWidth; available >= 4 {
+		return shortPrefix + progress.TruncateToWidth(resourceID, available) + tail
+	}
+	if maxWidth >= len("Waiting")+tailWidth {
+		return "Waiting" + tail
+	}
+	return strings.TrimLeft(tail, " ")
+}
+
 func nextBackoffInterval(current, maxInterval time.Duration) time.Duration {
 	if current > maxInterval/2 {
 		return maxInterval
 	}
 	return current * 2
-}
-
-func isRateLimitPollError(err error) bool {
-	var cliErr *output.CLIError
-	if errors.As(err, &cliErr) && cliErr.Failure != nil {
-		return isRequestLimitExceededCode(cliErr.Failure.Code)
-	}
-	var sdkErr *sdkerrors.TencentCloudSDKError
-	if errors.As(err, &sdkErr) {
-		return isRequestLimitExceededCode(sdkErr.GetCode())
-	}
-	return false
-}
-
-func isRequestLimitExceededCode(code string) bool {
-	return code == "RequestLimitExceeded" || strings.HasPrefix(code, "RequestLimitExceeded.")
 }
 
 func jitteredInterval(interval, maxInterval time.Duration, fraction float64) time.Duration {

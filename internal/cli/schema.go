@@ -156,6 +156,15 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			"ExitCode":    map[string]string{"Type": "integer", "Description": "Observed local subprocess exit code. Remote program exits remain business results."},
 			"Stage":       map[string]string{"Type": "string", "Description": "Observed boundary, such as http_request, websocket_handshake, subprocess_start, subprocess_exit, config_read, config_parse, config_decode, config_validate, request_input, request_parse, local_file, file_transfer, remote_connect, remote_execute, local_terminal, remote_start, remote_ready or remote_stream. Tunnel readiness retains start, exit, readiness_protocol and readiness_wait. Proxy logs use http_request, http_response and ws_handshake. No inferred DNS/TCP/TLS stage."},
 			"HTTPStatus":  map[string]string{"Type": "integer", "Description": "Observed HTTP response status; absent when no response was received or the SDK does not expose it. Mobile handshake HTTP 401/403 uses TUNNEL_AUTH_FAILED. Proxy metadata appears in diagnostics, not a CLI response envelope."},
+
+			"PagesFetched": map[string]string{"Type": "integer", "Description": "Number of pages or ID batches fetched successfully before pagination failed."},
+			"ItemsFetched": map[string]string{"Type": "integer", "Description": "Number of items fetched before pagination failed, counted before deduplication."},
+			"TotalPages":   map[string]string{"Type": "integer", "Description": "Estimated page count based on a reported item total and the requested page size, or planned batch count for a chunked ID query."},
+			"FailedOffset": map[string]string{"Type": "integer", "Description": "Zero-based item offset of the failed page request."},
+			"FailedBatch":  map[string]string{"Type": "integer", "Description": "One-based batch number of the failed chunked ID query."},
+			"MaxPages":     map[string]string{"Type": "integer", "Description": "Maximum number of pages allowed for an --all query."},
+			"TotalCount":   map[string]string{"Type": "integer", "Description": "Reported total number of matching items, when available for a page-limit error."},
+			"FilterHint":   map[string]string{"Type": "string", "Description": "Guidance for narrowing a paginated query with filters."},
 		},
 	}
 	return OK(data, func(w io.Writer) {

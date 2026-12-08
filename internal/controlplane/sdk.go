@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
@@ -20,6 +21,8 @@ import (
 
 // SDK routes contract-validated operations through typed or lossless JSON transport.
 type SDK struct {
+	mu sync.Mutex
+
 	// Contract overrides embedded metadata for isolated contract tests. CLI wiring leaves it nil.
 	Contract                    *apimeta.Spec
 	Client                      *ags.Client
@@ -285,6 +288,8 @@ func (s *SDK) IsNotFound(err error) bool {
 }
 
 func (s *SDK) cloudClient() (*ags.Client, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.Client != nil {
 		return s.Client, nil
 	}

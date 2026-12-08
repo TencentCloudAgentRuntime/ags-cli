@@ -7,6 +7,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	"github.com/spf13/cobra"
 )
 
@@ -98,6 +99,12 @@ func registryRuntimeDeps(commandID string) command.Deps {
 	}
 	if deps.IO != nil {
 		deps.Stdin = deps.IO.In
+	}
+	deps.NewSpinner = func() *progress.Spinner {
+		if deps.IO == nil {
+			return progress.Nop()
+		}
+		return progress.NewForCLI(deps.IO.ErrOut, IsJSONOutput(), NonInteractive(), deps.IO.IsStderrTTY(), NoColor())
 	}
 	return deps
 }

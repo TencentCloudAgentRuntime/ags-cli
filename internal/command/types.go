@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
 // Module is the concrete command unit registered by generated and hand-written
@@ -282,12 +283,23 @@ type Deps struct {
 	ControlPlane any
 	// DataPlane is the equivalent dependency slot for tunnels, adb, proxy, file
 	// transfer, and remote execution workflows.
-	DataPlane any
-	Stdin     io.Reader
-	Now       func() time.Time
+	DataPlane  any
+	Stdin      io.Reader
+	Now        func() time.Time
+	NewSpinner func() *progress.Spinner
 	// Values is a small escape hatch for feature-specific dependencies that do
 	// not justify a shared field on Deps.
 	Values map[string]any
+}
+
+// Spinner returns a spinner from the runtime factory, or a no-op spinner.
+func (d Deps) Spinner() *progress.Spinner {
+	if d.NewSpinner != nil {
+		if spinner := d.NewSpinner(); spinner != nil {
+			return spinner
+		}
+	}
+	return progress.Nop()
 }
 
 // WithDefaults fills unset runtime dependencies with process defaults.

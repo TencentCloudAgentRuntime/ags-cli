@@ -144,6 +144,9 @@ func (l *debugLog) Write(p []byte) (int, error) {
 	return l.terminal.Write(p)
 }
 
+// Unwrap exposes the terminal for capability checks such as terminal sizing.
+func (l *debugLog) Unwrap() io.Writer { return l.terminal }
+
 func writeDebugDiagnostic(terminal, full string) {
 	initIOStreams()
 	if l := activeDebugLog.Load(); l != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
 )
 
 // Item is one decoded list element.
@@ -45,10 +46,12 @@ func FilterFlags(filters []FilterFlag) []command.FlagSpec {
 
 // ListOptions configures List for one resource list Action.
 type ListOptions struct {
-	Filters   []FilterFlag
-	SetField  string
-	Exclusive [2]string
-	Render    func(io.Writer, []Item, int)
+	Filters       []FilterFlag
+	SetField      string
+	IDField       string
+	ResourceLabel string
+	Exclusive     [2]string
+	Render        func(io.Writer, []Item, int)
 }
 
 const allPageLimit = 100
@@ -97,33 +100,50 @@ func List(ctx context.Context, req command.Request, env Env, opts ListOptions) (
 		result.Text = func(w io.Writer) { opts.Render(w, items, total) }
 		return result, nil
 	}
-	request["Limit"] = allPageLimit
-	var collected []Item
-	var base *command.Result
-	var last apivalue.Object
-	for offset := 0; ; {
-		request["Offset"] = offset
-		result, response, err := env.Execute(ctx, request)
+	type pageMeta struct {
+		result   *command.Result
+		response apivalue.Object
+	}
+	pageOpts := pagination.Options[Item]{
+		PageLimit:     allPageLimit,
+		Concurrency:   pagination.DefaultConcurrency,
+		Spinner:       env.Deps.Spinner(),
+		ResourceLabel: opts.ResourceLabel,
+		FilterHint:    "Narrow the query with filter flags or --filters.",
+	}
+	if opts.IDField != "" {
+		pageOpts.KeyFunc = func(item Item) string { return item.String(opts.IDField) }
+	}
+	fetch := func(pageCtx context.Context, offset, limit int) (pagination.Page[Item], error) {
+		pageReq := maps.Clone(request)
+		pageReq["Limit"] = limit
+		pageReq["Offset"] = offset
+		result, response, err := env.Execute(pageCtx, pageReq)
 		if err != nil {
-			return nil, err
+			return pagination.Page[Item]{}, err
 		}
-		if base == nil {
-			base = result
-		}
-		last = response
 		page, err := response.ReadObjects(opts.SetField)
 		if err != nil {
-			return nil, err
+			return pagination.Page[Item]{}, err
 		}
-		collected = append(collected, page...)
-		offset += len(page)
-		if len(page) < allPageLimit || int64(offset) >= response.Int64("TotalCount") {
-			break
+		// Preserve the null set returned by the previous --all result for zero items.
+		if len(page) == 0 {
+			page = nil
 		}
+		return pagination.Page[Item]{
+			Items:      page,
+			TotalCount: response.Int64("TotalCount"),
+			Meta:       pageMeta{result: result, response: response},
+		}, nil
 	}
-	data := map[string]any{opts.SetField: collected, "TotalCount": len(collected), "RequestId": last.String("RequestId")}
-	base.Data = data
-	base.Text = func(w io.Writer) { opts.Render(w, collected, len(collected)) }
+	res, err := pagination.FetchAll(ctx, fetch, pageOpts)
+	if err != nil {
+		return nil, err
+	}
+	base := res.FirstMeta.(pageMeta).result
+	last := res.LastMeta.(pageMeta).response
+	base.Data = map[string]any{opts.SetField: res.Items, "TotalCount": len(res.Items), "RequestId": last.String("RequestId")}
+	base.Text = func(w io.Writer) { opts.Render(w, res.Items, len(res.Items)) }
 	return base, nil
 }
 

@@ -91,6 +91,66 @@ var _ = Describe("error rendering", func() {
 			))
 		})
 
+		It("renders progress and filter guidance for a failed page request", func() {
+			var buf bytes.Buffer
+			writeFailureText(&buf, &output.Failure{
+				Code:    "AuthFailure.SignatureFailure",
+				Kind:    output.KindAuthOrPermission,
+				Message: "signature check failed",
+				Hint:    "Check your credentials.",
+				Details: map[string]any{
+					"RequestId":    "req-page-2",
+					"PagesFetched": 1,
+					"ItemsFetched": 100,
+					"TotalPages":   3,
+					"FailedOffset": 100,
+					"FilterHint":   "Narrow the query with --tool-id.",
+				},
+			})
+			Expect(buf.String()).To(Equal(
+				"Error: signature check failed\n" +
+					"Code: AuthFailure.SignatureFailure\n" +
+					"RequestId: req-page-2\n" +
+					"PagesFetched: 1\n" +
+					"ItemsFetched: 100\n" +
+					"TotalPages: 3\n" +
+					"FailedOffset: 100\n" +
+					"Hint: Check your credentials.\n" +
+					"FilterHint: Narrow the query with --tool-id.\n" +
+					"\n  → Use \"agr explain AuthFailure.SignatureFailure\" for fix suggestions.\n",
+			))
+		})
+
+		It("renders the failed batch number for a chunked ID query", func() {
+			var buf bytes.Buffer
+			writeFailureText(&buf, &output.Failure{
+				Code:    "UnauthorizedOperation",
+				Kind:    output.KindAuthOrPermission,
+				Message: "permission denied",
+				Details: map[string]any{"FailedBatch": 3},
+			})
+			Expect(buf.String()).To(ContainSubstring("FailedBatch: 3\n"))
+		})
+
+		It("renders page-limit details and prints repeated guidance once", func() {
+			var buf bytes.Buffer
+			const hint = "Narrow the query with --tool-id."
+			writeFailureText(&buf, &output.Failure{
+				Code:    "INVALID_PAGINATION",
+				Kind:    output.KindUsage,
+				Message: "pagination exceeds the limit",
+				Hint:    hint,
+				Details: map[string]any{"MaxPages": 1000, "TotalCount": 100001, "FilterHint": hint},
+			})
+			Expect(buf.String()).To(Equal(
+				"Error: pagination exceeds the limit\n" +
+					"Code: INVALID_PAGINATION\n" +
+					"MaxPages: 1000\n" +
+					"TotalCount: 100001\n" +
+					"Hint: " + hint + "\n",
+			))
+		})
+
 		It("is a no-op when the failure is nil", func() {
 			var buf bytes.Buffer
 			writeFailureText(&buf, nil)

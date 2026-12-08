@@ -15,6 +15,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
 
@@ -85,30 +87,50 @@ func ToolFilters(kind, search, engine, version string) ([]map[string]any, error)
 }
 
 // ToolVersions lists market versions. With all it follows every page.
-func (c Client) ToolVersions(ctx context.Context, filters []map[string]any, offset, limit int, all bool) ([]apivalue.Object, int64, error) {
-	var items []apivalue.Object
-	for {
-		value, err := c.cp.Call(ctx, "DescribeRegistryRecordVersionList", map[string]any{
+func (c Client) ToolVersions(ctx context.Context, filters []map[string]any, offset, limit int, all bool, sp *progress.Spinner) ([]apivalue.Object, int64, error) {
+	fetch := func(pageCtx context.Context, offset, limit int) (pagination.Page[apivalue.Object], error) {
+		value, err := c.cp.Call(pageCtx, "DescribeRegistryRecordVersionList", map[string]any{
 			"RegistryId": MarketRegistry, "Offset": offset, "Limit": limit, "Filters": filters,
 		})
 		if err != nil {
-			return nil, 0, err
+			return pagination.Page[apivalue.Object]{}, err
 		}
 		response, err := apivalue.Decode(value)
 		if err != nil {
-			return nil, 0, err
+			return pagination.Page[apivalue.Object]{}, err
 		}
 		page, err := response.ReadObjects("VersionSet")
 		if err != nil {
-			return nil, 0, err
+			return pagination.Page[apivalue.Object]{}, err
 		}
-		items = append(items, page...)
-		total := response.Int64("TotalCount")
-		offset += len(page)
-		if !all || len(page) == 0 || int64(offset) >= total {
-			return items, total, nil
-		}
+		return pagination.Page[apivalue.Object]{Items: page, TotalCount: response.Int64("TotalCount")}, nil
 	}
+	if !all {
+		page, err := fetch(ctx, offset, limit)
+		return page.Items, page.TotalCount, err
+	}
+	res, err := pagination.FetchAll(ctx, fetch, pagination.Options[apivalue.Object]{
+		PageLimit:     limit,
+		Concurrency:   pagination.DefaultConcurrency,
+		Spinner:       sp,
+		ResourceLabel: "tools",
+		FilterHint:    "Narrow the query with --type, --search, or --compatible-with.",
+		KeyFunc: func(item apivalue.Object) string {
+			record, version := item.String("RecordId"), item.String("VersionId")
+			if record == "" && version == "" {
+				return ""
+			}
+			return record + "/" + version
+		},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	total := res.TotalCount
+	if total <= 0 {
+		total = int64(len(res.Items))
+	}
+	return res.Items, total, nil
 }
 
 // ToolVersion reads one market record at a fixed version, or at its stable

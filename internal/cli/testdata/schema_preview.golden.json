@@ -13383,8 +13383,20 @@
         "Description": "Observed local subprocess exit code. Remote program exits remain business results.",
         "Type": "integer"
       },
+      "FailedBatch": {
+        "Description": "One-based batch number of the failed chunked ID query.",
+        "Type": "integer"
+      },
+      "FailedOffset": {
+        "Description": "Zero-based item offset of the failed page request.",
+        "Type": "integer"
+      },
       "Field": {
         "Description": "Configuration or request field name, never its value.",
+        "Type": "string"
+      },
+      "FilterHint": {
+        "Description": "Guidance for narrowing a paginated query with filters.",
         "Type": "string"
       },
       "HTTPStatus": {
@@ -13395,6 +13407,10 @@
         "Description": "Sandbox instance involved in a failed remote connection or invocation.",
         "Type": "string"
       },
+      "ItemsFetched": {
+        "Description": "Number of items fetched before pagination failed, counted before deduplication.",
+        "Type": "integer"
+      },
       "Line": {
         "Description": "Configuration parser line when available.",
         "Type": "integer"
@@ -13403,9 +13419,17 @@
         "Description": "Tunnel log path on startup failure, only when the log file was successfully created.",
         "Type": "string"
       },
+      "MaxPages": {
+        "Description": "Maximum number of pages allowed for an --all query.",
+        "Type": "integer"
+      },
       "Operation": {
         "Description": "Observed operation or API action, without command arguments or payloads.",
         "Type": "string"
+      },
+      "PagesFetched": {
+        "Description": "Number of pages or ID batches fetched successfully before pagination failed.",
+        "Type": "integer"
       },
       "Path": {
         "Description": "Necessary local file path, or stdin/stdout for stream input/output.",
@@ -13425,6 +13449,14 @@
       },
       "TimeoutMs": {
         "Description": "Known request, WebSocket handshake or readiness budget in milliseconds, captured before the operation (not elapsed time). Omitted when no budget is available.",
+        "Type": "integer"
+      },
+      "TotalCount": {
+        "Description": "Reported total number of matching items, when available for a page-limit error.",
+        "Type": "integer"
+      },
+      "TotalPages": {
+        "Description": "Estimated page count based on a reported item total and the requested page size, or planned batch count for a chunked ID query.",
         "Type": "integer"
       }
     },

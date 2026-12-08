@@ -419,13 +419,19 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 	if logPath, ok := failure.Details["LogPath"].(string); ok && logPath != "" {
 		fmt.Fprintf(w, "LogPath: %s\n", logPath)
 	}
-	for _, field := range []string{"Stage", "Operation", "Program", "Path", "Field", "Endpoint", "HTTPStatus", "ConnectCode", "TimeoutMs", "ExitCode", "Line", "Column"} {
+	for _, field := range []string{
+		"Stage", "Operation", "Program", "Path", "Field", "Endpoint", "HTTPStatus", "ConnectCode", "TimeoutMs", "ExitCode", "Line", "Column",
+		"PagesFetched", "ItemsFetched", "TotalPages", "FailedOffset", "FailedBatch", "MaxPages", "TotalCount",
+	} {
 		if value, ok := failure.Details[field]; ok {
 			fmt.Fprintf(w, "%s: %v\n", field, value)
 		}
 	}
 	if failure.Hint != "" {
 		fmt.Fprintf(w, "Hint: %s\n", failure.Hint)
+	}
+	if hint, ok := failure.Details["FilterHint"].(string); ok && hint != "" && hint != failure.Hint {
+		fmt.Fprintf(w, "FilterHint: %s\n", hint)
 	}
 	if failure.Fix != "" {
 		fmt.Fprintf(w, "Fix: %s\n", failure.Fix)

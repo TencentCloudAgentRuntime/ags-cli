@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	instanceview "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/internal/instanceview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
@@ -50,6 +55,7 @@ func Module() command.Module {
 			Source: command.SourceMixedAPI,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
+			deps = deps.WithDefaults()
 			builder := apicli.NewRequestBuilder(api)
 			executor := apicli.NewExecutor(api, deps.ControlPlane)
 			return command.Runtime{
@@ -67,7 +73,7 @@ func Module() command.Module {
 						return nil, err
 					}
 					if boolFlag(req, "all") {
-						return listAllInstances(ctx, executor, apiReq)
+						return listAllInstances(ctx, executor, apiReq, deps.Spinner())
 					}
 					result, err := executor.Execute(ctx, apiReq)
 					if err != nil {
@@ -150,50 +156,164 @@ func paginationFlagsChanged(req command.Request) bool {
 	return false
 }
 
-func listAllInstances(ctx context.Context, executor *apicli.Executor, baseRequest map[string]any) (*command.Result, error) {
-	request := cloneRequest(baseRequest)
-	request["Limit"] = allPageLimit
-	request["Offset"] = 0
+type instanceListExecutor interface {
+	Execute(context.Context, map[string]any) (*command.Result, error)
+}
 
-	var all []apivalue.Object
-	var total int
-	var base *command.Result
-	for {
-		result, err := executor.Execute(ctx, request)
-		if err != nil {
-			return nil, err
-		}
-		if base == nil {
-			base = result
-		}
-		response, decodeErr := apivalue.Decode(result.Data)
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		instances, err := response.ReadObjects("InstanceSet")
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, instances...)
-		total = int(response.Int64("TotalCount"))
-		if len(instances) == 0 || (total > 0 && len(all) >= total) || len(instances) < allPageLimit {
-			response["InstanceSet"] = all
-			response["TotalCount"] = total
-			return instanceListResult(response, 0, intPtr(allPageLimit), base, listRenderOptions{
-				All:    true,
-				Region: config.GetRegion(),
-			})
-		}
-		request["Offset"] = len(all)
+func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRequest map[string]any, sp *progress.Spinner) (*command.Result, error) {
+	type pageMeta struct {
+		result   *command.Result
+		response apivalue.Object
 	}
+	key := func(item apivalue.Object) string { return item.String("InstanceId") }
+	idCount := instanceIDCount(baseRequest)
+	opts := pagination.Options[apivalue.Object]{
+		PageLimit:      allPageLimit,
+		SinglePageOnly: idCount > 0 || hasStandaloneUnhealthyStatus(baseRequest),
+		KeyFunc:        key,
+		Spinner:        sp,
+		ResourceLabel:  "instances",
+		FilterHint:     "Narrow the query with --tool-id, --filters, or --instance-ids.",
+	}
+	fetchAll := func(base map[string]any, opts pagination.Options[apivalue.Object]) (pagination.Result[apivalue.Object], error) {
+		return pagination.FetchAll(ctx, func(pageCtx context.Context, offset, limit int) (pagination.Page[apivalue.Object], error) {
+			request := cloneRequest(base)
+			request["Limit"] = limit
+			request["Offset"] = offset
+			result, err := executor.Execute(pageCtx, request)
+			if err != nil {
+				return pagination.Page[apivalue.Object]{}, err
+			}
+			response, err := apivalue.Decode(result.Data)
+			if err != nil {
+				return pagination.Page[apivalue.Object]{}, err
+			}
+			instances, err := response.ReadObjects("InstanceSet")
+			if err != nil {
+				return pagination.Page[apivalue.Object]{}, err
+			}
+			return pagination.Page[apivalue.Object]{
+				Items:      instances,
+				TotalCount: response.Int64("TotalCount"),
+				Meta:       pageMeta{result: result, response: response},
+			}, nil
+		}, opts)
+	}
+
+	var first, last pageMeta
+	var items []apivalue.Object
+	var total int64
+	if idCount <= allPageLimit {
+		res, err := fetchAll(baseRequest, opts)
+		if err != nil {
+			return nil, err
+		}
+		first, last = res.FirstMeta.(pageMeta), res.LastMeta.(pageMeta)
+		items, total = res.Items, res.TotalCount
+	} else {
+		// InstanceIds queries can ignore Offset. Each batch requests one page.
+		request := cloneRequest(baseRequest)
+		seen := make(map[string]struct{}, idCount)
+		batches := (idCount-1)/allPageLimit + 1
+		if sp == nil {
+			sp = progress.Nop()
+		}
+		defer sp.Cleanup()
+		sp.StartAfter(pagination.DefaultProgressDelay, fmt.Sprintf("Fetching instances (batch 1/%d)...", batches))
+		opts.Spinner = progress.Nop()
+
+		rawItemsFetched := 0
+		for batch := range batches {
+			start := batch * allPageLimit
+			end := start + min(allPageLimit, idCount-start)
+			switch ids := baseRequest["InstanceIds"].(type) {
+			case []string:
+				request["InstanceIds"] = slices.Clip(ids[start:end])
+			case []any:
+				request["InstanceIds"] = slices.Clip(ids[start:end])
+			}
+			res, err := fetchAll(request, opts)
+			if err != nil {
+				if batch == 0 || ctx.Err() != nil {
+					return nil, err
+				}
+				return nil, output.WithContext(client.ClassifyCloudError(err), map[string]any{
+					"PagesFetched": batch,
+					"ItemsFetched": rawItemsFetched,
+					"TotalPages":   batches,
+					"FailedBatch":  batch + 1,
+					"FilterHint":   opts.FilterHint,
+				})
+			}
+			rawItemsFetched += len(res.Items)
+			last = res.LastMeta.(pageMeta)
+			if batch == 0 {
+				first = res.FirstMeta.(pageMeta)
+			}
+			batchKeys := make(map[string]struct{}, len(res.Items))
+			for _, item := range res.Items {
+				id := key(item)
+				if id != "" {
+					if _, exists := seen[id]; exists {
+						continue
+					}
+					batchKeys[id] = struct{}{}
+				}
+				items = append(items, item)
+			}
+			maps.Copy(seen, batchKeys)
+			sp.Update(fmt.Sprintf("Fetching instances: %d fetched (batch %d/%d)...", rawItemsFetched, batch+1, batches))
+		}
+	}
+	last.response["InstanceSet"] = items
+	if total <= 0 {
+		total = int64(len(items))
+	}
+	last.response["TotalCount"] = int(total)
+	return instanceListResult(last.response, 0, intPtr(allPageLimit), first.result, listRenderOptions{
+		All:    true,
+		Region: config.GetRegion(),
+	})
 }
 
 func cloneRequest(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in)+2)
-	for key, value := range in {
-		out[key] = value
+	if in == nil {
+		return make(map[string]any)
 	}
-	return out
+	return maps.Clone(in)
+}
+
+func instanceIDCount(req map[string]any) int {
+	switch ids := req["InstanceIds"].(type) {
+	case []string:
+		return len(ids)
+	case []any:
+		return len(ids)
+	}
+	return 0
+}
+
+func hasStandaloneUnhealthyStatus(req map[string]any) bool {
+	filters, err := apivalue.Object(req).ReadObjects("Filters")
+	if err != nil {
+		return false
+	}
+	var unhealthy bool
+	for _, filter := range filters {
+		if !strings.EqualFold(filter.String("Name"), "status") {
+			continue
+		}
+		// ReadObjects normalizes typed slices to []any.
+		values, _ := filter["Values"].([]any)
+		for _, value := range values {
+			status, ok := value.(string)
+			if !ok || !strings.EqualFold(strings.TrimSpace(status), "UNHEALTHY") {
+				return false
+			}
+			unhealthy = true
+		}
+	}
+	return unhealthy
 }
 
 func intPtr(value int) *int {
@@ -236,6 +356,9 @@ func instanceListResult(response apivalue.Object, offset int, limit *int, base *
 	data := map[string]any{
 		"Items":      items,
 		"Pagination": pagination,
+	}
+	if requestID := response.String("RequestId"); renderOpts.All && requestID != "" {
+		data["RequestId"] = requestID
 	}
 	apivalue.ExtendResponse(data, response, "InstanceSet", "TotalCount", "NextToken", "RequestId")
 	return &command.Result{

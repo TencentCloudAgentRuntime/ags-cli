@@ -9,6 +9,30 @@ import (
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
+// IsRequestLimitExceeded reports whether err has a TencentCloud request-limit code.
+func IsRequestLimitExceeded(err error) bool {
+	var cliErr *output.CLIError
+	if errors.As(err, &cliErr) && cliErr != nil && cliErr.Failure != nil && isRequestLimitExceededCode(cliErr.Failure.Code) {
+		return true
+	}
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	return errors.As(err, &sdkErr) && sdkErr != nil && isRequestLimitExceededCode(sdkErr.GetCode())
+}
+
+// IsRateLimitError reports whether err is classified as rate limiting or has a
+// TencentCloud request-limit code.
+func IsRateLimitError(err error) bool {
+	if IsRequestLimitExceeded(err) {
+		return true
+	}
+	var cliErr *output.CLIError
+	return errors.As(err, &cliErr) && cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Kind == output.KindRateLimit
+}
+
+func isRequestLimitExceededCode(code string) bool {
+	return code == "RequestLimitExceeded" || strings.HasPrefix(code, "RequestLimitExceeded.")
+}
+
 // ClassifyCloudError wraps a TencentCloud SDK error into a CLIError with
 // the correct kind/exit code based on the SDK error code. This eliminates
 // string matching in the generic ClassifyError.
@@ -52,7 +76,7 @@ func ClassifyCloudError(err error) (result error) {
 		return newCloudCLIError(output.KindAuthOrPermission, code, msg, "Check your permissions.", false, requestID)
 	case strings.HasPrefix(code, "InvalidParameter") || strings.HasPrefix(code, "MissingParameter") || strings.HasPrefix(code, "InvalidParameterValue"):
 		return newCloudCLIError(output.KindUsage, code, msg, "Check the command flags or request payload and try again.", false, requestID)
-	case code == "RequestLimitExceeded":
+	case isRequestLimitExceededCode(code):
 		return newCloudCLIError(output.KindRateLimit, code, msg, "Safe to retry after a brief wait.", true, requestID)
 	case code == "ClientError.NetworkError":
 		// The SDK discards the transport error, so a refused connection cannot be

@@ -12,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
 // Module returns the read-only tool market list workflow.
@@ -57,13 +58,13 @@ func Module() command.Module {
 				return command.Runtime{}, err
 			}
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-				return run(ctx, client, req)
+				return run(ctx, client, req, deps.Spinner())
 			})}, nil
 		},
 	}
 }
 
-func run(ctx context.Context, client harnesscli.Client, req command.Request) (*command.Result, error) {
+func run(ctx context.Context, client harnesscli.Client, req command.Request, sp *progress.Spinner) (*command.Result, error) {
 	engine, err := targetEngine(ctx, client, req)
 	if err != nil {
 		return nil, err
@@ -81,7 +82,7 @@ func run(ctx context.Context, client harnesscli.Client, req command.Request) (*c
 	if err != nil {
 		return nil, err
 	}
-	versions, total, err := client.ToolVersions(ctx, filters, offset, limit, all)
+	versions, total, err := client.ToolVersions(ctx, filters, offset, limit, all, sp)
 	if err != nil {
 		return nil, err
 	}

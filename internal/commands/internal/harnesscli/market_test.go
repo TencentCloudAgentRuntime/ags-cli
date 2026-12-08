@@ -5,12 +5,17 @@ package harnesscli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
 func marketVersion(t *testing.T, raw string) apivalue.Object {
@@ -328,5 +333,225 @@ func TestRenderToolShowsFlagsOnlyWhenUsable(t *testing.T) {
 	RenderTool(&out, tool)
 	if strings.Contains(out.String(), "agr harness update") || !strings.Contains(out.String(), "no: blocked") {
 		t.Fatalf("text:\n%s", out.String())
+	}
+}
+
+const toolVersionsAction = "DescribeRegistryRecordVersionList"
+
+func TestToolVersionsAllOrdersAndDeduplicatesConcurrentPages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const count, limit = 11, 2
+		pages := make(map[int]listTestPage)
+		for offset := 0; offset < count; offset += limit {
+			start := max(0, offset-1)
+			pages[offset] = marketListPage(start, min(limit, count-offset), count, time.Duration(count-offset)*time.Millisecond)
+		}
+		cp := &listTestControlPlane{action: toolVersionsAction, limit: limit, pages: pages}
+		filters := []map[string]any{{"Name": "label", "Values": []string{"stable"}}}
+		items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), filters, 0, limit, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertMarketVersions(t, items, 0, count-1)
+		if total != count {
+			t.Errorf("TotalCount = %d, want reported count %d", total, count)
+		}
+		cp.assertCalls(t, 4, 0, 2, 4, 6, 8, 10)
+		if slices.IsSorted(cp.completed) {
+			t.Errorf("completion order = %v, want out-of-order pages", cp.completed)
+		}
+		assertMarketRequests(t, cp, filters)
+	})
+}
+
+func TestToolVersionsAllZeroTotalContinuesSerially(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cp := &listTestControlPlane{
+			action: toolVersionsAction, limit: 100,
+			pages: map[int]listTestPage{
+				0:   marketListPage(0, 100, 0, time.Millisecond),
+				100: marketListPage(100, 100, 0, time.Millisecond),
+				200: marketListPage(200, 1, 0, time.Millisecond),
+			},
+		}
+		items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, 0, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertMarketVersions(t, items, 0, 201)
+		if total != 201 {
+			t.Errorf("TotalCount = %d, want 201", total)
+		}
+		cp.assertCalls(t, 1, 0, 100, 200)
+	})
+}
+
+func TestToolVersionsAllWithShortPages(t *testing.T) {
+	const count, limit = 250, 100
+	for _, tt := range []struct {
+		name       string
+		pageCounts map[int]int
+		pageLimits map[int]int
+		peak       int
+	}{
+		{
+			name: "short middle page", pageCounts: map[int]int{0: 100, 100: 50, 150: 50, 200: 50},
+			pageLimits: map[int]int{150: 50}, peak: 2,
+		},
+		{
+			name: "short first page", pageCounts: map[int]int{0: 50, 50: 50, 100: 50, 150: 50, 200: 50}, peak: 1,
+		},
+		{
+			name: "short final planned page", pageCounts: map[int]int{0: 100, 100: 100, 200: 30, 230: 20}, peak: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pages := make(map[int]listTestPage, len(tt.pageCounts))
+				for offset, items := range tt.pageCounts {
+					pages[offset] = marketListPage(offset, items, count, time.Millisecond)
+				}
+				cp := &listTestControlPlane{action: toolVersionsAction, limit: limit, pageLimits: tt.pageLimits, pages: pages}
+				items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, limit, true, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertMarketVersions(t, items, 0, count)
+				if total != count {
+					t.Errorf("TotalCount = %d, want %d", total, count)
+				}
+				cp.assertCalls(t, tt.peak, slices.Sorted(maps.Keys(tt.pageCounts))...)
+			})
+		})
+	}
+}
+
+func TestToolVersionsAllRecoversGapAfterDuplicatePage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const totalCount, limit = 250, 100
+		cp := &listTestControlPlane{
+			action: toolVersionsAction, limit: limit,
+			pageLimits: map[int]int{150: 50, 175: 25},
+			pages: map[int]listTestPage{
+				0:   marketListPage(0, 100, totalCount, time.Millisecond),
+				100: marketListPage(100, 50, totalCount, time.Millisecond),
+				150: marketListPage(125, 25, totalCount, time.Millisecond),
+				175: marketListPage(175, 25, totalCount, time.Millisecond),
+				200: marketListPage(200, 50, totalCount, time.Millisecond),
+			},
+		}
+		items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, limit, true, nil)
+		if err != nil || len(items) != 225 || total != totalCount {
+			t.Fatalf("ToolVersions returned %d items, total %d, error %v; want 225 items, total %d", len(items), total, err, totalCount)
+		}
+		assertMarketVersions(t, items[:150], 0, 150)
+		assertMarketVersions(t, items[150:], 175, 75)
+		cp.assertCalls(t, 2, 0, 100, 150, 175, 200)
+	})
+}
+
+func TestToolVersionsAllKeepsEntriesWithoutIDs(t *testing.T) {
+	cp := &listTestControlPlane{
+		action: toolVersionsAction, limit: 1,
+		pages: map[int]listTestPage{
+			0: listPageResponse(map[string]any{"VersionSet": []Item{{"Name": "first"}}, "TotalCount": 2}, 0),
+			1: listPageResponse(map[string]any{"VersionSet": []Item{{"Name": "second"}}, "TotalCount": 2}, 0),
+		},
+	}
+	items, _, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, 1, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].String("Name") != "first" || items[1].String("Name") != "second" {
+		t.Errorf("items = %#v, want both entries in page order", items)
+	}
+}
+
+func TestToolVersionsAllCleansUpSpinner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr bytes.Buffer
+		cp := &listTestControlPlane{
+			action: toolVersionsAction, limit: 2,
+			pages: map[int]listTestPage{
+				0: marketListPage(0, 2, 3, 0),
+				2: marketListPage(2, 1, 3, 800*time.Millisecond),
+			},
+		}
+		sp := progress.NewForCLI(&stderr, false, false, true, false)
+		items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), nil, 0, 2, true, sp)
+		if err != nil || total != 3 {
+			t.Fatalf("total = %d, error = %v, want total 3", total, err)
+		}
+		assertMarketVersions(t, items, 0, 3)
+		got := stderr.String()
+		if !strings.Contains(got, "Fetching tools: 2/3") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q, want pagination progress followed by terminal cleanup", got)
+		}
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		if stderr.String() != got {
+			t.Errorf("stderr changed after return: %q", stderr.String())
+		}
+	})
+}
+
+func TestToolVersionsWithoutAllFetchesOnlyRequestedPage(t *testing.T) {
+	for _, wantTotal := range []int{0, 100} {
+		t.Run(fmt.Sprintf("total=%d", wantTotal), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var stderr bytes.Buffer
+				cp := &listTestControlPlane{
+					action: toolVersionsAction, limit: 2,
+					pages: map[int]listTestPage{7: marketListPage(7, 2, wantTotal, 800*time.Millisecond)},
+				}
+				sp := progress.NewForCLI(&stderr, false, false, true, false)
+				filters := []map[string]any{{"Name": "search", "Values": []string{"example"}}}
+				items, total, err := (Client{cp: cp}).ToolVersions(t.Context(), filters, 7, 2, false, sp)
+				if err != nil || total != int64(wantTotal) {
+					t.Fatalf("total = %d, error = %v, want total %d", total, err, wantTotal)
+				}
+				assertMarketVersions(t, items, 7, 2)
+				cp.assertCalls(t, 1, 7)
+				assertMarketRequests(t, cp, filters)
+				if stderr.Len() != 0 {
+					t.Errorf("stderr = %q, want no pagination progress", stderr.String())
+				}
+			})
+		})
+	}
+}
+
+func marketListPage(start, count, total int, delay time.Duration) listTestPage {
+	items := make([]Item, count)
+	for i := range items {
+		record, version := marketTestIDs(start + i)
+		items[i] = Item{"RecordId": record, "VersionId": version}
+	}
+	return listPageResponse(map[string]any{"VersionSet": items, "TotalCount": total}, delay)
+}
+
+func marketTestIDs(index int) (string, string) {
+	return fmt.Sprintf("rec-%03d", index/2), fmt.Sprintf("version-%d", index%2)
+}
+
+func assertMarketVersions(t *testing.T, items []Item, start, count int) {
+	t.Helper()
+	if len(items) != count {
+		t.Fatalf("item count = %d, want %d", len(items), count)
+	}
+	for i, item := range items {
+		record, version := marketTestIDs(start + i)
+		if item.String("RecordId") != record || item.String("VersionId") != version {
+			t.Fatalf("item %d = %#v, want %s/%s", i, item, record, version)
+		}
+	}
+}
+
+func assertMarketRequests(t *testing.T, cp *listTestControlPlane, filters []map[string]any) {
+	t.Helper()
+	for _, request := range cp.requests {
+		if request["RegistryId"] != MarketRegistry || !reflect.DeepEqual(request["Filters"], filters) {
+			t.Errorf("request = %#v, want registry %q and filters %#v", request, MarketRegistry, filters)
+		}
 	}
 }
