@@ -7,8 +7,11 @@ import "strings"
 // separate instead of editing the upstream snapshot or allowing unknown Actions.
 func WorkflowSpec() *Spec {
 	spec := &Spec{Actions: map[string]Action{}, Objects: map[string]*Object{
-		"WorkflowTag":    {Members: []Member{{Name: "Key", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
-		"WorkflowFilter": {Members: []Member{{Name: "Name", Type: "string", Member: "string"}, {Name: "Values", Type: "list", Member: "string"}}},
+		"WorkflowTag":                      {Members: []Member{{Name: "Key", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
+		"WorkflowFilter":                   {Members: []Member{{Name: "Name", Type: "string", Member: "string"}, {Name: "Values", Type: "list", Member: "string"}}},
+		"WorkflowManagedSecretMetadata":    {Members: []Member{{Name: "Name", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
+		"WorkflowCredentialProviderConfig": {Members: []Member{{Name: "Key", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
+		"WorkflowCustomParameter":          {Members: []Member{{Name: "Key", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
 	}}
 	requests := map[string]string{
 		"CreateWorkloadIdentity":             "Name AllowedOAuth2ReturnUrls Tags",
@@ -24,7 +27,7 @@ func WorkflowSpec() *Spec {
 		"GetManagedSecret":                   "CredentialProviderId WorkloadIdentityToken Scope",
 		"DeleteManagedSecret":                "CredentialProviderId UserId Scope",
 		"DescribeManagedSecretList":          "CredentialProviderId Limit Offset UserIds Filters",
-		"AcquireOAuth2AccessToken":           "WorkloadIdentityToken CredentialProviderId OAuth2Flow Scopes OAuth2ReturnUrl CustomState ForceAuthentication SessionUri",
+		"AcquireOAuth2AccessToken":           "WorkloadIdentityToken CredentialProviderId OAuth2Flow Scopes OAuth2ReturnUrl CustomState CustomParameters ForceAuthentication SessionUri",
 		"CompleteOAuth2AccessTokenAuth":      "SessionUri UserId",
 	}
 	for action, fields := range requests {
@@ -41,8 +44,12 @@ func WorkflowSpec() *Spec {
 				kind, member = "list", "WorkflowTag"
 			case "Filters":
 				kind, member = "list", "WorkflowFilter"
-			case "Metadata", "Config":
-				kind, member = "list", "string_map" // Existing commands accept free string-keyed configuration maps.
+			case "Metadata":
+				kind, member = "list", "WorkflowManagedSecretMetadata"
+			case "Config":
+				kind, member = "list", "WorkflowCredentialProviderConfig"
+			case "CustomParameters":
+				kind, member = "list", "WorkflowCustomParameter"
 			case "AllowedOAuth2ReturnUrls", "WorkloadIdentityIds", "ProviderIds", "UserIds", "Scopes":
 				kind, member = "list", "string"
 			}

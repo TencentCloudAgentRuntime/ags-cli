@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/internal/credentialinput"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -69,8 +69,8 @@ A provider must be DISABLED before deletion.`,
 					hasUpdate = true
 				}
 				if cfg := req.Flags["provider-config"]; cfg.Changed {
-					var config []map[string]string
-					if err := request.ParseJSONFlagValue("provider-config", cfg.String, &config); err != nil {
+					config, err := credentialinput.ParseObjectArrayFlag("provider-config", cfg.String, "Key")
+					if err != nil {
 						return nil, err
 					}
 					params["Config"] = config

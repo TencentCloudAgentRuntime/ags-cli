@@ -188,12 +188,14 @@ var frameworkCodeEmitters = map[frameworkEmissionSite][]string{
 	{"internal/apicli/request.go", "missingRequiredFieldError"}: {"MISSING_REQUIRED_ARG", "MISSING_REQUIRED_FLAG"},
 	{"internal/apicli/parsers/parsers.go", "parseJSONValue"}:    {"INVALID_JSON_FLAG"},
 	{"internal/apicli/parsers/parsers.go", "readJSONFlagValue"}: {"INVALID_REQUEST_INPUT"},
-	{"internal/cli/request/request.go", "ReadFlagFrom"}:         {"INVALID_REQUEST_INPUT"},
+	{"internal/cli/request/request.go", "readFlagFrom"}:         {"INVALID_REQUEST_INPUT"},
 	{"internal/cli/request/request.go", "ParseFlag"}:            {"INVALID_REQUEST_JSON"},
 	{"internal/cli/request/request.go", "ParseJSONFlagValue"}:   {"INVALID_JSON_FLAG"},
 	{"internal/cli/request/request.go", "MergePositional"}:      {"INVALID_REQUEST_JSON", "REQUEST_ARG_CONFLICT"},
 	{"internal/cli/request/request.go", "ValidatePayload"}:      {"INVALID_REQUEST_JSON"},
 	{"internal/cli/request/request.go", "ParseError"}:           {"INVALID_REQUEST_JSON"},
+
+	{"internal/commands/credential/internal/credentialinput/objects.go", "ParseObjectArrayFlag"}: {"INVALID_JSON_FLAG"},
 
 	// Applicability for these sites comes from descriptorCodePredicates.
 	{"internal/config/config.go", "Validate"}:                    {"MISSING_CLOUD_CREDENTIALS"},
@@ -238,6 +240,7 @@ var frameworkSources = []string{
 	"internal/cli/overlay",
 	"internal/cli/request",
 	"internal/config",
+	"internal/commands/credential/internal/credentialinput",
 }
 
 // TestSharedHelperFailureCodesComplete asserts each shared helper package
@@ -1182,9 +1185,11 @@ var runtimeBridges = map[runtimeEdge]bool{
 	{"internal/apicli/request.go", "JSONRequestSource.Read", "internal/cli/request", "ReadFlagFrom"}:                                                 true,
 	{"internal/apicli/parsers/parsers.go", "parseJSONValue", "internal/apicli/parsers", "readJSONFlagValue"}:                                         true,
 	{"internal/apicli/parsers/parsers.go", "defaultJSON", "internal/apicli/parsers", "parseJSONValue"}:                                               true,
-	{"internal/cli/request/request.go", "ReadFlag", "internal/cli/request", "ReadFlagFrom"}:                                                          true,
+	{"internal/cli/request/request.go", "ReadFlag", "internal/cli/request", "readFlagFrom"}:                                                          true,
+	{"internal/cli/request/request.go", "ReadFlagFrom", "internal/cli/request", "readFlagFrom"}:                                                      true,
 	{"internal/cli/request/request.go", "ParseFlag", "internal/cli/request", "ReadFlag"}:                                                             true,
-	{"internal/cli/request/request.go", "ParseJSONFlagValue", "internal/cli/request", "ReadFlag"}:                                                    true,
+	{"internal/cli/request/request.go", "ParseJSONFlagValue", "internal/cli/request", "readFlagFrom"}:                                                true,
+	{"internal/commands/credential/internal/credentialinput/objects.go", "ParseObjectArrayFlag", "internal/cli/request", "ParseJSONFlagValue"}:       true,
 	{"internal/cli/request/request.go", "MergePositional", "internal/cli/request", "ReadFlag"}:                                                       true,
 	{"internal/cli/cmdutil.go", "readRequestFlag", "internal/cli/request", "ReadFlag"}:                                                               true,
 	{"internal/cli/cmdutil.go", "parseRequestFlag", "internal/cli/request", "ParseFlag"}:                                                             true,

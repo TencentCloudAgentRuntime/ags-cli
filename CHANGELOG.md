@@ -10,8 +10,19 @@ All notable changes to this project will be documented in this file.
   preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`
   to disable idle cleanup, or a duration to set a custom idle lifetime.
   `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
+- Pass custom OAuth2 parameters to `credential oauth2 acquire` with
+  `--custom-parameters` as an inline JSON array of `Key`/`Value` objects, `@file`,
+  or `-` for stdin. (#99)
 
 ### Bug Fixes
+- Require a non-blank `--scope` on `credential secret set` and `credential secret get`.
+  `credential secret delete` rejects an explicitly blank `--scope`. Omit `--scope`
+  to delete all scopes for the user. `credential oauth2 complete` requires a
+  non-blank `--user-id` and rejects a blank `--session-uri`. `--provider-config`,
+  `--metadata`, and `--custom-parameters` return `INVALID_JSON_FLAG` locally for
+  missing or unknown object keys, non-string member values (including `null`),
+  or `null` in place of an array or array item. File and stdin read errors
+  identify the flag that supplied the input. (#99)
 - Document locally declared failure codes in `agr schema` and `agr explain`,
   align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
   structured JSON failure envelope with `Command: "help"` and exit code 2 for

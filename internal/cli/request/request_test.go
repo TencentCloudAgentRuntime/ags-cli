@@ -3,8 +3,12 @@ package request
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -66,10 +70,62 @@ func TestMergePositionalRejectsMismatch(t *testing.T) {
 }
 
 func TestMissingRequestRetainsCause(t *testing.T) {
-	path := t.TempDir() + "/missing.json"
+	path := filepath.Join(t.TempDir(), "missing.json")
 	_, err := ReadFlag("@" + path)
 	got := output.ClassifyError(err)
-	if got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 || !errors.Is(got, os.ErrNotExist) || got.Failure.Details["Path"] != path {
-		t.Fatalf("lost request context: %#v", got.Failure)
+	if got == nil || got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected INVALID_REQUEST_INPUT (exit 2) wrapping os.ErrNotExist, got %#v", got)
+	}
+	failure := got.Failure
+	if failure.Details["Path"] != path || failure.Details["Field"] != "request" || failure.Details["Stage"] != "request_input" ||
+		!strings.HasPrefix(failure.Message, "failed to read request file "+path+": ") ||
+		failure.Hint != "Check that the request file exists and is readable." {
+		t.Fatalf("lost --request context: %+v", failure)
+	}
+}
+
+func TestJSONFlagMissingFileReportsFlagAndRetainsCause(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.json")
+	var target []map[string]any
+	err := ParseJSONFlagValue("custom-parameters", "@"+path, &target)
+	got := output.ClassifyError(err)
+	if got == nil || got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected INVALID_REQUEST_INPUT (exit 2) wrapping os.ErrNotExist, got %#v", got)
+	}
+	failure := got.Failure
+	if failure.Details["Field"] != "custom-parameters" || failure.Details["Path"] != path || failure.Details["Stage"] != "request_input" ||
+		!strings.HasPrefix(failure.Message, "failed to read --custom-parameters file "+path+": ") ||
+		failure.Hint != "Check that the --custom-parameters file exists and is readable." {
+		t.Fatalf("lost --custom-parameters context: %+v", failure)
+	}
+}
+
+func TestReadFlagFromStdinErrors(t *testing.T) {
+	cause := errors.New("read failed")
+	for _, tc := range []struct {
+		name, flag, message, hint string
+		reader                    io.Reader
+		cause                     error
+	}{
+		{"request unavailable", "request", "stdin is not available for --request", "Provide valid JSON via stdin, an inline string, or @file.", nil, nil},
+		{"request read failed", "request", "failed to read request from stdin: read failed", "Provide valid JSON via stdin, an inline string, or @file.", iotest.ErrReader(cause), cause},
+		{"JSON flag unavailable", "metadata", "stdin is not available for --metadata", "Provide valid JSON for --metadata via stdin, an inline string, or @file.", nil, nil},
+		{"JSON flag read failed", "provider-config", "failed to read --provider-config from stdin: read failed", "Provide valid JSON for --provider-config via stdin, an inline string, or @file.", iotest.ErrReader(cause), cause},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := readFlagFrom(tc.flag, "-", tc.reader)
+			got := output.ClassifyError(err)
+			if got == nil || got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 {
+				t.Fatalf("expected INVALID_REQUEST_INPUT (exit 2), got %#v", got)
+			}
+			if !errors.Is(errors.Unwrap(err), tc.cause) {
+				t.Errorf("expected cause %v, got %v", tc.cause, errors.Unwrap(err))
+			}
+			failure := got.Failure
+			if failure.Details["Field"] != tc.flag || failure.Details["Path"] != "stdin" || failure.Details["Stage"] != "request_input" ||
+				failure.Message != tc.message || failure.Hint != tc.hint {
+				t.Errorf("lost --%s context: %+v", tc.flag, failure)
+			}
+		})
 	}
 }

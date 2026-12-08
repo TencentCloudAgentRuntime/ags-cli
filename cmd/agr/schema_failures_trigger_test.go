@@ -762,9 +762,13 @@ var ruleLanePositionalValues = map[string][]string{
 // is checked ahead of JSON flag parsing. These are inputs, not exclusions: the
 // case still runs and must observe the lane's code.
 var ruleLaneExtraArgsInputs = map[string][]string{
-	"INVALID_JSON_FLAG/instance.create": {"--tool-name", "invariant-tool"},
-	"INVALID_JSON_FLAG/tool.fork":       {"--tool-name", "invariant-tool"},
-	"INVALID_REQUEST_INPUT/tool.fork":   {"--tool-name", "invariant-tool"},
+	"INVALID_JSON_FLAG/instance.create":               {"--tool-name", "invariant-tool"},
+	"INVALID_JSON_FLAG/tool.fork":                     {"--tool-name", "invariant-tool"},
+	"INVALID_REQUEST_INPUT/tool.fork":                 {"--tool-name", "invariant-tool"},
+	"INVALID_JSON_FLAG/credential.secret.set":         {"--credential-provider-id", "p", "--user-id", "u", "--secret", "s", "--scope", "read"},
+	"INVALID_REQUEST_INPUT/credential.secret.set":     {"--credential-provider-id", "p", "--user-id", "u", "--secret", "s", "--scope", "read"},
+	"INVALID_JSON_FLAG/credential.oauth2.acquire":     {"--workload-identity-token", "t", "--credential-provider-id", "p", "--flow", "AUTHORIZATION_CODE"},
+	"INVALID_REQUEST_INPUT/credential.oauth2.acquire": {"--workload-identity-token", "t", "--credential-provider-id", "p", "--flow", "AUTHORIZATION_CODE"},
 
 	// MISSING_REQUIRED_FLAG reachable through the temporary-instance overlay
 	// (which requires a tool selection) rather than the request builder.
@@ -802,13 +806,13 @@ var ruleLaneExtraArgsInputs = map[string][]string{
 	// Patch-style updates reject an empty change set before the preflight.
 	"MISSING_CLOUD_CREDENTIALS/harness.update":             {"--system-prompt", "invariant"},
 	"MISSING_CLOUD_CREDENTIALS/model-provider.update":      {"--name", "invariant-provider"},
-	"MISSING_CLOUD_CREDENTIALS/credential.secret.set":      {"--credential-provider-id", "p", "--user-id", "u", "--secret", "s"},
-	"MISSING_CLOUD_CREDENTIALS/credential.secret.get":      {"--credential-provider-id", "p", "--workload-identity-token", "t"},
+	"MISSING_CLOUD_CREDENTIALS/credential.secret.set":      {"--credential-provider-id", "p", "--user-id", "u", "--secret", "s", "--scope", "read"},
+	"MISSING_CLOUD_CREDENTIALS/credential.secret.get":      {"--credential-provider-id", "p", "--workload-identity-token", "t", "--scope", "read"},
 	"MISSING_CLOUD_CREDENTIALS/credential.secret.delete":   {"--credential-provider-id", "p", "--user-id", "u"},
 	"MISSING_CLOUD_CREDENTIALS/credential.secret.list":     {"--credential-provider-id", "p"},
 	"MISSING_CLOUD_CREDENTIALS/credential.provider.create": {"--name", "n", "--type", "AKSK"},
 	"MISSING_CLOUD_CREDENTIALS/credential.oauth2.acquire":  {"--workload-identity-token", "t", "--credential-provider-id", "p", "--flow", "AUTHORIZATION_CODE"},
-	"MISSING_CLOUD_CREDENTIALS/credential.oauth2.complete": {"--session-uri", "s"},
+	"MISSING_CLOUD_CREDENTIALS/credential.oauth2.complete": {"--session-uri", "s", "--user-id", "u"},
 	"MISSING_CLOUD_CREDENTIALS/identity.token.create":      {"--identity-id", "i", "--user-id", "u"},
 	"MISSING_CLOUD_CREDENTIALS/instance.code.run":          {"--create-temp-instance"},
 	"MISSING_CLOUD_CREDENTIALS/instance.exec":              {"--", "true"},
@@ -1281,6 +1285,39 @@ func TestCredentialFailureBoundaries(t *testing.T) {
 	}
 }
 
+func TestCredentialEmptyFlagFailures(t *testing.T) {
+	catalog := loadFailureCatalog(t)
+	for _, tc := range []struct {
+		command  string
+		flag     string
+		required bool
+		args     []string
+	}{
+		{"credential.secret.set", "scope", true, []string{"--credential-provider-id", "p", "--user-id", "u", "--secret", "s"}},
+		{"credential.secret.get", "scope", true, []string{"--credential-provider-id", "p", "--workload-identity-token", "t"}},
+		{"credential.secret.delete", "scope", false, []string{"--credential-provider-id", "p", "--user-id", "u"}},
+		{"credential.oauth2.complete", "user-id", true, []string{"--session-uri", "s"}},
+		{"credential.oauth2.complete", "session-uri", true, []string{"--user-id", "u"}},
+	} {
+		t.Run(tc.command+"/"+tc.flag, func(t *testing.T) {
+			const code = "INVALID_REQUEST_INPUT"
+			command, ok := findFailureCatalogCommand(catalog, tc.command)
+			if !ok || !command.declares(code) {
+				t.Fatalf("%s must declare %s", tc.command, code)
+			}
+			args := commandArgs(tc.command, tc.args...)
+			if tc.required {
+				if got := runObservedFailureCode(t, cliInvocation{args: args, env: fakeCloudCredentials}); got != "INVALID_USAGE" {
+					t.Errorf("omitted --%s returned %s, want INVALID_USAGE", tc.flag, got)
+				}
+			}
+			if got := runObservedFailureCode(t, cliInvocation{args: append(args, "--"+tc.flag, ""), env: fakeCloudCredentials}); got != code {
+				t.Fatalf("empty --%s returned %s, want %s", tc.flag, got, code)
+			}
+		})
+	}
+}
+
 // testDeclaredFailuresAreTriggerable proves every failure code the schema
 // declares is observable from a command that declares it.
 func testDeclaredFailuresAreTriggerable(t *testing.T) {
@@ -1477,7 +1514,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		})
 	}},
 	"CONFLICTING_INPUTS": declaredFailureCLITrigger("credential.secret.set", cliInvocation{
-		args: commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u", "--secret", "s", "--from-stdin"),
+		args: commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u", "--scope", "read", "--secret", "s", "--from-stdin"),
 		env:  fakeCloudCredentials,
 	}),
 	"DOCTOR_CHECKS_FAILED": declaredFailureCLITrigger("doctor", cliInvocation{args: commandArgs("doctor")}),
@@ -1519,7 +1556,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 	"INVALID_SECRET": {command: "credential.secret.set", run: func(t *testing.T) string {
 		// One byte past the documented 64 KiB cap is rejected before any call.
 		return runObservedFailureCode(t, cliInvocation{
-			args:  commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u", "--from-stdin"),
+			args:  commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u", "--scope", "read", "--from-stdin"),
 			stdin: strings.NewReader(strings.Repeat("x", 65537)),
 			env:   fakeCloudCredentials,
 		})
@@ -1545,7 +1582,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		env:  fakeCloudCredentials,
 	}),
 	"MISSING_SECRET": declaredFailureCLITrigger("credential.secret.set", cliInvocation{
-		args: commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u"),
+		args: commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u", "--scope", "read"),
 		env:  fakeCloudCredentials,
 	}),
 	"MISSING_SEPARATOR": declaredFailureCLITrigger("instance.mobile.adb", cliInvocation{

@@ -470,10 +470,12 @@
       {
         "CreatesResource": false,
         "Examples": [
-          "agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --scopes read:user --return-url https://example.com/cb",
+          "agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --scopes read:user --return-url https://example.com/cb --custom-parameters '[{\"Key\":\"prompt\",\"Value\":\"consent\"}]'",
           "agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --session-uri urn:ietf:... -o json"
         ],
         "Failures": [
+          "INVALID_JSON_FLAG",
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -514,6 +516,15 @@
             "Type": "string"
           },
           {
+            "Description": "Custom OAuth2 parameters as JSON array of {Key,Value} or @file",
+            "Examples": [
+              "[{\"Key\":\"prompt\",\"Value\":\"consent\"}]"
+            ],
+            "Format": "json",
+            "Name": "custom-parameters",
+            "Type": "string"
+          },
+          {
             "Description": "Force re-authentication",
             "Name": "force-authentication",
             "Type": "bool"
@@ -545,6 +556,7 @@
           "agr credential oauth2 complete --session-uri 'urn:ietf:params:oauth:request_uri:xxx' --user-id user-1"
         ],
         "Failures": [
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -557,7 +569,7 @@
             "Type": "string"
           },
           {
-            "Description": "Current logged-in user ID",
+            "Description": "Current logged-in user ID (required)",
             "Name": "user-id",
             "Type": "string"
           }
@@ -900,6 +912,7 @@
           "agr credential secret delete --credential-provider-id agc-xxx --user-id user-1 --scope read:user"
         ],
         "Failures": [
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -939,10 +952,11 @@
       {
         "CreatesResource": false,
         "Examples": [
-          "agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ...",
+          "agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ... --scope read:user",
           "agr credential secret get --credential-provider-id agc-xxx --workload-identity-token eyJ... --scope read:user -o json"
         ],
         "Failures": [
+          "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -960,7 +974,7 @@
             "Type": "string"
           },
           {
-            "Description": "Secret scope filter",
+            "Description": "Secret scope (required, max 128 bytes)",
             "Name": "scope",
             "Type": "string"
           }
@@ -1039,9 +1053,9 @@
       {
         "CreatesResource": true,
         "Examples": [
-          "agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'mysecret'",
+          "agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'mysecret' --scope read:user",
           "agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --secret 'new' --scope read:user --overwrite-allowed",
-          "echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --from-stdin"
+          "echo 'secret' | agr credential secret set --credential-provider-id agc-xxx --user-id user-1 --scope read:user --from-stdin"
         ],
         "Failures": [
           "CONFLICTING_INPUTS",
@@ -1076,7 +1090,7 @@
             "Type": "bool"
           },
           {
-            "Description": "Secret scope (max 128 bytes)",
+            "Description": "Secret scope (required, max 128 bytes)",
             "Name": "scope",
             "Type": "string"
           },

@@ -146,6 +146,11 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "integer",
 		},
 		{
+			code: "INVALID_REQUEST_INPUT", kind: output.KindUsage, exit: output.ExitUsage,
+			meaning:     "A request flag value is invalid, the request input could not be read, or the input has an unexpected shape.",
+			fixContains: "valid flag values",
+		},
+		{
 			code: "TOOL_NOT_FOUND", kind: output.KindNotFound, exit: output.ExitGenericError,
 			fixContains: "tool list",
 		},

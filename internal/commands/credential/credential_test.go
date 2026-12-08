@@ -2,7 +2,9 @@ package credential_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,6 +20,7 @@ import (
 	credsecretget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/get"
 	credsecretlist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/list"
 	credsecretset "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/set"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 type fakeCP struct {
@@ -142,6 +145,7 @@ func TestSecretSet(t *testing.T) {
 	}
 	assertEqual(t, "action", fake.action, "SetManagedSecret")
 	assertEqual(t, "Secret", fake.request["Secret"], "pw123")
+	assertEqual(t, "Scope", fake.request["Scope"], "read:user")
 	assertEqual(t, "OverwriteAllowed", fmt.Sprint(fake.request["OverwriteAllowed"]), "true")
 }
 
@@ -154,7 +158,7 @@ func TestSecretSetFromStdin(t *testing.T) {
 			"credential-provider-id": {String: "agc-s", Changed: true},
 			"user-id":                {String: "u2", Changed: true},
 			"secret":                 {}, "from-stdin": {Bool: true},
-			"scope": {}, "overwrite-allowed": {}, "metadata": {},
+			"scope": {String: "read:user", Changed: true}, "overwrite-allowed": {}, "metadata": {},
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -174,11 +178,9 @@ func TestSecretSetFromStdinRejectsOversize(t *testing.T) {
 			"credential-provider-id": {String: "agc-s", Changed: true},
 			"user-id":                {String: "u2", Changed: true},
 			"secret":                 {}, "from-stdin": {Bool: true},
-			"scope": {}, "overwrite-allowed": {}, "metadata": {},
+			"scope": {String: "read:user", Changed: true}, "overwrite-allowed": {}, "metadata": {},
 		}})
-	if err == nil {
-		t.Fatal("expected error for oversize secret")
-	}
+	assertUsageError(t, err, "INVALID_SECRET")
 	if fake.action != "" {
 		t.Fatalf("command should not have called ControlPlane, action=%q", fake.action)
 	}
@@ -195,7 +197,7 @@ func TestSecretSetFromStdinAtLimit(t *testing.T) {
 			"credential-provider-id": {String: "agc-s", Changed: true},
 			"user-id":                {String: "u2", Changed: true},
 			"secret":                 {}, "from-stdin": {Bool: true},
-			"scope": {}, "overwrite-allowed": {}, "metadata": {},
+			"scope": {String: "read:user", Changed: true}, "overwrite-allowed": {}, "metadata": {},
 		}})
 	if err != nil {
 		t.Fatalf("expected accept at limit, got error: %v", err)
@@ -215,11 +217,9 @@ func TestSecretSetConflict(t *testing.T) {
 			"user-id":                {String: "u1", Changed: true},
 			"secret":                 {String: "flag-pw", Changed: true},
 			"from-stdin":             {Bool: true},
-			"scope":                  {}, "overwrite-allowed": {}, "metadata": {},
+			"scope":                  {String: "read:user", Changed: true}, "overwrite-allowed": {}, "metadata": {},
 		}})
-	if err == nil {
-		t.Fatal("expected error for --secret + --from-stdin conflict")
-	}
+	assertUsageError(t, err, "CONFLICTING_INPUTS")
 	if fake.action != "" {
 		t.Fatalf("command should not have calledControlPlane, action=%q", fake.action)
 	}
@@ -231,11 +231,10 @@ func TestSecretSetMissing(t *testing.T) {
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-s", Changed: true},
 		"user-id":                {String: "u1", Changed: true},
-		"secret":                 {}, "from-stdin": {}, "scope": {}, "overwrite-allowed": {}, "metadata": {},
+		"scope":                  {String: "read:user", Changed: true},
+		"secret":                 {}, "from-stdin": {}, "overwrite-allowed": {}, "metadata": {},
 	}})
-	if err == nil {
-		t.Fatal("expected error")
-	}
+	assertUsageError(t, err, "MISSING_SECRET")
 }
 
 // --- secret list ---
@@ -270,6 +269,7 @@ func TestSecretGet(t *testing.T) {
 	}
 	assertEqual(t, "action", fake.action, "GetManagedSecret")
 	assertEqual(t, "WorkloadIdentityToken", fake.request["WorkloadIdentityToken"], "eyJ-token")
+	assertEqual(t, "Scope", fake.request["Scope"], "read:user")
 	data := result.Data.(map[string]any)
 	assertEqual(t, "Secret", data["Secret"], "real-secret")
 }
@@ -321,6 +321,7 @@ func TestOAuth2Acquire(t *testing.T) {
 		"scopes":                  {Strings: []string{"read:user"}, Changed: true},
 		"return-url":              {String: "https://cb.example.com", Changed: true},
 		"custom-state":            {},
+		"custom-parameters":       {String: `[{"Key":"prompt","Value":"consent"}]`, Changed: true},
 		"force-authentication":    {},
 		"session-uri":             {},
 	}})
@@ -330,6 +331,9 @@ func TestOAuth2Acquire(t *testing.T) {
 	assertEqual(t, "action", fake.action, "AcquireOAuth2AccessToken")
 	assertEqual(t, "CredentialProviderId", fake.request["CredentialProviderId"], "agc-oauth")
 	assertEqual(t, "OAuth2Flow", fake.request["OAuth2Flow"], "AUTHORIZATION_CODE")
+	if got, want := fake.request["CustomParameters"], []map[string]string{{"Key": "prompt", "Value": "consent"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("CustomParameters = %#v, want %#v", got, want)
+	}
 	data := result.Data.(map[string]any)
 	assertEqual(t, "SessionStatus", data["SessionStatus"], "IN_PROGRESS")
 }
@@ -350,7 +354,119 @@ func TestOAuth2Complete(t *testing.T) {
 	assertEqual(t, "UserId", fake.request["UserId"], "user-1")
 }
 
+func TestCredentialObjectArrayFlags(t *testing.T) {
+	for _, tc := range []struct {
+		module                           command.Module
+		flag, property, fieldKey, sample string
+	}{
+		{credoauth2acquire.Module(), "custom-parameters", "CustomParameters", "Key", "prompt"},
+		{credsecretset.Module(), "metadata", "Metadata", "Name", "k"},
+		{credprovidercreate.Module(), "provider-config", "Config", "Key", "description"},
+		{credproviderupdate.Module(), "provider-config", "Config", "Key", "description"},
+	} {
+		for _, input := range []struct {
+			name, value string
+			want        []map[string]string
+		}{
+			{"unknown key", fmt.Sprintf(`[{%q:%q,"Value":"v","Extra":"x"}]`, tc.fieldKey, tc.sample), nil},
+			{"null array", `null`, nil},
+			{"null item", fmt.Sprintf(`[{%q:%q,"Value":"v"},null]`, tc.fieldKey, tc.sample), nil},
+			{"missing both members", `[{}]`, nil},
+			{"missing key", `[{"Value":"v"}]`, nil},
+			{"missing value", fmt.Sprintf(`[{%q:%q}]`, tc.fieldKey, tc.sample), nil},
+			{"null key", fmt.Sprintf(`[{%q:null,"Value":"v"}]`, tc.fieldKey), nil},
+			{"null value", fmt.Sprintf(`[{%q:%q,"Value":null}]`, tc.fieldKey, tc.sample), nil},
+			{"numeric value", fmt.Sprintf(`[{%q:%q,"Value":123}]`, tc.fieldKey, tc.sample), nil},
+			{"boolean key", fmt.Sprintf(`[{%q:true,"Value":"v"}]`, tc.fieldKey), nil},
+			{"object value", fmt.Sprintf(`[{%q:%q,"Value":{}}]`, tc.fieldKey, tc.sample), nil},
+			{"array value", fmt.Sprintf(`[{%q:%q,"Value":[]}]`, tc.fieldKey, tc.sample), nil},
+			{"empty array", `[]`, []map[string]string{}},
+			{"empty strings", fmt.Sprintf(`[{%q:%q,"Value":""},{%q:"","Value":"v"}]`, tc.fieldKey, tc.sample, tc.fieldKey),
+				[]map[string]string{{tc.fieldKey: tc.sample, "Value": ""}, {tc.fieldKey: "", "Value": "v"}}},
+		} {
+			t.Run(tc.module.Descriptor.Spec.ID+"/"+input.name, func(t *testing.T) {
+				fake := &fakeCP{}
+				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = rt.Handler.Run(t.Context(), command.Request{
+					Args: []string{"agc-1"},
+					Flags: map[string]command.FlagValue{
+						"scope":  {String: "read:user", Changed: true},
+						"secret": {String: "example", Changed: true},
+						tc.flag:  {String: input.value, Changed: true},
+					},
+				})
+				if input.want != nil {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := fake.request[tc.property]; !reflect.DeepEqual(got, input.want) {
+						t.Errorf("%s = %#v, want %#v", tc.property, got, input.want)
+					}
+					return
+				}
+				failure := assertUsageError(t, err, "INVALID_JSON_FLAG")
+				wantExample := fmt.Sprintf(`{"%s":"...","Value":"..."}`, tc.fieldKey)
+				if failure.Details["Field"] != tc.flag || failure.Details["Stage"] != "request_parse" || !strings.Contains(failure.Hint, wantExample) {
+					t.Errorf("expected flag context and an example with %s, got %+v", wantExample, failure)
+				}
+				if fake.action != "" {
+					t.Fatalf("invalid --%s called %q", tc.flag, fake.action)
+				}
+			})
+		}
+	}
+}
+
+func TestCredentialRejectsExplicitBlankFlagsBeforeCallingAPI(t *testing.T) {
+	for _, tc := range []struct {
+		module command.Module
+		flag   string
+	}{
+		{credsecretset.Module(), "scope"},
+		{credsecretget.Module(), "scope"},
+		{credsecretdelete.Module(), "scope"},
+		{credoauth2complete.Module(), "session-uri"},
+		{credoauth2complete.Module(), "user-id"},
+	} {
+		for _, input := range []struct{ name, value string }{{"empty", ""}, {"spaces", "   "}} {
+			t.Run(tc.module.Descriptor.Spec.ID+"/"+tc.flag+"/"+input.name, func(t *testing.T) {
+				fake := &fakeCP{}
+				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
+				if err != nil {
+					t.Fatal(err)
+				}
+				flags := map[string]command.FlagValue{
+					"scope":                   {String: "read:user", Changed: true},
+					"credential-provider-id":  {String: "agc-1", Changed: true},
+					"workload-identity-token": {String: "token", Changed: true},
+					"user-id":                 {String: "user-1", Changed: true},
+					"secret":                  {String: "example", Changed: true},
+					"session-uri":             {String: "urn:example:session", Changed: true},
+				}
+				flags[tc.flag] = command.FlagValue{String: input.value, Changed: true}
+				_, err = rt.Handler.Run(t.Context(), command.Request{Flags: flags})
+				assertUsageError(t, err, "INVALID_REQUEST_INPUT")
+				if !strings.Contains(err.Error(), "--"+tc.flag) || fake.action != "" {
+					t.Fatalf("--%s %q returned %v and called %q", tc.flag, input.value, err, fake.action)
+				}
+			})
+		}
+	}
+}
+
 // --- helper ---
+func assertUsageError(t *testing.T, err error, want string) *output.Failure {
+	t.Helper()
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.Failure.Code != want || cliErr.ExitCode != output.ExitUsage {
+		t.Fatalf("expected usage error %s, got %v", want, err)
+	}
+	return cliErr.Failure
+}
+
 func assertEqual(t *testing.T, field string, got, want any) {
 	t.Helper()
 	if fmt.Sprint(got) != fmt.Sprint(want) {
