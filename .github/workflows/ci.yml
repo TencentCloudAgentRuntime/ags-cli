@@ -116,7 +116,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS runs once in the consolidated `macos` job below; splitting it
+        # across every channel/shard used five concurrent runners.
+        os: [ubuntu-latest]
         channel: [stable, preview]
         shard: [unit, scenarios]
     env:
@@ -148,14 +150,10 @@ jobs:
         run: bash scripts/ci-tests.sh "$CI_TEST_SHARD"
 
   archive-compatibility:
-    name: Archived Runner Go 1.26 (${{ matrix.os }})
+    name: Archived Runner Go 1.26 (ubuntu-latest)
     needs: changes
     if: needs.changes.outputs.ci == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
@@ -175,14 +173,61 @@ jobs:
 
       - name: Test one-line installer
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            system_bin_mode="$(stat -c '%a' /usr/local/bin)"
-            trap 'sudo chmod "$system_bin_mode" /usr/local/bin' EXIT
-            sudo chmod a-w /usr/local/bin
-            sh scripts/test-install.sh --require-fallback
-          else
-            sh scripts/test-install.sh
-          fi
+          system_bin_mode="$(stat -c '%a' /usr/local/bin)"
+          trap 'sudo chmod "$system_bin_mode" /usr/local/bin' EXIT
+          sudo chmod a-w /usr/local/bin
+          sh scripts/test-install.sh --require-fallback
+
+  macos:
+    name: macOS Tests and Installer
+    needs: changes
+    if: needs.changes.outputs.ci == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select test cache profile
+        run: |
+          mkdir -p build
+          printf '%s\n' "macos-tests" > build/.ci-cache-profile
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+            scripts/ci-tests.sh
+            build/.ci-cache-profile
+
+      # Run both channels sequentially on the single macOS runner so PRs keep
+      # full stable + preview coverage without requesting 5 concurrent runners.
+      - name: Run macOS preview tests
+        env:
+          GOFLAGS: -tags=preview
+        run: |
+          bash scripts/ci-tests.sh unit
+          bash scripts/ci-tests.sh scenarios
+
+      - name: Run macOS stable tests
+        run: |
+          bash scripts/ci-tests.sh unit
+          bash scripts/ci-tests.sh scenarios
+
+      - name: Test one-line installer
+        run: sh scripts/test-install.sh
+
+      - name: Set up Go 1.26 for archive compatibility
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Test archived runner with Go 1.26 (no cloud credentials)
+        run: |
+          go test -v -race ./cmd/internal/patch-e2e -count=1
+          GOFLAGS=-tags=preview go test -v -race ./cmd/internal/patch-e2e -count=1
 
   lint:
     name: Lint
@@ -309,6 +354,7 @@ jobs:
       - changes
       - checks
       - test
+      - macos
       - archive-compatibility
       - lint
       - generator-gate

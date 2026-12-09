@@ -86,6 +86,11 @@ class CIRoutingTest(unittest.TestCase):
                 self.assertTrue(evaluate(changes["outputs"]["ci"], github))
                 self.assertFalse(evaluate(filter_step["if"], github))
 
+    def test_pull_request_triggers_keep_title_and_base_revalidation(self):
+        types = TRIGGERS["pull_request"]["types"]
+        for expected in ("opened", "edited", "synchronize", "reopened"):
+            self.assertIn(expected, types)
+
     def test_test_cache_profiles_are_explicit_and_distinct(self):
         job = CONFIG["jobs"]["test"]
         setup = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-go@"))
@@ -128,6 +133,83 @@ class CIRoutingTest(unittest.TestCase):
             groups.append(re.sub(r"\$\{\{(.*?)\}\}",
                                  lambda m: str(evaluate(m[1], github)), CONFIG["concurrency"]["group"]))
         self.assertEqual(*groups)
+
+
+class MacOSRunnerTest(unittest.TestCase):
+    def steps(self, job):
+        return CONFIG["jobs"][job]["steps"]
+
+    def step(self, job, name):
+        return next(step for step in self.steps(job) if step.get("name") == name)
+
+    def test_exactly_one_macos_runner(self):
+        macos_jobs = [name for name, job in CONFIG["jobs"].items() if job.get("runs-on") == "macos-latest"]
+        # macOS is expensive and slow: one consolidated job, never a matrix.
+        self.assertEqual(macos_jobs, ["macos"])
+        # No job may smuggle macOS back in through a matrix axis.
+        for name, job in CONFIG["jobs"].items():
+            for axis in (job.get("strategy", {}).get("matrix") or {}).values():
+                self.assertNotIn("macos-latest", axis, name)
+
+    def test_linux_jobs_stay_on_linux(self):
+        self.assertEqual(CONFIG["jobs"]["test"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
+        self.assertEqual(CONFIG["jobs"]["archive-compatibility"]["runs-on"], "ubuntu-latest")
+        self.assertNotIn("strategy", CONFIG["jobs"]["archive-compatibility"])
+
+    def test_macos_job_is_required_by_the_gate(self):
+        self.assertIn("macos", CONFIG["jobs"]["ci-gate"]["needs"])
+
+    def test_macos_job_runs_both_channels_and_the_installer(self):
+        job = CONFIG["jobs"]["macos"]
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "needs.changes.outputs.ci == 'true'")
+
+        preview = self.step("macos", "Run macOS preview tests")
+        self.assertEqual(preview["env"]["GOFLAGS"], "-tags=preview")
+        self.assertNotIn("if", preview)
+        self.assertIn("scripts/ci-tests.sh unit", preview["run"])
+        self.assertIn("scripts/ci-tests.sh scenarios", preview["run"])
+
+        stable = self.step("macos", "Run macOS stable tests")
+        self.assertNotIn("if", stable)
+        self.assertIn("scripts/ci-tests.sh unit", stable["run"])
+        self.assertIn("scripts/ci-tests.sh scenarios", stable["run"])
+
+        self.assertIn("scripts/test-install.sh", self.step("macos", "Test one-line installer")["run"])
+
+    def test_macos_job_still_runs_the_go_126_archive_check(self):
+        steps = self.steps("macos")
+        names = [step.get("name") for step in steps]
+        setup_idx = names.index("Set up Go 1.26 for archive compatibility")
+        archive_idx = names.index("Test archived runner with Go 1.26 (no cloud credentials)")
+        self.assertLess(setup_idx, archive_idx)
+        setup = steps[setup_idx]
+        self.assertEqual(setup["with"]["go-version"], "1.26.x")
+        self.assertIs(setup["with"]["cache"], False)
+        archive_lines = [line.strip() for line in steps[archive_idx]["run"].splitlines() if line.strip()]
+        self.assertIn("go test -v -race ./cmd/internal/patch-e2e -count=1", archive_lines)
+        self.assertIn("GOFLAGS=-tags=preview go test -v -race ./cmd/internal/patch-e2e -count=1", archive_lines)
+
+    def test_macos_suite_runs_in_required_order(self):
+        steps = self.steps("macos")
+        checkout_idx = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+        names = [step.get("name") for step in steps]
+        profile_idx = names.index("Select test cache profile")
+        setup_go_idx = names.index("Set up Go")
+        preview_idx = names.index("Run macOS preview tests")
+        stable_idx = names.index("Run macOS stable tests")
+        installer_idx = names.index("Test one-line installer")
+        setup_126_idx = names.index("Set up Go 1.26 for archive compatibility")
+        archive_idx = names.index("Test archived runner with Go 1.26 (no cloud credentials)")
+        self.assertLess(checkout_idx, profile_idx)
+        self.assertLess(profile_idx, setup_go_idx)
+        self.assertLess(setup_go_idx, preview_idx)
+        self.assertLess(preview_idx, stable_idx)
+        self.assertLess(stable_idx, installer_idx)
+        self.assertLess(installer_idx, setup_126_idx)
+        self.assertLess(setup_126_idx, archive_idx)
+        self.assertIn("build/.ci-cache-profile",
+                      steps[setup_go_idx]["with"]["cache-dependency-path"])
 
 
 class CIGateTest(unittest.TestCase):
