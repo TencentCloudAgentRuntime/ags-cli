@@ -10,6 +10,11 @@
   或使用 `-` 从标准输入读取。 (#99)
 
 ### Bug 修复
+- 将配置加载从 `spf13/viper` 替换为直接基于 `go-toml/v2` 的读取实现。默认探测仅读取
+  `~/.agr/config.toml`（忽略非 `.toml` 同名文件、目录、失效软链及非目录父路径），环境
+  变量仅绑定已文档化的 8 个变量，不再响应未文档化的点号别名（如 `AGR_AUTH.*`）。冲突
+  重复键的优先级改为确定性规则（全小写键与嵌套表优先），布尔配置值转为 `"true"`/`"false"`，
+  且非空环境变量覆盖会跳过被覆盖字段的文件类型校验。 (#193)
 - `credential secret set` 和 `credential secret get` 要求提供非空白的 `--scope`。
   `credential secret delete` 会在本地拒绝显式传入的空白 `--scope`，省略时会删除该用户
   所有作用域下的密钥。`credential oauth2 complete` 要求提供非空白的 `--user-id`，并拒绝

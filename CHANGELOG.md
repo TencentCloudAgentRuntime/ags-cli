@@ -15,6 +15,14 @@ All notable changes to this project will be documented in this file.
   or `-` for stdin. (#99)
 
 ### Bug Fixes
+- Replace `spf13/viper` with direct `go-toml/v2` configuration loading. Default
+  discovery now reads only `~/.agr/config.toml` (ignoring non-`.toml` sibling
+  files, directories, broken symlinks, and non-directory parent paths), and
+  environment overrides bind only the eight documented variables instead of
+  undocumented dotted `AGR_AUTH.*` aliases. Conflicting duplicate keys now
+  prefer canonical lowercase keys and nested tables deterministically, boolean
+  config values coerce to `"true"`/`"false"`, and non-empty environment
+  overrides skip file type checks for the overridden field. (#193)
 - Require a non-blank `--scope` on `credential secret set` and `credential secret get`.
   `credential secret delete` rejects an explicitly blank `--scope`. Omit `--scope`
   to delete all scopes for the user. `credential oauth2 complete` requires a

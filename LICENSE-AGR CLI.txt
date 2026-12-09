@@ -142,9 +142,6 @@ Open Source Software Licensed under the MIT:
 --------------------------------------------------------------------
 1. github.com/c-bata/go-prompt
 Copyright (c) 2017 Masashi SHIBATA
-
-2. github.com/spf13/viper
-Copyright (c) 2014 Steve Francia
 Terms of the MIT:
 --------------------------------------------------------------------
 MIT License

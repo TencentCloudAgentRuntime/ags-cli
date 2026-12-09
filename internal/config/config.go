@@ -5,38 +5,39 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/pelletier/go-toml/v2"
-	"github.com/spf13/viper"
 )
 
 // Config is the resolved AGR configuration from defaults, config file, env, and flags.
 type Config struct {
-	Output        string        `mapstructure:"output"`
-	Region        string        `mapstructure:"region"`
-	Domain        string        `mapstructure:"domain"`
-	CloudEndpoint string        `mapstructure:"cloud_endpoint"`
-	Auth          AuthConfig    `mapstructure:"auth"`
-	Sandbox       SandboxConfig `mapstructure:"sandbox"`
+	Output        string        `toml:"output"`
+	Region        string        `toml:"region"`
+	Domain        string        `toml:"domain"`
+	CloudEndpoint string        `toml:"cloud_endpoint"`
+	Auth          AuthConfig    `toml:"auth"`
+	Sandbox       SandboxConfig `toml:"sandbox"`
 }
 
 // AuthConfig holds TencentCloud credentials.
 type AuthConfig struct {
-	SecretID  string `mapstructure:"secret_id"`
-	SecretKey string `mapstructure:"secret_key"`
-	Token     string `mapstructure:"token"`
+	SecretID  string `toml:"secret_id"`
+	SecretKey string `toml:"secret_key"`
+	Token     string `toml:"token"`
 }
 
 // SandboxConfig holds sandbox command defaults.
 type SandboxConfig struct {
-	DefaultUser string `mapstructure:"default_user"`
+	DefaultUser string `toml:"default_user"`
 }
 
 const (
@@ -67,7 +68,51 @@ var (
 	sources        map[string]string
 	configFileUsed string
 	configFileSeen bool
+	// configFileKeys holds the config file keys that were present, so an
+	// explicitly empty value still reports its provenance like viper.InConfig.
+	configFileKeys map[string]bool
 )
+
+// configField describes one recognized config file key, the environment
+// variable that overrides it, and where its value lands in Config.
+type configField struct {
+	table  string
+	name   string
+	env    string
+	target func(*Config) *string
+}
+
+// key is the dotted config file key, which is also the configFileKeys entry.
+func (f configField) key() string {
+	if f.table == "" {
+		return f.name
+	}
+	return f.table + "." + f.name
+}
+
+func (f configField) fileValue(normalized map[string]any) (any, bool) {
+	if f.table != "" {
+		table, _ := normalized[f.table].(map[string]any)
+		if value, ok := table[f.name]; ok {
+			return value, true
+		}
+	}
+	value, ok := normalized[f.key()]
+	return value, ok
+}
+
+// configFields lists the recognized config file keys in decode order. Any other
+// key is ignored, matching viper's behavior with unknown keys.
+var configFields = []configField{
+	{table: "", name: "output", env: "AGR_OUTPUT", target: func(c *Config) *string { return &c.Output }},
+	{table: "", name: "region", env: "AGR_REGION", target: func(c *Config) *string { return &c.Region }},
+	{table: "", name: "domain", env: "AGR_DOMAIN", target: func(c *Config) *string { return &c.Domain }},
+	{table: "", name: "cloud_endpoint", env: "AGR_CLOUD_ENDPOINT", target: func(c *Config) *string { return &c.CloudEndpoint }},
+	{table: "auth", name: "secret_id", env: "TENCENTCLOUD_SECRET_ID", target: func(c *Config) *string { return &c.Auth.SecretID }},
+	{table: "auth", name: "secret_key", env: "TENCENTCLOUD_SECRET_KEY", target: func(c *Config) *string { return &c.Auth.SecretKey }},
+	{table: "auth", name: "token", env: "TENCENTCLOUD_TOKEN", target: func(c *Config) *string { return &c.Auth.Token }},
+	{table: "sandbox", name: "default_user", env: "AGR_SANDBOX_DEFAULT_USER", target: func(c *Config) *string { return &c.Sandbox.DefaultUser }},
+}
 
 var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
@@ -76,65 +121,165 @@ func SetConfigFile(path string) { cfgFile = path }
 
 // Init loads configuration from defaults, file, and environment variables.
 func Init() error {
-	viper.Reset()
-	viper.SetConfigType("toml")
 	configFileUsed = ""
 	configFileSeen = false
+	configFileKeys = nil
 
-	viper.SetDefault("output", "text")
-	viper.SetDefault("region", "")
-	viper.SetDefault("domain", "")
-	viper.SetDefault("cloud_endpoint", "")
-
-	if cfgFile != "" {
-		viper.SetConfigFile(cfgFile)
+	path := cfgFile
+	var data []byte
+	var err error
+	if path == "" {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return fmt.Errorf("failed to get home directory: %w", homeErr)
+		}
+		path = filepath.Join(home, ".agr", "config.toml")
+		data, err = readDefaultConfigFile(path)
 	} else {
-		home, err := os.UserHomeDir()
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return output.WithContext(fmt.Errorf("failed to read config file: %w", err), map[string]any{"Stage": "config_read"})
+	}
+
+	var normalized map[string]any
+	if data != nil {
+		normalized, err = ParseTOML(data)
 		if err != nil {
-			return fmt.Errorf("failed to get home directory: %w", err)
+			return configParseError("config_parse", path, err)
 		}
-		viper.AddConfigPath(filepath.Join(home, ".agr"))
-		viper.SetConfigName("config")
-	}
-
-	viper.SetEnvPrefix("AGR")
-	viper.AutomaticEnv()
-	_ = viper.BindEnv("output", "AGR_OUTPUT")
-	_ = viper.BindEnv("region", "AGR_REGION")
-	_ = viper.BindEnv("domain", "AGR_DOMAIN")
-	_ = viper.BindEnv("cloud_endpoint", "AGR_CLOUD_ENDPOINT")
-	_ = viper.BindEnv("auth.secret_id", "TENCENTCLOUD_SECRET_ID")
-	_ = viper.BindEnv("auth.secret_key", "TENCENTCLOUD_SECRET_KEY")
-	_ = viper.BindEnv("auth.token", "TENCENTCLOUD_TOKEN")
-	_ = viper.BindEnv("sandbox.default_user", "AGR_SANDBOX_DEFAULT_USER")
-
-	if err := viper.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			var pathErr *os.PathError
-			if errors.As(err, &pathErr) {
-				return output.WithContext(fmt.Errorf("failed to read config file: %w", err), map[string]any{"Stage": "config_read"})
+		fileKeys := make(map[string]bool, len(configFields))
+		for _, field := range configFields {
+			if _, ok := field.fileValue(normalized); ok {
+				fileKeys[field.key()] = true
 			}
-			return configParseError("config_parse", err)
 		}
+		// File presence and permission warnings apply even if a field fails to decode.
+		configFileSeen = true
+		configFileUsed = path
+		configFileKeys = fileKeys
 	}
-	configFileUsed = viper.ConfigFileUsed()
-	configFileSeen = configFileUsed != ""
 
 	nextCfg := &Config{}
-	if err := viper.Unmarshal(nextCfg); err != nil {
-		return configParseError("config_decode", err)
+	for _, field := range configFields {
+		if value := os.Getenv(field.env); value != "" {
+			*field.target(nextCfg) = value
+			continue
+		}
+		value, ok := field.fileValue(normalized)
+		if !ok {
+			if table, present := normalized[field.table]; field.table != "" && present {
+				if _, isTable := table.(map[string]any); !isTable {
+					return configParseError("config_decode", path, &configFieldError{field: field.table, expected: "table", gotType: fmt.Sprintf("%T", table)})
+				}
+			}
+			continue
+		}
+		text, ok := stringifyConfigValue(value)
+		if !ok {
+			return configParseError("config_decode", path, &configFieldError{field: field.key(), expected: "string", gotType: fmt.Sprintf("%T", value)})
+		}
+		*field.target(nextCfg) = text
 	}
+
 	applyDefaults(nextCfg)
 	cfg = nextCfg
 	initSources()
 	return nil
 }
 
+func readDefaultConfigFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// ParseTOML reads AGR configuration into a map with case-insensitive keys.
+func ParseTOML(data []byte) (map[string]any, error) {
+	var raw map[string]any
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	return normalizeTOMLMap(raw), nil
+}
+
+func normalizeTOMLMap(raw map[string]any) map[string]any {
+	normalized := make(map[string]any, len(raw))
+	keys := slices.Sorted(maps.Keys(raw))
+	// Process exact lowercase spellings last so they win scalar collisions.
+	for _, exact := range [...]bool{false, true} {
+		for _, key := range keys {
+			lower := strings.ToLower(key)
+			if (key == lower) == exact {
+				mergeTOMLEntry(normalized, lower, raw[key])
+			}
+		}
+	}
+	for key, value := range normalized {
+		if table, ok := value.(map[string]any); ok {
+			normalized[key] = normalizeTOMLMap(table)
+		}
+	}
+	return normalized
+}
+
+// Merge tables before folding their child keys so lowercase child keys keep priority.
+func mergeTOMLEntry(dst map[string]any, key string, value any) {
+	if previous, ok := dst[key].(map[string]any); ok {
+		if table, ok := value.(map[string]any); ok {
+			merged := maps.Clone(previous)
+			for name, entry := range table {
+				mergeTOMLEntry(merged, name, entry)
+			}
+			value = merged
+		}
+	}
+	dst[key] = value
+}
+
+func stringifyConfigValue(value any) (string, bool) {
+	switch v := value.(type) {
+	case string:
+		return v, true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case uint64:
+		return strconv.FormatUint(v, 10), true
+	case bool:
+		return strconv.FormatBool(v), true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	default:
+		return "", false
+	}
+}
+
+// configFieldError reports a decoded field of the wrong type. Its message is
+// built from the field path and Go types alone, so it never quotes a value.
+type configFieldError struct {
+	field    string
+	expected string
+	gotType  string
+}
+
+func (e *configFieldError) Error() string {
+	return fmt.Sprintf("field %q expected type '%s', got unconvertible type '%s'", e.field, e.expected, e.gotType)
+}
+
 // A failed load has not registered its secrets with the output redactor. Parser
 // and decoder messages can quote those values, so retain locations, field names
 // and value-free reasons, not input.
-func configParseError(stage string, err error) error {
-	details := map[string]any{"Stage": stage, "Path": ConfigFilePath()}
+func configParseError(stage, path string, err error) error {
+	if path == "" {
+		path = ConfigFilePath()
+	}
+	details := map[string]any{"Stage": stage, "Path": path}
 	var positioned interface{ Position() (int, int) }
 	if errors.As(err, &positioned) {
 		row, column := positioned.Position()
@@ -157,23 +302,11 @@ func configErrorReason(err error) string {
 		reason, _, _ := strings.Cut(strings.TrimPrefix(tomlErr.Error(), "toml: "), ": ")
 		return tomlInputCharacter.ReplaceAllString(reason, "[REDACTED]")
 	}
-	var fieldErr *mapstructure.DecodeError
+	var fieldErr *configFieldError
 	if !errors.As(err, &fieldErr) {
 		return ""
 	}
-	for {
-		var nested *mapstructure.DecodeError
-		if !errors.As(fieldErr.Unwrap(), &nested) {
-			break
-		}
-		fieldErr = nested
-	}
-	// Only the type error is rendered from types alone; others may quote values.
-	var typeErr *mapstructure.UnconvertibleTypeError
-	if errors.As(fieldErr, &typeErr) {
-		return fmt.Sprintf("field %q %s", fieldErr.Name(), typeErr.Error())
-	}
-	return fmt.Sprintf("field %q has an invalid value", fieldErr.Name())
+	return fieldErr.Error()
 }
 
 func initSources() {
@@ -187,24 +320,17 @@ func initSources() {
 		"token":          "",
 		"default_user":   "default",
 	}
-	assignSource("output", []string{"AGR_OUTPUT"}, "output")
-	assignSource("region", []string{"AGR_REGION"}, "region")
-	assignSource("domain", []string{"AGR_DOMAIN"}, "domain")
-	assignSource("cloud_endpoint", []string{"AGR_CLOUD_ENDPOINT"}, "cloud_endpoint")
-	assignSource("secret_id", []string{"TENCENTCLOUD_SECRET_ID"}, "auth.secret_id")
-	assignSource("secret_key", []string{"TENCENTCLOUD_SECRET_KEY"}, "auth.secret_key")
-	assignSource("token", []string{"TENCENTCLOUD_TOKEN"}, "auth.token")
-	assignSource("default_user", []string{"AGR_SANDBOX_DEFAULT_USER"}, "sandbox.default_user")
+	for _, field := range configFields {
+		assignSource(field.name, field.env, field.key())
+	}
 }
 
-func assignSource(key string, envVars []string, configKey string) {
-	for _, envVar := range envVars {
-		if os.Getenv(envVar) != "" {
-			sources[key] = envVar
-			return
-		}
+func assignSource(key, envVar, configKey string) {
+	if os.Getenv(envVar) != "" {
+		sources[key] = envVar
+		return
 	}
-	if viper.InConfig(configKey) {
+	if configFileKeys[configKey] {
 		sources[key] = "config " + configKey
 	}
 }
@@ -238,7 +364,7 @@ func CheckConfigFilePermissions() string {
 }
 
 func configFileContainsCredentials() bool {
-	return viper.InConfig("auth.secret_id") || viper.InConfig("auth.secret_key") || viper.InConfig("auth.token")
+	return configFileKeys["auth.secret_id"] || configFileKeys["auth.secret_key"] || configFileKeys["auth.token"]
 }
 
 // ConfigFilePath returns the active or default config file path.
