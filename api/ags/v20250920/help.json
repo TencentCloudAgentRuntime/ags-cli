@@ -1114,35 +1114,37 @@
         },
         "pre-cache-image-task.list": {
             "short": "List image pre-cache tasks",
-            "long": "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse --next-token with the returned NextToken to fetch another page. Keep filters, page size and --need-total-count unchanged. There is no offset pagination or automatic fetching of all pages.",
+            "long": "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse --max-results to set the page size and --next-token to continue from the returned NextToken. NeedTotalCount defaults to false. Keep filters, page size, and --need-total-count unchanged across pages.\n\nWhen filtering by image, results are ordered by image address and ID in ascending order. If an older cursor for an image filter is invalid, query the first page again without --next-token.",
             "fields": {
                 "Filters": {
-                    "description": "Filters as JSON, @file, or - for stdin. Different filters are ANDed; values within one filter are ORed.",
+                    "description": "Filters as JSON, @file, or - for stdin. Use image for a case-insensitive literal left-prefix match. Other supported filters match exact values. Filter names are case-sensitive. Values are ORed within a filter and filters are ANDed.",
                     "inputs": {
                         "filters": {
                             "usage": "Filters as JSON array, @file, or - for stdin",
                             "format": "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
                             "fields": [
-                                "Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type",
-                                "image: literal substring match; the other supported names match exact values",
-                                "Values: values ORed within the same filter; names are case-sensitive"
+                                "Name: pre-cache-image-id, pre-cache-image-repository-id, image, image-digest, image-registry-type, status, source-type",
+                                "image: case-insensitive literal left-prefix match with up to 5 values. Results are ordered by image address and ID in ascending order.",
+                                "pre-cache-image-repository-id: exact repository ID match. Other supported names besides image also match exact values.",
+                                "Values: values are ORed within a filter. Filters are ANDed. Names are case-sensitive.",
+                                "If an older image cursor is rejected, requery the first page without --next-token."
                             ]
                         }
                     }
                 },
                 "MaxResults": {
-                    "description": "Page size from 1 to 100; service default is 20.",
+                    "description": "Cursor pagination page size from 1 to 100 (default 20).",
                     "inputs": {
                         "max-results": {
-                            "usage": "Page size from 1 to 100 (service default: 20)"
+                            "usage": "Cursor pagination page size from 1 to 100 (default: 20)"
                         }
                     }
                 },
                 "NextToken": {
-                    "description": "Cursor returned by the previous page; keep other request parameters unchanged.",
+                    "description": "Cursor returned by the previous page. Keep filters, page size, and the total-count option unchanged.",
                     "inputs": {
                         "next-token": {
-                            "usage": "Pagination cursor from NextToken; keep filters, page size and total-count option unchanged"
+                            "usage": "Cursor from NextToken (cursor pagination only)"
                         }
                     }
                 },
@@ -1150,7 +1152,7 @@
                     "description": "Include the exact total count (default false).",
                     "inputs": {
                         "need-total-count": {
-                            "usage": "Include TotalCount in the response; keep the same value on subsequent pages"
+                            "usage": "Include TotalCount (default: false)"
                         }
                     }
                 }

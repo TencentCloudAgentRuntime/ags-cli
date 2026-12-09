@@ -1153,5 +1153,88 @@
         }
       }
     }
+  },
+  {
+    "op": "test",
+    "path": "/commands/pre-cache-image-task.list/long",
+    "value": "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse --max-results to set the page size and --next-token to continue from the returned NextToken. NeedTotalCount defaults to false. Keep filters, page size, and --need-total-count unchanged across pages.\n\nWhen filtering by image, results are ordered by image address and ID in ascending order. If an older cursor for an image filter is invalid, query the first page again without --next-token."
+  },
+  {
+    "op": "replace",
+    "path": "/commands/pre-cache-image-task.list/long",
+    "value": "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse either standard pagination (--offset/--limit) or cursor pagination (--max-results/--next-token). The modes are mutually exclusive. JSON null in these fields and an empty NextToken count as omitted when selecting a mode.\n\nExplicitly pass --offset (including --offset 0) or --limit to use standard pagination. Offset is at least 0 and defaults to 0. Limit is 1 to 100 and defaults to 20. NextToken is an empty string (\"\"). NeedTotalCount defaults to true. Pass --need-total-count=false to omit TotalCount.\n\nCursor pagination is the default when no pagination parameters are passed. Use --max-results to set the page size and --next-token to continue from the returned NextToken. NeedTotalCount defaults to false. Keep filters, page size, and --need-total-count unchanged across pages.\n\nWhen filtering by image, results are ordered by image address and ID in ascending order. If an older cursor for an image filter is invalid, query the first page again without --next-token."
+  },
+  {
+    "op": "test",
+    "path": "/commands/pre-cache-image-task.list/fields/NeedTotalCount",
+    "value": {
+      "description": "Include the exact total count (default false).",
+      "inputs": {
+        "need-total-count": {
+          "usage": "Include TotalCount (default: false)"
+        }
+      }
+    }
+  },
+  {
+    "op": "replace",
+    "path": "/commands/pre-cache-image-task.list/fields/NeedTotalCount",
+    "value": {
+      "description": "Include the exact total count. Defaults to false in cursor mode and true in standard mode. An explicit false omits TotalCount.",
+      "inputs": {
+        "need-total-count": {
+          "usage": "Include TotalCount (default: true in standard mode, false in cursor mode)"
+        }
+      }
+    }
+  },
+  {
+    "op": "test",
+    "path": "/commands/pre-cache-image-task.list/examples",
+    "value": [
+      "agr pre-cache-image-task list -o text",
+      "agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json",
+      "agr pre-cache-image-task list --max-results 20 --need-total-count -o json",
+      "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json",
+      "agr pre-cache-image-task list --filters @filters.json -o json"
+    ]
+  },
+  {
+    "op": "replace",
+    "path": "/commands/pre-cache-image-task.list/examples",
+    "value": [
+      "agr pre-cache-image-task list -o text",
+      "agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json",
+      "agr pre-cache-image-task list --offset 0 --limit 20 -o json",
+      "agr pre-cache-image-task list --offset 20 --limit 20 -o json",
+      "agr pre-cache-image-task list --offset 0 --need-total-count=false -o json",
+      "agr pre-cache-image-task list --max-results 20 --need-total-count -o json",
+      "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json",
+      "agr pre-cache-image-task list --filters @filters.json -o json"
+    ]
+  },
+  {
+    "op": "add",
+    "path": "/commands/pre-cache-image-task.list/fields/Offset",
+    "value": {
+      "description": "Standard pagination offset of 0 or greater (default 0). Explicit 0 activates standard pagination.",
+      "inputs": {
+        "offset": {
+          "usage": "Standard pagination offset (default: 0, minimum: 0)"
+        }
+      }
+    }
+  },
+  {
+    "op": "add",
+    "path": "/commands/pre-cache-image-task.list/fields/Limit",
+    "value": {
+      "description": "Standard pagination page size from 1 to 100 (default 20).",
+      "inputs": {
+        "limit": {
+          "usage": "Standard pagination page size from 1 to 100 (default: 20)"
+        }
+      }
+    }
   }
 ]

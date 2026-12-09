@@ -10,6 +10,12 @@ All notable changes to this project will be documented in this file.
   preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`
   to disable idle cleanup, or a duration to set a custom idle lifetime.
   `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
+- Use standard pagination with `--offset` and `--limit` in preview
+  `pre-cache-image-task list` while the public API sync is pending. Standard
+  pages include `TotalCount` by default and return an empty `NextToken`. Help
+  in both channels documents exact `pre-cache-image-repository-id` filtering, the
+  case-insensitive literal `image` prefix match, ascending image address and
+  ID order, and how to restart from page one after an older cursor fails. (#191)
 - Pass custom OAuth2 parameters to `credential oauth2 acquire` with
   `--custom-parameters` as an inline JSON array of `Key`/`Value` objects, `@file`,
   or `-` for stdin. (#99)

@@ -5543,26 +5543,28 @@
           {
             "Description": "Filters as JSON array, @file, or - for stdin",
             "Fields": [
-              "Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type",
-              "image: literal substring match; the other supported names match exact values",
-              "Values: values ORed within the same filter; names are case-sensitive"
+              "Name: pre-cache-image-id, pre-cache-image-repository-id, image, image-digest, image-registry-type, status, source-type",
+              "image: case-insensitive literal left-prefix match with up to 5 values. Results are ordered by image address and ID in ascending order.",
+              "pre-cache-image-repository-id: exact repository ID match. Other supported names besides image also match exact values.",
+              "Values: values are ORed within a filter. Filters are ANDed. Names are case-sensitive.",
+              "If an older image cursor is rejected, requery the first page without --next-token."
             ],
             "Format": "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
             "Name": "filters",
             "Type": "json"
           },
           {
-            "Description": "Page size from 1 to 100 (service default: 20)",
+            "Description": "Cursor pagination page size from 1 to 100 (default: 20)",
             "Name": "max-results",
             "Type": "integer"
           },
           {
-            "Description": "Pagination cursor from NextToken; keep filters, page size and total-count option unchanged",
+            "Description": "Cursor from NextToken (cursor pagination only)",
             "Name": "next-token",
             "Type": "string"
           },
           {
-            "Description": "Include TotalCount in the response; keep the same value on subsequent pages",
+            "Description": "Include TotalCount (default: false)",
             "Name": "need-total-count",
             "Type": "bool"
           },

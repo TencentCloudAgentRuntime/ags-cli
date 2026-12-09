@@ -8120,11 +8120,15 @@
         "Examples": [
           "agr pre-cache-image-task list -o text",
           "agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json",
+          "agr pre-cache-image-task list --offset 0 --limit 20 -o json",
+          "agr pre-cache-image-task list --offset 20 --limit 20 -o json",
+          "agr pre-cache-image-task list --offset 0 --need-total-count=false -o json",
           "agr pre-cache-image-task list --max-results 20 --need-total-count -o json",
           "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '\u003ctoken\u003e' -o json",
           "agr pre-cache-image-task list --filters @filters.json -o json"
         ],
         "Failures": [
+          "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "REQUEST_FLAG_CONFLICT",
@@ -8138,28 +8142,40 @@
           {
             "Description": "Filters as JSON array, @file, or - for stdin",
             "Fields": [
-              "Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type",
-              "image: literal substring match; the other supported names match exact values",
-              "Values: values ORed within the same filter; names are case-sensitive"
+              "Name: pre-cache-image-id, pre-cache-image-repository-id, image, image-digest, image-registry-type, status, source-type",
+              "image: case-insensitive literal left-prefix match with up to 5 values. Results are ordered by image address and ID in ascending order.",
+              "pre-cache-image-repository-id: exact repository ID match. Other supported names besides image also match exact values.",
+              "Values: values are ORed within a filter. Filters are ANDed. Names are case-sensitive.",
+              "If an older image cursor is rejected, requery the first page without --next-token."
             ],
             "Format": "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
             "Name": "filters",
             "Type": "json"
           },
           {
-            "Description": "Page size from 1 to 100 (service default: 20)",
+            "Description": "Cursor pagination page size from 1 to 100 (default: 20)",
             "Name": "max-results",
             "Type": "integer"
           },
           {
-            "Description": "Pagination cursor from NextToken; keep filters, page size and total-count option unchanged",
+            "Description": "Cursor from NextToken (cursor pagination only)",
             "Name": "next-token",
             "Type": "string"
           },
           {
-            "Description": "Include TotalCount in the response; keep the same value on subsequent pages",
+            "Description": "Include TotalCount (default: true in standard mode, false in cursor mode)",
             "Name": "need-total-count",
             "Type": "bool"
+          },
+          {
+            "Description": "Standard pagination offset (default: 0, minimum: 0)",
+            "Name": "offset",
+            "Type": "integer"
+          },
+          {
+            "Description": "Standard pagination page size from 1 to 100 (default: 20)",
+            "Name": "limit",
+            "Type": "integer"
           },
           {
             "Description": "Complete request body as JSON, @file, or - for stdin",
@@ -8184,6 +8200,10 @@
               "CliFlag": "filters",
               "Type": "array"
             },
+            "Limit": {
+              "CliFlag": "limit",
+              "Type": "integer"
+            },
             "MaxResults": {
               "CliFlag": "max-results",
               "Type": "integer"
@@ -8195,6 +8215,10 @@
             "NextToken": {
               "CliFlag": "next-token",
               "Type": "string"
+            },
+            "Offset": {
+              "CliFlag": "offset",
+              "Type": "integer"
             }
           },
           "Type": "object"

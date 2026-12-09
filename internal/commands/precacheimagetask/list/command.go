@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"text/tabwriter"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
@@ -16,6 +17,10 @@ import (
 func Module() command.Module {
 	api := APIDescriptor()
 	spec := api.CommandSpec()
+	offsetPagination := supportsOffsetPagination(api)
+	if offsetPagination {
+		spec.Failures = []string{"INVALID_PAGINATION"}
+	}
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,
@@ -31,6 +36,11 @@ func Module() command.Module {
 				request, err := builder.Build(req)
 				if err != nil {
 					return nil, err
+				}
+				if offsetPagination {
+					if err := validatePaginationRequest(request); err != nil {
+						return nil, err
+					}
 				}
 				result, err := executor.Execute(ctx, request)
 				if err != nil {
@@ -49,6 +59,12 @@ func Module() command.Module {
 			})}, nil
 		},
 	}
+}
+
+func supportsOffsetPagination(api apicli.APIDescriptor) bool {
+	return slices.ContainsFunc(api.Fields, func(field apicli.FieldSpec) bool {
+		return field.Name == "Offset" || field.Name == "Limit"
+	})
 }
 
 func renderList(w io.Writer, response apivalue.Object, items []apivalue.Object) {

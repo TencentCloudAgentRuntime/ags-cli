@@ -10686,3 +10686,51 @@ coverage:
   - entry: /objects/TokenHubSource/usage
     scenario: harness.lifecycle
     assertions: [provider.create]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/@exists
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/disabled
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/document
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.no-total, precache.list.cursor, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/example
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/member
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/name
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/required
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.cursor]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Limit/type
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/@exists
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/disabled
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/document
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.no-total, precache.list.cursor, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/example
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/member
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/name
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/required
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.cursor]
+  - entry: /objects/DescribePreCacheImageListRequest/members/Offset/type
+    scenario: precache.list-pagination
+    assertions: [precache.list.offset, precache.list.validation]

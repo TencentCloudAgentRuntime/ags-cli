@@ -591,5 +591,29 @@
         }
       }
     }
+  },
+  {
+    "op": "add",
+    "path": "/actions/DescribePreCacheImageList/fields/Offset",
+    "value": {
+      "inputs": [
+        {
+          "flag": "offset",
+          "type": "int"
+        }
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/actions/DescribePreCacheImageList/fields/Limit",
+    "value": {
+      "inputs": [
+        {
+          "flag": "limit",
+          "type": "int"
+        }
+      ]
+    }
   }
 ]
