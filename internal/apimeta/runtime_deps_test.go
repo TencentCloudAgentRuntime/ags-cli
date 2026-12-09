@@ -23,34 +23,40 @@ var runtimeForbidden = []string{
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch",
 }
 
-func envWithoutGOFLAGS() []string {
+var runtimeTargetOSes = []string{"linux", "darwin", "windows"}
+
+func envForGoList(goos string) []string {
 	env := os.Environ()
-	filtered := make([]string, 0, len(env))
+	filtered := make([]string, 0, len(env)+1)
 	for _, entry := range env {
-		if strings.HasPrefix(entry, "GOFLAGS=") {
+		if strings.HasPrefix(entry, "GOFLAGS=") || strings.HasPrefix(entry, "GOOS=") {
 			continue
 		}
 		filtered = append(filtered, entry)
 	}
-	return filtered
+	return append(filtered, "GOOS="+goos)
 }
 
-func goListDeps(t *testing.T, tags string, format string, importPath string) []string {
+func goListDeps(t *testing.T, goos, tags, format, importPath string) []string {
 	t.Helper()
-	// Always pass -tags (empty string for stable) and clear GOFLAGS so running
-	// tests under GOFLAGS=-tags=preview still verifies both channels distinctly.
+	// Always pass -tags (empty string for stable), clear GOFLAGS, and pin GOOS
+	// so tests check every shipped OS and channel regardless of host/CI env.
 	args := []string{"list", "-tags", tags, "-deps"}
 	if format != "" {
 		args = append(args, "-f", format)
 	}
 	args = append(args, importPath)
 	cmd := exec.Command("go", args...)
-	cmd.Env = envWithoutGOFLAGS()
+	cmd.Env = envForGoList(goos)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go %s: %v", strings.Join(args, " "), err)
+		t.Fatalf("GOOS=%s go %s: %v", goos, strings.Join(args, " "), err)
 	}
-	return strings.Split(strings.TrimSpace(string(out)), "\n")
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "\n")
 }
 
 func matchesForbidden(dep, forbidden string) bool {
@@ -60,61 +66,66 @@ func matchesForbidden(dep, forbidden string) bool {
 // TestRuntimeMetadataPackageStaysLean guards the split that keeps JSON patch,
 // YAML decoding, and all non-stdlib dependencies out of internal/apimeta.
 func TestRuntimeMetadataPackageStaysLean(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		tags string
-	}{
-		{name: "stable", tags: ""},
-		{name: "preview", tags: "preview"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			lines := goListDeps(t, tc.tags, "{{.ImportPath}} {{.Standard}}", runtimePkg)
-			seenSelf := false
-			for _, line := range lines {
-				if line == "" {
-					continue
+	for _, goos := range runtimeTargetOSes {
+		for _, tc := range []struct {
+			name string
+			tags string
+		}{
+			{name: "stable", tags: ""},
+			{name: "preview", tags: "preview"},
+		} {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				lines := goListDeps(t, goos, tc.tags, "{{.ImportPath}} {{.Standard}}", runtimePkg)
+				seenSelf := false
+				for _, line := range lines {
+					pkg, std, ok := strings.Cut(line, " ")
+					if !ok {
+						t.Fatalf("unexpected go list line %q", line)
+					}
+					if pkg == runtimePkg {
+						seenSelf = true
+						continue
+					}
+					if std != "true" {
+						t.Errorf("%s (%s/%s) depends on non-stdlib package %s", runtimePkg, goos, tc.name, pkg)
+					}
 				}
-				pkg, std, ok := strings.Cut(line, " ")
-				if !ok {
-					t.Fatalf("unexpected go list line %q", line)
+				if !seenSelf {
+					t.Fatalf("go list output for %s (%s/%s) did not include %s", runtimePkg, goos, tc.name, runtimePkg)
 				}
-				if pkg == runtimePkg {
-					seenSelf = true
-					continue
-				}
-				if std != "true" {
-					t.Errorf("%s (%s) depends on non-stdlib package %s", runtimePkg, tc.name, pkg)
-				}
-			}
-			if !seenSelf {
-				t.Fatalf("go list output for %s (%s) did not include %s", runtimePkg, tc.name, runtimePkg)
-			}
-		})
+			})
+		}
 	}
 }
 
 // TestCLIBinaryStaysLean asserts the forbidden-dependency boundary at cmd/agr,
-// matching both exact paths and slash-delimited subpackages.
+// matching both exact paths and slash-delimited subpackages across all OS targets.
 func TestCLIBinaryStaysLean(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		tags string
-	}{
-		{name: "stable", tags: ""},
-		{name: "preview", tags: "preview"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			deps := goListDeps(t, tc.tags, "", cliCmd)
-			if len(deps) == 0 {
-				t.Fatalf("go list returned no dependencies for %s (%s)", cliCmd, tc.name)
-			}
-			for _, dep := range deps {
-				for _, forbidden := range runtimeForbidden {
-					if matchesForbidden(dep, forbidden) {
-						t.Errorf("%s (%s) depends on forbidden package %s (matched %s)", cliCmd, tc.name, dep, forbidden)
+	for _, goos := range runtimeTargetOSes {
+		for _, tc := range []struct {
+			name string
+			tags string
+		}{
+			{name: "stable", tags: ""},
+			{name: "preview", tags: "preview"},
+		} {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				deps := goListDeps(t, goos, tc.tags, "", cliCmd)
+				seenSelf := false
+				for _, dep := range deps {
+					if dep == cliCmd {
+						seenSelf = true
+					}
+					for _, forbidden := range runtimeForbidden {
+						if matchesForbidden(dep, forbidden) {
+							t.Errorf("%s (%s/%s) depends on forbidden package %s (matched %s)", cliCmd, goos, tc.name, dep, forbidden)
+						}
 					}
 				}
-			}
-		})
+				if !seenSelf {
+					t.Fatalf("go list output for %s (%s/%s) did not include %s", cliCmd, goos, tc.name, cliCmd)
+				}
+			})
+		}
 	}
 }
