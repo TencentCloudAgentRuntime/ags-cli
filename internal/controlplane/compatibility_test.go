@@ -107,7 +107,7 @@ func testContract(t *testing.T) *apimeta.Spec {
 	return contract.Spec
 }
 
-func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
+func TestSyncedContractsUseDynamicTransport(t *testing.T) {
 	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
 		t.Run(string(channel), func(t *testing.T) {
 			contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", channel)
@@ -120,7 +120,19 @@ func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
 				"StartSandboxInstance",
 				"DescribeSandboxInstanceList",
 				"DescribeSandboxInstances",
+				"CreateVolume",
+				"DescribeVolumeList",
+				"UpdateVolume",
+				"DeleteVolume",
+				"CreateVolumeTemplate",
+				"DescribeVolumeTemplateList",
+				"UpdateVolumeTemplate",
+				"DeleteVolumeTemplate",
 			} {
+				if _, ok := contract.Spec.Actions[action]; !ok {
+					t.Errorf("%s is missing from the %s contract", action, channel)
+					continue
+				}
 				if !needsDynamic(contract.Spec, action) {
 					t.Errorf("%s selected typed transport for a contract the current SDK cannot represent", action)
 				}

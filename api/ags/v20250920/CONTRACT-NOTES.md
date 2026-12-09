@@ -1,5 +1,69 @@
 # AGS v20250920 contract notes
 
+The canonical `api/ags/v20250920/api.json` (MD5
+`d53c42a5c5c4314bf9376ad3953dad30`) includes the published Volume and
+VolumeTemplate contract and the `StartSandboxInstance` and WAA updates from #207.
+
+## Volume and VolumeTemplate public contract (#190)
+
+The snapshot supplies eight Volume and VolumeTemplate actions and 26 objects.
+Stable records the actions as `raw_only`. The `agr volume` and
+`agr volume-template` management commands remain preview-only.
+
+The public create responses declare only `RequestId`. Preview preserves the
+backend create response members `CreateVolumeResponse.Volume` and
+`CreateVolumeTemplateResponse.VolumeTemplate` through two additive operations.
+Retire each response operation and its coverage bindings when the public
+snapshot declares the matching member.
+
+- The public `CreateVolumeRequest` omits `SourceVolumeId`. The preview
+  `volume create` command rejects it locally as an unknown request member.
+- The canonical [`CreateVolumeTemplateRequest.VolumeNamePattern`][tccli-create-template-name]
+  keeps upstream `required: false`. The preview API overlay retains the
+  required field for `volume-template create` in help, schema and local
+  missing-input validation. The pattern must contain exactly one
+  `${reuse_key}` and fit within 256 characters. The derived volume name is
+  limited to 128 characters. [`VolumeTemplate.VolumeNamePattern`][tccli-template-name]
+  documents these limits.
+  When upstream `tccli` marks `CreateVolumeTemplateRequest.VolumeNamePattern`
+  as `required: true`, `apipatch rebase` marks the preview replacement
+  `OBSOLETE`. Remove both `test` guards and the `replace` operation from
+  `api/ags/v20250920/api.patch.json` together with the
+  `/objects/CreateVolumeTemplateRequest/members/VolumeNamePattern/required`
+  binding in `api/ags/v20250920/e2e-coverage.yaml`, update the matching
+  `required: false` notes in `api/ags/v20250920/help.patch.json` and this file,
+  and rerun `go run ./cmd/internal/cobragen`.
+- [`CreateVolumeTemplateRequest.DefaultCapacity`][tccli-create-template-capacity]
+  describes a reserved field with no effect for COS or CFS.
+  [`VolumeTemplate.DefaultCapacity`][tccli-template-capacity] documents the
+  AgentCBS compatibility field as a positive integer with a Gi suffix and no
+  leading zeros. Creation uses `StorageSpec.AgentCbs.Capacity`. If both
+  capacity fields are supplied, their values must match. An update changes
+  capacity for newly derived volumes. Reused volumes keep their capacity.
+- [`Volume.StorageType`][tccli-volume-type] and
+  [`VolumeTemplate.StorageType`][tccli-template-type] list `Cos`, `Cfs` and
+  `AgentCbs`. Preview help and schema use these case-sensitive request values.
+  Signed loopback tests verify all three request shapes, including
+  `--storage-type AgentCbs` with the `AgentCbs` payload member. Existing live
+  provisioning evidence covers COS and CFS. Live `AgentCbs` provisioning
+  remains unverified. The upstream [volume create prose][tccli-create-volume-type]
+  lists `Cos` and `Cfs`, and the [template create prose][tccli-create-template-type]
+  spells the data disk backend `AgentCBS`.
+- Public response fields marked `value_allowed_null: true` can carry JSON null.
+  `CreatedAt` and `UpdatedAt` use RFC 3339 strings when present and non-null.
+  CLI loopback tests cover explicit null passthrough for `MountedInstanceId`,
+  whose public metadata declares `value_allowed_null: false`.
+
+[tccli-ags]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json
+[tccli-create-volume-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3313-L3320
+[tccli-create-template-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3412-L3419
+[tccli-create-template-name]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3421-L3428
+[tccli-create-template-capacity]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3430-L3437
+[tccli-volume-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L10857-L10866
+[tccli-template-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11067-L11076
+[tccli-template-name]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11078-L11087
+[tccli-template-capacity]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11089-L11098
+
 ## Source of the keepalive and log format members
 
 The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,

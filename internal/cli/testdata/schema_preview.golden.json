@@ -12587,7 +12587,9 @@
       {
         "CreatesResource": true,
         "Examples": [
-          "agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole"
+          "agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole",
+          "agr volume create --volume-name agent-workspace-cfs --access-mode ReadWriteMany --storage-type Cfs --storage '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"Path\":\"workspaces/agent\"}}'",
+          "agr volume create --volume-name disk --access-mode ReadWriteOnce --storage-type AgentCbs --storage '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}'"
         ],
         "Failures": [
           "INVALID_USAGE",
@@ -12612,17 +12614,23 @@
             "Type": "string"
           },
           {
-            "Description": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload.",
+            "Description": "Match the storage payload using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
             "Name": "storage-type",
-            "Type": "string"
+            "Type": "string",
+            "Values": [
+              "Cos",
+              "Cfs",
+              "AgentCbs"
+            ]
           },
           {
             "Description": "Concrete storage payload as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type.",
             "Fields": [
               "Cos: existing COS bucket path",
-              "Cfs: existing CFS file system path"
+              "Cfs: existing CFS file system path",
+              "AgentCbs: AgentCBS data disk capacity as a positive integer with a Gi suffix and no leading zeros"
             ],
-            "Format": "{\"Cos\":{\"Endpoint\":\"\u003cendpoint\u003e\",\"BucketName\":\"\u003cbucket\u003e\",\"BucketPath\":\"\u003cpath\u003e\"}} | {\"Cfs\":{\"FileSystemId\":\"\u003ccfs-id\u003e\",\"Path\":\"\u003cpath\u003e\"}}",
+            "Format": "{\"Cos\":{\"Endpoint\":\"\u003cendpoint\u003e\",\"BucketName\":\"\u003cbucket\u003e\",\"BucketPath\":\"\u003cpath\u003e\"}} | {\"Cfs\":{\"FileSystemId\":\"\u003ccfs-id\u003e\",\"Path\":\"\u003cpath\u003e\"}} | {\"AgentCbs\":{\"Capacity\":\"20Gi\"}}",
             "Name": "storage",
             "Type": "json"
           },
@@ -12901,11 +12909,6 @@
             "Type": "string"
           },
           {
-            "Description": "Volume name. Provide either this or --volume-id.",
-            "Name": "volume-name",
-            "Type": "string"
-          },
-          {
             "Description": "Tags as a JSON array, @file, or - for stdin. The list replaces existing tags; [] clears all tags.",
             "Fields": [
               "Key: tag key",
@@ -12914,6 +12917,11 @@
             "Format": "[{\"Key\":\"\u003ckey\u003e\",\"Value\":\"\u003cvalue\u003e\"}]",
             "Name": "tags",
             "Type": "json"
+          },
+          {
+            "Description": "Volume name. Provide either this or --volume-id.",
+            "Name": "volume-name",
+            "Type": "string"
           },
           {
             "Description": "Complete request body as JSON, @file, or - for stdin",
@@ -12988,7 +12996,9 @@
       {
         "CreatesResource": true,
         "Examples": [
-          "agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'"
+          "agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
+          "agr volume-template create --volume-template-name agent-session-cfs --access-mode ReadOnlyMany --reclaim-policy Retain --storage-type Cfs --storage-spec '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"PathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
+          "agr volume-template create --volume-template-name disk --access-mode ReadWriteOnce --reclaim-policy Retain --storage-type AgentCbs --storage-spec '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}' --volume-name-pattern '${reuse_key}'"
         ],
         "Failures": [
           "INVALID_USAGE",
@@ -13021,24 +13031,30 @@
             "Description": "Template storage spec as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type.",
             "Fields": [
               "Cos: COS bucket path pattern; must contain ${reuse_key}",
-              "Cfs: CFS path pattern; must contain ${reuse_key}"
+              "Cfs: CFS path pattern; must contain ${reuse_key}",
+              "AgentCbs: AgentCBS data disk capacity as a positive integer with a Gi suffix and no leading zeros"
             ],
-            "Format": "{\"Cos\":{\"Endpoint\":\"\u003cendpoint\u003e\",\"BucketName\":\"\u003cbucket\u003e\",\"BucketPathPattern\":\"\u003cpattern\u003e\"}} | {\"Cfs\":{\"FileSystemId\":\"\u003ccfs-id\u003e\",\"PathPattern\":\"\u003cpattern\u003e\"}}",
+            "Format": "{\"Cos\":{\"Endpoint\":\"\u003cendpoint\u003e\",\"BucketName\":\"\u003cbucket\u003e\",\"BucketPathPattern\":\"\u003cpattern\u003e\"}} | {\"Cfs\":{\"FileSystemId\":\"\u003ccfs-id\u003e\",\"PathPattern\":\"\u003cpattern\u003e\"}} | {\"AgentCbs\":{\"Capacity\":\"20Gi\"}}",
             "Name": "storage-spec",
             "Type": "json"
           },
           {
-            "Description": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload.",
+            "Description": "Match the storage spec using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
             "Name": "storage-type",
-            "Type": "string"
+            "Type": "string",
+            "Values": [
+              "Cos",
+              "Cfs",
+              "AgentCbs"
+            ]
           },
           {
-            "Description": "Name pattern for derived volumes; must contain ${reuse_key}.",
+            "Description": "Required derived volume name pattern with exactly one ${reuse_key}. The pattern is limited to 256 characters and the derived volume name to 128 characters.",
             "Name": "volume-name-pattern",
             "Type": "string"
           },
           {
-            "Description": "Reserved capacity field; ignored by the COS and CFS backends.",
+            "Description": "Compatibility capacity for AgentCBS. Use StorageSpec.AgentCbs.Capacity for creation. If both are set, they must match. Use a positive integer with a Gi suffix and no leading zeros.",
             "Name": "default-capacity",
             "Type": "string"
           },
@@ -13331,11 +13347,6 @@
             "Type": "string"
           },
           {
-            "Description": "Volume template name. Provide either this or --volume-template-id.",
-            "Name": "volume-template-name",
-            "Type": "string"
-          },
-          {
             "Description": "Tags as a JSON array, @file, or - for stdin. The list replaces existing tags; [] clears all tags.",
             "Fields": [
               "Key: tag key",
@@ -13346,8 +13357,13 @@
             "Type": "json"
           },
           {
-            "Description": "Reserved capacity field; ignored by the COS and CFS backends.",
+            "Description": "Compatibility capacity for subsequently derived AgentCBS volumes. Use a positive integer with a Gi suffix and no leading zeros.",
             "Name": "default-capacity",
+            "Type": "string"
+          },
+          {
+            "Description": "Volume template name. Provide either this or --volume-template-id.",
+            "Name": "volume-template-name",
             "Type": "string"
           },
           {

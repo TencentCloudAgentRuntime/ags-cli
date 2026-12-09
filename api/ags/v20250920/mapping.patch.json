@@ -1,6 +1,16 @@
 [
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/CreateVolume",
+    "value": {
+      "status": "raw_only",
+      "request": "CreateVolumeRequest",
+      "response": "CreateVolumeResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/CreateVolume",
     "value": {
       "command": "volume.create",
@@ -10,7 +20,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/DescribeVolumeList",
+    "value": {
+      "status": "raw_only",
+      "request": "DescribeVolumeListRequest",
+      "response": "DescribeVolumeListResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/DescribeVolumeList",
     "value": {
       "command": "volume.list",
@@ -38,7 +58,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/UpdateVolume",
+    "value": {
+      "status": "raw_only",
+      "request": "UpdateVolumeRequest",
+      "response": "UpdateVolumeResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/UpdateVolume",
     "value": {
       "command": "volume.update",
@@ -48,7 +78,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/DeleteVolume",
+    "value": {
+      "status": "raw_only",
+      "request": "DeleteVolumeRequest",
+      "response": "DeleteVolumeResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/DeleteVolume",
     "value": {
       "command": "volume.delete",
@@ -58,7 +98,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/CreateVolumeTemplate",
+    "value": {
+      "status": "raw_only",
+      "request": "CreateVolumeTemplateRequest",
+      "response": "CreateVolumeTemplateResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/CreateVolumeTemplate",
     "value": {
       "command": "volume-template.create",
@@ -68,7 +118,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/DescribeVolumeTemplateList",
+    "value": {
+      "status": "raw_only",
+      "request": "DescribeVolumeTemplateListRequest",
+      "response": "DescribeVolumeTemplateListResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/DescribeVolumeTemplateList",
     "value": {
       "command": "volume-template.list",
@@ -96,7 +156,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/UpdateVolumeTemplate",
+    "value": {
+      "status": "raw_only",
+      "request": "UpdateVolumeTemplateRequest",
+      "response": "UpdateVolumeTemplateResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/UpdateVolumeTemplate",
     "value": {
       "command": "volume-template.update",
@@ -106,7 +176,17 @@
     }
   },
   {
-    "op": "add",
+    "op": "test",
+    "path": "/actions/DeleteVolumeTemplate",
+    "value": {
+      "status": "raw_only",
+      "request": "DeleteVolumeTemplateRequest",
+      "response": "DeleteVolumeTemplateResponse",
+      "reason": "The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable."
+    }
+  },
+  {
+    "op": "replace",
     "path": "/actions/DeleteVolumeTemplate",
     "value": {
       "command": "volume-template.delete",

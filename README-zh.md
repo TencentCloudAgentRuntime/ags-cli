@@ -704,6 +704,19 @@ agr api call DescribeQuotaOverview --request '{}' -o json \
 
 该配额字段可能不返回。
 
+### 数据卷和存储模板
+
+Preview 构建提供 `agr volume` 和 `agr volume-template`，均支持 `create`、`list`、
+`update`、`delete`。规范 API 快照已同步公开的 8 个 Action 和 26 个对象，Stable
+将这些 Action 标记为 `raw_only`。Preview API 补丁保留两个创建响应字段。
+Preview 创建命令的 `--storage-type` 接受区分大小写的 `Cos`、`Cfs` 和 `AgentCbs`。
+现有线上创建验证覆盖了 COS 和 CFS，`AgentCbs` 的线上创建仍待验证。
+
+规范 `api.json` 保留上游对 `VolumeNamePattern` 的 `required: false` 设置。
+Preview 的 `agr volume-template create` 要求提供 `--volume-name-pattern`，或在
+`--request` 中提供 `VolumeNamePattern`。名称模板必须恰好包含一次 `${reuse_key}`，
+最长 256 个字符，派生数据卷名称最长 128 个字符。
+
 ## 机器可读输出
 
 支持 `-o json` 的命令在 stdout 返回一份 `agr.v1` envelope：
