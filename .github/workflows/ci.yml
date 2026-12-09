@@ -184,14 +184,16 @@ jobs:
     if: needs.changes.outputs.ci == 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
+      - id: checkout
+        uses: actions/checkout@v6
 
       - name: Select test cache profile
         run: |
           mkdir -p build
           printf '%s\n' "macos-tests" > build/.ci-cache-profile
 
-      - name: Set up Go
+      - id: setup-go
+        name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -201,33 +203,49 @@ jobs:
             scripts/ci-tests.sh
             build/.ci-cache-profile
 
-      # Run both channels sequentially on the single macOS runner so PRs keep
-      # full stable + preview coverage without requesting 5 concurrent runners.
-      - name: Run macOS preview tests
+      # Run independent checks sequentially on one macOS runner while keeping
+      # fail-fast-false visibility across shards, channels, and installer checks.
+      - name: Run macOS preview unit tests
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         env:
           GOFLAGS: -tags=preview
-        run: |
-          bash scripts/ci-tests.sh unit
-          bash scripts/ci-tests.sh scenarios
+        run: bash scripts/ci-tests.sh unit
 
-      - name: Run macOS stable tests
-        run: |
-          bash scripts/ci-tests.sh unit
-          bash scripts/ci-tests.sh scenarios
+      - name: Run macOS preview scenario tests
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        env:
+          GOFLAGS: -tags=preview
+        run: bash scripts/ci-tests.sh scenarios
+
+      - name: Run macOS stable unit tests
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        run: bash scripts/ci-tests.sh unit
+
+      - name: Run macOS stable scenario tests
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        run: bash scripts/ci-tests.sh scenarios
 
       - name: Test one-line installer
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: sh scripts/test-install.sh
 
-      - name: Set up Go 1.26 for archive compatibility
+      - id: setup-go-126
+        name: Set up Go 1.26 for archive compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
           cache: false
 
-      - name: Test archived runner with Go 1.26 (no cloud credentials)
-        run: |
-          go test -v -race ./cmd/internal/patch-e2e -count=1
-          GOFLAGS=-tags=preview go test -v -race ./cmd/internal/patch-e2e -count=1
+      - name: Test archived runner with Go 1.26 (stable)
+        if: ${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}
+        run: go test -v -race ./cmd/internal/patch-e2e -count=1
+
+      - name: Test archived runner with Go 1.26 (preview)
+        if: ${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}
+        env:
+          GOFLAGS: -tags=preview
+        run: go test -v -race ./cmd/internal/patch-e2e -count=1
 
   lint:
     name: Lint

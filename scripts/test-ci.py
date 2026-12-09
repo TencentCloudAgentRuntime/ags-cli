@@ -142,14 +142,25 @@ class MacOSRunnerTest(unittest.TestCase):
     def step(self, job, name):
         return next(step for step in self.steps(job) if step.get("name") == name)
 
+    @staticmethod
+    def _contains_macos(value):
+        if isinstance(value, str):
+            return value.lower().startswith("macos")
+        if isinstance(value, list):
+            return any(MacOSRunnerTest._contains_macos(item) for item in value)
+        if isinstance(value, dict):
+            return any(MacOSRunnerTest._contains_macos(item) for item in value.values())
+        return False
+
     def test_exactly_one_macos_runner(self):
-        macos_jobs = [name for name, job in CONFIG["jobs"].items() if job.get("runs-on") == "macos-latest"]
+        macos_jobs = [name for name, job in CONFIG["jobs"].items() if self._contains_macos(job.get("runs-on"))]
         # macOS is expensive and slow: one consolidated job, never a matrix.
         self.assertEqual(macos_jobs, ["macos"])
-        # No job may smuggle macOS back in through a matrix axis.
+        self.assertNotIn("strategy", CONFIG["jobs"]["macos"])
+        # No job may smuggle extra macOS runners via matrix axes or matrix.include.
         for name, job in CONFIG["jobs"].items():
-            for axis in (job.get("strategy", {}).get("matrix") or {}).values():
-                self.assertNotIn("macos-latest", axis, name)
+            matrix = job.get("strategy", {}).get("matrix") or {}
+            self.assertFalse(self._contains_macos(matrix), f"{name} matrix expands macOS runners: {matrix}")
 
     def test_linux_jobs_stay_on_linux(self):
         self.assertEqual(CONFIG["jobs"]["test"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
@@ -159,55 +170,78 @@ class MacOSRunnerTest(unittest.TestCase):
     def test_macos_job_is_required_by_the_gate(self):
         self.assertIn("macos", CONFIG["jobs"]["ci-gate"]["needs"])
 
-    def test_macos_job_runs_both_channels_and_the_installer(self):
+    def test_macos_job_runs_independent_checks_after_shard_failures(self):
         job = CONFIG["jobs"]["macos"]
         self.assertEqual(job["needs"], "changes")
         self.assertEqual(job["if"], "needs.changes.outputs.ci == 'true'")
 
-        preview = self.step("macos", "Run macOS preview tests")
-        self.assertEqual(preview["env"]["GOFLAGS"], "-tags=preview")
-        self.assertNotIn("if", preview)
-        self.assertIn("scripts/ci-tests.sh unit", preview["run"])
-        self.assertIn("scripts/ci-tests.sh scenarios", preview["run"])
-
-        stable = self.step("macos", "Run macOS stable tests")
-        self.assertNotIn("if", stable)
-        self.assertIn("scripts/ci-tests.sh unit", stable["run"])
-        self.assertIn("scripts/ci-tests.sh scenarios", stable["run"])
-
-        self.assertIn("scripts/test-install.sh", self.step("macos", "Test one-line installer")["run"])
+        continue_after_go = "${{ !cancelled() && steps.setup-go.outcome == 'success' }}"
+        continue_after_checkout = "${{ !cancelled() && steps.checkout.outcome == 'success' }}"
+        cases = [
+            ("Run macOS preview unit tests", "-tags=preview", "bash scripts/ci-tests.sh unit", continue_after_go),
+            ("Run macOS preview scenario tests", "-tags=preview", "bash scripts/ci-tests.sh scenarios", continue_after_go),
+            ("Run macOS stable unit tests", None, "bash scripts/ci-tests.sh unit", continue_after_go),
+            ("Run macOS stable scenario tests", None, "bash scripts/ci-tests.sh scenarios", continue_after_go),
+            ("Test one-line installer", None, "sh scripts/test-install.sh", continue_after_checkout),
+        ]
+        for name, goflags, command, expected_if in cases:
+            step = self.step("macos", name)
+            self.assertEqual(step.get("if"), expected_if, name)
+            self.assertEqual(step["run"].strip(), command, name)
+            if goflags is None:
+                self.assertNotIn("GOFLAGS", step.get("env", {}), name)
+            else:
+                self.assertEqual(step["env"]["GOFLAGS"], goflags, name)
 
     def test_macos_job_still_runs_the_go_126_archive_check(self):
         steps = self.steps("macos")
         names = [step.get("name") for step in steps]
         setup_idx = names.index("Set up Go 1.26 for archive compatibility")
-        archive_idx = names.index("Test archived runner with Go 1.26 (no cloud credentials)")
-        self.assertLess(setup_idx, archive_idx)
+        stable_idx = names.index("Test archived runner with Go 1.26 (stable)")
+        preview_idx = names.index("Test archived runner with Go 1.26 (preview)")
+        self.assertLess(setup_idx, stable_idx)
+        self.assertLess(stable_idx, preview_idx)
+
         setup = steps[setup_idx]
+        self.assertEqual(setup.get("id"), "setup-go-126")
+        self.assertEqual(setup.get("if"), "${{ !cancelled() && steps.checkout.outcome == 'success' }}")
         self.assertEqual(setup["with"]["go-version"], "1.26.x")
         self.assertIs(setup["with"]["cache"], False)
-        archive_lines = [line.strip() for line in steps[archive_idx]["run"].splitlines() if line.strip()]
-        self.assertIn("go test -v -race ./cmd/internal/patch-e2e -count=1", archive_lines)
-        self.assertIn("GOFLAGS=-tags=preview go test -v -race ./cmd/internal/patch-e2e -count=1", archive_lines)
+
+        continue_after_126 = "${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}"
+        stable = steps[stable_idx]
+        self.assertEqual(stable.get("if"), continue_after_126)
+        self.assertEqual(stable["run"].strip(), "go test -v -race ./cmd/internal/patch-e2e -count=1")
+        self.assertNotIn("GOFLAGS", stable.get("env", {}))
+
+        preview = steps[preview_idx]
+        self.assertEqual(preview.get("if"), continue_after_126)
+        self.assertEqual(preview["env"]["GOFLAGS"], "-tags=preview")
+        self.assertEqual(preview["run"].strip(), "go test -v -race ./cmd/internal/patch-e2e -count=1")
 
     def test_macos_suite_runs_in_required_order(self):
         steps = self.steps("macos")
         checkout_idx = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(steps[checkout_idx].get("id"), "checkout")
         names = [step.get("name") for step in steps]
         profile_idx = names.index("Select test cache profile")
         setup_go_idx = names.index("Set up Go")
-        preview_idx = names.index("Run macOS preview tests")
-        stable_idx = names.index("Run macOS stable tests")
-        installer_idx = names.index("Test one-line installer")
-        setup_126_idx = names.index("Set up Go 1.26 for archive compatibility")
-        archive_idx = names.index("Test archived runner with Go 1.26 (no cloud credentials)")
-        self.assertLess(checkout_idx, profile_idx)
-        self.assertLess(profile_idx, setup_go_idx)
-        self.assertLess(setup_go_idx, preview_idx)
-        self.assertLess(preview_idx, stable_idx)
-        self.assertLess(stable_idx, installer_idx)
-        self.assertLess(installer_idx, setup_126_idx)
-        self.assertLess(setup_126_idx, archive_idx)
+        self.assertEqual(steps[setup_go_idx].get("id"), "setup-go")
+        ordered = [
+            checkout_idx,
+            profile_idx,
+            setup_go_idx,
+            names.index("Run macOS preview unit tests"),
+            names.index("Run macOS preview scenario tests"),
+            names.index("Run macOS stable unit tests"),
+            names.index("Run macOS stable scenario tests"),
+            names.index("Test one-line installer"),
+            names.index("Set up Go 1.26 for archive compatibility"),
+            names.index("Test archived runner with Go 1.26 (stable)"),
+            names.index("Test archived runner with Go 1.26 (preview)"),
+        ]
+        self.assertEqual(ordered, sorted(ordered))
+        self.assertEqual(len(set(ordered)), len(ordered))
         self.assertIn("build/.ci-cache-profile",
                       steps[setup_go_idx]["with"]["cache-dependency-path"])
 
