@@ -653,6 +653,95 @@ func TestConfigDefaultParentFileIsIgnored(t *testing.T) {
 	assertConfigReadError(t, path, config.Init())
 }
 
+func TestConfigEmptyFileLoadsDefaults(t *testing.T) {
+	isolateConfig(t)
+	path := writeConfig(t, "", 0o600)
+	initOK(t, path)
+
+	if !config.ConfigFileFound() || !config.ConfigFileLoaded() {
+		t.Fatal("an empty config file should be marked found and loaded")
+	}
+	if config.ConfigFilePath() != path {
+		t.Fatalf("ConfigFilePath() = %q, want %q", config.ConfigFilePath(), path)
+	}
+	if got := config.GetOutput(); got != "text" {
+		t.Fatalf("output = %q, want text", got)
+	}
+	if got := config.GetRegion(); got != "ap-guangzhou" {
+		t.Fatalf("region = %q, want ap-guangzhou", got)
+	}
+	if got := config.GetDomain(); got != "tencentags.com" {
+		t.Fatalf("domain = %q, want tencentags.com", got)
+	}
+	if got := config.GetCloudEndpoint(); got != "ags.tencentcloudapi.com" {
+		t.Fatalf("cloud_endpoint = %q, want ags.tencentcloudapi.com", got)
+	}
+	if got := config.GetSource("region"); got != "default" {
+		t.Fatalf("region source = %q, want default", got)
+	}
+	if got := config.GetSource("secret_id"); got != "" {
+		t.Fatalf("secret_id source = %q, want empty", got)
+	}
+	if warning := config.CheckConfigFilePermissions(); warning != "" {
+		t.Fatalf("empty config should not warn about permissions: %q", warning)
+	}
+}
+
+func TestConfigDefaultSymlinkAndBrokenSymlink(t *testing.T) {
+	home := isolateConfig(t)
+	dir := filepath.Join(home, ".agr")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	target := filepath.Join(t.TempDir(), "target.toml")
+	if err := os.WriteFile(target, []byte("region = \"ap-shanghai\"\n\n[auth]\nsecret_id = \"sym-id\"\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(target, 0o644); err != nil {
+			t.Fatalf("chmod target: %v", err)
+		}
+	}
+	linkPath := filepath.Join(dir, "config.toml")
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Skipf("symlink unsupported in this environment: %v", err)
+	}
+
+	initOK(t, "")
+	if !config.ConfigFileFound() || !config.ConfigFileLoaded() {
+		t.Fatal("symlink to regular config file should be found and loaded")
+	}
+	if got := config.GetRegion(); got != "ap-shanghai" {
+		t.Fatalf("region = %q, want ap-shanghai", got)
+	}
+	if got := config.GetSecretID(); got != "sym-id" {
+		t.Fatalf("secret_id = %q, want sym-id", got)
+	}
+	if runtime.GOOS != "windows" {
+		if warning := config.CheckConfigFilePermissions(); !strings.Contains(warning, "chmod 600") {
+			t.Fatalf("expected permission warning for symlink to 0644 credential file, got %q", warning)
+		}
+	}
+
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("remove target: %v", err)
+	}
+	t.Setenv("AGR_REGION", "ap-beijing")
+	initOK(t, "")
+	if config.ConfigFileFound() || config.ConfigFileLoaded() {
+		t.Fatal("broken default symlink should be ignored")
+	}
+	if got := config.GetRegion(); got != "ap-beijing" {
+		t.Fatalf("region = %q, want ap-beijing", got)
+	}
+	if got := config.GetSource("region"); got != "AGR_REGION" {
+		t.Fatalf("region source = %q, want AGR_REGION", got)
+	}
+
+	config.SetConfigFile(linkPath)
+	assertConfigReadError(t, linkPath, config.Init())
+}
+
 func TestConfigUnsearchableDefaultDirIsIgnored(t *testing.T) {
 	requireUnixConfigPermissions(t)
 	home := isolateConfig(t)
