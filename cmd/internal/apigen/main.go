@@ -21,6 +21,7 @@ import (
 	"sort"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 const (
@@ -78,7 +79,7 @@ func metadataChannel(channels []apimeta.Channel) apimeta.Channel {
 }
 
 func loadInputs(apiDir string, channels ...apimeta.Channel) (*apimeta.Spec, *apimeta.Mapping, error) {
-	contract, err := apimeta.LoadContract(apiDir, metadataChannel(channels))
+	contract, err := apimetapatch.LoadContract(apiDir, metadataChannel(channels))
 	if err != nil {
 		return nil, nil, err
 	}

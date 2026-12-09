@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 func TestRegistryChannels(t *testing.T) {
@@ -32,11 +33,11 @@ func testRegistryChannel(t *testing.T, channel string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract, err := apimeta.LoadContract(filepath.Join(root, "api/ags/v20250920"), apimeta.Preview)
+	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api/ags/v20250920"), apimeta.Preview)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stable, err := apimeta.LoadContract(filepath.Join(root, "api/ags/v20250920"), apimeta.Stable)
+	stable, err := apimetapatch.LoadContract(filepath.Join(root, "api/ags/v20250920"), apimeta.Stable)
 	if err != nil {
 		t.Fatal(err)
 	}

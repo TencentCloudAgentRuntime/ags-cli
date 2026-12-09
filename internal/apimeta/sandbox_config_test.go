@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 const sandboxContractDir = "../../api/ags/v20250920"
@@ -33,9 +34,9 @@ var sandboxActions = map[string][2]string{
 	"DescribeSandboxInstances":    {"DescribeSandboxInstancesRequest", "DescribeSandboxInstancesResponse"},
 }
 
-func loadSandboxContract(t *testing.T, channel apimeta.Channel) *apimeta.Contract {
+func loadSandboxContract(t *testing.T, channel apimeta.Channel) *apimetapatch.Contract {
 	t.Helper()
-	contract, err := apimeta.LoadContract(sandboxContractDir, channel)
+	contract, err := apimetapatch.LoadContract(sandboxContractDir, channel)
 	if err != nil {
 		t.Fatalf("load %s contract: %v", channel, err)
 	}
@@ -215,7 +216,7 @@ func TestSandboxPreviewContractMemberMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, err := apimeta.ApplyAPIPatch(base, patch)
+	effective, err := apimetapatch.ApplyAPIPatch(base, patch)
 	if err != nil {
 		t.Fatal(err)
 	}

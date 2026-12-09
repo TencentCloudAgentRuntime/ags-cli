@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
@@ -99,7 +100,7 @@ func TestUnsignedContractRoutesRequestAndResponseDynamically(t *testing.T) {
 
 func testContract(t *testing.T) *apimeta.Spec {
 	t.Helper()
-	contract, err := apimeta.LoadContract("../../api/ags/v20250920", apimeta.Stable)
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func testContract(t *testing.T) *apimeta.Spec {
 func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
 	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
 		t.Run(string(channel), func(t *testing.T) {
-			contract, err := apimeta.LoadContract("../../api/ags/v20250920", channel)
+			contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", channel)
 			if err != nil {
 				t.Fatal(err)
 			}

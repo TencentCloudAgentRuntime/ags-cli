@@ -1,14 +1,16 @@
-package apimeta
+package patch
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func BenchmarkApplyAPIPatch(b *testing.B) {
-	base, err := os.ReadFile("../../api/ags/v20250920/api.json")
+	base, err := os.ReadFile("../../../api/ags/v20250920/api.json")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -35,7 +37,7 @@ func BenchmarkApplyAPIPatch(b *testing.B) {
 func BenchmarkLoadPreviewContract(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := LoadContract("../../api/ags/v20250920", Preview); err != nil {
+		if _, err := LoadContract("../../../api/ags/v20250920", apimeta.Preview); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -1,4 +1,4 @@
-package apimeta
+package patch
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 // Compare each intermediate state and failure against the original whole-document
@@ -160,7 +162,7 @@ func TestApplyAPIPatchChecksSequentialState(t *testing.T) {
 	if err != nil || report.Status != PatchStatusActive {
 		t.Fatalf("report=%v err=%v", report, err)
 	}
-	spec, err := ParseSpec(raw)
+	spec, err := apimeta.ParseSpec(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

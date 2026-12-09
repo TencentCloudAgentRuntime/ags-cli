@@ -18,7 +18,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -230,7 +230,7 @@ func Load(root string, registry Registry, validate bool) (Plan, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		patches[rel+"/api.patch.json"] = patch
-		effective, err := apimeta.ApplyAPIPatch(base, patch)
+		effective, err := apimetapatch.ApplyAPIPatch(base, patch)
 		if err != nil {
 			return plan, err
 		}

@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchcoverage"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchscenarios"
 )
@@ -120,15 +121,15 @@ func findAPIDirs(root string) ([]string, error) {
 }
 
 func checkAPIDir(apiDir string, requireEmpty bool, stdout io.Writer) error {
-	stable, err := apimeta.LoadContract(apiDir, apimeta.Stable)
+	stable, err := apimetapatch.LoadContract(apiDir, apimeta.Stable)
 	if err != nil {
 		return fmt.Errorf("check API directory %s: %w", apiDir, err)
 	}
-	preview, err := apimeta.LoadContract(apiDir, apimeta.Preview)
+	preview, err := apimetapatch.LoadContract(apiDir, apimeta.Preview)
 	if err != nil {
 		return fmt.Errorf("check API directory %s: %w", apiDir, err)
 	}
-	if err := apimeta.ValidateCommandRetention(stable, preview); err != nil {
+	if err := apimetapatch.ValidateCommandRetention(stable, preview); err != nil {
 		return err
 	}
 	spec := preview.Spec
@@ -170,7 +171,7 @@ func runRender(args []string, stdout io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("render does not accept positional arguments")
 	}
-	data, err := apimeta.LoadEffectiveJSON(*apiDir)
+	data, err := apimetapatch.LoadEffectiveJSON(*apiDir)
 	if err != nil {
 		return err
 	}
@@ -205,7 +206,7 @@ func runRebase(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read API patch: %w", err)
 	}
-	report, err := apimeta.EvaluateAPIPatch(upstream, patchData)
+	report, err := apimetapatch.EvaluateAPIPatch(upstream, patchData)
 	if err != nil {
 		return err
 	}
@@ -213,7 +214,7 @@ func runRebase(args []string, stdout io.Writer) error {
 	for _, operation := range report.Operations {
 		fmt.Fprintf(stdout, "[%s] op=%d %s %s: %s\n", operation.Status, operation.Index, operation.Op, operation.Path, operation.Detail)
 	}
-	if report.Status != apimeta.PatchStatusActive {
+	if report.Status != apimetapatch.PatchStatusActive {
 		return fmt.Errorf("API patch requires maintenance: %s", report.Status)
 	}
 	return nil

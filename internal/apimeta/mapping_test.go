@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 func loadCheckedIn(t *testing.T) (*apimeta.Spec, *apimeta.Mapping) {
 	t.Helper()
 	root := filepath.Join("..", "..")
-	contract, err := apimeta.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.BuildChannel)
 	if err != nil {
 		t.Fatal(err)
 	}
