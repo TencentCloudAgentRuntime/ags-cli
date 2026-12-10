@@ -5035,5 +5035,31 @@
       "output": "DescribeModelProviderRevisionListResponse",
       "status": "online"
     }
+  },
+  {
+    "op": "add",
+    "path": "/objects/DescribePreCacheImageListRequest/members/-",
+    "value": {
+      "disabled": false,
+      "document": "<p>偏移量，默认为 0，须 >= 0。显式传入 Offset（含 0）或 Limit 时启用标准分页，不可与 MaxResults/NextToken 同时使用。</p>",
+      "example": "0",
+      "member": "int64",
+      "name": "Offset",
+      "required": false,
+      "type": "int"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/objects/DescribePreCacheImageListRequest/members/-",
+    "value": {
+      "disabled": false,
+      "document": "<p>返回数量，取值范围 [1, 100]，默认为 20。显式传入 Offset 或 Limit 时启用标准分页，不可与 MaxResults/NextToken 同时使用。</p>",
+      "example": "20",
+      "member": "int64",
+      "name": "Limit",
+      "required": false,
+      "type": "int"
+    }
   }
 ]

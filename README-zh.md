@@ -695,7 +695,27 @@ agr pre-cache-image-task create --image "$image" --image-registry-type "$registr
 agr pre-cache-image-task get "$image_digest" --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume -o json
 ```
 
-`pre-cache-image-task list` 列出普通镜像预热任务。查询账号镜像预热并发上限：
+`pre-cache-image-task list` 列出普通镜像预热任务。
+
+标准分页目前由 Preview 构建提供，等待上游公开 API 同步。显式传入
+`--offset`（包括 `--offset 0`）或 `--limit` 即启用标准分页。
+`--offset` 默认 0，须为非负整数。`--limit` 默认 20，取值 1–100。
+这两个参数与 `--max-results`、`--next-token` 互斥。标准分页返回空字符串
+`NextToken`，默认包含 `TotalCount`。传入 `--need-total-count=false` 可省略总数。
+
+```bash
+agr pre-cache-image-task list --offset 0 --limit 20 -o json
+agr pre-cache-image-task list --offset 20 --limit 20 -o json
+```
+
+默认使用游标分页，仅在传入 `--need-total-count` 时返回总数。继续查询时，将返回的
+`NextToken` 传给 `--next-token`，并保持筛选条件、页大小及总数选项一致。
+
+两个渠道的 `image` 筛选均按镜像地址的字面左前缀匹配，忽略大小写，最多传 5 个值。结果按镜像地址、
+再按 ID 升序排列。`pre-cache-image-repository-id` 精确匹配仓库 ID。旧的 `image`
+查询游标失效时，去掉 `--next-token`，从第一页重新查询。
+
+查询账号镜像预热并发上限：
 
 ```bash
 agr api call DescribeQuotaOverview --request '{}' -o json \

@@ -593,10 +593,7 @@ func fixForCLIUsageCode(code string) []string {
 	case "INVALID_ADDRESS":
 		return []string{"Use localhost, 127.0.0.1, ::1, or another valid IP address."}
 	case "INVALID_PAGINATION":
-		return []string{
-			"Use non-negative values for --offset and --limit.",
-			"If --all exceeds Failure.Details.MaxPages, narrow the query with filters or paginate manually with --offset and --limit.",
-		}
+		return []string{"Follow the pagination bounds and supported flag combinations in the failure hint and command help."}
 	case "INVALID_PORT":
 		return []string{"Provide ports in the range 1-65535."}
 	case "INVALID_LOCAL_PATH":

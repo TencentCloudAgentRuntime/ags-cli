@@ -1,5 +1,38 @@
 # AGS v20250920 contract notes
 
+## Image pre-cache list pagination and filters (#191)
+
+The preview overlay follows the 2026-12-03 contract described in
+[TencentCloudAgentRuntime/ags-cli#191][precache-issue] for the same AGS
+`v20250920` service. The canonical `api.json` stays untouched for pagination.
+Only the preview overlay adds `DescribePreCacheImageListRequest.Offset`
+and `.Limit` and exposes their flags. The current Go SDK request has neither
+member. `needsDynamic` selects the signed JSON transport so both fields,
+including explicit `Offset: 0`, reach the service without typed SDK decoding.
+
+In preview, a non-null `Offset` (including zero) or `Limit` selects standard
+pagination. That mode is mutually exclusive with non-null `MaxResults` and
+non-empty, non-null `NextToken`. Standard responses return an empty
+`NextToken`. The service defaults `NeedTotalCount` to true in standard mode
+and false in cursor mode. Explicit false omits `TotalCount`. The CLI forwards
+supplied pagination and total-count fields, including JSON null and empty
+`NextToken` values.
+
+`Filters` is already canonical, so its help updates apply to both channels.
+`image` matches up to five case-insensitive literal prefixes and sorts results
+by image address and ID in ascending order. `pre-cache-image-repository-id`
+matches an exact repository ID. If an older image cursor is rejected, requery
+the first page without it. Signed loopback fixtures verify forwarding the
+filter values and preview pagination fields. The read-only patch coverage
+scenario requires at least two tasks to verify positive offsets.
+
+When upstream tccli publishes both pagination members, sync the exact
+snapshot, fold the flag mapping, help and validation into the common command,
+and retire the corresponding overlay operations and coverage bindings. Retain
+the pagination regressions in both channels and regenerate both schemas.
+
+[precache-issue]: https://github.com/TencentCloudAgentRuntime/ags-cli/issues/191
+
 ## Source of the keepalive and log format members
 
 The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
