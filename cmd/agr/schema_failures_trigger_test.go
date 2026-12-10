@@ -832,6 +832,7 @@ var ruleLaneStdin = map[string]string{
 // placeholder is rejected by command validation, such as a duration string.
 var requestPropertyValueOverrides = map[string]any{
 	"pre-cache-image-cleanup-policy.create/IdleTTL": "24h",
+	"volume-template.create/VolumeNamePattern":      "disk-${reuse_key}",
 }
 
 func ruleLaneKey(code, command string) string { return code + "/" + command }
