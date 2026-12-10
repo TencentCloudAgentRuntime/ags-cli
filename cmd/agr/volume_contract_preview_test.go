@@ -4,12 +4,15 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestPreviewVolumeCommands(t *testing.T) {
@@ -72,6 +75,41 @@ func TestPreviewVolumeTemplateRequiresNamePattern(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Errorf("help omits %q: %s", want, help)
 		}
+	}
+}
+
+func TestPreviewVolumeTemplateRejectsInvalidNamePattern(t *testing.T) {
+	const fields = `"VolumeTemplateName":"disk","AccessMode":"ReadWriteOnce","ReclaimPolicy":"Retain","StorageType":"AgentCbs","StorageSpec":{"AgentCbs":{"Capacity":"20Gi"}}`
+	flags := []string{"--volume-template-name", "disk", "--access-mode", "ReadWriteOnce", "--reclaim-policy", "Retain",
+		"--storage-type", "AgentCbs", "--storage-spec", `{"AgentCbs":{"Capacity":"20Gi"}}`}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected API call %s", r.Header.Get("X-TC-Action"))
+		_, _ = w.Write([]byte(`{"Response":{"RequestId":"unexpected"}}`))
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name, code string
+		args       []string
+	}{
+		{"missing flag", "MISSING_REQUIRED_FLAG", flags},
+		{"missing JSON member", "MISSING_REQUIRED_FLAG", []string{"--request", "{" + fields + "}"}},
+		{"no placeholder flag", "INVALID_REQUEST_JSON", append(slices.Clone(flags), "--volume-name-pattern", "disk")},
+		{"two placeholders flag", "INVALID_REQUEST_JSON", append(slices.Clone(flags), "--volume-name-pattern", "${reuse_key}-${reuse_key}")},
+		{"no placeholder JSON", "INVALID_REQUEST_JSON", []string{"--request", "{" + fields + `,"VolumeNamePattern":"disk"}`}},
+		{"two placeholders JSON", "INVALID_REQUEST_JSON", []string{"--request", "{" + fields + `,"VolumeNamePattern":"${reuse_key}-${reuse_key}"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, stderr, err := runSnapshotCLI(t, server, "", append([]string{"volume-template", "create"}, tc.args...)...)
+			var envelope output.Envelope
+			if exitCodeOf(err) != output.ExitUsage || json.Unmarshal(out, &envelope) != nil || envelope.Failure == nil ||
+				envelope.Failure.Code != tc.code || envelope.Failure.Kind != output.KindUsage {
+				t.Fatalf("want %s with exit 2, got %v\nstdout=%s\nstderr=%s", tc.code, err, out, stderr)
+			}
+			if tc.code == "INVALID_REQUEST_JSON" && !strings.Contains(envelope.Failure.Message, "exactly one ${reuse_key}") {
+				t.Errorf("missing name pattern constraint in %q", envelope.Failure.Message)
+			}
+		})
 	}
 }
 

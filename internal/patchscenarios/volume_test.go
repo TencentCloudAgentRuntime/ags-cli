@@ -304,9 +304,10 @@ exec "$REAL_AGR" "$@"
 		{name: "partial-failure-owned-id", returnedID: probeID, response: partialFailure(probeID), exit: 1},
 		{name: "partial-failure-owned-id-delayed", returnedID: probeID, response: partialFailure(probeID), exit: 1, probeListDelay: 3},
 		{name: "partial-failure-foreign-id", returnedID: existingID, response: partialFailure(existingID), exit: 1},
-		{name: "partial-failure-foreign-id-delayed", returnedID: existingID, response: partialFailure(existingID), exit: 1, probeListDelay: 3},
-		{name: "rejected-request-id", response: rejectedRequestIDOnly, exit: 1, skipCreate: true},
-		{name: "rejected-request-id-delayed", response: rejectedRequestIDOnly, exit: 1, probeListDelay: 3},
+		{name: "partial-failure-foreign-id-delayed", returnedID: existingID, response: partialFailure(existingID), exit: 1, probeListDelay: 6},
+		{name: "partial-failure-foreign-id-without-probe", returnedID: existingID, response: partialFailure(existingID), exit: 1, skipCreate: true, unconfirmed: true},
+		{name: "rejected-request-id", response: rejectedRequestIDOnly, exit: 1, skipCreate: true, unconfirmed: true},
+		{name: "rejected-request-id-delayed", response: rejectedRequestIDOnly, exit: 1, probeListDelay: 6},
 		{name: "request-id-without-resource", response: requestIDOnly, skipCreate: true, unconfirmed: true},
 		{name: "partial-failure-unconfirmed-id", returnedID: probeID, response: partialFailure(probeID), exit: 1, skipCreate: true, unconfirmed: true},
 		{name: "owned-id-retries-busy-delete", returnedID: probeID, deleteError: "ResourceUnavailable"},
@@ -396,8 +397,6 @@ exec "$REAL_AGR" "$@"
 			}
 			want := listByName + deleteCall + listByName
 			switch {
-			case tc.skipCreate:
-				want = strings.Repeat(listByName, 5)
 			case tc.returnedID == probeID && tc.probeListDelay == 3:
 				want = listByID + listByName + listByID + want
 			case tc.returnedID == probeID:

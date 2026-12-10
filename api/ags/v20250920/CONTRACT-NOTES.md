@@ -21,8 +21,9 @@ snapshot declares the matching member.
 - The canonical [`CreateVolumeTemplateRequest.VolumeNamePattern`][tccli-create-template-name]
   keeps upstream `required: false`. The preview API overlay retains the
   required field for `volume-template create` in help, schema and local
-  missing-input validation. The pattern must contain exactly one
-  `${reuse_key}` and fit within 256 characters. The derived volume name is
+  missing-input validation. Before sending the request, the CLI checks that
+  the supplied pattern contains exactly one literal `${reuse_key}`. The
+  pattern is limited to 256 characters and the derived volume name is
   limited to 128 characters. [`VolumeTemplate.VolumeNamePattern`][tccli-template-name]
   documents these limits.
   When upstream `tccli` marks `CreateVolumeTemplateRequest.VolumeNamePattern`

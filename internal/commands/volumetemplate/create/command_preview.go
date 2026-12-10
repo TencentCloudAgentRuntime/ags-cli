@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-// Module renders the full API response in text mode, preserving explicit nulls.
+// Module validates the derived volume name pattern and preserves explicit nulls in text output.
 func Module() command.Module {
 	api := APIDescriptor()
 	module := apicli.NewModule(api)
@@ -22,6 +24,11 @@ func Module() command.Module {
 			request, err := builder.Build(req)
 			if err != nil {
 				return nil, err
+			}
+			pattern, ok := request["VolumeNamePattern"].(string)
+			if !ok || strings.Count(pattern, "${reuse_key}") != 1 {
+				return nil, output.NewUsageError("INVALID_REQUEST_JSON", "VolumeNamePattern must be a string containing exactly one ${reuse_key}",
+					"Pass a pattern such as 'disk-${reuse_key}' with --volume-name-pattern or in the VolumeNamePattern request field.")
 			}
 			result, err := executor.Execute(ctx, request)
 			if err != nil {

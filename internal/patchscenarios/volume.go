@@ -319,7 +319,6 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 		rejectedLocally := err != nil && result.Failure != nil && result.Failure.Kind == "usage" &&
 			result.Data["RequestId"] == nil && result.Failure.Details["RequestId"] == nil
 		if resource := invalid.resource; resource != "" {
-			createSucceeded := err == nil
 			command := strings.TrimSuffix(invalid.command, ".create")
 			idField := resource + "Id"
 			id := cmp.Or(volumeString(volumeObject(result.Data[resource]), idField), volumeResourceID(result, idField))
@@ -327,7 +326,7 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 				rejectedLocally = false
 			}
 			if !rejectedLocally {
-				volumeProbeCleanup(s, command, resource, id, volumeString(invalid.request, resource+"Name"), createSucceeded)
+				volumeProbeCleanup(s, command, resource, id, volumeString(invalid.request, resource+"Name"))
 			}
 		}
 		if err := s.Assert("input.validation", rejectedLocally); err != nil {
@@ -340,7 +339,7 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 // Tests can shorten ownership lookup. The strict runner uses the cleanup deadline.
 var volumeProbeLookupTimeout time.Duration
 
-func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName string, createSucceeded bool) {
+func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName string) {
 	list, setKey, namesField := command+".list", resource+"Set", resource+"Names"
 	idField, idsField, nameField := resource+"Id", resource+"Ids", resource+"Name"
 	s.Cleanup(func(ctx context.Context) error {
@@ -352,7 +351,8 @@ func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName s
 		}
 		var failures []error
 		var idChecked, idForeign, deletedByID, deletedOwned bool
-		emptyPolls := 0
+		// A failed create can leave a resource even when it returned no ID or a foreign ID.
+		// Keep looking for the run-unique name until ownership is established or lookup expires.
 		for backoff := 50 * time.Millisecond; lookupCtx.Err() == nil; backoff = min(2*backoff, time.Second) {
 			if id != "" && !idChecked {
 				// An unexpected create response can contain another resource's ID.
@@ -399,25 +399,13 @@ func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName s
 			if deletedOwned || len(failures) > 0 {
 				break
 			}
-			// A failed create with no owned ID may still have created a probe.
-			if !createSucceeded && (id == "" || idForeign) {
-				emptyPolls++
-				if emptyPolls == 4 {
-					break
-				}
-			}
 			select {
 			case <-lookupCtx.Done():
 			case <-time.After(backoff):
 			}
 		}
 		if err := lookupCtx.Err(); err != nil && !deletedOwned {
-			switch {
-			case createSucceeded:
-				return errors.Join(append(failures, fmt.Errorf("created %s %q never became visible for cleanup: %w", resource, probeName, err))...)
-			case id != "" && !idChecked:
-				return errors.Join(append(failures, fmt.Errorf("could not confirm ownership of %s %q for cleanup: %w", resource, id, err))...)
-			}
+			return errors.Join(append(failures, fmt.Errorf("could not confirm ownership of %s %q before the cleanup deadline: %w", resource, probeName, err))...)
 		}
 		failures = append(failures, volumeAbsent(s, ctx, list, setKey, namesField, probeName))
 		if deletedByID {
