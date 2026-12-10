@@ -47,7 +47,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. (required)", Type: command.FlagString},
+					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce. (required)", Type: command.FlagString},
 				},
 			},
 			{
@@ -55,7 +55,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "reclaim-policy", Flag: "reclaim-policy", Usage: "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. (required)", Type: command.FlagString},
+					{Name: "reclaim-policy", Flag: "reclaim-policy", Usage: "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain. (required)", Type: command.FlagString},
 				},
 			},
 			{
@@ -93,7 +93,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Name:   "StorageRoleArn",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "storage-role-arn", Flag: "storage-role-arn", Usage: "Role ARN used to access the underlying storage.", Type: command.FlagString},
+					{Name: "storage-role-arn", Flag: "storage-role-arn", Usage: "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs.", Type: command.FlagString},
 				},
 			},
 			{

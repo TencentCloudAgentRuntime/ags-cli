@@ -15,10 +15,10 @@
           }
         },
         "AccessMode": {
-          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
           "inputs": {
             "access-mode": {
-              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany."
+              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce."
             }
           }
         },
@@ -230,18 +230,18 @@
           }
         },
         "AccessMode": {
-          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
           "inputs": {
             "access-mode": {
-              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany."
+              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce."
             }
           }
         },
         "ReclaimPolicy": {
-          "description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them.",
+          "description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain.",
           "inputs": {
             "reclaim-policy": {
-              "usage": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them."
+              "usage": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain."
             }
           }
         },
@@ -285,10 +285,10 @@
           }
         },
         "StorageRoleArn": {
-          "description": "Role ARN used to access the underlying storage.",
+          "description": "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs.",
           "inputs": {
             "storage-role-arn": {
-              "usage": "Role ARN used to access the underlying storage."
+              "usage": "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs."
             }
           }
         },

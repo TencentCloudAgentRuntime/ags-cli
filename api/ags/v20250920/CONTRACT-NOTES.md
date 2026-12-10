@@ -43,6 +43,11 @@ snapshot declares the matching member.
 - [`Volume.StorageType`][tccli-volume-type] and
   [`VolumeTemplate.StorageType`][tccli-template-type] list `Cos`, `Cfs` and
   `AgentCbs`. Preview help and schema use these case-sensitive request values.
+  [`Volume.AccessMode`][tccli-volume-access-mode] notes that AgentCbs volumes
+  use `ReadWriteOnce`, and the template descriptions require
+  [`--access-mode ReadWriteOnce`][tccli-template-access-mode],
+  [`--reclaim-policy Retain`][tccli-template-reclaim-policy], and omission of
+  [`--storage-role-arn`][tccli-template-storage-role] for AgentCbs templates.
   Signed loopback tests verify all three request shapes, including
   `--storage-type AgentCbs` with the `AgentCbs` payload member. Existing live
   provisioning evidence covers COS and CFS. Live `AgentCbs` provisioning
@@ -59,10 +64,14 @@ snapshot declares the matching member.
 [tccli-create-template-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3412-L3419
 [tccli-create-template-name]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3421-L3428
 [tccli-create-template-capacity]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L3430-L3437
+[tccli-volume-access-mode]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L10823-L10833
 [tccli-volume-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L10857-L10866
+[tccli-template-access-mode]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11023-L11032
+[tccli-template-reclaim-policy]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11034-L11043
 [tccli-template-type]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11067-L11076
 [tccli-template-name]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11078-L11087
 [tccli-template-capacity]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11089-L11098
+[tccli-template-storage-role]: https://github.com/TencentCloud/tencentcloud-cli/blob/0ee914d167d9bc87c387e448ea15d3af30d6bde9/tccli/services/ags/v20250920/api.json#L11100-L11109
 
 ## Source of the keepalive and log format members
 

@@ -47,7 +47,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. (required)", Type: command.FlagString},
+					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce. (required)", Type: command.FlagString},
 				},
 			},
 			{

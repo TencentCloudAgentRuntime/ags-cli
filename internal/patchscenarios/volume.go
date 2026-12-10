@@ -319,6 +319,7 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 		rejectedLocally := err != nil && result.Failure != nil && result.Failure.Kind == "usage" &&
 			result.Data["RequestId"] == nil && result.Failure.Details["RequestId"] == nil
 		if resource := invalid.resource; resource != "" {
+			createSucceeded := err == nil
 			command := strings.TrimSuffix(invalid.command, ".create")
 			idField := resource + "Id"
 			id := cmp.Or(volumeString(volumeObject(result.Data[resource]), idField), volumeResourceID(result, idField))
@@ -326,7 +327,7 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 				rejectedLocally = false
 			}
 			if !rejectedLocally {
-				volumeProbeCleanup(s, command, resource, id, volumeString(invalid.request, resource+"Name"))
+				volumeProbeCleanup(s, command, resource, id, volumeString(invalid.request, resource+"Name"), createSucceeded)
 			}
 		}
 		if err := s.Assert("input.validation", rejectedLocally); err != nil {
@@ -336,36 +337,87 @@ func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage vo
 	return nil
 }
 
-func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName string) {
+// Tests can shorten ownership lookup. The strict runner uses the cleanup deadline.
+var volumeProbeLookupTimeout time.Duration
+
+func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName string, createSucceeded bool) {
 	list, setKey, namesField := command+".list", resource+"Set", resource+"Names"
 	idField, idsField, nameField := resource+"Id", resource+"Ids", resource+"Name"
 	s.Cleanup(func(ctx context.Context) error {
+		lookupCtx := ctx
+		if volumeProbeLookupTimeout > 0 {
+			var cancel context.CancelFunc
+			lookupCtx, cancel = context.WithTimeout(ctx, volumeProbeLookupTimeout)
+			defer cancel()
+		}
 		var failures []error
-		deletedByID := false
-		if id != "" {
-			// An unexpected create response can contain another resource's ID.
-			rows, _, err := volumeQuery(s, ctx, list, setKey, map[string]any{idsField: []string{id}})
+		var idChecked, idForeign, deletedByID, deletedOwned bool
+		emptyPolls := 0
+		for backoff := 50 * time.Millisecond; lookupCtx.Err() == nil; backoff = min(2*backoff, time.Second) {
+			if id != "" && !idChecked {
+				// An unexpected create response can contain another resource's ID.
+				rows, _, err := volumeQuery(s, lookupCtx, list, setKey, map[string]any{idsField: []string{id}})
+				if err != nil {
+					failures = append(failures, err)
+				} else if row := volumeRow(rows, idField, id); row != nil {
+					idChecked = true
+					idForeign = volumeString(row, nameField) != probeName
+					if !idForeign {
+						if err := volumeDeleteWithRetry(s, ctx, command, idField, id); err != nil {
+							failures = append(failures, err)
+						} else {
+							deletedByID, deletedOwned = true, true
+						}
+					}
+				}
+			}
+			rows, _, err := volumeQuery(s, lookupCtx, list, setKey, map[string]any{namesField: []string{probeName}})
 			if err != nil {
 				failures = append(failures, err)
-			} else if row := volumeRow(rows, idField, id); row != nil && volumeString(row, nameField) == probeName {
-				err := volumeDeleteWithRetry(s, ctx, command, idField, id)
-				failures = append(failures, err)
-				deletedByID = err == nil
+			}
+			for _, row := range rows {
+				object := volumeObject(row)
+				if volumeString(object, nameField) != probeName {
+					continue
+				}
+				rowID := volumeString(object, idField)
+				switch {
+				case rowID == "":
+					failures = append(failures, fmt.Errorf("matching resource is missing %s", idField))
+				case rowID == id && idForeign:
+					failures = append(failures, fmt.Errorf("conflicting ownership for %s %q", idField, id))
+				case rowID == id && deletedByID:
+					// The final absence checks will catch a stale row.
+				default:
+					if err := volumeDeleteWithRetry(s, ctx, command, idField, rowID); err != nil {
+						failures = append(failures, err)
+					} else {
+						deletedOwned = true
+					}
+				}
+			}
+			if deletedOwned || len(failures) > 0 {
+				break
+			}
+			// A failed create with no owned ID may still have created a probe.
+			if !createSucceeded && (id == "" || idForeign) {
+				emptyPolls++
+				if emptyPolls == 4 {
+					break
+				}
+			}
+			select {
+			case <-lookupCtx.Done():
+			case <-time.After(backoff):
 			}
 		}
-		rows, _, err := volumeQuery(s, ctx, list, setKey, map[string]any{namesField: []string{probeName}})
-		failures = append(failures, err)
-		for _, row := range rows {
-			object := volumeObject(row)
-			if volumeString(object, nameField) != probeName {
-				continue
+		if err := lookupCtx.Err(); err != nil && !deletedOwned {
+			switch {
+			case createSucceeded:
+				return errors.Join(append(failures, fmt.Errorf("created %s %q never became visible for cleanup: %w", resource, probeName, err))...)
+			case id != "" && !idChecked:
+				return errors.Join(append(failures, fmt.Errorf("could not confirm ownership of %s %q for cleanup: %w", resource, id, err))...)
 			}
-			rowID := volumeString(object, idField)
-			if rowID == "" {
-				failures = append(failures, fmt.Errorf("matching resource is missing %s", idField))
-				continue
-			}
-			failures = append(failures, volumeDeleteWithRetry(s, ctx, command, idField, rowID))
 		}
 		failures = append(failures, volumeAbsent(s, ctx, list, setKey, namesField, probeName))
 		if deletedByID {

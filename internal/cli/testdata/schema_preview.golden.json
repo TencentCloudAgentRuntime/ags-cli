@@ -12609,7 +12609,7 @@
             "Type": "string"
           },
           {
-            "Description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+            "Description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
             "Name": "access-mode",
             "Type": "string"
           },
@@ -13018,12 +13018,12 @@
             "Type": "string"
           },
           {
-            "Description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+            "Description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
             "Name": "access-mode",
             "Type": "string"
           },
           {
-            "Description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them.",
+            "Description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain.",
             "Name": "reclaim-policy",
             "Type": "string"
           },
@@ -13059,7 +13059,7 @@
             "Type": "string"
           },
           {
-            "Description": "Role ARN used to access the underlying storage.",
+            "Description": "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs.",
             "Name": "storage-role-arn",
             "Type": "string"
           },

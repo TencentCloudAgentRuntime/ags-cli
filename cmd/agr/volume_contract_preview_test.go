@@ -75,6 +75,39 @@ func TestPreviewVolumeTemplateRequiresNamePattern(t *testing.T) {
 	}
 }
 
+func TestPreviewVolumeAgentCbsConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		group        string
+		restrictions map[string]string
+	}{
+		{"volume", map[string]string{
+			"access-mode": "AgentCbs supports only ReadWriteOnce.",
+		}},
+		{"volume-template", map[string]string{
+			"access-mode":      "AgentCbs supports only ReadWriteOnce.",
+			"reclaim-policy":   "AgentCbs supports only Retain.",
+			"storage-role-arn": "Omit --storage-role-arn for AgentCbs.",
+		}},
+	} {
+		t.Run(tc.group, func(t *testing.T) {
+			help, err := runAGR(t, tc.group, "create", "--help")
+			if err != nil {
+				t.Fatalf("help: %v\n%s", err, help)
+			}
+			help = strings.Join(strings.Fields(help), " ")
+			schema := schemaForCommand(t, tc.group+".create")
+			for flag, want := range tc.restrictions {
+				if !strings.Contains(help, want) {
+					t.Errorf("help for --%s omits %q", flag, want)
+				}
+				if description := schema.Flags[flag].Description; !strings.Contains(description, want) {
+					t.Errorf("schema for --%s omits %q: %q", flag, want, description)
+				}
+			}
+		})
+	}
+}
+
 func TestPreviewVolumeCreateStorage(t *testing.T) {
 	const volume = `{"Volume":{"VolumeId":"vol-test"},"RequestId":"req-test"}`
 	const template = `{"VolumeTemplate":{"VolumeTemplateId":"volt-test"},"RequestId":"req-test"}`

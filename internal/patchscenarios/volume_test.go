@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchcoverage"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
@@ -285,28 +286,44 @@ exec "$REAL_AGR" "$@"
 	probeID, existingID := prefix+"-probe", prefix+"-existing"
 	idField, idsField, namesField := resource+"Id", resource+"Ids", resource+"Names"
 	const requestIDOnly = `{"Status":"succeeded","Data":{"RequestId":"fixture"}}`
+	const rejectedRequestIDOnly = `{"Status":"failed","Failure":{"Code":"InvalidParameter","Kind":"runtime","Details":{"RequestId":"fixture"}}}`
 	partialFailure := func(id string) string {
 		return fmt.Sprintf(`{"Status":"failed","Failure":{"Code":"PartialFailure","Kind":"runtime","Details":{"ResourceId":%q}}}`, id)
 	}
 	for _, tc := range []struct {
 		name, response, returnedID, deleteError string
-		exit                                    int
-		skipCreate                              bool
+		exit, probeListDelay                    int
+		skipCreate, unconfirmed                 bool
 	}{
 		{name: "nested-id", returnedID: probeID},
+		{name: "nested-id-delayed", returnedID: probeID, probeListDelay: 3},
 		{name: "top-level-id", returnedID: probeID, response: fmt.Sprintf(`{"Status":"succeeded","Data":{%q:%q}}`, idField, probeID)},
 		{name: "request-id", response: requestIDOnly},
+		{name: "request-id-delayed", response: requestIDOnly, probeListDelay: 3},
+		{name: "request-id-late", response: requestIDOnly, probeListDelay: 6},
 		{name: "partial-failure-owned-id", returnedID: probeID, response: partialFailure(probeID), exit: 1},
+		{name: "partial-failure-owned-id-delayed", returnedID: probeID, response: partialFailure(probeID), exit: 1, probeListDelay: 3},
 		{name: "partial-failure-foreign-id", returnedID: existingID, response: partialFailure(existingID), exit: 1},
-		{name: "request-id-without-resource", response: requestIDOnly, skipCreate: true},
+		{name: "partial-failure-foreign-id-delayed", returnedID: existingID, response: partialFailure(existingID), exit: 1, probeListDelay: 3},
+		{name: "rejected-request-id", response: rejectedRequestIDOnly, exit: 1, skipCreate: true},
+		{name: "rejected-request-id-delayed", response: rejectedRequestIDOnly, exit: 1, probeListDelay: 3},
+		{name: "request-id-without-resource", response: requestIDOnly, skipCreate: true, unconfirmed: true},
+		{name: "partial-failure-unconfirmed-id", returnedID: probeID, response: partialFailure(probeID), exit: 1, skipCreate: true, unconfirmed: true},
 		{name: "owned-id-retries-busy-delete", returnedID: probeID, deleteError: "ResourceUnavailable"},
 		{name: "request-id-retries-busy-delete", response: requestIDOnly, deleteError: "ResourceUnavailable.StateChanged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			volumeStorageEnv(t)
+			wantCleanup := "pass"
+			if tc.unconfirmed {
+				wantCleanup = "fail"
+				volumeProbeLookupTimeout = 300 * time.Millisecond
+				t.Cleanup(func() { volumeProbeLookupTimeout = 0 })
+			}
 			fixture := newVolumeFixture(t, "")
 			fixture.validationProbeID = probeID
 			fixture.probeDeleteError = tc.deleteError
+			fixture.probeListDelay = tc.probeListDelay
 			store := fixture.volumes
 			existingName := "existing-vol"
 			if resource == "VolumeTemplate" {
@@ -328,7 +345,7 @@ exec "$REAL_AGR" "$@"
 				{Scenario: "volume.lifecycle", Assertions: volumeAssertions},
 			}}
 			results, err := patchtest.Run(t.Context(), plan, Registry, wrapper, env)
-			if err == nil || len(results) != 1 || results[0].Status != "fail" || results[0].Cleanup != "pass" {
+			if err == nil || len(results) != 1 || results[0].Status != "fail" || results[0].Cleanup != wantCleanup {
 				t.Fatalf("unexpected create: results=%+v err=%v", results, err)
 			}
 			raw, err := os.ReadFile(filepath.Join(dir, "create.json"))
@@ -357,23 +374,42 @@ exec "$REAL_AGR" "$@"
 			}
 			listByName := fmt.Sprintf("list {%q:[%q]}\n", namesField, name)
 			listByID := fmt.Sprintf("list {%q:[%q]}\n", idsField, tc.returnedID)
-			want := listByName + deleteCall + listByName
-			switch {
-			case tc.skipCreate:
-				want = listByName + listByName
-			case tc.returnedID == probeID:
-				want = listByID + deleteCall + listByName + listByName + listByID
-			case tc.returnedID != "":
-				want = listByID + want
-			}
 			fixture.mu.Lock()
 			defer fixture.mu.Unlock()
 			if volumeString(store[existingID], resource+"Name") != existingName || store[probeID] != nil || len(store) != 1 {
 				t.Fatalf("fixture should retain only %s: %v", existingID, store)
 			}
 			calls, err := os.ReadFile(filepath.Join(dir, "cleanup.log"))
-			if err != nil || string(calls) != want {
-				t.Fatalf("cleanup calls=%q want=%q err=%v", calls, want, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.unconfirmed {
+				// The number of calls before the deadline depends on subprocess timing.
+				firstLookup := listByName
+				if tc.returnedID != "" {
+					firstLookup = listByID
+				}
+				if !strings.HasPrefix(string(calls), firstLookup) || strings.Contains(string(calls), "delete ") {
+					t.Fatalf("cleanup must look for the probe before timing out: %q", calls)
+				}
+				return
+			}
+			want := listByName + deleteCall + listByName
+			switch {
+			case tc.skipCreate:
+				want = strings.Repeat(listByName, 5)
+			case tc.returnedID == probeID && tc.probeListDelay == 3:
+				want = listByID + listByName + listByID + want
+			case tc.returnedID == probeID:
+				want = listByID + deleteCall + listByName + listByName + listByID
+			default:
+				want = strings.Repeat(listByName, tc.probeListDelay) + want
+				if tc.returnedID != "" {
+					want = listByID + want
+				}
+			}
+			if string(calls) != want {
+				t.Fatalf("cleanup calls=%q want=%q", calls, want)
 			}
 		})
 	}
@@ -430,6 +466,7 @@ type volumeFixture struct {
 	creatingTemplateLists int
 	validationProbeID     string
 	probeDeleteError      string
+	probeListDelay        int
 }
 
 func newVolumeFixture(t *testing.T, fault string) *volumeFixture {
@@ -701,6 +738,10 @@ func (f *volumeFixture) list(req map[string]any, store map[string]map[string]any
 			if !matched {
 				continue
 			}
+		}
+		if f.probeListDelay > 0 && volumeString(stored, idField) == f.validationProbeID {
+			f.probeListDelay--
+			continue
 		}
 		rows = append(rows, stored)
 	}
