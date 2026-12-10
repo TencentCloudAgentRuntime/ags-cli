@@ -1,4 +1,4 @@
-package apimeta
+package patch
 
 import (
 	"bytes"

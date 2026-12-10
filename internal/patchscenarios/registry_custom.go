@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -243,13 +244,13 @@ func validateRegistryResponse(command string, data map[string]any) error {
 	if !ok {
 		return fmt.Errorf("scenario source unavailable")
 	}
-	contract, err := apimeta.LoadContract(filepath.Join(filepath.Dir(source), "../../api/ags/v20250920"), apimeta.Preview)
+	contract, err := apimetapatch.LoadContract(filepath.Join(filepath.Dir(source), "../../api/ags/v20250920"), apimeta.Preview)
 	if err != nil {
 		return err
 	}
 	for _, mapping := range contract.Mapping.Actions {
 		if mapping.Command == strings.ReplaceAll(command, " ", ".") {
-			raw, err := apimeta.LoadEffectiveJSON(filepath.Join(filepath.Dir(source), "../../api/ags/v20250920"))
+			raw, err := apimetapatch.LoadEffectiveJSON(filepath.Join(filepath.Dir(source), "../../api/ags/v20250920"))
 			if err != nil {
 				return err
 			}

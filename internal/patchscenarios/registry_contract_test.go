@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 func TestRegistryResponseContract(t *testing.T) {
@@ -69,11 +70,11 @@ func TestRegistryTagsReadback(t *testing.T) {
 // Derive the response graph from the effective Registry actions, not a second
 // list of response fields. Every new member must classify presence and nullability.
 func TestRegistryEffectiveResponseContract(t *testing.T) {
-	contract, err := apimeta.LoadContract("../../api/ags/v20250920", apimeta.Preview)
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.Preview)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := apimeta.LoadEffectiveJSON("../../api/ags/v20250920")
+	raw, err := apimetapatch.LoadEffectiveJSON("../../api/ags/v20250920")
 	if err != nil {
 		t.Fatal(err)
 	}

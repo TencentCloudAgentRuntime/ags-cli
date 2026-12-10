@@ -14,6 +14,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 const (
@@ -101,19 +102,19 @@ func main() {
 }
 
 func run(apiDir string, check bool) error {
-	stable, err := apimeta.LoadContract(apiDir, apimeta.Stable)
+	stable, err := apimetapatch.LoadContract(apiDir, apimeta.Stable)
 	if err != nil {
 		return err
 	}
-	preview, err := apimeta.LoadContract(apiDir, apimeta.Preview)
+	preview, err := apimetapatch.LoadContract(apiDir, apimeta.Preview)
 	if err != nil {
 		return err
 	}
-	if err := apimeta.ValidateCommandRetention(stable, preview); err != nil {
+	if err := apimetapatch.ValidateCommandRetention(stable, preview); err != nil {
 		return err
 	}
 	outputs := make([]map[string][]byte, 0, 2)
-	for _, contract := range []*apimeta.Contract{stable, preview} {
+	for _, contract := range []*apimetapatch.Contract{stable, preview} {
 		if err := validate(contract.Spec, contract.Mapping); err != nil {
 			return err
 		}

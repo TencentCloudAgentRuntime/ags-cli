@@ -121,3 +121,23 @@ func TestGeneratorNeverDeletesUnmarkedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The build-time metadata package lives below internal/apimeta, so the
+// generated-model sweep must ignore its ordinary hand-written files.
+func TestGeneratorIgnoresPatchSubpackage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("internal/apimeta/patch", 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := "internal/apimeta/patch/contract.go"
+	if err := os.WriteFile(path, []byte("package patch\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	obsolete, err := obsoleteOutputs(map[string][]byte{})
+	if err != nil {
+		t.Fatalf("patch subpackage rejected: %v", err)
+	}
+	if len(obsolete) != 0 {
+		t.Fatalf("patch subpackage considered obsolete: %v", obsolete)
+	}
+}

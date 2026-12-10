@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -18,7 +19,7 @@ import (
 // signed body so a field silently dropped by the presentation SDK is visible.
 func sandboxPreviewSDK(t *testing.T, respond func(action string, body map[string]any) string) (*SDK, *[]byte, *int) {
 	t.Helper()
-	contract, err := apimeta.LoadContract("../../api/ags/v20250920", apimeta.Preview)
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.Preview)
 	if err != nil {
 		t.Fatal(err)
 	}

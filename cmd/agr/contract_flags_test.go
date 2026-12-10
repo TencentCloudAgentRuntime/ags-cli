@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/spf13/cobra"
 )
@@ -73,7 +74,7 @@ func TestContract_GeneratedFlagTypesMatchCobraTypes(t *testing.T) {
 
 func TestContract_RequestFlagOnEveryMappedRequestCommand(t *testing.T) {
 	root := filepath.Join("..", "..", "api", "ags", "v20250920")
-	contract, err := apimeta.LoadContract(root, apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(root, apimeta.BuildChannel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func expectedCobraType(f apimeta.FieldFlag) (string, bool) {
 func loadGeneratedFlags(t *testing.T) []apimeta.FieldFlag {
 	t.Helper()
 	root := filepath.Join("..", "..", "api", "ags", "v20250920")
-	contract, err := apimeta.LoadContract(root, apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(root, apimeta.BuildChannel)
 	if err != nil {
 		t.Fatal(err)
 	}

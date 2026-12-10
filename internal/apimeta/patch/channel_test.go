@@ -1,4 +1,4 @@
-package apimeta_test
+package patch_test
 
 import (
 	"os"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 func contractFixture(t *testing.T, overrides map[string]string) string {
@@ -35,7 +36,7 @@ func TestContractIndependentOverlays(t *testing.T) {
 		"help.patch.json":    `[{"op":"test","path":"/commands/test.get/short","value":"Stable help"},{"op":"replace","path":"/commands/test.get/short","value":"Preview help"},{"op":"test","path":"/commands/test.get/fields/Id/inputs","value":{"id":{"usage":"ID"}}},{"op":"replace","path":"/commands/test.get/fields/Id/inputs","value":{"identifier":{"usage":"Preview ID"}}}]`,
 	})
 	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
-		c, err := apimeta.LoadContract(dir, channel)
+		c, err := patch.LoadContract(dir, channel)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,60 +55,60 @@ func TestContractNewActionAndCommandRetention(t *testing.T) {
 		"api.patch.json":     `[{"op":"add","path":"/actions/PreviewAction","value":{"input":"ExistingRequest","output":"ExistingResponse"}}]`,
 		"mapping.patch.json": `[{"op":"add","path":"/actions/PreviewAction","value":{"status":"mapped","command":"preview.get","request":"ExistingRequest","response":"ExistingResponse"}}]`,
 	})
-	stable, err := apimeta.LoadContract(dir, apimeta.Stable)
+	stable, err := patch.LoadContract(dir, apimeta.Stable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, err := apimeta.LoadContract(dir, apimeta.Preview)
+	preview, err := patch.LoadContract(dir, apimeta.Preview)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(stable.Spec.Actions) != 1 || len(preview.Spec.Actions) != 2 {
 		t.Fatal("incorrect action projections")
 	}
-	if err := apimeta.ValidateCommandRetention(stable, preview); err != nil {
+	if err := patch.ValidateCommandRetention(stable, preview); err != nil {
 		t.Fatal(err)
 	}
 	preview.Mapping.Actions["ExistingAction"].Command = "renamed.get"
-	if err := apimeta.ValidateCommandRetention(stable, preview); err == nil {
+	if err := patch.ValidateCommandRetention(stable, preview); err == nil {
 		t.Fatal("renaming a stable command was accepted")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "mapping.patch.json"), []byte("[]"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apimeta.LoadContract(dir, apimeta.Preview); err == nil || !strings.Contains(err.Error(), "MISSING_MAPPING") {
+	if _, err := patch.LoadContract(dir, apimeta.Preview); err == nil || !strings.Contains(err.Error(), "MISSING_MAPPING") {
 		t.Fatalf("missing preview mapping not rejected: %v", err)
 	}
 }
 
 func TestContractRejectsInvalidMetadataPatches(t *testing.T) {
-	for _, patch := range []string{
+	for _, overlay := range []string{
 		`[{"op":"replace","path":"/api_version","value":"v2"}]`,
 		`[{"op":"test","path":"/api_version","value":"wrong"},{"op":"replace","path":"/api_version","value":"v2"}]`,
 		`[{"op":"add","path":"/api_version","value":"v2"}]`,
 		`[{"op":"move","from":"/commands","path":"/other"}]`,
 		`[{"op":"add","path":"/commands/unknown.command","value":{}}]`,
 	} {
-		dir := contractFixture(t, map[string]string{"help.patch.json": patch})
-		if _, err := apimeta.LoadContract(dir, apimeta.Preview); err == nil {
-			t.Errorf("invalid patch accepted: %s", patch)
+		dir := contractFixture(t, map[string]string{"help.patch.json": overlay})
+		if _, err := patch.LoadContract(dir, apimeta.Preview); err == nil {
+			t.Errorf("invalid patch accepted: %s", overlay)
 		}
 	}
 	dir := contractFixture(t, nil)
-	if _, err := apimeta.LoadContract(dir, "dev"); err == nil {
+	if _, err := patch.LoadContract(dir, "dev"); err == nil {
 		t.Fatal("invalid channel accepted")
 	}
 	if err := os.Remove(filepath.Join(dir, "mapping.patch.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apimeta.LoadContract(dir, apimeta.Stable); err == nil {
+	if _, err := patch.LoadContract(dir, apimeta.Stable); err == nil {
 		t.Fatal("missing patch silently ignored")
 	}
 }
 
 func TestCheckedInContractsBothChannels(t *testing.T) {
 	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
-		if _, err := apimeta.LoadContract(filepath.Join("..", "..", "api", "ags", "v20250920"), channel); err != nil {
+		if _, err := patch.LoadContract(filepath.Join("..", "..", "..", "api", "ags", "v20250920"), channel); err != nil {
 			t.Fatalf("%s: %v", channel, err)
 		}
 	}

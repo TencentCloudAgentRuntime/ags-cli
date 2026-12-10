@@ -1,4 +1,4 @@
-package apimeta
+package patch
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 const apiPatchFilename = "api.patch.json"
@@ -45,12 +47,12 @@ type PatchReport struct {
 
 // LoadEffectiveSpec loads api.json, applies api.patch.json to the raw JSON,
 // and only then parses the effective API metadata.
-func LoadEffectiveSpec(apiDir string) (*Spec, error) {
+func LoadEffectiveSpec(apiDir string) (*apimeta.Spec, error) {
 	data, err := LoadEffectiveJSON(apiDir)
 	if err != nil {
 		return nil, err
 	}
-	return ParseSpec(data)
+	return apimeta.ParseSpec(data)
 }
 
 // LoadEffectiveJSON returns the raw effective API document for generation,
@@ -449,7 +451,7 @@ func validateEffectiveJSON(data []byte) error {
 			return fmt.Errorf("effective API object %s must not be null", name)
 		}
 	}
-	spec, err := ParseSpec(data)
+	spec, err := apimeta.ParseSpec(data)
 	if err != nil {
 		return err
 	}
@@ -477,13 +479,13 @@ func validateEffectiveJSON(data []byte) error {
 			}
 			seen[member.Name] = true
 			memberType := strings.ToLower(member.Type)
-			if !IsScalar(memberType) && memberType != "list" && memberType != "object" {
+			if !apimeta.IsScalar(memberType) && memberType != "list" && memberType != "object" {
 				return fmt.Errorf("effective API member %s.%s has unsupported type %q", objectName, member.Name, member.Type)
 			}
 			if member.Member == "" {
 				return fmt.Errorf("effective API member %s.%s has empty member type", objectName, member.Name)
 			}
-			if IsScalar(memberType) && !isSupportedScalarMemberType(memberType, strings.ToLower(member.Member)) {
+			if apimeta.IsScalar(memberType) && !isSupportedScalarMemberType(memberType, strings.ToLower(member.Member)) {
 				return fmt.Errorf("effective API member %s.%s has unsupported scalar member type %q", objectName, member.Name, member.Member)
 			}
 			if referencesObject(member) && spec.Object(member.Member) == nil {
@@ -495,17 +497,17 @@ func validateEffectiveJSON(data []byte) error {
 }
 
 func isSupportedScalarMemberType(valueType, memberType string) bool {
-	if IsScalar(memberType) {
+	if apimeta.IsScalar(memberType) {
 		return true
 	}
 	return valueType == "string" && memberType == "datetime_iso"
 }
 
-func referencesObject(member Member) bool {
+func referencesObject(member apimeta.Member) bool {
 	if strings.EqualFold(member.Type, "object") {
 		return true
 	}
-	return strings.EqualFold(member.Type, "list") && member.Member != "" && !IsScalar(strings.ToLower(member.Member))
+	return strings.EqualFold(member.Type, "list") && member.Member != "" && !apimeta.IsScalar(strings.ToLower(member.Member))
 }
 
 func applyOne(doc []byte, operation jsonpatch.Operation) ([]byte, error) {

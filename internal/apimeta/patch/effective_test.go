@@ -1,4 +1,4 @@
-package apimeta_test
+package patch_test
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 const effectiveTestBase = `{
@@ -39,7 +40,7 @@ func TestApplyAPIPatch_AddsCompleteActionBeforeTypedParsing(t *testing.T) {
       {"op":"add","path":"/objects/NewResponse","value":{"type":"object","members":[]}}
     ]`
 
-	effective, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
+	effective, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
 	if err != nil {
 		t.Fatalf("ApplyAPIPatch returned error: %v", err)
 	}
@@ -71,7 +72,7 @@ func TestApplyAPIPatch_AppendsUniqueMember(t *testing.T) {
 	patch := `[
       {"op":"add","path":"/objects/ExistingRequest/members/-","value":{"name":"Optional","type":"string","member":"string","required":false}}
     ]`
-	effective, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
+	effective, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
 	if err != nil {
 		t.Fatalf("ApplyAPIPatch returned error: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestApplyAPIPatch_RejectsUnsafeOrObsoleteAdd(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(tt.patch))
+			_, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(tt.patch))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error=%v, want containing %q", err, tt.want)
 			}
@@ -122,7 +123,7 @@ func TestApplyAPIPatch_RequiresGuardedReplaceAndRemove(t *testing.T) {
 		`[{"op":"remove","path":"/actions/ExistingAction/status"}]`,
 	}
 	for _, patch := range unguarded {
-		if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "must be preceded by test") {
+		if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "must be preceded by test") {
 			t.Fatalf("unguarded patch error=%v", err)
 		}
 	}
@@ -131,7 +132,7 @@ func TestApplyAPIPatch_RequiresGuardedReplaceAndRemove(t *testing.T) {
       {"op":"test","path":"/actions/ExistingAction/status","value":"online"},
       {"op":"replace","path":"/actions/ExistingAction/status","value":"preview"}
     ]`
-	effective, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(guarded))
+	effective, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(guarded))
 	if err != nil {
 		t.Fatalf("guarded replace returned error: %v", err)
 	}
@@ -148,14 +149,14 @@ func TestApplyAPIPatch_RequiresGuardedReplaceAndRemove(t *testing.T) {
       {"op":"test","path":"/metadata/preserved","value":true},
       {"op":"remove","path":"/metadata/preserved"}
     ]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(guardedRemove)); err != nil {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(guardedRemove)); err != nil {
 		t.Fatalf("guarded remove returned error: %v", err)
 	}
 }
 
 func TestApplyAPIPatch_AllowsExplicitNullValue(t *testing.T) {
 	patch := `[{"op":"add","path":"/metadata/nullable","value":null}]`
-	effective, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
+	effective, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch))
 	if err != nil {
 		t.Fatalf("explicit null patch returned error: %v", err)
 	}
@@ -171,7 +172,7 @@ func TestApplyAPIPatch_AllowsExplicitNullValue(t *testing.T) {
       {"op":"test","path":"/metadata/nullable","value":null},
       {"op":"remove","path":"/metadata/nullable"}
     ]`
-	removed, err := apimeta.ApplyAPIPatch(effective, []byte(guardedRemove))
+	removed, err := apimetapatch.ApplyAPIPatch(effective, []byte(guardedRemove))
 	if err != nil {
 		t.Fatalf("guarded null removal returned error: %v", err)
 	}
@@ -182,46 +183,46 @@ func TestApplyAPIPatch_AllowsExplicitNullValue(t *testing.T) {
 
 func TestApplyAPIPatch_RejectsNullObject(t *testing.T) {
 	patch := `[{"op":"add","path":"/objects/Unused","value":null}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "object Unused must not be null") {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "object Unused must not be null") {
 		t.Fatalf("null object patch error=%v", err)
 	}
 }
 
 func TestApplyAPIPatch_RejectsNonArrayDocument(t *testing.T) {
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(`null`)); err == nil || !strings.Contains(err.Error(), "must be a JSON array") {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(`null`)); err == nil || !strings.Contains(err.Error(), "must be a JSON array") {
 		t.Fatalf("non-array patch error=%v", err)
 	}
 }
 
 func TestApplyAPIPatch_RejectsNumericArrayAddAndMissingReferences(t *testing.T) {
 	numeric := `[{"op":"add","path":"/objects/ExistingRequest/members/0","value":{"name":"Other","type":"string","member":"string"}}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(numeric)); err == nil || !strings.Contains(err.Error(), "numeric array index") {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(numeric)); err == nil || !strings.Contains(err.Error(), "numeric array index") {
 		t.Fatalf("numeric add error=%v", err)
 	}
 
 	missing := `[{"op":"add","path":"/actions/Broken","value":{"name":"Broken","input":"MissingRequest","output":"ExistingResponse","status":"online"}}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(missing)); err == nil || !strings.Contains(err.Error(), "missing input object") {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(missing)); err == nil || !strings.Contains(err.Error(), "missing input object") {
 		t.Fatalf("missing reference error=%v", err)
 	}
 }
 
 func TestApplyAPIPatch_RestrictsArrayAppendToObjectMembers(t *testing.T) {
 	patch := `[{"op":"add","path":"/metadata/members/-","value":{"name":"Other"}}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "unsupported array") {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), "unsupported array") {
 		t.Fatalf("unsupported append error=%v", err)
 	}
 }
 
 func TestApplyAPIPatch_AllowsPrimitiveLists(t *testing.T) {
 	patch := `[{"op":"add","path":"/objects/ExistingRequest/members/-","value":{"name":"Values","type":"list","member":"double","required":false}}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err != nil {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err != nil {
 		t.Fatalf("primitive list patch returned error: %v", err)
 	}
 }
 
 func TestApplyAPIPatch_AllowsDatetimeISOStringMember(t *testing.T) {
 	patch := `[{"op":"add","path":"/objects/ExistingRequest/members/-","value":{"name":"CreatedAt","type":"string","member":"datetime_iso","required":false}}]`
-	if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err != nil {
+	if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err != nil {
 		t.Fatalf("datetime_iso string member patch returned error: %v", err)
 	}
 }
@@ -256,7 +257,7 @@ func TestApplyAPIPatch_RejectsInvalidMemberTypes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			patch := `[{"op":"add","path":"/objects/ExistingRequest/members/-","value":` + tt.value + `}]`
-			if _, err := apimeta.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := apimetapatch.ApplyAPIPatch([]byte(effectiveTestBase), []byte(patch)); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("invalid member patch error=%v, want containing %q", err, tt.want)
 			}
 		})
@@ -278,7 +279,7 @@ func TestLoadEffectiveSpec_UsesTwoFileModel(t *testing.T) {
 	if len(raw.Actions) != 1 {
 		t.Fatalf("raw actions=%d, want 1", len(raw.Actions))
 	}
-	spec, err := apimeta.LoadEffectiveSpec(dir)
+	spec, err := apimetapatch.LoadEffectiveSpec(dir)
 	if err != nil {
 		t.Fatalf("LoadEffectiveSpec returned error: %v", err)
 	}
@@ -292,42 +293,42 @@ func TestEvaluateAPIPatch_Statuses(t *testing.T) {
 		name     string
 		upstream string
 		patch    string
-		want     apimeta.PatchStatus
+		want     apimetapatch.PatchStatus
 	}{
 		{
 			name:     "active",
 			upstream: effectiveTestBase,
 			patch:    `[{"op":"add","path":"/metadata/new","value":"value"}]`,
-			want:     apimeta.PatchStatusActive,
+			want:     apimetapatch.PatchStatusActive,
 		},
 		{
 			name:     "obsolete",
 			upstream: addMetadataFields(t, map[string]any{"new": "value"}),
 			patch:    `[{"op":"add","path":"/metadata/new","value":"value"}]`,
-			want:     apimeta.PatchStatusObsolete,
+			want:     apimetapatch.PatchStatusObsolete,
 		},
 		{
 			name:     "partial",
 			upstream: addMetadataFields(t, map[string]any{"first": "one"}),
 			patch:    `[{"op":"add","path":"/metadata/first","value":"one"},{"op":"add","path":"/metadata/second","value":"two"}]`,
-			want:     apimeta.PatchStatusPartial,
+			want:     apimetapatch.PatchStatusPartial,
 		},
 		{
 			name:     "conflict",
 			upstream: addMetadataFields(t, map[string]any{"new": "different"}),
 			patch:    `[{"op":"add","path":"/metadata/new","value":"value"}]`,
-			want:     apimeta.PatchStatusConflict,
+			want:     apimetapatch.PatchStatusConflict,
 		},
 		{
 			name:     "empty",
 			upstream: effectiveTestBase,
 			patch:    `[]`,
-			want:     apimeta.PatchStatusActive,
+			want:     apimetapatch.PatchStatusActive,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, err := apimeta.EvaluateAPIPatch([]byte(tt.upstream), []byte(tt.patch))
+			report, err := apimetapatch.EvaluateAPIPatch([]byte(tt.upstream), []byte(tt.patch))
 			if err != nil {
 				t.Fatalf("EvaluateAPIPatch returned error: %v", err)
 			}
@@ -344,11 +345,11 @@ func TestEvaluateAPIPatch_GuardedReplaceBecomesObsolete(t *testing.T) {
       {"op":"test","path":"/actions/ExistingAction/status","value":"online"},
       {"op":"replace","path":"/actions/ExistingAction/status","value":"preview"}
     ]`
-	report, err := apimeta.EvaluateAPIPatch([]byte(upstream), []byte(patch))
+	report, err := apimetapatch.EvaluateAPIPatch([]byte(upstream), []byte(patch))
 	if err != nil {
 		t.Fatalf("EvaluateAPIPatch returned error: %v", err)
 	}
-	if report.Status != apimeta.PatchStatusObsolete {
+	if report.Status != apimetapatch.PatchStatusObsolete {
 		t.Fatalf("status=%s, want OBSOLETE", report.Status)
 	}
 }
@@ -364,15 +365,15 @@ func TestEvaluateAPIPatch_ClassifiesGuardedMemberRemoval(t *testing.T) {
 	tests := []struct {
 		name    string
 		members []map[string]any
-		want    apimeta.PatchStatus
+		want    apimetapatch.PatchStatus
 	}{
-		{name: "active", members: []map[string]any{member("A"), member("B"), member("C")}, want: apimeta.PatchStatusActive},
-		{name: "obsolete after compaction", members: []map[string]any{member("A"), member("C")}, want: apimeta.PatchStatusObsolete},
-		{name: "conflict after reorder", members: []map[string]any{member("B"), member("A"), member("C")}, want: apimeta.PatchStatusConflict},
+		{name: "active", members: []map[string]any{member("A"), member("B"), member("C")}, want: apimetapatch.PatchStatusActive},
+		{name: "obsolete after compaction", members: []map[string]any{member("A"), member("C")}, want: apimetapatch.PatchStatusObsolete},
+		{name: "conflict after reorder", members: []map[string]any{member("B"), member("A"), member("C")}, want: apimetapatch.PatchStatusConflict},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, err := apimeta.EvaluateAPIPatch([]byte(withRequestMembers(t, tt.members)), []byte(patch))
+			report, err := apimetapatch.EvaluateAPIPatch([]byte(withRequestMembers(t, tt.members)), []byte(patch))
 			if err != nil {
 				t.Fatalf("EvaluateAPIPatch returned error: %v", err)
 			}

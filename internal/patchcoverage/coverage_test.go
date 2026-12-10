@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
 const baseAPI = `{"actions":{"Get":{"input":"Req","output":"Resp","status":"online"}},"objects":{"Req":{"members":[]},"Resp":{"members":[{"name":"Id","type":"string","member":"string","required":true}]}}}`
@@ -89,7 +89,7 @@ func TestCanonicalResponseConstraints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			effective, err := apimeta.ApplyAPIPatch(base, patch)
+			effective, err := apimetapatch.ApplyAPIPatch(base, patch)
 			if err != nil {
 				t.Fatal(err)
 			}
