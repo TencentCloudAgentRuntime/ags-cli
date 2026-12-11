@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -172,6 +173,32 @@ func TestModuleBuildsComputerConfigurationFromSupportedInputs(t *testing.T) {
 				t.Fatalf("OSWorldConfiguration = %#v", configuration["OSWorldConfiguration"])
 			}
 		})
+	}
+}
+
+func TestModuleBuildsWAAComputerConfigurationNestedFields(t *testing.T) {
+	const payload = `{"WAAConfiguration":{"Resolution":{"Width":1920,"Height":1080},"InitScript":{"Type":"powershell","Content":"ok","TimeoutSeconds":120}}}`
+	cp := &fakeControlPlane{}
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if _, err := runtime.Handler.Run(context.Background(), command.Request{
+		Args:      []string{"sdt-test"},
+		ArgValues: map[string]string{"tool-id": "sdt-test"},
+		Flags: map[string]command.FlagValue{
+			"computer-configuration": {Name: "computer-configuration", Type: command.FlagString, String: payload, Changed: true},
+		},
+	}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	waa := cp.request["ComputerConfiguration"].(map[string]any)["WAAConfiguration"].(map[string]any)
+	if _, ok := waa["ImageId"]; ok {
+		t.Fatalf("unexpected ImageId in update payload: %#v", waa)
+	}
+	resolution := waa["Resolution"].(map[string]any)
+	if resolution["Width"] != json.Number("1920") {
+		t.Fatalf("Resolution = %#v", resolution)
 	}
 }
 

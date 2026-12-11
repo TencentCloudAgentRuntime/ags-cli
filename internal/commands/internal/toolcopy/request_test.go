@@ -1,6 +1,9 @@
 package toolcopy
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestRequestCanonicalizesVolumeReferences(t *testing.T) {
 	request, err := Request(map[string]any{
@@ -35,5 +38,58 @@ func TestRequestCanonicalizesVolumeReferences(t *testing.T) {
 	}
 	if _, exists := named["VolumeId"]; exists {
 		t.Fatalf("named reference retained VolumeId: %#v", named)
+	}
+}
+
+func TestRequestProjectsWAAComputerConfiguration(t *testing.T) {
+	request, err := Request(map[string]any{
+		"ComputerConfiguration": map[string]any{
+			"WAAConfiguration": map[string]any{
+				"ImageId": "img-source",
+				"Resolution": map[string]any{
+					"Width":  float64(1920),
+					"Height": float64(1080),
+				},
+				"InitScript": map[string]any{
+					"Type": "python", "Content": "print('ok')", "TimeoutSeconds": float64(30),
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	computer := request["ComputerConfiguration"].(map[string]any)
+	waa := computer["WAAConfiguration"].(map[string]any)
+	if waa["ImageId"] != "img-source" {
+		t.Fatalf("ImageId = %#v", waa["ImageId"])
+	}
+	if fmt.Sprint(waa["Resolution"].(map[string]any)["Width"]) != "1920" {
+		t.Fatalf("Resolution width = %#v", waa["Resolution"])
+	}
+	resolution := waa["Resolution"].(map[string]any)
+	if fmt.Sprint(resolution["Height"]) != "1080" {
+		t.Fatalf("Resolution height = %#v", resolution["Height"])
+	}
+	script := waa["InitScript"].(map[string]any)
+	if script["Type"] != "python" || script["Content"] != "print('ok')" || fmt.Sprint(script["TimeoutSeconds"]) != "30" {
+		t.Fatalf("InitScript = %#v", script)
+	}
+}
+
+func TestRequestProjectsWAAComputerConfigurationEmptyScriptContent(t *testing.T) {
+	request, err := Request(map[string]any{
+		"ComputerConfiguration": map[string]any{
+			"WAAConfiguration": map[string]any{
+				"InitScript": map[string]any{"Content": ""},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := request["ComputerConfiguration"].(map[string]any)["WAAConfiguration"].(map[string]any)["InitScript"].(map[string]any)
+	if script["Content"] != "" {
+		t.Fatalf("Content = %#v, want empty string", script["Content"])
 	}
 }

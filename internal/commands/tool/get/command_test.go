@@ -3,6 +3,7 @@ package get
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 type fakeControlPlane struct {
 	toolID string
 	err    error
-	tools  []*ags.SandboxTool
+	tools  []any
 	calls  int
 }
 
@@ -50,9 +51,9 @@ func TestModuleDescriptorIncludesWait(t *testing.T) {
 func TestModuleWaitsForToolTerminalState(t *testing.T) {
 	creating := "CREATING"
 	active := "ACTIVE"
-	cp := &fakeControlPlane{tools: []*ags.SandboxTool{
-		{Status: &creating},
-		{Status: &active},
+	cp := &fakeControlPlane{tools: []any{
+		&ags.SandboxTool{Status: &creating},
+		&ags.SandboxTool{Status: &active},
 	}}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -153,6 +154,67 @@ func TestModuleRejectsMissingToolID(t *testing.T) {
 	_, err = runtime.Handler.Run(context.Background(), command.Request{})
 	if err == nil || !strings.Contains(err.Error(), "missing tool id") {
 		t.Fatalf("error = %v, want missing tool id", err)
+	}
+}
+
+func TestModulePreservesWAAComputerConfigurationNestedFields(t *testing.T) {
+	cp := &fakeControlPlane{tools: []any{map[string]any{
+		"ToolId": "sdt-unit",
+		"ComputerConfiguration": map[string]any{
+			"WAAConfiguration": map[string]any{
+				"ImageId":    "img-unit",
+				"Resolution": map[string]any{"Width": json.Number("1920"), "Height": json.Number("1080")},
+				"InitScript": map[string]any{"Type": "python", "Content": "ok", "TimeoutSeconds": json.Number("30")},
+			},
+		},
+	}}}
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	result, err := runtime.Handler.Run(context.Background(), command.Request{
+		Args: []string{"sdt-unit"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	computer, _ := apivalue.Decode(result.Data.(map[string]any)["ComputerConfiguration"])
+	waa := computer.Object("WAAConfiguration")
+	if waa.String("ImageId") != "img-unit" {
+		t.Fatalf("ImageId = %#v", waa)
+	}
+	resolution := waa.Object("Resolution")
+	if resolution.Int64("Width") != 1920 || resolution.Int64("Height") != 1080 {
+		t.Fatalf("Resolution = %#v", resolution)
+	}
+	script := waa.Object("InitScript")
+	if script.String("Type") != "python" || script.String("Content") != "ok" || script.Int64("TimeoutSeconds") != 30 {
+		t.Fatalf("InitScript = %#v", script)
+	}
+}
+
+func TestModulePreservesWAAComputerConfigurationEmptyInitScriptContent(t *testing.T) {
+	cp := &fakeControlPlane{tools: []any{map[string]any{
+		"ToolId": "sdt-unit",
+		"ComputerConfiguration": map[string]any{
+			"WAAConfiguration": map[string]any{
+				"InitScript": map[string]any{"Content": ""},
+			},
+		},
+	}}}
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	result, err := runtime.Handler.Run(context.Background(), command.Request{Args: []string{"sdt-unit"}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	computer, _ := apivalue.Decode(result.Data.(map[string]any)["ComputerConfiguration"])
+	script := computer.Object("WAAConfiguration").Object("InitScript")
+	content, ok := script["Content"].(string)
+	if !ok || content != "" {
+		t.Fatalf("InitScript = %#v, want explicit empty Content string", script)
 	}
 }
 

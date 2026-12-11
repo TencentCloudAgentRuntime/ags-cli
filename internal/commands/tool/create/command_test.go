@@ -3,6 +3,7 @@ package create
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -133,6 +134,35 @@ func TestModuleBuildsComputerConfigurationFromSupportedInputs(t *testing.T) {
 				t.Fatalf("OSWorldConfiguration = %#v", configuration["OSWorldConfiguration"])
 			}
 		})
+	}
+}
+
+func TestModuleBuildsWAAComputerConfigurationNestedFields(t *testing.T) {
+	const payload = `{"WAAConfiguration":{"ImageId":"img-unit","Resolution":{"Width":1280,"Height":720},"InitScript":{"Type":"python","Content":"print('ok')","TimeoutSeconds":45}}}`
+	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: func() *string { s := "sdt-test"; return &s }()}}
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	flags := withChanged(minRequiredFlags(), "computer-configuration", payload)
+	if _, err := runtime.Handler.Run(context.Background(), command.Request{Flags: flags}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	configuration, ok := cp.request["ComputerConfiguration"].(map[string]any)
+	if !ok {
+		t.Fatalf("ComputerConfiguration = %#v", cp.request["ComputerConfiguration"])
+	}
+	waa := configuration["WAAConfiguration"].(map[string]any)
+	if waa["ImageId"] != "img-unit" {
+		t.Fatalf("ImageId = %#v", waa["ImageId"])
+	}
+	resolution := waa["Resolution"].(map[string]any)
+	if resolution["Width"] != json.Number("1280") || resolution["Height"] != json.Number("720") {
+		t.Fatalf("Resolution = %#v", resolution)
+	}
+	script := waa["InitScript"].(map[string]any)
+	if script["Type"] != "python" || script["Content"] != "print('ok')" || script["TimeoutSeconds"] != json.Number("45") {
+		t.Fatalf("InitScript = %#v", script)
 	}
 }
 

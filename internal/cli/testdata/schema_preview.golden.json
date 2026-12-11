@@ -4826,7 +4826,8 @@
           "agr instance create -t my-tool --auth-mode NONE",
           "agr instance create --source-instance-id ins-source -o text",
           "agr instance create --snapshot-id snapshot-xxxx -o text",
-          "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json"
+          "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json",
+          "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}}}'"
         ],
         "Failures": [
           "CLIENT_TOKEN_CONFLICT",
@@ -4969,6 +4970,25 @@
             ]
           },
           {
+            "Description": "ComputerConfiguration JSON object, @file, or - for stdin",
+            "Examples": [
+              "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"python\",\"Content\":\"print(\\\"ready\\\")\",\"TimeoutSeconds\":60}}}'",
+              "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"InitScript\":{\"Content\":\"\"}}}'",
+              "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration @computer-configuration.json"
+            ],
+            "Fields": [
+              "WAAConfiguration.ImageId: optional custom WAA image ID",
+              "WAAConfiguration.Resolution.Width: optional desktop width in pixels, integer in range 640-4096 (inclusive)",
+              "WAAConfiguration.Resolution.Height: optional desktop height in pixels, integer in range 480-2160 (inclusive)",
+              "WAAConfiguration.InitScript.Type: optional script type: powershell (default) or python (requires Python 3 in the image)",
+              "WAAConfiguration.InitScript.Content: optional UTF-8 script body, up to 32 KiB (32768 bytes), no NUL bytes; pass an explicit empty string \"\" at instance start to disable the init script for this start",
+              "WAAConfiguration.InitScript.TimeoutSeconds: optional script timeout in seconds, integer in range 1-300 (default 300)"
+            ],
+            "Format": "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}}}",
+            "Name": "computer-configuration",
+            "Type": "json"
+          },
+          {
             "Description": "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.",
             "Examples": [
               "agr instance create --tool-id sdt-xxxx --keepalive-configuration '{\"KeepaliveTimeout\":\"5m\"}' --auto-pause=false -o text"
@@ -5064,6 +5084,10 @@
             "ClientToken": {
               "CliFlag": "client-token",
               "Type": "string"
+            },
+            "ComputerConfiguration": {
+              "CliFlag": "computer-configuration",
+              "Type": "object"
             },
             "CustomConfiguration": {
               "CliFlag": "custom-configuration",
@@ -11558,9 +11582,20 @@
             "Description": "ComputerConfiguration JSON object, @file, or - for stdin",
             "Examples": [
               "agr tool create -n my-tool -t waa --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --computer-configuration '{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\"}}'",
-              "agr tool create -n my-osworld-tool -t osworld --region ap-guangzhou --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Resources\":{\"CPU\":\"4\",\"Memory\":\"8Gi\",\"Storage\":\"16Gi\"}}' --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}'"
+              "agr tool create -n my-waa-tool -t waa --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"python\",\"Content\":\"print(\\\"ready\\\")\",\"TimeoutSeconds\":60}}}'",
+              "agr tool create -n my-osworld-tool -t osworld --region ap-guangzhou --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Resources\":{\"CPU\":\"4\",\"Memory\":\"8Gi\",\"Storage\":\"16Gi\"}}' --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}'",
+              "agr tool create -n my-tool -t waa --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --computer-configuration @computer-configuration.json"
             ],
-            "Format": "{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
+            "Fields": [
+              "WAAConfiguration.ImageId: optional custom WAA image ID",
+              "WAAConfiguration.Resolution.Width: optional desktop width in pixels, integer in range 640-4096 (inclusive)",
+              "WAAConfiguration.Resolution.Height: optional desktop height in pixels, integer in range 480-2160 (inclusive)",
+              "WAAConfiguration.InitScript.Type: optional script type: powershell (default) or python (requires Python 3 in the image)",
+              "WAAConfiguration.InitScript.Content: optional UTF-8 script body, up to 32 KiB (32768 bytes), no NUL bytes",
+              "WAAConfiguration.InitScript.TimeoutSeconds: optional script timeout in seconds, integer in range 1-300 (default 300)",
+              "OSWorldConfiguration.Version: OSWorld version identifier, for example osworld2"
+            ],
+            "Format": "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}},\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
             "Name": "computer-configuration",
             "Type": "json"
           },
@@ -11935,11 +11970,22 @@
             ]
           },
           {
-            "Description": "Override ComputerConfiguration JSON object, @file, or - for stdin",
+            "Description": "Replace the entire ComputerConfiguration using JSON, @file, or - for stdin; omitted nested fields are not inherited",
             "Examples": [
-              "agr tool fork sdt-xxxx -n my-copy --region ap-guangzhou --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}'"
+              "agr tool fork sdt-xxxx -n my-copy --computer-configuration '{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\"}}' -o text",
+              "agr tool fork sdt-xxxx -n my-copy --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"python\",\"Content\":\"print(\\\"ready\\\")\",\"TimeoutSeconds\":60}}}' -o text",
+              "agr tool fork sdt-xxxx -n my-copy --region ap-guangzhou --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}' -o text"
             ],
-            "Format": "{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
+            "Fields": [
+              "WAAConfiguration.ImageId: optional custom WAA image ID",
+              "WAAConfiguration.Resolution.Width: optional desktop width in pixels, integer in range 640-4096 (inclusive)",
+              "WAAConfiguration.Resolution.Height: optional desktop height in pixels, integer in range 480-2160 (inclusive)",
+              "WAAConfiguration.InitScript.Type: optional script type: powershell (default) or python (requires Python 3 in the image)",
+              "WAAConfiguration.InitScript.Content: optional UTF-8 script body, up to 32 KiB (32768 bytes), no NUL bytes",
+              "WAAConfiguration.InitScript.TimeoutSeconds: optional script timeout in seconds, integer in range 1-300 (default 300)",
+              "OSWorldConfiguration.Version: OSWorld version identifier, for example osworld2"
+            ],
+            "Format": "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}},\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
             "Name": "computer-configuration",
             "Type": "json"
           },
@@ -12311,9 +12357,20 @@
             "Description": "ComputerConfiguration JSON object, @file, or - for stdin",
             "Examples": [
               "agr tool update sdt-xxxx --computer-configuration '{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\"}}'",
-              "agr tool update sdt-xxxx --region ap-guangzhou --custom-configuration '{\"Resources\":{\"CPU\":\"4\",\"Memory\":\"8Gi\",\"Storage\":\"16Gi\"}}' --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}'"
+              "agr tool update sdt-xxxx --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1280,\"Height\":720},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"ready\\\"\",\"TimeoutSeconds\":120}}}'",
+              "agr tool update sdt-xxxx --region ap-guangzhou --custom-configuration '{\"Resources\":{\"CPU\":\"4\",\"Memory\":\"8Gi\",\"Storage\":\"16Gi\"}}' --computer-configuration '{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}'",
+              "agr tool update sdt-xxxx --computer-configuration @computer-configuration.json"
             ],
-            "Format": "{\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
+            "Fields": [
+              "WAAConfiguration.ImageId: optional custom WAA image ID",
+              "WAAConfiguration.Resolution.Width: optional desktop width in pixels, integer in range 640-4096 (inclusive)",
+              "WAAConfiguration.Resolution.Height: optional desktop height in pixels, integer in range 480-2160 (inclusive)",
+              "WAAConfiguration.InitScript.Type: optional script type: powershell (default) or python (requires Python 3 in the image)",
+              "WAAConfiguration.InitScript.Content: optional UTF-8 script body, up to 32 KiB (32768 bytes), no NUL bytes",
+              "WAAConfiguration.InitScript.TimeoutSeconds: optional script timeout in seconds, integer in range 1-300 (default 300)",
+              "OSWorldConfiguration.Version: OSWorld version identifier, for example osworld2"
+            ],
+            "Format": "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}},\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
             "Name": "computer-configuration",
             "Type": "json"
           },

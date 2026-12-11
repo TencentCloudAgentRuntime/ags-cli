@@ -5,6 +5,12 @@
 ## Unreleased
 
 ### 新功能
+- 同步上游 AGS `v20250920` 契约中的 `StartSandboxInstanceRequest.ComputerConfiguration`、
+  `WAAConfiguration.Resolution` 和 `WAAConfiguration.InitScript`（含 `InitScript` 与
+  `Resolution` 对象）。`agr instance create` 新增 `--computer-configuration`（支持内联
+  JSON、`@file` 或 `-` 标准输入）与 `--request` 支持，可在启动实例时配置 WAA 桌面分辨率与
+  一次性初始化脚本（支持在启动时显式传入 `InitScript.Content: ""` 禁用本次脚本），并同步更新
+  `instance create` 与 `tool create`/`update`/`fork` 的帮助与 schema 文档。 (#204)
 - `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入自定义 OAuth2
   参数。可以传入由 `Key`/`Value` 对象组成的 JSON 数组、通过 `@file` 读取文件，
   或使用 `-` 从标准输入读取。 (#99)
