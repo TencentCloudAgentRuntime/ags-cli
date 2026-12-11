@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -53,10 +54,9 @@ var _ = Describe("WAA computer configuration", Ordered, ContinueOnFailure, func(
 		tool, _ := rows[0].(map[string]any)
 		Expect(tool["ToolId"]).To(Equal(toolID))
 		waaExpectSettings(tool, initial)
-		result := cli.Run(ctx, "tool", "get", toolID, "-o", "text")
-		Expect(result.ExitCode).To(BeZero(), "text tool get")
-		Expect(len(result.Stderr)).To(BeZero(), "text tool get wrote to stderr")
-		Expect(strings.Contains(result.Stdout, toolID)).To(BeTrue(), "text tool get omitted the tool ID")
+		result := waaCall(ctx, cli, "tool", "get", toolID, "-o", "text")
+		Expect(result.exit).To(BeZero(), "text tool get")
+		Expect(result.problem).To(Succeed(), "text tool get")
 	})
 
 	It("updates resolution and script settings and preserves them on an unrelated update", func(ctx SpecContext) {
@@ -177,14 +177,16 @@ func waaWaitToolSettings(ctx context.Context, cli *testutil.CLI, id string, sett
 func waaCreateTool(ctx context.Context, cli *testutil.CLI, name string, args ...string) string {
 	GinkgoHelper()
 	var id string
-	createUncertain := true
+	var rejected bool
 	// Register recovery before create so an interrupted CLI can be reconciled by name.
 	DeferCleanup(func(ctx SpecContext) {
-		Expect(waaCleanTool(ctx, cli, name, id, createUncertain)).To(Succeed())
+		Expect(waaCleanTool(ctx, cli, waaToolTarget{Name: name, ID: id, Rejected: rejected}, waaCleanOptions{
+			FindWindow: 30 * time.Second, RemoveWindow: 5 * time.Minute, Interval: 5 * time.Second,
+		})).To(Succeed())
 	}, NodeTimeout(6*time.Minute))
 	created := waaCall(ctx, cli, append(args, "--tool-name", name, "--client-token", name, "--persistent=false")...)
 	id = waaString(created.envelope.Data, "ToolId")
-	createUncertain = id == "" && !waaCreateDefinitelyRejected(created)
+	rejected = id == "" && waaCreateDefinitelyRejected(created)
 	Expect(created.success()).To(Succeed())
 	Expect(id).NotTo(BeEmpty())
 	tool := waaSuccessful(ctx, cli, "tool", "get", id, "--wait")
@@ -225,131 +227,203 @@ func waaExpectInvalid(result waaReply, field string) {
 	Expect(strings.Contains(result.envelope.Failure.Message, field)).To(BeTrue(), "cloud rejection did not identify %s", field)
 }
 
-func waaCleanTool(ctx context.Context, cli *testutil.CLI, name, id string, createUncertain bool) error {
-	return waaCleanToolWithOptions(ctx, cli, name, id, createUncertain,
-		30*time.Second, 2*time.Second, 5*time.Minute, 5*time.Second)
+type waaToolTarget struct {
+	Name     string
+	ID       string
+	Rejected bool
 }
 
-func waaCleanToolWithOptions(
-	ctx context.Context,
-	cli cleanupRunner,
-	name, id string,
-	createUncertain bool,
-	lookupWindow, lookupInterval time.Duration,
-	deleteWindow, deleteInterval time.Duration,
-) error {
-	var ownedID string
-	var err error
-	if id == "" && createUncertain {
-		ownedID, err = waitForWAAToolByName(ctx, cli, name, lookupWindow, lookupInterval)
-	} else {
-		ownedID, err = findWAAToolByName(ctx, cli, name)
-	}
-	if err != nil {
-		return fmt.Errorf("look up owned tool %s: %w", name, err)
-	}
-	if ownedID == "" && id != "" {
-		observed := cli.Run(ctx, "tool", "get", id, "-o", "json")
-		if observed.ExitCode != 0 {
-			envelope, envErr := envelopeOf(observed)
-			if envErr != nil {
-				return envErr
-			}
-			if envelope.Failure != nil && envelope.Failure.Kind == "not_found" {
-				return nil
-			}
-			return fmt.Errorf("tool %s was not found by its owned name %s: %s", id, name, observed.Diagnostics())
+type waaCleanOptions struct {
+	FindWindow   time.Duration
+	RemoveWindow time.Duration
+	Interval     time.Duration
+}
+
+func waaPoll(ctx context.Context, window, interval time.Duration, step func(context.Context) (done bool, err error)) error {
+	pollCtx, cancel := context.WithTimeout(ctx, window)
+	defer cancel()
+
+	var lastErr error
+	for pollCtx.Err() == nil {
+		done, err := step(pollCtx)
+		if done {
+			return err
 		}
-		data, err := succeededData(observed)
-		if err != nil {
-			return fmt.Errorf("read tool %s while looking up owned name %s: %w", id, name, err)
+		lastErr = err
+		select {
+		case <-pollCtx.Done():
+		case <-time.After(interval):
 		}
-		if data["ToolName"] != name || data["ToolType"] != "waa" {
-			return fmt.Errorf("tool %s name/type mismatch while looking up %s: %#v", id, name, data)
-		}
-		ownedID = id
 	}
-	if ownedID == "" {
+	return errors.Join(pollCtx.Err(), lastErr)
+}
+
+func waaCleanTool(ctx context.Context, cli cleanupRunner, target waaToolTarget, opts waaCleanOptions) error {
+	if target.Rejected && target.ID == "" {
 		return nil
 	}
 
-	instanceErr := cleanupInstancesByTool(ctx, cli, ownedID)
-	if err := deleteToolEventuallyWithOptions(ctx, cli, ownedID, deleteWindow, deleteInterval); err != nil {
-		return errors.Join(instanceErr, err)
+	var toolNameFilter string
+	if target.ID == "" {
+		filter, _ := json.Marshal([]map[string]any{{"Name": "tool-name", "Values": []string{target.Name}}})
+		toolNameFilter = string(filter)
 	}
-	if err := expectToolGone(ctx, cli, ownedID, deleteWindow, deleteInterval); err != nil {
-		return errors.Join(instanceErr, err)
+	var ownedID string
+	err := waaPoll(ctx, opts.FindWindow, opts.Interval, func(pollCtx context.Context) (bool, error) {
+		id := target.ID
+		if id == "" {
+			listed := waaCall(pollCtx, cli, "tool", "list", "--filters", toolNameFilter, "--limit", "100")
+			if err := listed.success(); err != nil {
+				return waaIsNonRetryableReadError(listed), err
+			}
+			items, ok := listed.envelope.Data["Items"].([]any)
+			if !ok {
+				return false, fmt.Errorf("tool list for %q has no Items", target.Name)
+			}
+			for _, value := range items {
+				row, _ := value.(map[string]any)
+				candidateID := waaString(row, "ToolId")
+				if candidateID == "" || waaString(row, "ToolName") != target.Name || waaString(row, "ToolType") != "waa" {
+					continue
+				}
+				if id != "" {
+					return true, fmt.Errorf("multiple WAA tools named %q", target.Name)
+				}
+				id = candidateID
+			}
+			if id == "" {
+				return false, fmt.Errorf("tool %s not listed", target.Name)
+			}
+		}
+
+		got := waaCall(pollCtx, cli, "tool", "get", id)
+		if err := got.success(); err != nil {
+			return waaIsNonRetryableReadError(got), err
+		}
+		data := got.envelope.Data
+		reportedID := data["ToolId"]
+		idRequired := target.ID == "" || (reportedID != nil && reportedID != "")
+		if (idRequired && reportedID != id) ||
+			waaString(data, "ToolName") != target.Name || waaString(data, "ToolType") != "waa" {
+			return true, waaToolOwnershipError(id, target.Name, data)
+		}
+		ownedID = id
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("cleanup unverified: locate tool %s: %w", target.Name, err)
+	}
+
+	// The first sweep and the subsequent polls share one removal deadline.
+	removeCtx, cancel := context.WithTimeout(ctx, opts.RemoveWindow)
+	defer cancel()
+	instanceErr := waaCleanInstances(removeCtx, cli, ownedID)
+	deleteAccepted := false
+	err = waaPoll(removeCtx, opts.RemoveWindow, opts.Interval, func(pollCtx context.Context) (bool, error) {
+		observed := waaCall(pollCtx, cli, "tool", "get", ownedID)
+		if observed.notFoundForTool() {
+			return true, nil
+		}
+		observedErr := observed.success()
+		if observedErr == nil {
+			data := observed.envelope.Data
+			reportedID := data["ToolId"]
+			if (reportedID != nil && reportedID != "" && reportedID != ownedID) ||
+				waaString(data, "ToolName") != target.Name || waaString(data, "ToolType") != "waa" {
+				return true, waaToolOwnershipError(ownedID, target.Name, data)
+			}
+			status := waaString(data, "Status")
+			if status == "DELETING" {
+				deleteAccepted = true
+			}
+			observedErr = fmt.Errorf("tool %s still present with status %q", ownedID, status)
+		}
+		if deleteAccepted {
+			return false, observedErr
+		}
+
+		deleted := waaCall(pollCtx, cli, "tool", "delete", ownedID)
+		deleteErr := deleted.success()
+		switch {
+		case deleteErr == nil || deleted.notFoundForTool():
+			deleteAccepted = true
+			return false, observedErr
+		case deleted.hasFailure() && deleted.failureCode() == "ResourceInUse.SandboxTool":
+			instanceErr = waaCleanInstances(pollCtx, cli, ownedID)
+			return false, deleteErr
+		default:
+			return waaIsNonRetryableWriteError(deleted), deleteErr
+		}
+	})
+	if err != nil {
+		return errors.Join(instanceErr, fmt.Errorf("cleanup unverified: remove tool %s: %w", ownedID, err))
 	}
 	GinkgoWriter.Printf("WAA cleanup verified tool=%s state=not_found\n", ownedID)
 	return instanceErr
 }
 
-func waitForWAAToolByName(ctx context.Context, cli cleanupRunner, name string, window, interval time.Duration) (string, error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, window)
-	defer cancel()
-	for lookupCtx.Err() == nil {
-		id, err := findWAAToolByName(lookupCtx, cli, name)
-		if id != "" || (err != nil && lookupCtx.Err() == nil) {
-			return id, err
-		}
-		select {
-		case <-lookupCtx.Done():
-		case <-time.After(interval):
-		}
-	}
-	return "", fmt.Errorf("cleanup unverified: create outcome was uncertain and lookup by name did not complete: %w", lookupCtx.Err())
-}
-
-// findWAAToolByName locates a WAA tool by its unique per-run name.
-func findWAAToolByName(ctx context.Context, cli cleanupRunner, name string) (string, error) {
-	filters, err := json.Marshal([]map[string]any{{"Name": "tool-name", "Values": []string{name}}})
-	if err != nil {
-		return "", fmt.Errorf("encode the tool-name filter for %q: %w", name, err)
-	}
-	listed := cli.Run(ctx, "tool", "list", "--filters", string(filters), "--limit", "100", "-o", "json")
-	data, err := succeededData(listed)
-	if err != nil {
-		return "", fmt.Errorf("look up tool %q by name: %w\n%s", name, err, listed.Diagnostics())
-	}
-	items, ok := data["Items"].([]any)
-	if !ok {
-		return "", fmt.Errorf("tool list for %q has no Items: %#v", name, data)
-	}
-	for _, value := range items {
-		item, ok := value.(map[string]any)
-		if !ok || item["ToolName"] != name || item["ToolType"] != "waa" {
-			continue
-		}
-		if toolID, ok := item["ToolId"].(string); ok && toolID != "" {
-			return toolID, nil
-		}
-	}
-	return "", nil
+func waaToolOwnershipError(id, name string, data map[string]any) error {
+	return fmt.Errorf("tool ownership mismatch: expected ID=%q Name=%q Type=%q, got ID=%q Name=%q Type=%q",
+		id, name, "waa", waaString(data, "ToolId"), waaString(data, "ToolName"), waaString(data, "ToolType"))
 }
 
 // waaCreateDefinitelyRejected reports whether the service clearly rejected create
 // without creating a tool, as opposed to a lost or ambiguous client response.
 func waaCreateDefinitelyRejected(reply waaReply) bool {
-	failure := reply.envelope.Failure
-	if reply.problem != nil || failure == nil || waaString(failure.Details, "RequestId") == "" {
+	return waaIsExplicitRejection(reply) && waaString(reply.envelope.Failure.Details, "RequestId") != ""
+}
+
+func waaIsNonRetryableReadError(reply waaReply) bool {
+	return !reply.notFound() && waaIsExplicitRejection(reply)
+}
+
+func waaIsNonRetryableWriteError(reply waaReply) bool {
+	return reply.failureCode() != "ResourceInUse.SandboxTool" && waaIsNonRetryableReadError(reply)
+}
+
+func waaIsExplicitRejection(reply waaReply) bool {
+	if !reply.hasFailure() {
 		return false
 	}
-	switch failure.Kind {
+	kind := reply.failureKind()
+	switch kind {
 	case "timeout", "network", "server_error", "rate_limit":
 		return false
 	}
-	code := failure.Code
-	if code == "FailedOperation" || strings.HasPrefix(code, "FailedOperation.") ||
-		strings.HasPrefix(code, "RequestLimitExceeded") || strings.HasPrefix(code, "InternalError") {
+	code := reply.failureCode()
+	if strings.HasPrefix(code, "FailedOperation") || strings.HasPrefix(code, "RequestLimitExceeded") ||
+		strings.HasPrefix(code, "InternalError") {
 		return false
 	}
-	return failure.Kind == "usage" || failure.Kind == "auth" ||
-		strings.HasPrefix(code, "InvalidParameter") || strings.HasPrefix(code, "MissingParameter") ||
-		code == "AuthFailure" || strings.HasPrefix(code, "AuthFailure.") ||
-		code == "UnauthorizedOperation" || strings.HasPrefix(code, "UnauthorizedOperation.")
+	return kind == "usage" || kind == "auth" || strings.HasPrefix(code, "InvalidParameter") ||
+		strings.HasPrefix(code, "MissingParameter") || strings.HasPrefix(code, "AuthFailure") ||
+		strings.HasPrefix(code, "UnauthorizedOperation")
 }
 
-func waaCleanInstance(ctx context.Context, cli *testutil.CLI, toolID, id string) error {
+func waaCleanInstances(ctx context.Context, cli cleanupRunner, toolID string) error {
+	listed := waaCall(ctx, cli, "instance", "list", "--all", "--tool-id", toolID)
+	if err := listed.success(); err != nil {
+		return fmt.Errorf("list instances of tool %s: %w", toolID, err)
+	}
+	items, ok := listed.envelope.Data["Items"].([]any)
+	if !ok {
+		return fmt.Errorf("instance list for tool %s has no Items", toolID)
+	}
+	var instanceErr error
+	for _, value := range items {
+		row, _ := value.(map[string]any)
+		id := waaString(row, "InstanceId")
+		if id == "" || waaString(row, "ToolId") != toolID {
+			continue
+		}
+		if err := waaCleanInstance(ctx, cli, toolID, id); err != nil {
+			instanceErr = errors.Join(instanceErr, fmt.Errorf("instance %s: %w", id, err))
+		}
+	}
+	return instanceErr
+}
+
+func waaCleanInstance(ctx context.Context, cli cleanupRunner, toolID, id string) error {
 	owned := waaCall(ctx, cli, "instance", "get", id)
 	if owned.notFound() {
 		GinkgoWriter.Printf("WAA cleanup verified instance=%s state=not_found\n", id)
@@ -393,9 +467,31 @@ func (r waaReply) success() error {
 	return nil
 }
 
+func (r waaReply) hasFailure() bool {
+	return r.problem == nil && r.exit > 0 && r.envelope.Status == "failed" && r.envelope.Failure != nil
+}
+
 func (r waaReply) notFound() bool {
-	return r.problem == nil && r.exit > 0 && r.envelope.Status == "failed" &&
-		r.envelope.Failure != nil && r.envelope.Failure.Kind == "not_found"
+	return r.hasFailure() && r.failureKind() == "not_found"
+}
+
+func (r waaReply) notFoundForTool() bool {
+	code := r.failureCode()
+	return r.notFound() && (code == "TOOL_NOT_FOUND" || code == "ResourceNotFound.SandboxTool")
+}
+
+func (r waaReply) failureCode() string {
+	if r.envelope.Failure == nil {
+		return ""
+	}
+	return r.envelope.Failure.Code
+}
+
+func (r waaReply) failureKind() string {
+	if r.envelope.Failure == nil {
+		return ""
+	}
+	return r.envelope.Failure.Kind
 }
 
 func waaSuccessful(ctx context.Context, cli *testutil.CLI, args ...string) map[string]any {
@@ -410,31 +506,44 @@ func waaString(fields map[string]any, name string) string {
 	return value
 }
 
-func waaCall(ctx context.Context, cli *testutil.CLI, args ...string) waaReply {
+func waaCall(ctx context.Context, cli cleanupRunner, args ...string) waaReply {
+	if len(args) == 3 && args[0] == "tool" && args[1] == "delete" {
+		// Single-tool request mode preserves cloud failure codes in the envelope.
+		request, _ := json.Marshal(map[string]string{"ToolId": args[2]})
+		args = []string{"tool", "delete", "--request", string(request)}
+	}
+	textToolGet := len(args) == 5 && args[0] == "tool" && args[1] == "get" && args[3] == "-o" && args[4] == "text"
+	if !textToolGet {
+		args = append(args, "-o", "json")
+	}
 	started := time.Now()
-	result := cli.Run(ctx, append(args, "-o", "json")...)
+	result := cli.Run(ctx, args...)
 	reply := waaReply{exit: result.ExitCode}
-	// Raw instance JSON can contain an access token. Only emit selected fields.
-	decoder := json.NewDecoder(strings.NewReader(result.Stdout))
-	decoder.UseNumber()
-	if err := decoder.Decode(&reply.envelope); err != nil || reply.envelope.SchemaVersion != "agr.v1" {
-		reply.problem = errors.New("invalid agr.v1 envelope")
+	if textToolGet {
+		if !strings.Contains(result.Stdout, args[2]) {
+			reply.problem = errors.New("text tool get omitted the tool ID")
+		}
+	} else {
+		decoder := json.NewDecoder(strings.NewReader(result.Stdout))
+		decoder.UseNumber()
+		if err := decoder.Decode(&reply.envelope); err != nil || reply.envelope.SchemaVersion != "agr.v1" ||
+			decoder.Decode(new(json.RawMessage)) != io.EOF {
+			reply.problem = errors.New("invalid agr.v1 envelope")
+		}
 	}
 	if result.Stderr != "" {
 		reply.problem = errors.Join(reply.problem, fmt.Errorf("stderr contains %d bytes", len(result.Stderr)))
 	}
+	// Raw output can contain script content, environment variables, and access tokens.
+	// Keep logs and errors limited to the fields below.
 	data := reply.envelope.Data
 	requestID := waaString(data, "RequestId")
-	code, kind := "", ""
-	if failure := reply.envelope.Failure; failure != nil {
-		code, kind = failure.Code, failure.Kind
-		if requestID == "" {
-			requestID = waaString(failure.Details, "RequestId")
-		}
+	if failure := reply.envelope.Failure; requestID == "" && failure != nil {
+		requestID = waaString(failure.Details, "RequestId")
 	}
 	reply.summary = fmt.Sprintf("agr %s %s took %s exit=%d status=%s tool=%s instance=%s request=%s code=%s kind=%s diagnostic=%v",
 		args[0], args[1], time.Since(started).Round(time.Millisecond), reply.exit, waaString(data, "Status"),
-		waaString(data, "ToolId"), waaString(data, "InstanceId"), requestID, code, kind, reply.problem)
+		waaString(data, "ToolId"), waaString(data, "InstanceId"), requestID, reply.failureCode(), reply.failureKind(), reply.problem)
 	GinkgoWriter.Println(reply.summary)
 	return reply
 }
