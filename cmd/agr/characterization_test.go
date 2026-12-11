@@ -26,15 +26,16 @@ func TestCharacterization_PublicCommandSurface(t *testing.T) {
 	}{
 		{command: "instance", aliases: []string{"i"}, use: "instance"},
 		{command: "instance.create", aliases: []string{"c"}, use: "create", flags: map[string]flagExpectation{
-			"tool-name":            {typ: "string", shorthand: "t"},
-			"tool-id":              {typ: "string"},
-			"timeout":              {typ: "string"},
-			"mount-options":        {typ: "string"},
-			"custom-configuration": {typ: "string"},
-			"metadata":             {typ: "string"},
-			"auth-mode":            {typ: "string"},
-			"client-token":         {typ: "string"},
-			"request":              {typ: "string"},
+			"tool-name":              {typ: "string", shorthand: "t"},
+			"tool-id":                {typ: "string"},
+			"timeout":                {typ: "string"},
+			"mount-options":          {typ: "string"},
+			"custom-configuration":   {typ: "string"},
+			"computer-configuration": {typ: "string"},
+			"metadata":               {typ: "string"},
+			"auth-mode":              {typ: "string"},
+			"client-token":           {typ: "string"},
+			"request":                {typ: "string"},
 		}},
 		{command: "instance.list", aliases: []string{"ls"}, use: "list", flags: map[string]flagExpectation{
 			"tool-id":          {typ: "string"},
@@ -196,6 +197,9 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 				"agr instance create -t my-tool --timeout 5m",
 				"--timeout string",
 				"--mount-options string",
+				"--computer-configuration string",
+				"WAAConfiguration.InitScript.Content",
+				"disable the init script for this start",
 				"--metadata string",
 			},
 		},
@@ -327,10 +331,11 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 		{
 			command: "instance.create",
 			want: map[string]schemaFlagExpectation{
-				"timeout":       {typ: "string"},
-				"mount-options": {typ: "json"},
-				"metadata":      {typ: "json"},
-				"request":       {typ: "string"},
+				"timeout":                {typ: "string"},
+				"mount-options":          {typ: "json"},
+				"computer-configuration": {typ: "json"},
+				"metadata":               {typ: "json"},
+				"request":                {typ: "string"},
 			},
 		},
 		{
@@ -495,12 +500,29 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			schema := schemaForCommand(t, tc.command)
 			if tc.command == "instance.create" {
 				requirePropertyType(t, schema, "AuthMode", "enum")
+				requirePropertyType(t, schema, "ComputerConfiguration", "object")
 				if !containsString(schema.Examples, "agr instance create --tool-id sdt-xxxx") {
 					t.Fatalf("schema %s examples %v missing tool-id example", tc.command, schema.Examples)
 				}
 				flag := schema.Flags["mount-options"]
 				if flag.Type != "json" || len(flag.Examples) == 0 {
 					t.Fatalf("schema %s mount-options metadata incomplete: %#v", tc.command, flag)
+				}
+				computer := schema.Flags["computer-configuration"]
+				if computer.Format == "" || len(computer.Fields) == 0 {
+					t.Fatalf("schema %s computer-configuration metadata incomplete: %#v", tc.command, computer)
+				}
+				for _, want := range []string{"InitScript", "Resolution", "TimeoutSeconds", "Width", "Height"} {
+					found := false
+					for _, field := range computer.Fields {
+						if strings.Contains(field, want) {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Errorf("computer-configuration schema missing %q in fields: %v", want, computer.Fields)
+					}
 				}
 			}
 			if tc.command == "pre-cache-image-task.create" {
@@ -833,6 +855,7 @@ type commandSchemaSnapshot struct {
 		Type             string
 		Description      string
 		Format           string
+		Fields           []string
 		Examples         []string
 		Values           []string
 		IncompatibleWith []string
@@ -1005,6 +1028,7 @@ func schemaSnapshotForCommand(t *testing.T, command string) commandSchemaSnapsho
 				Type             string   `json:"Type"`
 				Description      string   `json:"Description"`
 				Format           string   `json:"Format"`
+				Fields           []string `json:"Fields"`
 				Examples         []string `json:"Examples"`
 				Values           []string `json:"Values"`
 				IncompatibleWith []string `json:"IncompatibleWith"`
@@ -1044,6 +1068,7 @@ func schemaSnapshotForCommand(t *testing.T, command string) commandSchemaSnapsho
 			Type             string
 			Description      string
 			Format           string
+			Fields           []string
 			Examples         []string
 			Values           []string
 			IncompatibleWith []string
@@ -1068,6 +1093,7 @@ func schemaSnapshotForCommand(t *testing.T, command string) commandSchemaSnapsho
 			Type             string
 			Description      string
 			Format           string
+			Fields           []string
 			Examples         []string
 			Values           []string
 			IncompatibleWith []string
@@ -1076,6 +1102,7 @@ func schemaSnapshotForCommand(t *testing.T, command string) commandSchemaSnapsho
 			Type:             flag.Type,
 			Description:      flag.Description,
 			Format:           flag.Format,
+			Fields:           append([]string(nil), flag.Fields...),
 			Examples:         append([]string(nil), flag.Examples...),
 			Values:           flag.Values,
 			IncompatibleWith: flag.IncompatibleWith,

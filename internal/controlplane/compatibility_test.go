@@ -129,6 +129,121 @@ func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
 	}
 }
 
+func TestSyncedWAAComputerConfigurationContractsUseDynamicTransport(t *testing.T) {
+	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
+		t.Run(string(channel), func(t *testing.T) {
+			contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{
+				"CreateSandboxTool",
+				"UpdateSandboxTool",
+				"DescribeSandboxToolList",
+				"StartSandboxInstance",
+			} {
+				if !needsDynamic(contract.Spec, action) {
+					t.Errorf("%s selected typed transport for a contract the current SDK cannot represent", action)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateRequestAcceptsWAAComputerConfiguration(t *testing.T) {
+	validComputer := map[string]any{
+		"WAAConfiguration": map[string]any{
+			"ImageId":    "img-test",
+			"Resolution": map[string]any{"Width": json.Number("1920"), "Height": json.Number("1080")},
+			"InitScript": map[string]any{"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("30")},
+		},
+	}
+	validWithEmptyScript := map[string]any{
+		"WAAConfiguration": map[string]any{
+			"InitScript": map[string]any{"Content": ""},
+		},
+	}
+	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
+		t.Run(string(channel), func(t *testing.T) {
+			contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := contract.Spec
+			cases := []struct {
+				action  string
+				payload map[string]any
+			}{
+				{"StartSandboxInstance", map[string]any{"ToolId": "sdt-test", "ComputerConfiguration": validComputer}},
+				{"StartSandboxInstance", map[string]any{"ToolId": "sdt-test", "ComputerConfiguration": validWithEmptyScript}},
+				{"CreateSandboxTool", map[string]any{"ToolName": "tool", "ToolType": "waa", "NetworkConfiguration": map[string]any{"NetworkMode": "PUBLIC"}, "ComputerConfiguration": validComputer}},
+				{"UpdateSandboxTool", map[string]any{"ToolId": "sdt-test", "ComputerConfiguration": validComputer}},
+			}
+			for _, tc := range cases {
+				if err := spec.ValidateRequest(tc.action, tc.payload); err != nil {
+					t.Errorf("%s valid payload rejected: %v", tc.action, err)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateRequestRejectsInvalidWAAComputerConfiguration(t *testing.T) {
+	base := map[string]any{
+		"WAAConfiguration": map[string]any{
+			"ImageId":    "img-test",
+			"Resolution": map[string]any{"Width": json.Number("1920"), "Height": json.Number("1080")},
+			"InitScript": map[string]any{"Type": "powershell", "Content": "ok", "TimeoutSeconds": json.Number("30")},
+		},
+	}
+	invalid := []struct {
+		name    string
+		payload map[string]any
+	}{
+		{"unknown WAA field", map[string]any{"WAAConfiguration": map[string]any{"Unknown": true}}},
+		{"unknown Resolution field", map[string]any{"WAAConfiguration": map[string]any{"Resolution": map[string]any{"Unknown": true}}}},
+		{"unknown InitScript field", map[string]any{"WAAConfiguration": map[string]any{"InitScript": map[string]any{"Unknown": true}}}},
+		{"Width string", map[string]any{"WAAConfiguration": map[string]any{"Resolution": map[string]any{"Width": "1920"}}}},
+		{"TimeoutSeconds float", map[string]any{"WAAConfiguration": map[string]any{"InitScript": map[string]any{"TimeoutSeconds": json.Number("1.5")}}}},
+		{"Content number", map[string]any{"WAAConfiguration": map[string]any{"InitScript": map[string]any{"Content": 123}}}},
+		{"unknown top-level field", map[string]any{"Unknown": true}},
+	}
+	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
+		t.Run(string(channel), func(t *testing.T) {
+			contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := contract.Spec
+			for _, action := range []string{"StartSandboxInstance", "CreateSandboxTool", "UpdateSandboxTool"} {
+				for _, tc := range invalid {
+					payload := map[string]any{"ComputerConfiguration": base}
+					if tc.name == "unknown top-level field" {
+						payload = map[string]any{"ComputerConfiguration": base, "Unknown": true}
+					} else {
+						payload["ComputerConfiguration"] = tc.payload
+					}
+					switch action {
+					case "StartSandboxInstance":
+						payload["ToolId"] = "sdt-test"
+					case "CreateSandboxTool":
+						payload["ToolName"] = "tool"
+						payload["ToolType"] = "waa"
+						payload["NetworkConfiguration"] = map[string]any{"NetworkMode": "PUBLIC"}
+					case "UpdateSandboxTool":
+						payload["ToolId"] = "sdt-test"
+					}
+					t.Run(action+"/"+tc.name, func(t *testing.T) {
+						if err := spec.ValidateRequest(action, payload); err == nil {
+							t.Fatalf("accepted %#v", payload)
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
 func TestSDKCompatibilityIncludesNestedRequestsAndResponses(t *testing.T) {
 	type leaf struct {
 		Value *string `json:"Value"`

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
+- Sync `StartSandboxInstanceRequest.ComputerConfiguration`,
+  `WAAConfiguration.Resolution`, and `WAAConfiguration.InitScript` (`InitScript`
+  and `Resolution` objects) from upstream AGS `v20250920` contracts. `agr
+  instance create` now exposes `--computer-configuration` (inline JSON, `@file`,
+  or `-` for stdin) and `--request` support for WAA desktop resolution and
+  one-time init scripts (including passing explicit `""` for `InitScript.Content`
+  at instance start to disable the init script), alongside updated help and
+  schema documentation for `instance create` and `tool create`/`update`/`fork`. (#204)
 - Set `--idle-ttl` on `pre-cache-image-task create` for ordinary `image`
   pre-caches. Omit it to inherit the account cleanup policy for a new cache or
   preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`

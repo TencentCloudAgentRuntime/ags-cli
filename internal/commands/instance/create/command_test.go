@@ -51,18 +51,20 @@ func (f *fakeMixedControlPlane) GetInstance(_ context.Context, _ string) (apival
 // for `agr instance create`. Unset optional flags have Changed=false.
 func allInstanceCreateFlags() map[string]command.FlagValue {
 	return map[string]command.FlagValue{
-		"tool-id":              {Name: "tool-id", Type: command.FlagString},
-		"tool-name":            {Name: "tool-name", Type: command.FlagString},
-		"timeout":              {Name: "timeout", Type: command.FlagString},
-		"client-token":         {Name: "client-token", Type: command.FlagString},
-		"mount-options":        {Name: "mount-options", Type: command.FlagString},
-		"custom-configuration": {Name: "custom-configuration", Type: command.FlagString},
-		"auth-mode":            {Name: "auth-mode", Type: command.FlagString},
-		"metadata":             {Name: "metadata", Type: command.FlagString},
-		"storage-mounts":       {Name: "storage-mounts", Type: command.FlagString},
-		"source-instance-id":   {Name: "source-instance-id", Type: command.FlagString},
-		"snapshot-id":          {Name: "snapshot-id", Type: command.FlagString},
-		"request":              {Name: "request", Type: command.FlagString},
+		"tool-id":                {Name: "tool-id", Type: command.FlagString},
+		"tool-name":              {Name: "tool-name", Type: command.FlagString},
+		"timeout":                {Name: "timeout", Type: command.FlagString},
+		"client-token":           {Name: "client-token", Type: command.FlagString},
+		"mount-options":          {Name: "mount-options", Type: command.FlagString},
+		"custom-configuration":   {Name: "custom-configuration", Type: command.FlagString},
+		"auth-mode":              {Name: "auth-mode", Type: command.FlagString},
+		"metadata":               {Name: "metadata", Type: command.FlagString},
+		"storage-mounts":         {Name: "storage-mounts", Type: command.FlagString},
+		"source-instance-id":     {Name: "source-instance-id", Type: command.FlagString},
+		"snapshot-id":            {Name: "snapshot-id", Type: command.FlagString},
+		"start-mode":             {Name: "start-mode", Type: command.FlagString},
+		"computer-configuration": {Name: "computer-configuration", Type: command.FlagString},
+		"request":                {Name: "request", Type: command.FlagString},
 	}
 }
 
@@ -635,6 +637,194 @@ func TestModuleRejectsInvalidStorageMountsLocally(t *testing.T) {
 			}
 			if cp.calls != 0 {
 				t.Fatal("invalid mounts caused an API call")
+			}
+		})
+	}
+}
+
+func TestModuleBuildsComputerConfigurationFromSupportedInputs(t *testing.T) {
+	const fullPayload = `{"WAAConfiguration":{"ImageId":"img-unit","Resolution":{"Width":4096,"Height":2160},"InitScript":{"Type":"python","Content":"print('ok')","TimeoutSeconds":1}}}`
+	const emptyScriptPayload = `{"WAAConfiguration":{"InitScript":{"Content":""}}}`
+	const imageOnlyPayload = `{"WAAConfiguration":{"ImageId":"img-only"}}`
+	requestFull := `{"ToolId":"sdt-unit","ComputerConfiguration":` + fullPayload + `}`
+	filePath := filepath.Join(t.TempDir(), "computer-configuration.json")
+	if err := os.WriteFile(filePath, []byte(fullPayload), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		flags      map[string]command.FlagValue
+		stdin      string
+		wantConfig map[string]any
+	}{
+		{
+			name:  "direct JSON full",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", fullPayload),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"ImageId": "img-unit",
+					"Resolution": map[string]any{
+						"Width": json.Number("4096"), "Height": json.Number("2160"),
+					},
+					"InitScript": map[string]any{
+						"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("1"),
+					},
+				},
+			},
+		},
+		{
+			name:  "boundary resolution",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", `{"WAAConfiguration":{"Resolution":{"Width":640,"Height":480}}}`),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"Resolution": map[string]any{"Width": json.Number("640"), "Height": json.Number("480")},
+				},
+			},
+		},
+		{
+			name:  "powershell timeout 300",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", `{"WAAConfiguration":{"InitScript":{"Type":"powershell","Content":"ok","TimeoutSeconds":300}}}`),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"InitScript": map[string]any{
+						"Type": "powershell", "Content": "ok", "TimeoutSeconds": json.Number("300"),
+					},
+				},
+			},
+		},
+		{
+			name:  "explicit empty script",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", emptyScriptPayload),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"InitScript": map[string]any{"Content": ""},
+				},
+			},
+		},
+		{
+			name:  "image only",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", imageOnlyPayload),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{"ImageId": "img-only"},
+			},
+		},
+		{
+			name:  "file",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", "@"+filePath),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"ImageId": "img-unit",
+					"Resolution": map[string]any{
+						"Width": json.Number("4096"), "Height": json.Number("2160"),
+					},
+					"InitScript": map[string]any{
+						"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("1"),
+					},
+				},
+			},
+		},
+		{
+			name:  "stdin",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", "-"),
+			stdin: fullPayload,
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"ImageId": "img-unit",
+					"Resolution": map[string]any{
+						"Width": json.Number("4096"), "Height": json.Number("2160"),
+					},
+					"InitScript": map[string]any{
+						"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("1"),
+					},
+				},
+			},
+		},
+		{
+			name:  "request",
+			flags: withChanged(allInstanceCreateFlags(), "request", requestFull),
+			wantConfig: map[string]any{
+				"WAAConfiguration": map[string]any{
+					"ImageId": "img-unit",
+					"Resolution": map[string]any{
+						"Width": json.Number("4096"), "Height": json.Number("2160"),
+					},
+					"InitScript": map[string]any{
+						"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("1"),
+					},
+				},
+			},
+		},
+		{
+			name:  "omitted",
+			flags: withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := &fakeMixedControlPlane{resp: createdInstanceResponse("ins-unit")}
+			runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			req := command.Request{Flags: tc.flags}
+			if tc.stdin != "" {
+				req.Stdin = strings.NewReader(tc.stdin)
+			}
+			if _, err := runtime.Handler.Run(context.Background(), req); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			got, present := cp.request["ComputerConfiguration"]
+			if tc.wantConfig == nil {
+				if present {
+					t.Fatalf("invented ComputerConfiguration: %#v", got)
+				}
+				return
+			}
+			if !reflect.DeepEqual(got, tc.wantConfig) {
+				t.Fatalf("ComputerConfiguration = %#v, want %#v", got, tc.wantConfig)
+			}
+		})
+	}
+}
+
+func TestModuleRejectsInvalidComputerConfigurationLocally(t *testing.T) {
+	unreadable := filepath.Join(t.TempDir(), "missing.json")
+	for _, tc := range []struct {
+		name  string
+		flags map[string]command.FlagValue
+		code  string
+	}{
+		{
+			name:  "invalid json",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", `{"WAAConfiguration":`),
+			code:  "INVALID_JSON_FLAG",
+		},
+		{
+			name:  "unreadable file",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "computer-configuration", "@"+unreadable),
+			code:  "INVALID_REQUEST_INPUT",
+		},
+		{
+			name:  "request conflict",
+			flags: withChanged(withChanged(allInstanceCreateFlags(), "request", `{"ToolId":"sdt-unit"}`), "computer-configuration", `{"WAAConfiguration":{"ImageId":"img-unit"}}`),
+			code:  "REQUEST_FLAG_CONFLICT",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := &fakeMixedControlPlane{resp: createdInstanceResponse("ins-unit")}
+			runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			_, err = runtime.Handler.Run(t.Context(), command.Request{Flags: tc.flags})
+			var cliErr *output.CLIError
+			if !errors.As(err, &cliErr) || cliErr.Failure.Code != tc.code {
+				t.Fatalf("error = %v, want %s", err, tc.code)
+			}
+			if cp.calls != 0 {
+				t.Fatal("invalid computer configuration caused an API call")
 			}
 		})
 	}

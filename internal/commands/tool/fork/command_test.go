@@ -215,6 +215,58 @@ func TestModuleCopiesCreateCapableFields(t *testing.T) {
 
 }
 
+func TestModuleInheritsWAAComputerConfigurationNestedFields(t *testing.T) {
+	source := previewSourceTool("sdt-source")
+	imageID := "img-source"
+	source["ComputerConfiguration"] = map[string]any{
+		"WAAConfiguration": map[string]any{
+			"ImageId":    imageID,
+			"Resolution": map[string]any{"Width": json.Number("1600"), "Height": json.Number("900")},
+			"InitScript": map[string]any{"Type": "python", "Content": "print('ok')", "TimeoutSeconds": json.Number("45")},
+		},
+	}
+	cp := &fakeControlPlane{sourceTool: source}
+	runFork(t, cp, command.Request{
+		Args: []string{"sdt-source"},
+		Flags: map[string]command.FlagValue{
+			"tool-name": {Name: "tool-name", Type: command.FlagString, String: "copy", Changed: true},
+		},
+	})
+	computer := cp.request["ComputerConfiguration"].(map[string]any)
+	waa := computer["WAAConfiguration"].(map[string]any)
+	if waa["ImageId"] != imageID {
+		t.Fatalf("ImageId = %#v", waa["ImageId"])
+	}
+	resolution := waa["Resolution"].(map[string]any)
+	if resolution["Width"] != json.Number("1600") || resolution["Height"] != json.Number("900") {
+		t.Fatalf("Resolution = %#v", resolution)
+	}
+	script := waa["InitScript"].(map[string]any)
+	if script["Type"] != "python" || script["Content"] != "print('ok')" || script["TimeoutSeconds"] != json.Number("45") {
+		t.Fatalf("InitScript = %#v", script)
+	}
+}
+
+func TestModuleInheritsWAAComputerConfigurationEmptyInitScriptContent(t *testing.T) {
+	source := previewSourceTool("sdt-source")
+	source["ComputerConfiguration"] = map[string]any{
+		"WAAConfiguration": map[string]any{
+			"InitScript": map[string]any{"Content": ""},
+		},
+	}
+	cp := &fakeControlPlane{sourceTool: source}
+	runFork(t, cp, command.Request{
+		Args: []string{"sdt-source"},
+		Flags: map[string]command.FlagValue{
+			"tool-name": {Name: "tool-name", Type: command.FlagString, String: "copy", Changed: true},
+		},
+	})
+	script := cp.request["ComputerConfiguration"].(map[string]any)["WAAConfiguration"].(map[string]any)["InitScript"].(map[string]any)
+	if script["Content"] != "" {
+		t.Fatalf("Content = %#v, want empty string", script["Content"])
+	}
+}
+
 func TestModuleAppliesExplicitOverrides(t *testing.T) {
 	cp := &fakeControlPlane{}
 	runFork(t, cp, command.Request{
@@ -259,6 +311,29 @@ func TestModuleAppliesExplicitOverrides(t *testing.T) {
 	osWorld := computer["OSWorldConfiguration"].(map[string]any)
 	if osWorld["Version"] != "osworld1" {
 		t.Fatalf("ComputerConfiguration = %#v", computer)
+	}
+}
+
+func TestModuleOverridesWAAComputerConfigurationNestedFields(t *testing.T) {
+	cp := &fakeControlPlane{}
+	runFork(t, cp, command.Request{
+		Args: []string{"sdt-source"},
+		Flags: map[string]command.FlagValue{
+			"tool-name": {Name: "tool-name", Type: command.FlagString, String: "copy", Changed: true},
+			"computer-configuration": {
+				Name: "computer-configuration", Type: command.FlagString, Changed: true,
+				String: `{"WAAConfiguration":{"Resolution":{"Width":1600,"Height":900},"InitScript":{"Type":"python","Content":"print('ok')","TimeoutSeconds":45}}}`,
+			},
+		},
+	})
+	waa := cp.request["ComputerConfiguration"].(map[string]any)["WAAConfiguration"].(map[string]any)
+	resolution := waa["Resolution"].(map[string]any)
+	if resolution["Width"] != json.Number("1600") || resolution["Height"] != json.Number("900") {
+		t.Fatalf("Resolution = %#v", resolution)
+	}
+	script := waa["InitScript"].(map[string]any)
+	if script["Type"] != "python" || script["Content"] != "print('ok')" || script["TimeoutSeconds"] != json.Number("45") {
+		t.Fatalf("InitScript = %#v", script)
 	}
 }
 
