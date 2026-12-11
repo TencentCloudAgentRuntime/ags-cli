@@ -273,13 +273,13 @@ func Registry() (*command.Registry, error) {
 		toolget.Module(),
 		toollist.Module(),
 		toolupdate.Module(),
-		volumetemplatecreate.GeneratedModule(),
+		volumetemplatecreate.Module(),
 		volumetemplatedelete.GeneratedModule(),
-		volumetemplatelist.GeneratedModule(),
+		volumetemplatelist.Module(),
 		volumetemplateupdate.GeneratedModule(),
-		volumecreate.GeneratedModule(),
+		volumecreate.Module(),
 		volumedelete.GeneratedModule(),
-		volumelist.GeneratedModule(),
+		volumelist.Module(),
 		volumeupdate.GeneratedModule(),
 	} {
 		if err := registry.Register(module); err != nil {

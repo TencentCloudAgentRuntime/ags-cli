@@ -16,8 +16,8 @@ func APIDescriptor() apicli.APIDescriptor {
 			Path:         []string{"volume-template", "create"},
 			Use:          "create",
 			Short:        "Create a volume template",
-			Long:         "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview builds.",
-			Examples:     []string{"Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'"},
+			Long:         "Create a volume template. Templates derive or reuse a volume for each reuse key. Available in preview builds. Requires --volume-name-pattern (or VolumeNamePattern in --request).",
+			Examples:     []string{"Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'", "Example - Derive one CFS path per reuse key:\n  agr volume-template create --volume-template-name agent-session-cfs --access-mode ReadOnlyMany --reclaim-policy Retain --storage-type Cfs --storage-spec '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"PathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'", "Example - Request an AgentCbs data disk per reuse key:\n  agr volume-template create --volume-template-name disk --access-mode ReadWriteOnce --reclaim-policy Retain --storage-type AgentCbs --storage-spec '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}' --volume-name-pattern '${reuse_key}'"},
 			SupportsJSON: true,
 			Output: command.OutputSpec{
 				DataType:    "CreateVolumeTemplateResponse",
@@ -47,7 +47,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. (required)", Type: command.FlagString},
+					{Name: "access-mode", Flag: "access-mode", Usage: "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce. (required)", Type: command.FlagString},
 				},
 			},
 			{
@@ -55,7 +55,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "reclaim-policy", Flag: "reclaim-policy", Usage: "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. (required)", Type: command.FlagString},
+					{Name: "reclaim-policy", Flag: "reclaim-policy", Usage: "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain. (required)", Type: command.FlagString},
 				},
 			},
 			{
@@ -63,7 +63,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_json",
 				Inputs: []apicli.InputSpec{
-					{Name: "storage-spec", Flag: "storage-spec", Usage: "Template storage spec as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type. (required)", Format: "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPathPattern\":\"<pattern>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"PathPattern\":\"<pattern>\"}}", Fields: []string{"Cos: COS bucket path pattern; must contain ${reuse_key}", "Cfs: CFS path pattern; must contain ${reuse_key}"}, Type: command.FlagString},
+					{Name: "storage-spec", Flag: "storage-spec", Usage: "Template storage spec as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type. (required)", Format: "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPathPattern\":\"<pattern>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"PathPattern\":\"<pattern>\"}} | {\"AgentCbs\":{\"Capacity\":\"20Gi\"}}", Fields: []string{"Cos: COS bucket path pattern; must contain ${reuse_key}", "Cfs: CFS path pattern; must contain ${reuse_key}", "AgentCbs: AgentCBS data disk capacity as a positive integer with a Gi suffix and no leading zeros"}, Type: command.FlagString},
 				},
 			},
 			{
@@ -71,7 +71,7 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "storage-type", Flag: "storage-type", Usage: "Storage backend type: Cos or Cfs. Must match the field set in the storage payload. (required)", Type: command.FlagString},
+					{Name: "storage-type", Flag: "storage-type", Usage: "Match the storage spec using a case-sensitive request value of Cos, Cfs, or AgentCbs. (required)", Values: []string{"Cos", "Cfs", "AgentCbs"}, Type: command.FlagString},
 				},
 			},
 			{
@@ -79,21 +79,21 @@ func APIDescriptor() apicli.APIDescriptor {
 				Required: true,
 				Parser:   "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "volume-name-pattern", Flag: "volume-name-pattern", Usage: "Name pattern for derived volumes; must contain ${reuse_key}. (required)", Type: command.FlagString},
+					{Name: "volume-name-pattern", Flag: "volume-name-pattern", Usage: "Required derived volume name pattern with exactly one ${reuse_key}. The pattern is limited to 256 characters and the derived volume name to 128 characters.", Type: command.FlagString},
 				},
 			},
 			{
 				Name:   "DefaultCapacity",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "default-capacity", Flag: "default-capacity", Usage: "Reserved capacity field; ignored by the COS and CFS backends.", Type: command.FlagString},
+					{Name: "default-capacity", Flag: "default-capacity", Usage: "Compatibility capacity for AgentCBS. Use StorageSpec.AgentCbs.Capacity for creation. If both are set, they must match. Use a positive integer with a Gi suffix and no leading zeros.", Type: command.FlagString},
 				},
 			},
 			{
 				Name:   "StorageRoleArn",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "storage-role-arn", Flag: "storage-role-arn", Usage: "Role ARN used to access the underlying storage.", Type: command.FlagString},
+					{Name: "storage-role-arn", Flag: "storage-role-arn", Usage: "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs.", Type: command.FlagString},
 				},
 			},
 			{

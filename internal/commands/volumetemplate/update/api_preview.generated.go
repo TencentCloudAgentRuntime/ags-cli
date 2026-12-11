@@ -16,7 +16,7 @@ func APIDescriptor() apicli.APIDescriptor {
 			Path:         []string{"volume-template", "update"},
 			Use:          "update",
 			Short:        "Update a volume template",
-			Long:         "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview builds.",
+			Long:         "Update tags or default capacity on a volume template. Available in preview builds.",
 			Examples:     []string{"Example - Replace the tag set:\n  agr volume-template update --volume-template-id volt-a1b2c3d4 --tags '[{\"Key\":\"team\",\"Value\":\"agents\"}]'", "Example - Clear all tags:\n  agr volume-template update --volume-template-id volt-a1b2c3d4 --tags '[]'"},
 			SupportsJSON: true,
 			Output: command.OutputSpec{
@@ -42,13 +42,6 @@ func APIDescriptor() apicli.APIDescriptor {
 				},
 			},
 			{
-				Name:   "VolumeTemplateName",
-				Parser: "common.default_string",
-				Inputs: []apicli.InputSpec{
-					{Name: "volume-template-name", Flag: "volume-template-name", Usage: "Volume template name. Provide either this or --volume-template-id.", Type: command.FlagString},
-				},
-			},
-			{
 				Name:   "Tags",
 				Parser: "common.default_json",
 				Inputs: []apicli.InputSpec{
@@ -59,7 +52,14 @@ func APIDescriptor() apicli.APIDescriptor {
 				Name:   "DefaultCapacity",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "default-capacity", Flag: "default-capacity", Usage: "Reserved capacity field; ignored by the COS and CFS backends.", Type: command.FlagString},
+					{Name: "default-capacity", Flag: "default-capacity", Usage: "Compatibility capacity for subsequently derived AgentCBS volumes. Use a positive integer with a Gi suffix and no leading zeros.", Type: command.FlagString},
+				},
+			},
+			{
+				Name:   "VolumeTemplateName",
+				Parser: "common.default_string",
+				Inputs: []apicli.InputSpec{
+					{Name: "volume-template-name", Flag: "volume-template-name", Usage: "Volume template name. Provide either this or --volume-template-id.", Type: command.FlagString},
 				},
 			},
 		},

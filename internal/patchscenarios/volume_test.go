@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchcoverage"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
@@ -156,19 +158,40 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 				cmd.Env = volumeEnv(t, server.URL)
 				out, err := cmd.CombinedOutput()
 				var result volumeEnvelope
-				if json.Unmarshal(out, &result) != nil || result.Failure == nil || result.Failure.Code != "MISSING_REQUIRED_FLAG" || !strings.Contains(result.Failure.Message, "--volume-name-pattern") {
+				if json.Unmarshal(out, &result) != nil || result.Failure == nil || result.Failure.Code != "MISSING_REQUIRED_FLAG" ||
+					result.Failure.Kind != "usage" || !strings.Contains(result.Failure.Message, "--volume-name-pattern") {
 					t.Fatalf("missing name pattern: %v %s", err, out)
 				}
 				if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {
 					t.Fatalf("missing name pattern exit: %v", err)
 				}
+				fixture.mu.Lock()
+				defer fixture.mu.Unlock()
+				if fixture.calls != 0 {
+					t.Fatalf("missing name pattern made %d fixture calls, want 0", fixture.calls)
+				}
 			})
 		}
-		fixture.mu.Lock()
-		defer fixture.mu.Unlock()
-		if fixture.calls != 0 {
-			t.Fatalf("missing name pattern contacted service: %d calls", fixture.calls)
+		out, err := exec.CommandContext(t.Context(), binary, "schema", "volume-template.create", "-o", "json").Output()
+		var schema struct {
+			Data struct {
+				RequestSchema struct {
+					Properties map[string]json.RawMessage
+					Required   []string
+				}
+			}
 		}
+		if err != nil || json.Unmarshal(out, &schema) != nil ||
+			schema.Data.RequestSchema.Properties["VolumeNamePattern"] == nil ||
+			!slices.Contains(schema.Data.RequestSchema.Required, "VolumeNamePattern") {
+			t.Fatalf("VolumeNamePattern must be required in schema: %v %s", err, out)
+		}
+	})
+	t.Run("unexpected-template-from-validation", func(t *testing.T) {
+		testVolumeValidationProbeCleanup(t, binary, "volume-template", "VolumeTemplate", "volt")
+	})
+	t.Run("unexpected-volume-from-validation", func(t *testing.T) {
+		testVolumeValidationProbeCleanup(t, binary, "volume", "Volume", "vol")
 	})
 	t.Run("channel-isolation", func(t *testing.T) {
 		stable := filepath.Join(t.TempDir(), "agr-stable")
@@ -185,19 +208,36 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 			if out, err := exec.CommandContext(t.Context(), binary, group, "--help").CombinedOutput(); err != nil {
 				t.Fatalf("preview omits %s: %v %s", group, err, out)
 			}
+			out, err := exec.CommandContext(t.Context(), binary, group, "create", "--help").CombinedOutput()
+			if err != nil || strings.Contains(strings.ToLower(string(out)), "source-volume-id") || !strings.Contains(string(out), "AgentCbs") {
+				t.Fatalf("%s create help must expose AgentCbs and omit SourceVolumeId: %v %s", group, err, out)
+			}
+			out, err = exec.CommandContext(t.Context(), binary, "schema", group+".create", "-o", "json").CombinedOutput()
+			if err != nil || !json.Valid(out) || !strings.Contains(string(out), `"AgentCbs`) || strings.Contains(string(out), "SourceVolumeId") {
+				t.Fatalf("%s create schema must expose AgentCbs and omit SourceVolumeId: %v %s", group, err, out)
+			}
+			out, err = exec.CommandContext(t.Context(), binary, group, "create", "--generate-skeleton").CombinedOutput()
+			if err != nil || !json.Valid(out) || !strings.Contains(string(out), `"AgentCbs"`) || strings.Contains(string(out), "SourceVolumeId") {
+				t.Fatalf("%s create skeleton must expose AgentCbs and omit SourceVolumeId: %v %s", group, err, out)
+			}
 		}
-		// SourceVolumeId remains disabled. Canonical mount references belong to
-		// both channels even while Volume management commands remain preview-only.
-		out, err := exec.CommandContext(t.Context(), binary, "volume", "create", "--help").CombinedOutput()
-		if err != nil || strings.Contains(string(out), "source-volume-id") {
-			t.Fatalf("disabled SourceVolumeId exposed: %v %s", err, out)
+		fixture := newVolumeFixture(t, "")
+		server := httptest.NewTLSServer(fixture)
+		defer server.Close()
+		cmd := exec.CommandContext(t.Context(), binary, "volume", "create", "-o", "json", "--request",
+			`{"VolumeName":"workspace","AccessMode":"ReadOnlyMany","StorageType":"Cfs","Storage":{"Cfs":{"FileSystemId":"cfs-fixture","Path":"data"}},"SourceVolumeId":"vol-fixture"}`)
+		cmd.Env = volumeEnv(t, server.URL)
+		out, err := cmd.CombinedOutput()
+		var result volumeEnvelope
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || json.Unmarshal(out, &result) != nil ||
+			result.Failure == nil || result.Failure.Code != "INVALID_REQUEST_JSON" || !strings.Contains(result.Failure.Message, "SourceVolumeId: unknown field") {
+			t.Fatalf("SourceVolumeId must be rejected as unknown: %v %s", err, out)
 		}
-		if strings.Contains(string(out), "AgentCbs") || strings.Contains(string(out), "AgentCBS") {
-			t.Fatalf("deferred AgentCBS create path exposed: %s", out)
-		}
-		out, err = exec.CommandContext(t.Context(), binary, "volume", "create", "--generate-skeleton").CombinedOutput()
-		if err != nil || strings.Contains(string(out), "AgentCbs") || strings.Contains(string(out), "AgentCBS") {
-			t.Fatalf("deferred AgentCBS create shape exposed: %v %s", err, out)
+		fixture.mu.Lock()
+		calls := fixture.calls
+		fixture.mu.Unlock()
+		if calls != 0 {
+			t.Fatalf("SourceVolumeId reached fixture: %d calls", calls)
 		}
 		for _, candidate := range []string{binary, stable} {
 			out, err := exec.CommandContext(t.Context(), candidate, "tool", "create", "--generate-skeleton").CombinedOutput()
@@ -211,6 +251,167 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 			}
 		}
 	})
+}
+
+func testVolumeValidationProbeCleanup(t *testing.T, binary, group, resource, prefix string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix mock CLI executable")
+	}
+	// Bypass local validation only for the selected probe. The candidate
+	// creates and cleans up real fixture state, while the wrapper can replace its envelope.
+	const script = `#!/bin/sh
+set -eu
+case "$1 $2 $4" in
+  'volume-template create '*'"StorageSpec":'*)
+    request=${4%\}}',"VolumeNamePattern":"fixture-${reuse_key}"}'
+    ;;
+  'volume create '*'-val-vol-1"'*)
+    request=${4%\}}',"AccessMode":"ReadWriteMany","StorageType":"Cfs","Storage":{"Cfs":{"FileSystemId":"cfs-fixture","Path":"probe"}}}'
+    ;;
+  "$PROBE_GROUP list "*|"$PROBE_GROUP delete "*)
+    printf '%s %s\n' "$2" "$4" >> "$PROBE_DIR/cleanup.log"
+    ;;
+esac
+if [ "$1" = "$PROBE_GROUP" ] && [ -n "${request:-}" ]; then
+  printf '%s\n' "$4" > "$PROBE_DIR/create.json"
+  if [ "$PROBE_SKIP_CREATE" = false ]; then
+    created=$("$REAL_AGR" "$1" "$2" "$3" "$request" "$5" "$6")
+  fi
+  printf '%s\n' "${PROBE_RESPONSE:-$created}"
+  exit "$PROBE_EXIT"
+fi
+exec "$REAL_AGR" "$@"
+`
+	probeID, existingID := prefix+"-probe", prefix+"-existing"
+	idField, idsField, namesField := resource+"Id", resource+"Ids", resource+"Names"
+	const requestIDOnly = `{"Status":"succeeded","Data":{"RequestId":"fixture"}}`
+	const rejectedRequestIDOnly = `{"Status":"failed","Failure":{"Code":"InvalidParameter","Kind":"runtime","Details":{"RequestId":"fixture"}}}`
+	partialFailure := func(id string) string {
+		return fmt.Sprintf(`{"Status":"failed","Failure":{"Code":"PartialFailure","Kind":"runtime","Details":{"ResourceId":%q}}}`, id)
+	}
+	for _, tc := range []struct {
+		name, response, returnedID, deleteError string
+		exit, probeListDelay                    int
+		skipCreate, unconfirmed                 bool
+	}{
+		{name: "nested-id", returnedID: probeID},
+		{name: "nested-id-delayed", returnedID: probeID, probeListDelay: 3},
+		{name: "top-level-id", returnedID: probeID, response: fmt.Sprintf(`{"Status":"succeeded","Data":{%q:%q}}`, idField, probeID)},
+		{name: "request-id", response: requestIDOnly},
+		{name: "request-id-delayed", response: requestIDOnly, probeListDelay: 3},
+		{name: "request-id-late", response: requestIDOnly, probeListDelay: 6},
+		{name: "partial-failure-owned-id", returnedID: probeID, response: partialFailure(probeID), exit: 1},
+		{name: "partial-failure-owned-id-delayed", returnedID: probeID, response: partialFailure(probeID), exit: 1, probeListDelay: 3},
+		{name: "partial-failure-foreign-id", returnedID: existingID, response: partialFailure(existingID), exit: 1},
+		{name: "partial-failure-foreign-id-delayed", returnedID: existingID, response: partialFailure(existingID), exit: 1, probeListDelay: 6},
+		{name: "partial-failure-foreign-id-without-probe", returnedID: existingID, response: partialFailure(existingID), exit: 1, skipCreate: true, unconfirmed: true},
+		{name: "rejected-request-id", response: rejectedRequestIDOnly, exit: 1, skipCreate: true, unconfirmed: true},
+		{name: "rejected-request-id-delayed", response: rejectedRequestIDOnly, exit: 1, probeListDelay: 6},
+		{name: "request-id-without-resource", response: requestIDOnly, skipCreate: true, unconfirmed: true},
+		{name: "partial-failure-unconfirmed-id", returnedID: probeID, response: partialFailure(probeID), exit: 1, skipCreate: true, unconfirmed: true},
+		{name: "owned-id-retries-busy-delete", returnedID: probeID, deleteError: "ResourceUnavailable"},
+		{name: "request-id-retries-busy-delete", response: requestIDOnly, deleteError: "ResourceUnavailable.StateChanged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			volumeStorageEnv(t)
+			wantCleanup := "pass"
+			if tc.unconfirmed {
+				wantCleanup = "fail"
+				volumeProbeLookupTimeout = 300 * time.Millisecond
+				t.Cleanup(func() { volumeProbeLookupTimeout = 0 })
+			}
+			fixture := newVolumeFixture(t, "")
+			fixture.validationProbeID = probeID
+			fixture.probeDeleteError = tc.deleteError
+			fixture.probeListDelay = tc.probeListDelay
+			store := fixture.volumes
+			existingName := "existing-vol"
+			if resource == "VolumeTemplate" {
+				store = fixture.templates
+				existingName = "existing-tpl"
+			}
+			delete(store, prefix+"-preexisting")
+			store[existingID] = map[string]any{idField: existingID, resource + "Name": existingName, "Status": "ACTIVE"}
+			server := httptest.NewTLSServer(fixture)
+			defer server.Close()
+			dir := t.TempDir()
+			wrapper := filepath.Join(dir, "agr-validation-probe")
+			if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			env := append(volumeEnv(t, server.URL), "REAL_AGR="+binary, "PROBE_DIR="+dir,
+				"PROBE_GROUP="+group, "PROBE_RESPONSE="+tc.response, fmt.Sprintf("PROBE_EXIT=%d", tc.exit), fmt.Sprintf("PROBE_SKIP_CREATE=%t", tc.skipCreate))
+			plan := patchcoverage.Plan{Bindings: []patchcoverage.Binding{
+				{Scenario: "volume.lifecycle", Assertions: volumeAssertions},
+			}}
+			results, err := patchtest.Run(t.Context(), plan, Registry, wrapper, env)
+			if err == nil || len(results) != 1 || results[0].Status != "fail" || results[0].Cleanup != wantCleanup {
+				t.Fatalf("unexpected create: results=%+v err=%v", results, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "create.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var request map[string]any
+			if err := json.Unmarshal(raw, &request); err != nil {
+				t.Fatal(err)
+			}
+			name := volumeString(request, resource+"Name")
+			if !strings.HasPrefix(name, "agr-volume-e2e-") {
+				t.Fatalf("invalid probe name: %s", raw)
+			}
+			if resource == "VolumeTemplate" {
+				path := volumeString(volumeNested(request, "StorageSpec", "Cfs"), "PathPattern")
+				if !strings.HasSuffix(name, "-val-tpl-2") || request["VolumeNamePattern"] != nil || path != "agr-e2e/"+name+"/${reuse_key}" {
+					t.Fatalf("invalid template probe: %s", raw)
+				}
+			} else if !strings.HasSuffix(name, "-val-vol-1") || request["AccessMode"] != nil {
+				t.Fatalf("invalid volume probe: %s", raw)
+			}
+			deleteCall := fmt.Sprintf("delete {%q:%q}\n", idField, probeID)
+			if tc.deleteError != "" {
+				deleteCall += deleteCall
+			}
+			listByName := fmt.Sprintf("list {%q:[%q]}\n", namesField, name)
+			listByID := fmt.Sprintf("list {%q:[%q]}\n", idsField, tc.returnedID)
+			fixture.mu.Lock()
+			defer fixture.mu.Unlock()
+			if volumeString(store[existingID], resource+"Name") != existingName || store[probeID] != nil || len(store) != 1 {
+				t.Fatalf("fixture should retain only %s: %v", existingID, store)
+			}
+			calls, err := os.ReadFile(filepath.Join(dir, "cleanup.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.unconfirmed {
+				// The number of calls before the deadline depends on subprocess timing.
+				firstLookup := listByName
+				if tc.returnedID != "" {
+					firstLookup = listByID
+				}
+				if !strings.HasPrefix(string(calls), firstLookup) || strings.Contains(string(calls), "delete ") {
+					t.Fatalf("cleanup must look for the probe before timing out: %q", calls)
+				}
+				return
+			}
+			want := listByName + deleteCall + listByName
+			switch {
+			case tc.returnedID == probeID && tc.probeListDelay == 3:
+				want = listByID + listByName + listByID + want
+			case tc.returnedID == probeID:
+				want = listByID + deleteCall + listByName + listByName + listByID
+			default:
+				want = strings.Repeat(listByName, tc.probeListDelay) + want
+				if tc.returnedID != "" {
+					want = listByID + want
+				}
+			}
+			if string(calls) != want {
+				t.Fatalf("cleanup calls=%q want=%q", calls, want)
+			}
+		})
+	}
 }
 
 var volumeStorageVars = []string{
@@ -262,6 +463,9 @@ type volumeFixture struct {
 	asyncTags             bool
 	creatingVolumeLists   int
 	creatingTemplateLists int
+	validationProbeID     string
+	probeDeleteError      string
+	probeListDelay        int
 }
 
 func newVolumeFixture(t *testing.T, fault string) *volumeFixture {
@@ -327,7 +531,7 @@ func (f *volumeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.copyUpdate(stored, req)
 		}
 	case "DeleteVolume":
-		f.remove(req, f.volumes, "VolumeId", "VolumeName")
+		f.remove(req, response, f.volumes, "VolumeId", "VolumeName")
 	case "CreateVolumeTemplate":
 		if !strings.Contains(volumeString(req, "VolumeNamePattern"), "${reuse_key}") {
 			response["Error"] = map[string]any{"Code": "InvalidParameter", "Message": "VolumeNamePattern must contain ${reuse_key}"}
@@ -351,7 +555,7 @@ func (f *volumeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.copyUpdate(stored, req)
 		}
 	case "DeleteVolumeTemplate":
-		f.remove(req, f.templates, "VolumeTemplateId", "VolumeTemplateName")
+		f.remove(req, response, f.templates, "VolumeTemplateId", "VolumeTemplateName")
 	case "CreateSandboxTool":
 		id := f.nextID("tool")
 		tool := maps.Clone(req)
@@ -385,7 +589,10 @@ func (f *volumeFixture) create(req map[string]any, prefix, idField, nameField, s
 			return store[id]
 		}
 	}
-	id := f.nextID(prefix)
+	id := f.validationProbeID
+	if id == "" {
+		id = f.nextID(prefix)
+	}
 	created := maps.Clone(req)
 	delete(created, "ClientToken")
 	created[idField], created["Status"] = id, "ACTIVE"
@@ -477,7 +684,7 @@ func (f *volumeFixture) find(req map[string]any, store map[string]map[string]any
 	return nil
 }
 
-func (f *volumeFixture) remove(req map[string]any, store map[string]map[string]any, idField, nameField string) {
+func (f *volumeFixture) remove(req, response map[string]any, store map[string]map[string]any, idField, nameField string) {
 	if f.fault == "retain-resource" {
 		return
 	}
@@ -486,6 +693,11 @@ func (f *volumeFixture) remove(req map[string]any, store map[string]map[string]a
 		return
 	}
 	id, _ := stored[idField].(string)
+	if id == f.validationProbeID && f.probeDeleteError != "" {
+		response["Error"] = map[string]any{"Code": f.probeDeleteError, "Message": "resource is busy"}
+		f.probeDeleteError = ""
+		return
+	}
 	delete(store, id)
 }
 
@@ -525,6 +737,10 @@ func (f *volumeFixture) list(req map[string]any, store map[string]map[string]any
 			if !matched {
 				continue
 			}
+		}
+		if f.probeListDelay > 0 && volumeString(stored, idField) == f.validationProbeID {
+			f.probeListDelay--
+			continue
 		}
 		rows = append(rows, stored)
 	}

@@ -783,6 +783,18 @@ agr api call DescribeQuotaOverview --request '{}' -o json \
   --jq '.Data.Response.Response.AccountQuotaOverview.Quota.PreCacheImageConcurrency'
 ```
 
+### Volumes and volume templates
+
+Preview builds provide `agr volume` and `agr volume-template` with `create`,
+`list`, `update`, and `delete` subcommands. The create commands accept the
+case-sensitive `--storage-type` values `Cos`, `Cfs`, and `AgentCbs`. COS, CFS,
+and `AgentCbs` provisioning have been verified on the live service.
+
+`agr volume-template create` requires `--volume-name-pattern` or
+`VolumeNamePattern` in `--request`. The pattern must contain exactly one
+`${reuse_key}` and fit within 256 characters. The derived volume name is
+limited to 128 characters.
+
 ## Machine-readable output and `--jq`
 
 Commands that support `-o json` return one `agr.v1` envelope on stdout:

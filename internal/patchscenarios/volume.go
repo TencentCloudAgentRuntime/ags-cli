@@ -2,6 +2,7 @@ package patchscenarios
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,8 +178,8 @@ func volumeTimestamps(object map[string]any) bool {
 
 // volumeAbsent treats an empty result set as the only acceptable proof of
 // deletion. The API has no single-resource read, so the list query is the readback.
-func volumeAbsent(s *patchtest.Session, ctx context.Context, command, setKey, idsField, id string) error {
-	rows, total, err := volumeQuery(s, ctx, command, setKey, map[string]any{idsField: []string{id}})
+func volumeAbsent(s *patchtest.Session, ctx context.Context, command, setKey, field, value string) error {
+	rows, total, err := volumeQuery(s, ctx, command, setKey, map[string]any{field: []string{value}})
 	if err != nil {
 		return err
 	}
@@ -188,13 +189,31 @@ func volumeAbsent(s *patchtest.Session, ctx context.Context, command, setKey, id
 	return nil
 }
 
+func isRetryableVolumeDelete(out volumeEnvelope) bool {
+	return out.Failure != nil && (out.Failure.Code == "ResourceUnavailable" || strings.HasPrefix(out.Failure.Code, "ResourceUnavailable."))
+}
+
+func volumeDeleteWithRetry(s *patchtest.Session, ctx context.Context, command, idField, id string) error {
+	for backoff := 50 * time.Millisecond; ; backoff = min(2*backoff, time.Second) {
+		out, err := volumeCall(s, ctx, command+".delete", map[string]any{idField: id})
+		if err == nil || !isRetryableVolumeDelete(out) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(backoff):
+		}
+	}
+}
+
 // volumeOwned registers cleanup for one created resource immediately and returns
 // the callback that marks it already deleted by the scenario body.
 func volumeOwned(s *patchtest.Session, command, setKey, idsField, idField, id string) func() {
 	deleted := false
 	s.Cleanup(func(ctx context.Context) error {
 		if !deleted {
-			if _, err := volumeCall(s, ctx, command+".delete", map[string]any{idField: id}); err != nil {
+			if err := volumeDeleteWithRetry(s, ctx, command, idField, id); err != nil {
 				return err
 			}
 		}
@@ -236,10 +255,10 @@ func runVolumeLifecycle(s *patchtest.Session) error {
 		return err
 	}
 	ctx := s.Context
-	if err := volumeInputValidation(s, ctx, storage); err != nil {
+	name := fmt.Sprintf("agr-volume-e2e-%d", time.Now().UnixNano())
+	if err := volumeInputValidation(s, ctx, storage, name); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("agr-volume-e2e-%d", time.Now().UnixNano())
 	templateName := name + "-tpl"
 	volumeName := name + "-vol"
 
@@ -272,31 +291,128 @@ func runVolumeLifecycle(s *patchtest.Session) error {
 	return s.Assert("template.delete", true)
 }
 
-// volumeInputValidation pins the usage contract before any resource exists, so a
-// rejected request can never be mistaken for a backend failure.
-func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage volumeStorage) error {
+// volumeInputValidation verifies local rejection before the lifecycle creates resources.
+func volumeInputValidation(s *patchtest.Session, ctx context.Context, storage volumeStorage, name string) error {
+	volumeName := name + "-val-vol-2"
+	templateName := name + "-val-tpl-2"
 	for _, invalid := range []struct {
-		command string
-		request map[string]any
+		command, resource string
+		request           map[string]any
 	}{
-		{"volume.create", map[string]any{"VolumeName": "agr-volume-validation"}},
-		{"volume.create", map[string]any{
-			"VolumeName": "agr-volume-validation", "AccessMode": "ReadWriteMany", "StorageType": "Cfs",
-			"Storage": map[string]any{"Cfs": map[string]any{"FileSystemId": storage.cfsFileSystemID, "Path": "validation"}},
-			// SourceVolumeId is disabled in the CLI contract and must not reach the service.
+		{"volume.create", "Volume", map[string]any{"VolumeName": name + "-val-vol-1"}},
+		{"volume.create", "Volume", map[string]any{
+			"VolumeName": volumeName, "AccessMode": "ReadWriteMany", "StorageType": "Cfs",
+			"Storage": map[string]any{"Cfs": map[string]any{"FileSystemId": storage.cfsFileSystemID, "Path": "agr-e2e/" + volumeName}},
+			// The public request contract omits SourceVolumeId.
 			"SourceVolumeId": "vol-validation",
 		}},
-		{"volume.list", map[string]any{"Limit": "invalid"}},
-		{"volume.list", map[string]any{"Filters": map[string]any{"Name": "status"}}},
-		{"volume-template.create", map[string]any{"VolumeTemplateName": "agr-volume-validation"}},
-		{"volume-template.update", map[string]any{"VolumeTemplateId": "volt-validation", "Tags": "invalid"}},
+		{"volume.list", "", map[string]any{"Limit": "invalid"}},
+		{"volume.list", "", map[string]any{"Filters": map[string]any{"Name": "status"}}},
+		{"volume-template.create", "VolumeTemplate", map[string]any{"VolumeTemplateName": name + "-val-tpl-1"}},
+		{"volume-template.create", "VolumeTemplate", map[string]any{
+			"VolumeTemplateName": templateName, "AccessMode": "ReadOnlyMany", "ReclaimPolicy": "Retain", "StorageType": "Cfs",
+			"StorageSpec": map[string]any{"Cfs": map[string]any{"FileSystemId": storage.cfsFileSystemID, "PathPattern": "agr-e2e/" + templateName + "/${reuse_key}"}},
+		}},
+		{"volume-template.update", "", map[string]any{"VolumeTemplateId": "volt-validation", "Tags": "invalid"}},
 	} {
 		result, err := volumeCall(s, ctx, invalid.command, invalid.request)
-		if err := s.Assert("input.validation", err != nil && result.Failure != nil && result.Failure.Kind == "usage"); err != nil {
+		rejectedLocally := err != nil && result.Failure != nil && result.Failure.Kind == "usage" &&
+			result.Data["RequestId"] == nil && result.Failure.Details["RequestId"] == nil
+		if resource := invalid.resource; resource != "" {
+			command := strings.TrimSuffix(invalid.command, ".create")
+			idField := resource + "Id"
+			id := cmp.Or(volumeString(volumeObject(result.Data[resource]), idField), volumeResourceID(result, idField))
+			if id != "" {
+				rejectedLocally = false
+			}
+			if !rejectedLocally {
+				volumeProbeCleanup(s, command, resource, id, volumeString(invalid.request, resource+"Name"))
+			}
+		}
+		if err := s.Assert("input.validation", rejectedLocally); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Tests can shorten ownership lookup. The strict runner uses the cleanup deadline.
+var volumeProbeLookupTimeout time.Duration
+
+func volumeProbeCleanup(s *patchtest.Session, command, resource, id, probeName string) {
+	list, setKey, namesField := command+".list", resource+"Set", resource+"Names"
+	idField, idsField, nameField := resource+"Id", resource+"Ids", resource+"Name"
+	s.Cleanup(func(ctx context.Context) error {
+		lookupCtx := ctx
+		if volumeProbeLookupTimeout > 0 {
+			var cancel context.CancelFunc
+			lookupCtx, cancel = context.WithTimeout(ctx, volumeProbeLookupTimeout)
+			defer cancel()
+		}
+		var failures []error
+		var idChecked, idForeign, deletedByID, deletedOwned bool
+		// A failed create can leave a resource even when it returned no ID or a foreign ID.
+		// Keep looking for the run-unique name until ownership is established or lookup expires.
+		for backoff := 50 * time.Millisecond; lookupCtx.Err() == nil; backoff = min(2*backoff, time.Second) {
+			if id != "" && !idChecked {
+				// An unexpected create response can contain another resource's ID.
+				rows, _, err := volumeQuery(s, lookupCtx, list, setKey, map[string]any{idsField: []string{id}})
+				if err != nil {
+					failures = append(failures, err)
+				} else if row := volumeRow(rows, idField, id); row != nil {
+					idChecked = true
+					idForeign = volumeString(row, nameField) != probeName
+					if !idForeign {
+						if err := volumeDeleteWithRetry(s, ctx, command, idField, id); err != nil {
+							failures = append(failures, err)
+						} else {
+							deletedByID, deletedOwned = true, true
+						}
+					}
+				}
+			}
+			rows, _, err := volumeQuery(s, lookupCtx, list, setKey, map[string]any{namesField: []string{probeName}})
+			if err != nil {
+				failures = append(failures, err)
+			}
+			for _, row := range rows {
+				object := volumeObject(row)
+				if volumeString(object, nameField) != probeName {
+					continue
+				}
+				rowID := volumeString(object, idField)
+				switch {
+				case rowID == "":
+					failures = append(failures, fmt.Errorf("matching resource is missing %s", idField))
+				case rowID == id && idForeign:
+					failures = append(failures, fmt.Errorf("conflicting ownership for %s %q", idField, id))
+				case rowID == id && deletedByID:
+					// The final absence checks will catch a stale row.
+				default:
+					if err := volumeDeleteWithRetry(s, ctx, command, idField, rowID); err != nil {
+						failures = append(failures, err)
+					} else {
+						deletedOwned = true
+					}
+				}
+			}
+			if deletedOwned || len(failures) > 0 {
+				break
+			}
+			select {
+			case <-lookupCtx.Done():
+			case <-time.After(backoff):
+			}
+		}
+		if err := lookupCtx.Err(); err != nil && !deletedOwned {
+			return errors.Join(append(failures, fmt.Errorf("could not confirm ownership of %s %q before the cleanup deadline: %w", resource, probeName, err))...)
+		}
+		failures = append(failures, volumeAbsent(s, ctx, list, setKey, namesField, probeName))
+		if deletedByID {
+			failures = append(failures, volumeAbsent(s, ctx, list, setKey, idsField, id))
+		}
+		return errors.Join(failures...)
+	})
 }
 
 func volumeTemplateLifecycle(s *patchtest.Session, ctx context.Context, storage volumeStorage, templateName string) (string, func(), error) {

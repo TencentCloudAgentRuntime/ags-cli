@@ -15,18 +15,19 @@
           }
         },
         "AccessMode": {
-          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
           "inputs": {
             "access-mode": {
-              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany."
+              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce."
             }
           }
         },
         "StorageType": {
-          "description": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload.",
+          "description": "Match the storage payload using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
           "inputs": {
             "storage-type": {
-              "usage": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload."
+              "usage": "Match the storage payload using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
+              "values": ["Cos", "Cfs", "AgentCbs"]
             }
           }
         },
@@ -35,10 +36,11 @@
           "inputs": {
             "storage": {
               "usage": "Concrete storage payload as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type.",
-              "format": "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPath\":\"<path>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"Path\":\"<path>\"}}",
+              "format": "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPath\":\"<path>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"Path\":\"<path>\"}} | {\"AgentCbs\":{\"Capacity\":\"20Gi\"}}",
               "fields": [
                 "Cos: existing COS bucket path",
-                "Cfs: existing CFS file system path"
+                "Cfs: existing CFS file system path",
+                "AgentCbs: AgentCBS data disk capacity as a positive integer with a Gi suffix and no leading zeros"
               ]
             }
           }
@@ -74,7 +76,9 @@
         }
       },
       "examples": [
-        "Example - Bind an existing COS bucket path:\n  agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole"
+        "Example - Bind an existing COS bucket path:\n  agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole",
+        "Example - Bind an existing CFS path:\n  agr volume create --volume-name agent-workspace-cfs --access-mode ReadWriteMany --storage-type Cfs --storage '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"Path\":\"workspaces/agent\"}}'",
+        "Example - Request an AgentCbs data disk:\n  agr volume create --volume-name disk --access-mode ReadWriteOnce --storage-type AgentCbs --storage '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}'"
       ]
     }
   },
@@ -215,7 +219,7 @@
     "path": "/commands/volume-template.create",
     "value": {
       "short": "Create a volume template",
-      "long": "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview builds.",
+      "long": "Create a volume template. Templates derive or reuse a volume for each reuse key. Available in preview builds. Requires --volume-name-pattern (or VolumeNamePattern in --request).",
       "fields": {
         "VolumeTemplateName": {
           "description": "Volume template name, unique within the account.",
@@ -226,18 +230,18 @@
           }
         },
         "AccessMode": {
-          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany.",
+          "description": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce.",
           "inputs": {
             "access-mode": {
-              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany."
+              "usage": "Access mode: ReadWriteOnce, ReadWriteMany or ReadOnlyMany. AgentCbs supports only ReadWriteOnce."
             }
           }
         },
         "ReclaimPolicy": {
-          "description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them.",
+          "description": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain.",
           "inputs": {
             "reclaim-policy": {
-              "usage": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them."
+              "usage": "Reclaim policy: Retain keeps derived volumes after the sandbox is deleted, Delete removes them. AgentCbs supports only Retain."
             }
           }
         },
@@ -246,43 +250,45 @@
           "inputs": {
             "storage-spec": {
               "usage": "Template storage spec as JSON, @file, or - for stdin. Exactly one backend must be set and it must match --storage-type.",
-              "format": "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPathPattern\":\"<pattern>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"PathPattern\":\"<pattern>\"}}",
+              "format": "{\"Cos\":{\"Endpoint\":\"<endpoint>\",\"BucketName\":\"<bucket>\",\"BucketPathPattern\":\"<pattern>\"}} | {\"Cfs\":{\"FileSystemId\":\"<cfs-id>\",\"PathPattern\":\"<pattern>\"}} | {\"AgentCbs\":{\"Capacity\":\"20Gi\"}}",
               "fields": [
                 "Cos: COS bucket path pattern; must contain ${reuse_key}",
-                "Cfs: CFS path pattern; must contain ${reuse_key}"
+                "Cfs: CFS path pattern; must contain ${reuse_key}",
+                "AgentCbs: AgentCBS data disk capacity as a positive integer with a Gi suffix and no leading zeros"
               ]
             }
           }
         },
         "StorageType": {
-          "description": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload.",
+          "description": "Match the storage spec using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
           "inputs": {
             "storage-type": {
-              "usage": "Storage backend type: Cos or Cfs. Must match the field set in the storage payload."
+              "usage": "Match the storage spec using a case-sensitive request value of Cos, Cfs, or AgentCbs.",
+              "values": ["Cos", "Cfs", "AgentCbs"]
             }
           }
         },
         "VolumeNamePattern": {
-          "description": "Name pattern for derived volumes; must contain ${reuse_key}.",
+          "description": "Required for new templates. Include exactly one ${reuse_key}. The pattern is limited to 256 characters and the derived volume name to 128 characters.",
           "inputs": {
             "volume-name-pattern": {
-              "usage": "Name pattern for derived volumes; must contain ${reuse_key}."
+              "usage": "Required derived volume name pattern with exactly one ${reuse_key}. The pattern is limited to 256 characters and the derived volume name to 128 characters."
             }
           }
         },
         "DefaultCapacity": {
-          "description": "Reserved capacity field; ignored by the COS and CFS backends.",
+          "description": "Compatibility capacity for AgentCBS. Use StorageSpec.AgentCbs.Capacity for creation. If both are set, they must match. Use a positive integer with a Gi suffix and no leading zeros.",
           "inputs": {
             "default-capacity": {
-              "usage": "Reserved capacity field; ignored by the COS and CFS backends."
+              "usage": "Compatibility capacity for AgentCBS. Use StorageSpec.AgentCbs.Capacity for creation. If both are set, they must match. Use a positive integer with a Gi suffix and no leading zeros."
             }
           }
         },
         "StorageRoleArn": {
-          "description": "Role ARN used to access the underlying storage.",
+          "description": "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs.",
           "inputs": {
             "storage-role-arn": {
-              "usage": "Role ARN used to access the underlying storage."
+              "usage": "Role ARN used to access the underlying storage. Omit --storage-role-arn for AgentCbs."
             }
           }
         },
@@ -309,7 +315,9 @@
         }
       },
       "examples": [
-        "Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'"
+        "Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
+        "Example - Derive one CFS path per reuse key:\n  agr volume-template create --volume-template-name agent-session-cfs --access-mode ReadOnlyMany --reclaim-policy Retain --storage-type Cfs --storage-spec '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"PathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
+        "Example - Request an AgentCbs data disk per reuse key:\n  agr volume-template create --volume-template-name disk --access-mode ReadWriteOnce --reclaim-policy Retain --storage-type AgentCbs --storage-spec '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}' --volume-name-pattern '${reuse_key}'"
       ]
     }
   },
@@ -378,7 +386,7 @@
     "path": "/commands/volume-template.update",
     "value": {
       "short": "Update a volume template",
-      "long": "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview builds.",
+      "long": "Update tags or default capacity on a volume template. Available in preview builds.",
       "fields": {
         "VolumeTemplateId": {
           "description": "Volume template ID. Provide either this or --volume-template-name.",
@@ -410,10 +418,10 @@
           }
         },
         "DefaultCapacity": {
-          "description": "Reserved capacity field; ignored by the COS and CFS backends.",
+          "description": "Compatibility capacity for subsequently derived AgentCBS volumes. Use a positive integer with a Gi suffix and no leading zeros.",
           "inputs": {
             "default-capacity": {
-              "usage": "Reserved capacity field; ignored by the COS and CFS backends."
+              "usage": "Compatibility capacity for subsequently derived AgentCBS volumes. Use a positive integer with a Gi suffix and no leading zeros."
             }
           }
         }

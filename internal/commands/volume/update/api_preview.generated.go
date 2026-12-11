@@ -42,17 +42,17 @@ func APIDescriptor() apicli.APIDescriptor {
 				},
 			},
 			{
-				Name:   "VolumeName",
-				Parser: "common.default_string",
-				Inputs: []apicli.InputSpec{
-					{Name: "volume-name", Flag: "volume-name", Usage: "Volume name. Provide either this or --volume-id.", Type: command.FlagString},
-				},
-			},
-			{
 				Name:   "Tags",
 				Parser: "common.default_json",
 				Inputs: []apicli.InputSpec{
 					{Name: "tags", Flag: "tags", Usage: "Tags as a JSON array, @file, or - for stdin. The list replaces existing tags; [] clears all tags.", Format: "[{\"Key\":\"<key>\",\"Value\":\"<value>\"}]", Fields: []string{"Key: tag key", "Value: tag value"}, Type: command.FlagString},
+				},
+			},
+			{
+				Name:   "VolumeName",
+				Parser: "common.default_string",
+				Inputs: []apicli.InputSpec{
+					{Name: "volume-name", Flag: "volume-name", Usage: "Volume name. Provide either this or --volume-id.", Type: command.FlagString},
 				},
 			},
 		},

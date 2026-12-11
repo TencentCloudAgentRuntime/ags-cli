@@ -21,6 +21,16 @@ All notable changes to this project will be documented in this file.
 - Pass custom OAuth2 parameters to `credential oauth2 acquire` with
   `--custom-parameters` as an inline JSON array of `Key`/`Value` objects, `@file`,
   or `-` for stdin. (#99)
+- Sync the published Volume and VolumeTemplate contract (8 actions, 26
+  objects) into the canonical API snapshot. Stable records the actions as
+  `raw_only`. The `volume` and `volume-template` management commands remain
+  preview-only. The Volume API overlay keeps both create response members
+  and retains the `VolumeNamePattern` requirement for preview
+  `volume-template create`. The canonical `api.json` keeps upstream
+  `required: false`. New name patterns must contain exactly one
+  `${reuse_key}`, with a 256-character pattern limit and a 128-character
+  derived-name limit. Preview create help and schema use the case-sensitive
+  `--storage-type` values `Cos`, `Cfs`, and `AgentCbs`. (#190)
 
 ### Bug Fixes
 - Replace `spf13/viper` with direct `go-toml/v2` configuration loading. Default

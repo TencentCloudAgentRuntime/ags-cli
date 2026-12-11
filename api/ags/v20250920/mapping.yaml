@@ -449,6 +449,54 @@ actions:
     response: DeletePreCacheImageResponse
     reason: Image cache management is available via agr api call; dedicated commands are outside the snapshot restore scope.
 
+  CreateVolume:
+    status: raw_only
+    request: CreateVolumeRequest
+    response: CreateVolumeResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  DescribeVolumeList:
+    status: raw_only
+    request: DescribeVolumeListRequest
+    response: DescribeVolumeListResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  UpdateVolume:
+    status: raw_only
+    request: UpdateVolumeRequest
+    response: UpdateVolumeResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  DeleteVolume:
+    status: raw_only
+    request: DeleteVolumeRequest
+    response: DeleteVolumeResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  CreateVolumeTemplate:
+    status: raw_only
+    request: CreateVolumeTemplateRequest
+    response: CreateVolumeTemplateResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  DescribeVolumeTemplateList:
+    status: raw_only
+    request: DescribeVolumeTemplateListRequest
+    response: DescribeVolumeTemplateListResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  UpdateVolumeTemplate:
+    status: raw_only
+    request: UpdateVolumeTemplateRequest
+    response: UpdateVolumeTemplateResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
+  DeleteVolumeTemplate:
+    status: raw_only
+    request: DeleteVolumeTemplateRequest
+    response: DeleteVolumeTemplateResponse
+    reason: The agr volume and agr volume-template management commands are available in preview. Use agr api call in stable.
+
   DescribePreCacheImageList:
     command: pre-cache-image-task.list
     request: DescribePreCacheImageListRequest
