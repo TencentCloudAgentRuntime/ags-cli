@@ -14,6 +14,13 @@
 - `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入自定义 OAuth2
   参数。可以传入由 `Key`/`Value` 对象组成的 JSON 数组、通过 `@file` 读取文件，
   或使用 `-` 从标准输入读取。 (#99)
+- 同步上游公开的 Volume 与 VolumeTemplate 契约（8 个 Action、26 个对象）至规范 API
+  快照；Stable 将相关 Action 标记为 `raw_only`，`volume` 与 `volume-template`
+  管理命令保持仅 Preview 提供。Preview API overlay 保留两个创建响应字段，并在
+  `volume-template create` 中保持 `VolumeNamePattern` 必填（规范 `api.json` 保留上游
+  `required: false`）。新建名称模板须恰好包含一次 `${reuse_key}`，模板最长 256 字符，
+  派生卷名最长 128 字符。Preview 创建帮助与 schema 使用区分大小写的 `--storage-type`
+  值 `Cos`、`Cfs` 和 `AgentCbs`。 (#190)
 
 ### Bug 修复
 - 将配置加载从 `spf13/viper` 替换为直接基于 `go-toml/v2` 的读取实现。默认探测仅读取

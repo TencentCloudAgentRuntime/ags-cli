@@ -1,8 +1,8 @@
 # AGS v20250920 contract notes
 
-The canonical `api/ags/v20250920/api.json` (MD5
-`d53c42a5c5c4314bf9376ad3953dad30`) includes the published Volume and
-VolumeTemplate contract and the `StartSandboxInstance` and WAA updates from #207.
+The canonical `api/ags/v20250920/api.json` (MD5 `d53c42a5c5c4314bf9376ad3953dad30`)
+combines the [published Volume and VolumeTemplate contract][tccli-ags] with
+the `StartSandboxInstance` and WAA updates from #207.
 
 ## Volume and VolumeTemplate public contract (#190)
 

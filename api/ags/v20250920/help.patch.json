@@ -77,8 +77,8 @@
       },
       "examples": [
         "Example - Bind an existing COS bucket path:\n  agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole",
-        "Example - Bind an existing CFS path\n  agr volume create --volume-name agent-workspace-cfs --access-mode ReadWriteMany --storage-type Cfs --storage '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"Path\":\"workspaces/agent\"}}'",
-        "Example - Request an AgentCbs data disk\n  agr volume create --volume-name disk --access-mode ReadWriteOnce --storage-type AgentCbs --storage '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}'"
+        "Example - Bind an existing CFS path:\n  agr volume create --volume-name agent-workspace-cfs --access-mode ReadWriteMany --storage-type Cfs --storage '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"Path\":\"workspaces/agent\"}}'",
+        "Example - Request an AgentCbs data disk:\n  agr volume create --volume-name disk --access-mode ReadWriteOnce --storage-type AgentCbs --storage '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}'"
       ]
     }
   },
@@ -219,7 +219,7 @@
     "path": "/commands/volume-template.create",
     "value": {
       "short": "Create a volume template",
-      "long": "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview builds. The canonical api.json keeps the upstream required: false setting for VolumeNamePattern. This preview command requires the field.",
+      "long": "Create a volume template. Templates derive or reuse a volume for each reuse key. Available in preview builds. Requires --volume-name-pattern (or VolumeNamePattern in --request).",
       "fields": {
         "VolumeTemplateName": {
           "description": "Volume template name, unique within the account.",
@@ -316,8 +316,8 @@
       },
       "examples": [
         "Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
-        "Example - Derive one CFS path per reuse key\n  agr volume-template create --volume-template-name agent-session-cfs --access-mode ReadOnlyMany --reclaim-policy Retain --storage-type Cfs --storage-spec '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"PathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
-        "Example - Request an AgentCbs data disk per reuse key\n  agr volume-template create --volume-template-name disk --access-mode ReadWriteOnce --reclaim-policy Retain --storage-type AgentCbs --storage-spec '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}' --volume-name-pattern '${reuse_key}'"
+        "Example - Derive one CFS path per reuse key:\n  agr volume-template create --volume-template-name agent-session-cfs --access-mode ReadOnlyMany --reclaim-policy Retain --storage-type Cfs --storage-spec '{\"Cfs\":{\"FileSystemId\":\"cfs-ab123456\",\"PathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'",
+        "Example - Request an AgentCbs data disk per reuse key:\n  agr volume-template create --volume-template-name disk --access-mode ReadWriteOnce --reclaim-policy Retain --storage-type AgentCbs --storage-spec '{\"AgentCbs\":{\"Capacity\":\"20Gi\"}}' --volume-name-pattern '${reuse_key}'"
       ]
     }
   },
