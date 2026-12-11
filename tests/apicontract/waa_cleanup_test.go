@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil"
+	"github.com/onsi/gomega"
 )
 
 const (
@@ -72,6 +74,28 @@ func waaInstancesStep(t *testing.T, items ...any) waaScriptStep {
 		"instance", "list", "--all", "--tool-id", waaTestID)
 }
 
+func waaTestInstance(id, status string) map[string]any {
+	return map[string]any{"InstanceId": id, "ToolId": waaTestID, "Status": status}
+}
+
+func waaInstanceGetStep(t *testing.T, id, status string) waaScriptStep {
+	t.Helper()
+	return waaStep(scriptedSucceeded(t, "instance.get", waaTestInstance(id, status)), "instance", "get", id)
+}
+
+func waaInstanceDeleteStep(id string, result testutil.CommandResult) waaScriptStep {
+	return waaStep(result, "instance", "delete", id, "--wait", "--ignore-not-found")
+}
+
+func waaPartialInstanceDelete(id string) testutil.CommandResult {
+	return testutil.CommandResult{
+		Stdout: fmt.Sprintf(`{"SchemaVersion":"agr.v1","Command":"instance.delete","Status":"partial",`+
+			`"Data":{"Deleted":0,"Failed":1,"FailedIds":[%q],"AlreadyAbsent":null},`+
+			`"Failure":{"Code":"PARTIAL_DELETE_FAILED","Kind":"partial","Message":"failed to delete one or more instances"}}`, id),
+		ExitCode: 1,
+	}
+}
+
 func waaTestOptions() waaCleanOptions {
 	return waaCleanOptions{FindWindow: 20 * time.Millisecond, RemoveWindow: 20 * time.Millisecond, Interval: time.Millisecond}
 }
@@ -80,7 +104,7 @@ func waaCheckCleanupError(t *testing.T, err error, want ...string) {
 	t.Helper()
 	if len(want) == 0 {
 		if err != nil {
-			t.Fatalf("waaCleanTool: %v", err)
+			t.Fatalf("cleanup: %v", err)
 		}
 		return
 	}
@@ -109,6 +133,48 @@ func TestWAACallOmitsRawDiagnostics(t *testing.T) {
 	text := waaCall(context.Background(), runner, "tool", "get", waaTestID, "-o", "text")
 	if text.exit != 0 || text.problem != nil || strings.Contains(text.summary, secret) {
 		t.Error("expected text tool ID validation with a sanitized summary")
+	}
+}
+
+func TestWAACheckSettingsRedactsMismatchedScript(t *testing.T) {
+	const secret = "sensitive-script-placeholder"
+	const expectedScript = "expected-script-placeholder"
+	for _, tc := range []struct {
+		toolID, instanceID, wantID string
+	}{
+		{toolID: waaTestID, instanceID: "ins-fallback", wantID: waaTestID},
+		{instanceID: "ins-fallback", wantID: "ins-fallback"},
+	} {
+		t.Run(tc.wantID, func(t *testing.T) {
+			data := map[string]any{
+				"ToolId": tc.toolID, "InstanceId": tc.instanceID,
+				"ComputerConfiguration": waaComputer(waaConfig(1280, 720, secret, 30)),
+			}
+			var failures []string
+			g := gomega.NewGomega(func(message string, _ ...int) {
+				failures = append(failures, message)
+			})
+			waaCheckSettings(g, data, waaConfig(1280, 720, expectedScript, 30))
+			if len(failures) != 1 {
+				t.Fatalf("got %d configuration failures, want 1", len(failures))
+			}
+			if !strings.Contains(failures[0], "resource "+tc.wantID+" WAA configuration field InitScript") {
+				t.Error("configuration failure did not identify the resource and field")
+			}
+			if strings.Contains(failures[0], secret) || strings.Contains(failures[0], expectedScript) {
+				t.Error("configuration failure exposed a script")
+			}
+		})
+	}
+}
+
+func TestWAAJSONEqualNormalizesNumbers(t *testing.T) {
+	got := map[string]any{"values": []any{json.Number("1280.0"), json.Number("9.007199254740993e15")}}
+	if !waaJSONEqual(got, map[string][]int64{"values": {1280, 9007199254740993}}) {
+		t.Error("equal JSON numbers with different Go types did not match")
+	}
+	if waaJSONEqual(got, map[string][]int64{"values": {1280, 9007199254740992}}) {
+		t.Error("different JSON numbers matched")
 	}
 }
 
@@ -245,8 +311,9 @@ func TestWAACleanToolLocate(t *testing.T) {
 			locate: []waaScriptStep{missing, waaToolGetStep(scriptedFailed(t, "tool.get", "InternalError", "server_error")), active},
 		},
 		{
-			name: "known ID allows an omitted readback ID", target: known,
+			name: "known ID refuses an omitted readback ID", target: known,
 			locate: []waaScriptStep{waaToolGetStep(scriptedSucceeded(t, "tool.get", noID))},
+			want:   []string{"cleanup unverified: locate tool", "ownership mismatch", `got ID=""`},
 		},
 		{
 			name: "known ID stops on permission rejection", target: known,
@@ -291,72 +358,90 @@ func TestWAACleanToolLocate(t *testing.T) {
 
 func TestWAACleanToolRemove(t *testing.T) {
 	const first, second = "ins-first", "ins-second"
-	instance := func(id, status string) map[string]any {
-		return map[string]any{"InstanceId": id, "ToolId": waaTestID, "Status": status}
-	}
 	getInstance := func(id, status string) waaScriptStep {
-		return waaStep(scriptedSucceeded(t, "instance.get", instance(id, status)), "instance", "get", id)
-	}
-	deleteInstance := func(id string, result testutil.CommandResult) waaScriptStep {
-		return waaStep(result, "instance", "delete", id, "--wait", "--ignore-not-found")
+		return waaInstanceGetStep(t, id, status)
 	}
 	active := waaToolGetStep(scriptedSucceeded(t, "tool.get", waaTestTool("ACTIVE")))
 	deleting := waaToolGetStep(scriptedSucceeded(t, "tool.get", waaTestTool("DELETING")))
 	gone := waaToolGetStep(scriptedFailed(t, "tool.get", "ResourceNotFound.SandboxTool", "not_found"))
+	missing := waaToolGetStep(scriptedFailed(t, "tool.get", "TOOL_NOT_FOUND", "not_found"))
 	deleted := waaToolDeleteStep(scriptedSucceeded(t, "tool.delete", nil))
-	failedStop := deleteInstance(first, scriptedFailed(t, "instance.delete", "UnsupportedOperation.SandboxInstance", "error"))
+	alreadyGone := waaToolDeleteStep(scriptedFailed(t, "tool.delete", "ResourceNotFound.SandboxTool", "not_found"))
+	inUse := waaToolDeleteStep(scriptedFailed(t, "tool.delete", "ResourceInUse.SandboxTool", "conflict"))
+	running := getInstance(first, "RUNNING")
+	failedStop := waaInstanceDeleteStep(first, waaPartialInstanceDelete(first))
+	lostDelete := waaToolDeleteStep(testutil.CommandResult{ExitCode: -1})
 	denied := waaToolDeleteStep(scriptedFailed(t, "tool.delete", "UnauthorizedOperation.AccessDenied", "auth"))
 	changedTool := waaTestTool("ACTIVE")
 	changedTool["ToolType"] = "custom"
+	noID := waaTestTool("ACTIVE")
+	delete(noID, "ToolId")
 
 	for _, tc := range []struct {
-		name   string
-		remove []waaScriptStep
-		want   []string
+		name    string
+		remove  []waaScriptStep
+		want    []string
+		elapsed time.Duration
 	}{
 		{
 			name: "already stopped instance is only read back",
 			remove: []waaScriptStep{
-				waaInstancesStep(t, instance(first, "STOPPED"), map[string]any{"InstanceId": "ins-other", "ToolId": "sdt-other"},
+				waaInstancesStep(t, waaTestInstance(first, "STOPPED"), map[string]any{"InstanceId": "ins-other", "ToolId": "sdt-other"},
 					map[string]any{"ToolId": waaTestID}),
 				getInstance(first, "STOPPED"), getInstance(first, "STOPPED"), active, deleted, gone,
 			},
 		},
 		{
-			name:   "tool already disappeared",
-			remove: []waaScriptStep{waaInstancesStep(t), gone},
+			name: "transient not found triggers delete and an in-use rescan before the tool is visible again",
+			remove: []waaScriptStep{
+				waaInstancesStep(t), missing, inUse, waaInstancesStep(t), active, deleted, missing,
+			},
+		},
+		{
+			name:    "externally deleted tool converges after idempotent delete and independent read",
+			remove:  []waaScriptStep{waaInstancesStep(t), missing, alreadyGone, missing},
+			elapsed: time.Millisecond,
+		},
+		{
+			name:   "tool already deleting is read back without issuing delete",
+			remove: []waaScriptStep{waaInstancesStep(t), deleting, gone},
 		},
 		{
 			name: "continues after one instance fails to stop",
 			remove: []waaScriptStep{
-				waaInstancesStep(t, instance(first, "RUNNING"), instance(second, "RUNNING")),
-				getInstance(first, "RUNNING"), failedStop,
-				getInstance(second, "RUNNING"), deleteInstance(second, scriptedSucceeded(t, "instance.delete", nil)),
+				waaInstancesStep(t, waaTestInstance(first, "RUNNING"), waaTestInstance(second, "RUNNING")),
+				running, failedStop, running, running, running,
+				getInstance(second, "RUNNING"), waaInstanceDeleteStep(second, scriptedSucceeded(t, "instance.delete", nil)),
 				getInstance(second, "STOPPED"), active, deleted, gone,
 			},
-			want: []string{first, "UnsupportedOperation.SandboxInstance"},
+			want: []string{first, "PARTIAL_DELETE_FAILED", "kind=partial", `status "RUNNING"`},
 		},
 		{
 			name: "joins instance error and tool deletion rejection",
 			remove: []waaScriptStep{
-				waaInstancesStep(t, instance(first, "RUNNING")), getInstance(first, "RUNNING"), failedStop, active, denied,
+				waaInstancesStep(t, waaTestInstance(first, "RUNNING")),
+				running, failedStop, running, running, running, active, denied,
 			},
-			want: []string{first, "UnsupportedOperation.SandboxInstance", "cleanup unverified", "UnauthorizedOperation.AccessDenied"},
+			want: []string{first, "PARTIAL_DELETE_FAILED", "kind=partial", "cleanup unverified", "UnauthorizedOperation.AccessDenied"},
 		},
 		{
 			name: "in use triggers a new instance sweep",
 			remove: []waaScriptStep{
-				waaInstancesStep(t, instance(first, "RUNNING")), getInstance(first, "RUNNING"), failedStop, active,
-				waaToolDeleteStep(scriptedFailed(t, "tool.delete", "ResourceInUse.SandboxTool", "conflict")),
-				waaInstancesStep(t, instance(first, "STOPPED")), getInstance(first, "STOPPED"), getInstance(first, "STOPPED"),
+				waaInstancesStep(t, waaTestInstance(first, "RUNNING")),
+				running, failedStop, running, running, running, active, inUse,
+				waaInstancesStep(t, waaTestInstance(first, "STOPPED")), getInstance(first, "STOPPED"), getInstance(first, "STOPPED"),
 				active, deleted, deleting, gone,
 			},
 		},
 		{
 			name: "lost delete response is verified by a separate read",
 			remove: []waaScriptStep{
-				waaInstancesStep(t), active, waaToolDeleteStep(testutil.CommandResult{ExitCode: -1}), gone,
+				waaInstancesStep(t), active, lostDelete, gone,
 			},
+		},
+		{
+			name:   "lost delete response is retried after the tool returns to active",
+			remove: []waaScriptStep{waaInstancesStep(t), active, lostDelete, deleting, active, deleted, missing},
 		},
 		{
 			name: "invalid delete envelope is verified by a separate read",
@@ -393,13 +478,146 @@ func TestWAACleanToolRemove(t *testing.T) {
 			},
 			want: []string{"cleanup unverified", "ownership mismatch", `Type="custom"`},
 		},
+		{
+			name:   "refuses a tool whose ID is absent after locate",
+			remove: []waaScriptStep{waaInstancesStep(t), waaToolGetStep(scriptedSucceeded(t, "tool.get", noID))},
+			want:   []string{"cleanup unverified", "ownership mismatch", `got ID=""`},
+		},
+		{
+			name:   "stops on a read permission rejection before delete",
+			remove: []waaScriptStep{waaInstancesStep(t), waaToolGetStep(scriptedFailed(t, "tool.get", "AuthFailure", "auth"))},
+			want:   []string{"cleanup unverified", "AuthFailure"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				steps := append([]waaScriptStep{active}, tc.remove...)
-				err := waaCleanTool(context.Background(), waaScriptedRunner(t, steps),
-					waaToolTarget{Name: waaTestName, ID: waaTestID}, waaTestOptions())
+				opts := waaTestOptions()
+				opts.FindWindow = 2500 * time.Microsecond
+				start := time.Now()
+				err := waaCleanTool(t.Context(), waaScriptedRunner(t, steps),
+					waaToolTarget{Name: waaTestName, ID: waaTestID}, opts)
 				waaCheckCleanupError(t, err, tc.want...)
+				if tc.elapsed != 0 && time.Since(start) != tc.elapsed {
+					t.Errorf("cleanup took %s, want %s", time.Since(start), tc.elapsed)
+				}
+			})
+		})
+	}
+}
+
+func TestWAACleanInstanceReadback(t *testing.T) {
+	const id = "ins-owned"
+	getFailure := func(code, kind string) waaScriptStep {
+		return waaStep(scriptedFailed(t, "instance.get", code, kind), "instance", "get", id)
+	}
+	running := waaInstanceGetStep(t, id, "RUNNING")
+	stopped := waaInstanceGetStep(t, id, "STOPPED")
+	missing := getFailure("INSTANCE_NOT_FOUND", "not_found")
+	cloudMissing := getFailure("ResourceNotFound.SandboxInstance", "not_found")
+	wrongCode := getFailure("TOOL_NOT_FOUND", "not_found")
+	wrongKind := getFailure("INSTANCE_NOT_FOUND", "network")
+	throttled := getFailure("RequestLimitExceeded", "rate_limit")
+	foreign := waaTestInstance(id, "STOPPED")
+	foreign["ToolId"] = "sdt-other"
+	foreignStopped := waaStep(scriptedSucceeded(t, "instance.get", foreign), "instance", "get", id)
+	timedOut := waaInstanceDeleteStep(id, testutil.CommandResult{ExitCode: -1, Err: context.DeadlineExceeded})
+	invalid := waaInstanceDeleteStep(id, testutil.CommandResult{Stdout: "truncated output", ExitCode: 1})
+	partial := waaInstanceDeleteStep(id, waaPartialInstanceDelete(id))
+	succeeded := waaInstanceDeleteStep(id, scriptedSucceeded(t, "instance.delete", map[string]any{
+		"Deleted": 1, "Failed": 0, "FailedIds": nil, "AlreadyAbsent": nil,
+	}))
+	alreadyAbsent := waaInstanceDeleteStep(id, scriptedSucceeded(t, "instance.delete", map[string]any{
+		"Deleted": 0, "Failed": 0, "FailedIds": nil, "AlreadyAbsent": []string{id},
+	}))
+	for _, tc := range []struct {
+		name     string
+		steps    []waaScriptStep
+		want     []string
+		deadline bool
+	}{
+		{
+			name:  "initial read retries a rate limit and rejects the wrong not-found code or kind",
+			steps: []waaScriptStep{throttled, wrongCode, wrongKind, running, succeeded, stopped},
+		},
+		{
+			name:  "initial not found still deletes an already absent instance and reads it independently",
+			steps: []waaScriptStep{missing, alreadyAbsent, cloudMissing},
+		},
+		{
+			name:  "initial transient not found still deletes the instance",
+			steps: []waaScriptStep{cloudMissing, succeeded, running, stopped},
+		},
+		{
+			name:  "initial stopped skips delete and retries the independent read",
+			steps: []waaScriptStep{stopped, throttled, stopped},
+		},
+		{
+			name:  "initial credential rejection stops before delete",
+			steps: []waaScriptStep{getFailure("AuthFailure", "auth")}, want: []string{"AuthFailure"},
+		},
+		{
+			name:  "initial parameter rejection stops before delete",
+			steps: []waaScriptStep{getFailure("InvalidParameterValue", "usage")}, want: []string{"InvalidParameterValue"},
+		},
+		{
+			name:  "foreign stopped instance is rejected before delete",
+			steps: []waaScriptStep{foreignStopped}, want: []string{"does not belong", waaTestID},
+		},
+		{
+			name:  "initial read deadline retains the last error",
+			steps: []waaScriptStep{throttled, throttled, throttled, wrongCode}, want: []string{"TOOL_NOT_FOUND"}, deadline: true,
+		},
+		{
+			name:  "subprocess timeout polls until stopped",
+			steps: []waaScriptStep{running, timedOut, running, throttled, stopped},
+		},
+		{
+			name:  "invalid envelope polls until the instance is gone",
+			steps: []waaScriptStep{running, invalid, running, wrongCode, missing},
+		},
+		{
+			name:  "successful delete is confirmed stopped",
+			steps: []waaScriptStep{running, succeeded, stopped},
+		},
+		{
+			name:  "partial failure polls until stopped",
+			steps: []waaScriptStep{running, partial, running, throttled, stopped},
+		},
+		{
+			name:  "partial failure polls until the instance is gone",
+			steps: []waaScriptStep{running, partial, wrongKind, wrongCode, cloudMissing},
+		},
+		{
+			name:  "explicit delete denial returns without reading again",
+			steps: []waaScriptStep{running, waaInstanceDeleteStep(id, scriptedFailed(t, "instance.delete", "AuthFailure", "auth"))},
+			want:  []string{"AuthFailure"},
+		},
+		{
+			name:  "foreign stopped instance is rejected during verification",
+			steps: []waaScriptStep{running, succeeded, foreignStopped}, want: []string{"does not belong", waaTestID},
+		},
+		{
+			name:  "subprocess timeout retains the last state at the deadline",
+			steps: []waaScriptStep{running, timedOut, running, running, running, running},
+			want:  []string{"exit=-1", "invalid agr.v1 envelope", "RUNNING"}, deadline: true,
+		},
+		{
+			name:  "partial failure retains the last read error at the deadline",
+			steps: []waaScriptStep{running, partial, running, running, running, throttled},
+			want:  []string{"PARTIAL_DELETE_FAILED", "kind=partial", "RequestLimitExceeded"}, deadline: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := waaTestOptions()
+				opts.Interval = 6 * time.Millisecond
+				start := time.Now()
+				err := waaCleanInstanceWithOptions(t.Context(), waaScriptedRunner(t, tc.steps), waaTestID, id, opts)
+				waaCheckCleanupError(t, err, tc.want...)
+				if tc.deadline && (!errors.Is(err, context.DeadlineExceeded) || time.Since(start) != opts.FindWindow) {
+					t.Fatalf("readback returned %v after %s, want a deadline after %s", err, time.Since(start), opts.FindWindow)
+				}
 			})
 		})
 	}
@@ -446,6 +664,14 @@ func TestWAACleanToolDeadlines(t *testing.T) {
 		{
 			name: "removal deadline covers the initial instance sweep", steps: []waaScriptStep{active, waaInstancesStep(t)},
 			interval: time.Millisecond, blockCall: 2, wantTime: findWindow, want: []string{"remove tool", "list instances"},
+		},
+		{
+			name: "delete after not found still requires independent confirmation",
+			steps: []waaScriptStep{active, waaInstancesStep(t), missing,
+				waaToolDeleteStep(scriptedFailed(t, "tool.delete", "ResourceNotFound.SandboxTool", "not_found")),
+				waaToolGetStep(scriptedFailed(t, "tool.get", "RequestLimitExceeded", "rate_limit")),
+			},
+			interval: 11 * time.Millisecond, wantTime: findWindow, want: []string{"remove tool", "RequestLimitExceeded"},
 		},
 		{
 			name:     "accepted delete still times out if the tool remains",

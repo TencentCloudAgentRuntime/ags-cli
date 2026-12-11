@@ -1,12 +1,17 @@
 package apicontract_test
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +55,7 @@ var _ = Describe("WAA computer configuration", Ordered, ContinueOnFailure, func(
 		waaExpectSettings(waaSuccessful(ctx, cli, "tool", "get", toolID), initial)
 		listed := waaSuccessful(ctx, cli, "tool", "list", "--tool-ids", toolID)
 		rows, _ := listed["Items"].([]any)
-		Expect(rows).To(HaveLen(1))
+		Expect(len(rows)).To(Equal(1), "tool list returned %d items for %s", len(rows), toolID)
 		tool, _ := rows[0].(map[string]any)
 		Expect(tool["ToolId"]).To(Equal(toolID))
 		waaExpectSettings(tool, initial)
@@ -101,7 +106,8 @@ var _ = Describe("WAA computer configuration", Ordered, ContinueOnFailure, func(
 			"--timeout", "5m", "--start-mode", "WAIT_UNTIL_HEALTHY",
 			"--computer-configuration", `{"WAAConfiguration":{"InitScript":{"Content":""}}}`)
 		script, _ := waaSettings(ready)["InitScript"].(map[string]any)
-		Expect(script["Content"]).To(Equal(""))
+		Expect(script["Content"] == "").To(BeTrue(),
+			"resource %s WAA configuration field InitScript.Content did not match expected settings", waaResourceID(ready))
 	})
 
 	It("starts without ComputerConfiguration", func(ctx SpecContext) {
@@ -153,9 +159,53 @@ func waaExpectSettings(data, want map[string]any) {
 
 func waaCheckSettings(g Gomega, data, want map[string]any) {
 	GinkgoHelper()
+	resourceID := waaResourceID(data)
 	settings := waaSettings(data)
 	for field, expected := range want {
-		g.Expect(waaJSON(settings[field])).To(MatchJSON(waaJSON(expected)), "WAA configuration field %s", field)
+		g.Expect(waaJSONEqual(settings[field], expected)).To(BeTrue(),
+			"resource %s WAA configuration field %s did not match expected settings", resourceID, field)
+	}
+}
+
+func waaResourceID(data map[string]any) string {
+	return cmp.Or(waaString(data, "ToolId"), waaString(data, "InstanceId"))
+}
+
+func waaJSONEqual(got, want any) bool {
+	normalize := func(value any) (any, error) {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.UseNumber()
+		var decoded any
+		err = decoder.Decode(&decoded)
+		return decoded, err
+	}
+	gotJSON, gotErr := normalize(got)
+	wantJSON, wantErr := normalize(want)
+	return gotErr == nil && wantErr == nil && waaEqualDecodedJSON(gotJSON, wantJSON)
+}
+
+func waaEqualDecodedJSON(got, want any) bool {
+	switch got := got.(type) {
+	case json.Number:
+		want, ok := want.(json.Number)
+		if !ok {
+			return false
+		}
+		gotNumber, gotOK := new(big.Rat).SetString(got.String())
+		wantNumber, wantOK := new(big.Rat).SetString(want.String())
+		return gotOK && wantOK && gotNumber.Cmp(wantNumber) == 0
+	case map[string]any:
+		want, ok := want.(map[string]any)
+		return ok && maps.EqualFunc(got, want, waaEqualDecodedJSON)
+	case []any:
+		want, ok := want.([]any)
+		return ok && slices.EqualFunc(got, want, waaEqualDecodedJSON)
+	default:
+		return got == want
 	}
 }
 
@@ -203,7 +253,7 @@ func waaStart(ctx context.Context, cli *testutil.CLI, toolID string, args ...str
 	if id != "" && created.envelope.Data["ToolId"] == toolID {
 		DeferCleanup(func(ctx SpecContext) {
 			Expect(waaCleanInstance(ctx, cli, toolID, id)).To(Succeed())
-		}, NodeTimeout(5*time.Minute))
+		}, NodeTimeout(6*time.Minute))
 	}
 	Expect(created.success()).To(Succeed())
 	Expect(id).NotTo(BeEmpty())
@@ -283,7 +333,7 @@ func waaCleanTool(ctx context.Context, cli cleanupRunner, target waaToolTarget, 
 			for _, value := range items {
 				row, _ := value.(map[string]any)
 				candidateID := waaString(row, "ToolId")
-				if candidateID == "" || waaString(row, "ToolName") != target.Name || waaString(row, "ToolType") != "waa" {
+				if candidateID == "" || !waaToolMatches(row, candidateID, target.Name) {
 					continue
 				}
 				if id != "" {
@@ -301,10 +351,7 @@ func waaCleanTool(ctx context.Context, cli cleanupRunner, target waaToolTarget, 
 			return waaIsNonRetryableReadError(got), err
 		}
 		data := got.envelope.Data
-		reportedID := data["ToolId"]
-		idRequired := target.ID == "" || (reportedID != nil && reportedID != "")
-		if (idRequired && reportedID != id) ||
-			waaString(data, "ToolName") != target.Name || waaString(data, "ToolType") != "waa" {
+		if !waaToolMatches(data, id, target.Name) {
 			return true, waaToolOwnershipError(id, target.Name, data)
 		}
 		ownedID = id
@@ -317,39 +364,40 @@ func waaCleanTool(ctx context.Context, cli cleanupRunner, target waaToolTarget, 
 	// The first sweep and the subsequent polls share one removal deadline.
 	removeCtx, cancel := context.WithTimeout(ctx, opts.RemoveWindow)
 	defer cancel()
-	instanceErr := waaCleanInstances(removeCtx, cli, ownedID)
-	deleteAccepted := false
+	instanceErr := waaCleanInstances(removeCtx, cli, ownedID, opts)
+	deleteAttempted := false
 	err = waaPoll(removeCtx, opts.RemoveWindow, opts.Interval, func(pollCtx context.Context) (bool, error) {
 		observed := waaCall(pollCtx, cli, "tool", "get", ownedID)
+		var observedErr error
 		if observed.notFoundForTool() {
-			return true, nil
-		}
-		observedErr := observed.success()
-		if observedErr == nil {
+			if deleteAttempted {
+				return true, nil
+			}
+			observedErr = fmt.Errorf("tool %s not found before delete", ownedID)
+		} else {
+			if err := observed.success(); err != nil {
+				return waaIsNonRetryableReadError(observed), err
+			}
 			data := observed.envelope.Data
-			reportedID := data["ToolId"]
-			if (reportedID != nil && reportedID != "" && reportedID != ownedID) ||
-				waaString(data, "ToolName") != target.Name || waaString(data, "ToolType") != "waa" {
+			if !waaToolMatches(data, ownedID, target.Name) {
 				return true, waaToolOwnershipError(ownedID, target.Name, data)
 			}
 			status := waaString(data, "Status")
-			if status == "DELETING" {
-				deleteAccepted = true
-			}
 			observedErr = fmt.Errorf("tool %s still present with status %q", ownedID, status)
-		}
-		if deleteAccepted {
-			return false, observedErr
+			if status == "DELETING" {
+				deleteAttempted = true
+				return false, observedErr
+			}
 		}
 
 		deleted := waaCall(pollCtx, cli, "tool", "delete", ownedID)
+		deleteAttempted = true
 		deleteErr := deleted.success()
 		switch {
 		case deleteErr == nil || deleted.notFoundForTool():
-			deleteAccepted = true
 			return false, observedErr
 		case deleted.hasFailure() && deleted.failureCode() == "ResourceInUse.SandboxTool":
-			instanceErr = waaCleanInstances(pollCtx, cli, ownedID)
+			instanceErr = waaCleanInstances(pollCtx, cli, ownedID, opts)
 			return false, deleteErr
 		default:
 			return waaIsNonRetryableWriteError(deleted), deleteErr
@@ -360,6 +408,11 @@ func waaCleanTool(ctx context.Context, cli cleanupRunner, target waaToolTarget, 
 	}
 	GinkgoWriter.Printf("WAA cleanup verified tool=%s state=not_found\n", ownedID)
 	return instanceErr
+}
+
+func waaToolMatches(data map[string]any, expectedID, expectedName string) bool {
+	return waaString(data, "ToolId") == expectedID && waaString(data, "ToolName") == expectedName &&
+		waaString(data, "ToolType") == "waa"
 }
 
 func waaToolOwnershipError(id, name string, data map[string]any) error {
@@ -382,25 +435,27 @@ func waaIsNonRetryableWriteError(reply waaReply) bool {
 }
 
 func waaIsExplicitRejection(reply waaReply) bool {
-	if !reply.hasFailure() {
+	if !reply.hasFailure() || waaIsUncertainFailure(reply) {
 		return false
 	}
-	kind := reply.failureKind()
-	switch kind {
-	case "timeout", "network", "server_error", "rate_limit":
-		return false
-	}
-	code := reply.failureCode()
-	if strings.HasPrefix(code, "FailedOperation") || strings.HasPrefix(code, "RequestLimitExceeded") ||
-		strings.HasPrefix(code, "InternalError") {
-		return false
-	}
+	kind, code := reply.failureKind(), reply.failureCode()
 	return kind == "usage" || kind == "auth" || strings.HasPrefix(code, "InvalidParameter") ||
 		strings.HasPrefix(code, "MissingParameter") || strings.HasPrefix(code, "AuthFailure") ||
 		strings.HasPrefix(code, "UnauthorizedOperation")
 }
 
-func waaCleanInstances(ctx context.Context, cli cleanupRunner, toolID string) error {
+func waaIsUncertainFailure(reply waaReply) bool {
+	kind := reply.failureKind()
+	switch kind {
+	case "timeout", "network", "server_error", "rate_limit":
+		return true
+	}
+	code := reply.failureCode()
+	return strings.HasPrefix(code, "FailedOperation") || strings.HasPrefix(code, "RequestLimitExceeded") ||
+		strings.HasPrefix(code, "InternalError")
+}
+
+func waaCleanInstances(ctx context.Context, cli cleanupRunner, toolID string, opts waaCleanOptions) error {
 	listed := waaCall(ctx, cli, "instance", "list", "--all", "--tool-id", toolID)
 	if err := listed.success(); err != nil {
 		return fmt.Errorf("list instances of tool %s: %w", toolID, err)
@@ -416,7 +471,7 @@ func waaCleanInstances(ctx context.Context, cli cleanupRunner, toolID string) er
 		if id == "" || waaString(row, "ToolId") != toolID {
 			continue
 		}
-		if err := waaCleanInstance(ctx, cli, toolID, id); err != nil {
+		if err := waaCleanInstanceWithOptions(ctx, cli, toolID, id, opts); err != nil {
 			instanceErr = errors.Join(instanceErr, fmt.Errorf("instance %s: %w", id, err))
 		}
 	}
@@ -424,31 +479,60 @@ func waaCleanInstances(ctx context.Context, cli cleanupRunner, toolID string) er
 }
 
 func waaCleanInstance(ctx context.Context, cli cleanupRunner, toolID, id string) error {
-	owned := waaCall(ctx, cli, "instance", "get", id)
-	if owned.notFound() {
-		GinkgoWriter.Printf("WAA cleanup verified instance=%s state=not_found\n", id)
-		return nil
-	}
-	if err := owned.success(); err != nil {
+	return waaCleanInstanceWithOptions(ctx, cli, toolID, id, waaCleanOptions{
+		FindWindow: 30 * time.Second, Interval: 5 * time.Second,
+	})
+}
+
+func waaCleanInstanceWithOptions(ctx context.Context, cli cleanupRunner, toolID, id string, opts waaCleanOptions) error {
+	var stopped bool
+	if err := waaPoll(ctx, opts.FindWindow, opts.Interval, func(pollCtx context.Context) (bool, error) {
+		owned := waaCall(pollCtx, cli, "instance", "get", id)
+		if owned.notFoundForInstance() {
+			return true, nil
+		}
+		if err := owned.success(); err != nil {
+			return waaIsNonRetryableReadError(owned), err
+		}
+		if waaString(owned.envelope.Data, "ToolId") != toolID {
+			return true, fmt.Errorf("instance %s does not belong to tool %s", id, toolID)
+		}
+		stopped = waaString(owned.envelope.Data, "Status") == "STOPPED"
+		return true, nil
+	}); err != nil {
 		return err
 	}
-	if owned.envelope.Data["ToolId"] != toolID {
-		return fmt.Errorf("instance %s does not belong to tool %s", id, toolID)
-	}
-	if owned.envelope.Data["Status"] != "STOPPED" {
+
+	var deleteErr error
+	if !stopped {
 		deleted := waaCall(ctx, cli, "instance", "delete", id, "--wait", "--ignore-not-found")
-		if err := deleted.success(); err != nil {
-			return err
+		deleteErr = deleted.success()
+		if deleteErr != nil && deleted.envelope.Status == "failed" &&
+			deleted.failureCode() != "PARTIAL_DELETE_FAILED" && waaIsNonRetryableWriteError(deleted) {
+			return deleteErr
 		}
 	}
-	observed := waaCall(ctx, cli, "instance", "get", id)
-	switch {
-	case observed.notFound():
-		GinkgoWriter.Printf("WAA cleanup verified instance=%s state=not_found\n", id)
-	case observed.success() == nil && observed.envelope.Data["Status"] == "STOPPED":
+
+	if err := waaPoll(ctx, opts.FindWindow, opts.Interval, func(pollCtx context.Context) (bool, error) {
+		observed := waaCall(pollCtx, cli, "instance", "get", id)
+		if observed.notFoundForInstance() {
+			GinkgoWriter.Printf("WAA cleanup verified instance=%s state=not_found\n", id)
+			return true, nil
+		}
+		if err := observed.success(); err != nil {
+			return waaIsNonRetryableReadError(observed), fmt.Errorf("instance %s cleanup unverified: %w", id, err)
+		}
+		if waaString(observed.envelope.Data, "ToolId") != toolID {
+			return true, fmt.Errorf("instance %s does not belong to tool %s", id, toolID)
+		}
+		status := waaString(observed.envelope.Data, "Status")
+		if status != "STOPPED" {
+			return false, fmt.Errorf("instance %s cleanup unverified: still present with status %q", id, status)
+		}
 		GinkgoWriter.Printf("WAA cleanup verified instance=%s state=STOPPED\n", id)
-	default:
-		return fmt.Errorf("instance %s cleanup unverified: %s", id, observed.summary)
+		return true, nil
+	}); err != nil {
+		return errors.Join(deleteErr, err)
 	}
 	return nil
 }
@@ -468,7 +552,8 @@ func (r waaReply) success() error {
 }
 
 func (r waaReply) hasFailure() bool {
-	return r.problem == nil && r.exit > 0 && r.envelope.Status == "failed" && r.envelope.Failure != nil
+	return r.problem == nil && r.exit > 0 && r.envelope.Failure != nil &&
+		(r.envelope.Status == "failed" || r.envelope.Status == "partial")
 }
 
 func (r waaReply) notFound() bool {
@@ -478,6 +563,11 @@ func (r waaReply) notFound() bool {
 func (r waaReply) notFoundForTool() bool {
 	code := r.failureCode()
 	return r.notFound() && (code == "TOOL_NOT_FOUND" || code == "ResourceNotFound.SandboxTool")
+}
+
+func (r waaReply) notFoundForInstance() bool {
+	code := r.failureCode()
+	return r.notFound() && (code == "INSTANCE_NOT_FOUND" || code == "ResourceNotFound.SandboxInstance")
 }
 
 func (r waaReply) failureCode() string {
