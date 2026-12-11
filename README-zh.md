@@ -708,7 +708,7 @@ agr api call DescribeQuotaOverview --request '{}' -o json \
 
 Preview 构建提供 `agr volume` 和 `agr volume-template`，均支持 `create`、`list`、
 `update`、`delete`。创建命令的 `--storage-type` 接受区分大小写的 `Cos`、`Cfs` 和
-`AgentCbs`。COS 和 CFS 的线上创建已验证，`AgentCbs` 的线上创建待验证。
+`AgentCbs`，三类存储的线上创建均已验证。
 
 `agr volume-template create` 要求提供 `--volume-name-pattern`，或在
 `--request` 中提供 `VolumeNamePattern`。名称模板必须恰好包含一次 `${reuse_key}`，

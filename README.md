@@ -787,9 +787,8 @@ agr api call DescribeQuotaOverview --request '{}' -o json \
 
 Preview builds provide `agr volume` and `agr volume-template` with `create`,
 `list`, `update`, and `delete` subcommands. The create commands accept the
-case-sensitive `--storage-type` values `Cos`, `Cfs`, and `AgentCbs`. COS and CFS
-provisioning have been verified on the live service. Live `AgentCbs` provisioning
-is pending verification.
+case-sensitive `--storage-type` values `Cos`, `Cfs`, and `AgentCbs`. COS, CFS,
+and `AgentCbs` provisioning have been verified on the live service.
 
 `agr volume-template create` requires `--volume-name-pattern` or
 `VolumeNamePattern` in `--request`. The pattern must contain exactly one

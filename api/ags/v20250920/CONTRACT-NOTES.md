@@ -50,11 +50,15 @@ snapshot declares the matching member.
   [`--reclaim-policy Retain`][tccli-template-reclaim-policy], and omission of
   [`--storage-role-arn`][tccli-template-storage-role] for AgentCbs templates.
   Signed loopback tests verify all three request shapes, including
-  `--storage-type AgentCbs` with the `AgentCbs` payload member. Existing live
-  provisioning evidence covers COS and CFS. Live `AgentCbs` provisioning
-  remains unverified. The upstream [volume create prose][tccli-create-volume-type]
-  lists `Cos` and `Cfs`, and the [template create prose][tccli-create-template-type]
-  spells the data disk backend `AgentCBS`.
+  `--storage-type AgentCbs` with the `AgentCbs` payload member. Live probes on
+  `ap-chongqing` (2026-12-11) confirmed that both `CreateVolume` and
+  `CreateVolumeTemplate` accept `StorageType: "AgentCbs"` (with `ReadWriteOnce`,
+  `Retain`, and `Capacity: "20Gi"`, transitioning `CREATING` -> `ACTIVE`;
+  `CreateVolumeTemplate` also populates `DefaultCapacity`) and reject
+  `AgentCBS` with `InvalidParameter` (`StorageType must be one of [Cos Cfs AgentCbs], got "AgentCBS"`).
+  Existing live lifecycle coverage also exercises COS and CFS. The upstream
+  [volume create prose][tccli-create-volume-type] lists `Cos` and `Cfs`, and the
+  [template create prose][tccli-create-template-type] spells the data disk backend `AgentCBS`.
 - Public response fields marked `value_allowed_null: true` can carry JSON null.
   `CreatedAt` and `UpdatedAt` use RFC 3339 strings when present and non-null.
   CLI loopback tests cover explicit null passthrough for `MountedInstanceId`,
