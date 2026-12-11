@@ -71,9 +71,7 @@ script timeout.
 Each run uses a unique `agr-e2e-waa-204-` prefix and passes
 `AGR_NON_INTERACTIVE=1` directly to the CLI subprocess. Cleanup uses
 `delete --wait` followed by independent queries for `STOPPED` or `not_found`
-instances and `not_found` tools. It also searches for a temporary tool by its
-exact name and for instances under that tool to recover from an interrupted
-create. Verbose logs include resource IDs, available request IDs, elapsed
+instances and `not_found` tools. Verbose logs include resource IDs, available request IDs, elapsed
 times, and cleanup confirmations. AGS can reject a stop for an instance in
 `STARTING_FAILED` with `UnsupportedOperation.SandboxInstance`. The suite
 reports that response as a cleanup failure while the instance record remains.
