@@ -3,6 +3,7 @@ package apicontract_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -178,6 +179,7 @@ func cleanupInstancesByTool(ctx context.Context, cli cleanupRunner, toolID strin
 	if !ok {
 		return fmt.Errorf("instance list for tool %s has no Items: %#v", toolID, data)
 	}
+	var cleanupErrors []error
 	for _, value := range items {
 		item, ok := value.(map[string]any)
 		if !ok || item["ToolId"] != toolID {
@@ -188,21 +190,29 @@ func cleanupInstancesByTool(ctx context.Context, cli cleanupRunner, toolID strin
 			continue
 		}
 		if err := cleanupInstance(ctx, cli, instanceID); err != nil {
-			return err
+			cleanupErrors = append(cleanupErrors, err)
 		}
 	}
-	return nil
+	return errors.Join(cleanupErrors...)
 }
 
 // deleteToolEventually deletes the tool accepted by the service, retrying while
 // the tool still owns instances.
 func deleteToolEventually(ctx context.Context, cli cleanupRunner, toolID string) error {
-	deadline := time.Now().Add(5 * time.Minute)
+	return deleteToolEventuallyWithOptions(ctx, cli, toolID, 5*time.Minute, 5*time.Second)
+}
+
+func deleteToolEventuallyWithOptions(ctx context.Context, cli cleanupRunner, toolID string, window, interval time.Duration) error {
+	deleteCtx, cancel := context.WithTimeout(ctx, window)
+	defer cancel()
 	request := fmt.Sprintf(`{"ToolId":%q}`, toolID)
 	for {
-		deleted := cli.Run(ctx, "tool", "delete", "--request", request, "-o", "json")
+		deleted := cli.Run(deleteCtx, "tool", "delete", "--request", request, "-o", "json")
 		if deleted.ExitCode == 0 {
 			return nil
+		}
+		if err := deleteCtx.Err(); err != nil {
+			return fmt.Errorf("delete tool %s: %w\n%s", toolID, err, deleted.Diagnostics())
 		}
 		envelope, err := envelopeOf(deleted)
 		if err != nil {
@@ -214,11 +224,12 @@ func deleteToolEventually(ctx context.Context, cli cleanupRunner, toolID string)
 		if envelope.Failure.Code != "ResourceInUse.SandboxTool" {
 			return fmt.Errorf("delete tool %s: %s", toolID, deleted.Diagnostics())
 		}
-		if !time.Now().Before(deadline) {
-			return fmt.Errorf("tool %s still owns instances after 5m: %s", toolID, deleted.Diagnostics())
+		select {
+		case <-deleteCtx.Done():
+			return fmt.Errorf("tool %s still owns instances: %w\n%s", toolID, deleteCtx.Err(), deleted.Diagnostics())
+		case <-time.After(interval):
 		}
-		time.Sleep(5 * time.Second)
-		if err := cleanupInstancesByTool(ctx, cli, toolID); err != nil {
+		if err := cleanupInstancesByTool(deleteCtx, cli, toolID); err != nil {
 			return err
 		}
 	}

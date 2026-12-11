@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
-
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 const (
@@ -174,6 +174,16 @@ func TestInvalidWAAComputerConfigurationRejectedWithoutHTTP(t *testing.T) {
 }
 
 func TestWAAComputerConfigurationHelpExamplesShellParse(t *testing.T) {
+	verifyWAAComputerConfigurationHelpExamples(t)
+}
+
+func TestWAAComputerConfigurationHelpExamplesWithoutShInPATH(t *testing.T) {
+	t.Setenv("PATH", "")
+	verifyWAAComputerConfigurationHelpExamples(t)
+}
+
+func verifyWAAComputerConfigurationHelpExamples(t *testing.T) {
+	t.Helper()
 	root := contractRoot()
 	for _, commandID := range []string{"instance.create", "tool.create", "tool.update", "tool.fork"} {
 		schema := schemaForCommand(t, commandID)
@@ -183,15 +193,21 @@ func TestWAAComputerConfigurationHelpExamplesShellParse(t *testing.T) {
 		}
 		help := commandHelp(t, command)
 		flag := schema.Flags["computer-configuration"]
+		checkedInlineExample := false
 		for _, example := range flag.Examples {
 			if strings.Contains(example, "@") {
 				continue
 			}
+			checkedInlineExample = true
 			if !strings.Contains(help, example) {
 				t.Fatalf("%s: computer-configuration example not in help: %q", commandID, example)
 			}
-			if err := shExampleParses(example); err != nil {
-				t.Fatalf("%s: shell cannot parse example %q: %v", commandID, example, err)
+			if shPath, err := exec.LookPath("sh"); err == nil {
+				if err := checkShExampleParses(shPath, example); err != nil {
+					t.Fatalf("%s: shell cannot parse example %q: %v", commandID, example, err)
+				}
+			} else {
+				t.Logf("%s: skipping external sh syntax check for %q: %v", commandID, example, err)
 			}
 			args := waaShellArgs(t, example)
 			jsonValue, ok := waaFlagValue(args, "--computer-configuration")
@@ -213,6 +229,9 @@ func TestWAAComputerConfigurationHelpExamplesShellParse(t *testing.T) {
 			if *got != *wantContent {
 				t.Fatalf("%s: InitScript.Content = %q, want %q (example %q)", commandID, *got, *wantContent, example)
 			}
+		}
+		if !checkedInlineExample {
+			t.Fatalf("%s: no inline computer-configuration examples", commandID)
 		}
 	}
 }
@@ -319,8 +338,8 @@ func runWAAHelpExampleFixture(t *testing.T, commandID string, args []string) *st
 	return waaInitScriptContentFromComputer(computer)
 }
 
-func shExampleParses(example string) error {
-	cmd := exec.Command("sh", "-c", "set -- "+example+"; :")
+func checkShExampleParses(shPath, example string) error {
+	cmd := exec.Command(shPath, "-c", "set -- "+example+"; :")
 	return cmd.Run()
 }
 

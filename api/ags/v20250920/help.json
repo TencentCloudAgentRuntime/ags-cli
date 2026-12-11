@@ -289,7 +289,7 @@
                 "agr instance create --source-instance-id ins-source -o text",
                 "agr instance create --snapshot-id snapshot-xxxx -o text",
                 "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json",
-                "agr instance create --tool-id sdt-xxxx --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}}}'"
+                "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}}}'"
             ],
             "fields": {
                 "ToolName": {
@@ -381,9 +381,9 @@
                                 "WAAConfiguration.InitScript.TimeoutSeconds: optional script timeout in seconds, integer in range 1-300 (default 300)"
                             ],
                             "examples": [
-                                "agr instance create --tool-id sdt-xxxx --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"python\",\"Content\":\"print(\\\"ready\\\")\",\"TimeoutSeconds\":60}}}'",
-                                "agr instance create --tool-id sdt-xxxx --computer-configuration '{\"WAAConfiguration\":{\"InitScript\":{\"Content\":\"\"}}}'",
-                                "agr instance create --tool-id sdt-xxxx --computer-configuration @computer-configuration.json"
+                                "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"python\",\"Content\":\"print(\\\"ready\\\")\",\"TimeoutSeconds\":60}}}'",
+                                "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"InitScript\":{\"Content\":\"\"}}}'",
+                                "agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration @computer-configuration.json"
                             ]
                         }
                     }
