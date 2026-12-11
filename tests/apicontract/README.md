@@ -41,41 +41,6 @@ GPU allocation requires an existing purchased GPU resource group; decoding and
 transport tests do not establish successful GPU provisioning. The live checks
 above do not purchase resources or test GPU allocation.
 
-## WAA computer configuration
-
-Run the dedicated Issue #204 checks against a WAA-enabled region, such as
-`ap-guangzhou`, with authorized Tencent Cloud credentials in the environment.
-The account needs permission to create, fork, update, list, and delete disposable
-WAA tools and start, list, and stop instances. By default the suite creates a
-`SANDBOX` tool with the region's default WAA image. Set
-`AGR_TEST_WAA_SOURCE_TOOL_ID` to fork an existing `ACTIVE` WAA tool in the same
-region, for example when the account requires a custom image. The source tool
-is read-only.
-
-```sh
-AGR_REGION=ap-guangzhou AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -timeout=20m -ginkgo.v -ginkgo.focus='WAA computer configuration'
-AGR_REGION=ap-guangzhou GOFLAGS=-tags=preview AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -timeout=20m -ginkgo.v -ginkgo.focus='WAA computer configuration'
-```
-
-The checks exercise tool create, get/list, update, an update that omits
-`ComputerConfiguration`, and fork inheritance and override. They compare
-resolution and PowerShell script fields on tool and instance readback. The
-instance checks cover flags, a full `--request`, explicit empty `Content`, and
-omitted `ComputerConfiguration`. They use `WAIT_UNTIL_HEALTHY` because a WAA
-cold start can exceed the synchronous start deadline. Readback checks the
-configuration reported by AGS and the `RUNNING` state. The suite uses PowerShell
-so the image does not need Python 3. The validation checks require a service
-`RequestId` alongside `InvalidParameterValue` for out-of-range width and
-script timeout.
-
-Each run uses a unique `agr-e2e-waa-204-` prefix and passes
-`AGR_NON_INTERACTIVE=1` directly to the CLI subprocess. Cleanup uses
-`delete --wait` followed by independent queries for `STOPPED` or `not_found`
-instances and `not_found` tools. Verbose logs include resource IDs, available request IDs, elapsed
-times, and cleanup confirmations. AGS can reject a stop for an instance in
-`STARTING_FAILED` with `UnsupportedOperation.SandboxInstance`. The suite
-reports that response as a cleanup failure while the instance record remains.
-
 ## Cleanup policy and sandbox storage mounts
 
 `Cleanup policy and sandbox storage mounts` creates a cleanup policy, then a
