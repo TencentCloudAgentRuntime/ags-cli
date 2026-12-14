@@ -116,6 +116,7 @@ func TestSyncedPreCacheAndInstanceContractsUseDynamicTransport(t *testing.T) {
 			}
 			for _, action := range []string{
 				"CreatePreCacheImageTask",
+				"DescribePreCacheImageList",
 				"DescribePreCacheImageTask",
 				"StartSandboxInstance",
 				"DescribeSandboxInstanceList",

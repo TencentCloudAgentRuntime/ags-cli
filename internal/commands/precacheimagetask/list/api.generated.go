@@ -14,8 +14,8 @@ func APIDescriptor() apicli.APIDescriptor {
 			Path:         []string{"pre-cache-image-task", "list"},
 			Use:          "list",
 			Short:        "List image pre-cache tasks",
-			Long:         "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse --next-token with the returned NextToken to fetch another page. Keep filters, page size and --need-total-count unchanged. There is no offset pagination or automatic fetching of all pages.",
-			Examples:     []string{"agr pre-cache-image-task list -o text", "agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json", "agr pre-cache-image-task list --max-results 20 --need-total-count -o json", "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json", "agr pre-cache-image-task list --filters @filters.json -o json"},
+			Long:         "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nStandard pagination (--offset/--limit) and cursor pagination (--max-results/--next-token) are mutually exclusive. In --request, omit unused pagination fields. JSON null is invalid. An empty NextToken counts as omitted when choosing a mode.\n\nPass --offset (including --offset 0) or --limit to activate standard pagination. Offset must be non-negative and defaults to 0. Limit ranges from 1 to 100 and defaults to 20. NextToken is an empty string. NeedTotalCount defaults to true. Pass --need-total-count=false to omit TotalCount.\n\nCursor pagination is the default. Set the page size with --max-results and pass the returned NextToken to --next-token for the next page. NeedTotalCount defaults to false. Keep filters, page size, and --need-total-count unchanged across pages.\n\nWhen filtering by image, results are ordered by image address and then ID, both ascending. If an older cursor for an image filter fails, query the first page again without --next-token.",
+			Examples:     []string{"agr pre-cache-image-task list -o text", "agr pre-cache-image-task list --filters '[{\"Name\":\"image\",\"Values\":[\"registry.example.com/team/\"]}]' -o json", "agr pre-cache-image-task list --offset 0 --limit 20 -o json", "agr pre-cache-image-task list --offset 20 --limit 20 -o json", "agr pre-cache-image-task list --max-results 20 --need-total-count -o json", "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json", "agr pre-cache-image-task list --filters @filters.json -o json"},
 			SupportsJSON: true,
 			Output: command.OutputSpec{
 				DataType:    "DescribePreCacheImageListResponse",
@@ -35,28 +35,42 @@ func APIDescriptor() apicli.APIDescriptor {
 				Name:   "Filters",
 				Parser: "common.default_json",
 				Inputs: []apicli.InputSpec{
-					{Name: "filters", Flag: "filters", Usage: "Filters as JSON array, @file, or - for stdin", Format: "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]", Fields: []string{"Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type", "image: literal substring match; the other supported names match exact values", "Values: values ORed within the same filter; names are case-sensitive"}, Type: command.FlagString},
+					{Name: "filters", Flag: "filters", Usage: "Filters as JSON array, @file, or - for stdin", Format: "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]", Fields: []string{"Name: pre-cache-image-id, pre-cache-image-repository-id, image, image-digest, image-registry-type, status, source-type", "image: case-insensitive literal left-prefix match with up to 5 values.", "pre-cache-image-repository-id: exact repository ID match. All filters except image use exact matches.", "Values: values are ORed within a filter. Filters are ANDed. Names are case-sensitive."}, Type: command.FlagString},
 				},
 			},
 			{
 				Name:   "MaxResults",
 				Parser: "common.default_int",
 				Inputs: []apicli.InputSpec{
-					{Name: "max-results", Flag: "max-results", Usage: "Page size from 1 to 100 (service default: 20)", Type: command.FlagInt},
+					{Name: "max-results", Flag: "max-results", Usage: "Cursor pagination page size from 1 to 100 (default: 20)", Type: command.FlagInt},
 				},
 			},
 			{
 				Name:   "NextToken",
 				Parser: "common.default_string",
 				Inputs: []apicli.InputSpec{
-					{Name: "next-token", Flag: "next-token", Usage: "Pagination cursor from NextToken; keep filters, page size and total-count option unchanged", Type: command.FlagString},
+					{Name: "next-token", Flag: "next-token", Usage: "Cursor from NextToken (cursor pagination only)", Type: command.FlagString},
 				},
 			},
 			{
 				Name:   "NeedTotalCount",
 				Parser: "common.default_bool",
 				Inputs: []apicli.InputSpec{
-					{Name: "need-total-count", Flag: "need-total-count", Usage: "Include TotalCount in the response; keep the same value on subsequent pages", Type: command.FlagBool},
+					{Name: "need-total-count", Flag: "need-total-count", Usage: "Include TotalCount (default true for standard pagination, false for cursor pagination)", Type: command.FlagBool},
+				},
+			},
+			{
+				Name:   "Limit",
+				Parser: "common.default_int",
+				Inputs: []apicli.InputSpec{
+					{Name: "limit", Flag: "limit", Usage: "Standard pagination page size from 1 to 100 (default 20)", Type: command.FlagInt},
+				},
+			},
+			{
+				Name:   "Offset",
+				Parser: "common.default_int",
+				Inputs: []apicli.InputSpec{
+					{Name: "offset", Flag: "offset", Usage: "Standard pagination offset (minimum 0, default 0)", Type: command.FlagInt},
 				},
 			},
 		},

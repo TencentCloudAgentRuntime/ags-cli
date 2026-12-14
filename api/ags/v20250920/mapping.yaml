@@ -459,6 +459,14 @@ actions:
         inputs:
           - flag: filters
             type: json
+      Offset:
+        inputs:
+          - flag: offset
+            type: int
+      Limit:
+        inputs:
+          - flag: limit
+            type: int
       MaxResults:
         inputs:
           - flag: max-results
