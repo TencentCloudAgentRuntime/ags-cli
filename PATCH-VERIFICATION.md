@@ -163,8 +163,8 @@ relevant expertise and conclusions must be verified by the maintainer. Repositor
 write access is not required for that supporting review.
 
 Record the source/disclosure basis, API version and endpoint/namespace match,
-SDK or raw-call strategy, API owner and official-absorption exit condition for
-changed contracts. Link existing confirmed evidence for unchanged parts and check
+mapped or raw signed JSON call strategy, API owner and official-absorption exit
+condition for changed contracts. Link existing confirmed evidence and check
 that it still applies; do not reopen the entire contract review for unrelated
 changes. Public source links or auditable API-owner confirmation may establish
 the source basis. An API reviewer and an API owner are not necessarily the same

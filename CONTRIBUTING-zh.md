@@ -145,7 +145,7 @@ JSON Patch 记录差异；无差异时保持为 `[]`。
 
 - 新增 Action、Object 或参数使用 `add`，参数数组只使用 `/-` 追加。
 - `replace` 或 `remove` 前必须紧邻一个同路径的 `test` 操作。
-- 有效契约改变时，同步更新 `mapping.yaml`、生成命令、帮助和测试。
+- 有效契约改变时，同步更新 `mapping.yaml`、生成的 API 元数据、帮助和测试。
 
 提交补丁变更前运行：
 
@@ -198,16 +198,16 @@ GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
 go test ./tests/channels               # 非空补丁验收，仅访问本地模拟 HTTP
 ```
 
-现有 stable 文件不改名；只有产生差异的生成文件拆成互斥 `!preview` / `preview`
-版本。手写 preview 代码及测试使用 `//go:build preview`；独立新工作流在
-`cmd/internal/cobragen/main.go` 的 `previewWorkflowIDs` 中显式登记。
-preview 必须保留所有 stable 命令路径。已有生成命令可以通过 `command_preview.go`
-提供 preview 的 `Module()`，但每种渠道只能有一个生效实现。
+`cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和互斥的 `!preview` 与
+`preview` 表。手写 preview 代码及测试使用 `//go:build preview`。仅 preview 提供的
+工作流通过业务域的 `Defs()` 和 `internal/commands/registry_preview.go` 注册为
+`command.Def`。preview 必须保留所有 stable 命令路径。手写定义会覆盖同 ID 的
+映射 API 命令。
 
 补丁新增操作只能添加新键；修改/删除须紧邻前置 `test`，元数据数组整体替换。
 已有字段修改要同步 API、mapping、help。转正和撤回都要重新生成并执行 `check`；
 生成器不会删除手写文件。工作流接口契约放在 `internal/apimeta/workflow.go`，不写入
-官方基础快照。SDK 无法表达的契约使用通用签名 JSON 传输，字段转正后仍保持该路由。
+官方基础快照。两个渠道的控制面调用均使用签名 JSON 传输，字段转正后也一样。
 
 正式 tag 使用 `vX.Y.Z`，预览 tag 使用 `vX.Y.Z-preview.N`；发布流水线选择构建 tag，
 并检查 `agr version` 的 `Channel`。版本号与构建通道不匹配会被拒绝。

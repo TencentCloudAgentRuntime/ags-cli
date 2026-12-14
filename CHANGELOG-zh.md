@@ -16,6 +16,23 @@
   或使用 `-` 从标准输入读取。 (#99)
 
 ### Bug 修复
+- 修复服务端返回 `InstanceStatus=PAUSED` 时 `agr instance pause` 的文本输出，
+  正确显示实例已暂停。stable 和 preview 的所有控制面调用统一使用签名 JSON 传输，
+  移除对 `tencentcloud/ags` 和 `ags-go-sdk/sandbox/{core,code}` 的依赖。 (#193)
+- **JSON 兼容性提示（stable 和 preview）**：原先使用 SDK 类型的 Action 在 stable
+  有 15 个，在 preview 有 14 个（仅 stable 的 `UpdateSandboxInstance` 受此次变更影响）。
+  `-o json` 按字母顺序输出响应对象的键，保留服务端返回的 `null`、空数组、扩展字段及
+  超出 `int64` 范围的整数精度。脚本应按字段名读取并允许新增键。命令特有的字段转换
+  和输出外层结构保持不变。传输错误统一由签名请求层处理，不再使用 SDK 的地域熔断机制。 (#193)
+- `agr explain` 使用统一的错误码表并缓存查询索引。A3 审计检查错误码字面量，
+  验证测试中实际输出的失败码均已声明，并按命令和错误码记录触发用例。按 #193
+  选项 B 收窄 #188 的审计范围，测试未触达分支中的失败码不再逐命令静态核对声明。
+- 用编译期静态 API 元数据表替代 97 个生成的命令文件，无需 `init` 函数。
+  `command.Def` 双层模型将公开规格与运行时构建分离。按业务域将 151 个包合并为
+  19 个，使用强类型 `Deps` 和 `Globals`，消除命令包对 `internal/cli` 的所有反向导入。 (#195)
+- 先构建 Cobra 命令树骨架，再按需加载目标命令的完整定义。Linux amd64 双渠道实测中，
+  `--version` 和 `instance list --help` 的新进程启动速度约为原来的 2 倍，GC 次数
+  中位数均为 0，`internal/cli` 测试速度约为原来的 10 倍。 (#194, #195)
 - 将配置加载从 `spf13/viper` 替换为直接基于 `go-toml/v2` 的读取实现。默认探测仅读取
   `~/.agr/config.toml`（忽略非 `.toml` 同名文件、目录、失效软链及非目录父路径），环境
   变量仅绑定已文档化的 8 个变量，不再响应未文档化的点号别名（如 `AGR_AUTH.*`）。冲突

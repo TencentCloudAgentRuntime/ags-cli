@@ -149,7 +149,7 @@ Unchanged evidence may be referenced instead of repeating its review.
 - Use `add` for new actions, objects, or members. Append members with `/-`.
 - Guard every `replace` or `remove` with an immediately preceding `test` on the
   same path.
-- Update `mapping.yaml`, generated command output, help, and tests when the
+- Update `mapping.yaml`, generated API metadata, help, and tests when the
   effective contract changes.
 
 Before submitting a patch change, run:
@@ -211,20 +211,20 @@ GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
 go test ./tests/channels               # nonempty overlays, local fake-credential HTTP only
 ```
 
-Existing stable filenames stay unchanged. Only differing generated files gain
-mutually exclusive `!preview` / `preview` variants. Handwritten preview code and
-its tests must use `//go:build preview`; declare new standalone workflows in
-`previewWorkflowIDs` in `cmd/internal/cobragen/main.go`. Existing command paths
-must remain available in preview. A preview wrapper may provide `Module()` in
-`command_preview.go`; ensure only one implementation is active per channel.
+`cobragen` emits shared API metadata and mutually exclusive `!preview` and
+`preview` tables in `internal/apimeta`. Handwritten preview code and its tests
+must use `//go:build preview`. Register preview-only workflows as `command.Def`
+values through the domain's `Defs()` and `internal/commands/registry_preview.go`.
+Preview must retain all stable command paths. A handwritten definition overrides
+the mapped API command with the same ID.
 
 Patch additions must target new keys. Replacements/removals require an adjacent
 `test` guard. Metadata arrays are replaced as a whole. Update API, mapping and
 help together when changing existing fields. Promotion and withdrawal both
 require regeneration and `check`; never delete handwritten files to clean
 outputs. New workflow-only API contracts belong in `internal/apimeta/workflow.go`,
-not the official snapshot. SDK-incompatible contracts use signed JSON transport
-in both channels, including after promotion.
+not the official snapshot. Both channels use signed JSON transport for all
+control-plane calls, including after promotion.
 
 Release tags are `vX.Y.Z` for stable and `vX.Y.Z-preview.N` for preview. The
 release pipeline selects the corresponding build tag and verifies `version`'s

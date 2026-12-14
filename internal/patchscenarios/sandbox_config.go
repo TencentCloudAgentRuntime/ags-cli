@@ -272,15 +272,10 @@ func sandboxBoolOff(object map[string]any, key string) bool {
 // sandboxOwnTool registers cleanup for a tool immediately after its ID is known,
 // including IDs returned on a non-success envelope.
 //
-// The deletion goes through the raw pass-through instead of `tool delete`, and
-// sandboxOwnInstance does the same, because every fixture call has to survive a
-// candidate that cannot trust the fixture certificate: the CLI's typed client
-// verifies against the platform trust store, which a fixture CA cannot join (Go's
-// macOS root loader ignores SSL_CERT_FILE), while the raw channel accepts the
-// loopback `AGR_INSECURE_SKIP_VERIFY` override. The deletion itself is unchanged
-// server-side and is still confirmed by an independent list query; the typed
-// `tool delete` / `instance delete` commands are covered by the live apicontract
-// suites instead.
+// Both cleanup helpers use raw API calls so archived candidates with a separate
+// typed client can trust the loopback fixture via AGR_INSECURE_SKIP_VERIFY on
+// macOS. Current candidates share one signed JSON transport. An independent
+// list query confirms deletion. Live suites exercise the resource commands.
 func sandboxOwnTool(s *patchtest.Session, toolID string) {
 	s.Cleanup(func(ctx context.Context) error {
 		if _, err := sandboxRawCall(s, ctx, "DeleteSandboxTool", map[string]any{"ToolId": toolID}); err != nil {

@@ -23,6 +23,33 @@ All notable changes to this project will be documented in this file.
   or `-` for stdin. (#99)
 
 ### Bug Fixes
+- Fix `agr instance pause` text output to show a completed pause when the
+  server returns `InstanceStatus=PAUSED`. Stable and preview now use one signed
+  JSON transport for all control-plane calls and no longer depend on
+  `tencentcloud/ags` or `ags-go-sdk/sandbox/{core,code}`. (#193)
+- **JSON compatibility (stable and preview)** — For the 15 formerly SDK-typed
+  actions in stable and 14 in preview (`UpdateSandboxInstance` changed only
+  in stable), `-o json` sorts response object keys alphabetically and preserves
+  server-supplied `null`, empty arrays, extension fields and exact integers
+  beyond the `int64` range. Parse fields by name and allow additional keys.
+  Command-specific projections and the output envelope are unchanged. Transport
+  errors now follow the shared sender's rules without the SDK's regional
+  circuit breaker. (#193)
+- Drive `agr explain` from a shared error-code table and cache the lookup
+  index. The A3 audit checks code literals, verifies that failures emitted in
+  tests are declared, and tracks triggers by command and code. Under #193
+  Option B, the #188 audit no longer statically checks command declarations
+  for failures in branches that tests never reach.
+- Replace 97 generated command files with static API metadata tables compiled
+  without `init` functions. The two-layer `command.Def` model separates public
+  specifications from runtime construction. Grouping commands by domain
+  reduces 151 packages to 19. Typed `Deps` and `Globals` remove all imports of
+  `internal/cli` from command packages. (#195)
+- Build a skeleton Cobra tree and load full definitions only for the selected
+  commands. In Linux amd64 benchmarks for both channels, fresh processes for
+  `--version` and `instance list --help` started about twice as fast with zero
+  median garbage collections. The `internal/cli` tests ran roughly 10× faster.
+  (#194, #195)
 - Replace `spf13/viper` with direct `go-toml/v2` configuration loading. Default
   discovery now reads only `~/.agr/config.toml` (ignoring non-`.toml` sibling
   files, directories, broken symlinks, and non-directory parent paths), and

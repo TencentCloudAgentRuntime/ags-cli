@@ -1311,11 +1311,9 @@ func TestSandboxFixtureNeedsNoPlatformTrustStore(t *testing.T) {
 }
 
 // TestSandboxCleanupNeedsNoTypedChannel pins the cleanup commands to the raw
-// pass-through. The typed SDK client verifies TLS against the platform trust
-// store, which a fixture certificate cannot join on macOS, so a cleanup that
-// ran `tool delete` or `instance delete` would fail on one platform only. Both
-// deletions still happen server-side and are confirmed by an independent list
-// query; the typed delete commands are covered by the live suites.
+// pass-through for compatibility with older candidates whose typed clients
+// cannot use the loopback certificate override on macOS. Independent list
+// queries confirm both deletions.
 func TestSandboxCleanupNeedsNoTypedChannel(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "calls.log")
 	binary := filepath.Join(t.TempDir(), "fake-agr")

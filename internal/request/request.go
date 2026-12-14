@@ -148,14 +148,6 @@ func ValidatePayload(commandID string, raw []byte) error {
 	return nil
 }
 
-// ParseError wraps a typed SDK FromJsonString error into a stable usage error.
-func ParseError(commandName string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return output.NewUsageError("INVALID_REQUEST_JSON", err.Error(), fmt.Sprintf("Run 'agr schema %s -o json' for the documented request fields.", commandName))
-}
-
 // Conflict returns a description when --request is combined with generated flags.
 func Conflict(cmd *cobra.Command, commandID string) string {
 	conflicting := map[string]bool{}
