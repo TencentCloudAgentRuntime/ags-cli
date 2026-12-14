@@ -6750,6 +6750,38 @@
         "SupportsRequest": true
       },
       {
+        "CreatesResource": false,
+        "Examples": [
+          "agr mcp --read-only",
+          "agr mcp"
+        ],
+        "Failures": [
+          "INVALID_USAGE",
+          "UNSUPPORTED_OUTPUT",
+          "INVALID_JQ_EXPRESSION"
+        ],
+        "Flags": [
+          {
+            "Description": "Restrict agr_run to read-only commands",
+            "Name": "read-only",
+            "Type": "bool"
+          }
+        ],
+        "Idempotency": "none",
+        "Interactive": false,
+        "Kind": "command",
+        "Mutation": false,
+        "Name": "mcp",
+        "RequestSchema": null,
+        "RequiresAuth": false,
+        "Summary": "Serve AGR tools over MCP stdio",
+        "SupportsDryRun": false,
+        "SupportsJq": false,
+        "SupportsJson": false,
+        "SupportsNdjson": false,
+        "SupportsRequest": false
+      },
+      {
         "Aliases": [
           "mp"
         ],

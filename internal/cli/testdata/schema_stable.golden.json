@@ -4893,6 +4893,38 @@
       {
         "CreatesResource": false,
         "Examples": [
+          "agr mcp --read-only",
+          "agr mcp"
+        ],
+        "Failures": [
+          "INVALID_USAGE",
+          "UNSUPPORTED_OUTPUT",
+          "INVALID_JQ_EXPRESSION"
+        ],
+        "Flags": [
+          {
+            "Description": "Restrict agr_run to read-only commands",
+            "Name": "read-only",
+            "Type": "bool"
+          }
+        ],
+        "Idempotency": "none",
+        "Interactive": false,
+        "Kind": "command",
+        "Mutation": false,
+        "Name": "mcp",
+        "RequestSchema": null,
+        "RequiresAuth": false,
+        "Summary": "Serve AGR tools over MCP stdio",
+        "SupportsDryRun": false,
+        "SupportsJq": false,
+        "SupportsJson": false,
+        "SupportsNdjson": false,
+        "SupportsRequest": false
+      },
+      {
+        "CreatesResource": false,
+        "Examples": [
           "agr pre-cache-image-cleanup-policy create --name demo --idle-ttl 3d -o text\nagr pre-cache-image-cleanup-policy list --filters '[{\"Name\":\"name\",\"Values\":[\"demo\"]}]' -o text",
           "agr pre-cache-image-cleanup-policy update pccp-example --idle-ttl 7d -o text\nagr pre-cache-image-cleanup-policy delete pccp-example -o text"
         ],

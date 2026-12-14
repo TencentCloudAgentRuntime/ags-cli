@@ -341,7 +341,7 @@ func shouldRunUpdateCheck(args []string, raw rawArgs) bool {
 	// Find the first positional token (skip flags and their values).
 	cmd := raw.commandToken()
 	switch cmd {
-	case "version", "help", "update":
+	case "version", "help", "update", "mcp":
 		return false
 	}
 	// When no subcommand is found (cmd == ""), the user may have passed

@@ -654,6 +654,7 @@ agr                              打印帮助
 agr init                         初始化本机 CLI 配置与凭据
 agr version                      版本信息
 agr status                       当前配置状态
+agr mcp [--read-only]            启动 stdio MCP 服务器
 agr schema [command]             机器可读命令 schema
 agr doctor                       诊断配置与连通性
 agr explain <CODE>               解释错误码与修复建议
@@ -720,6 +721,40 @@ agr api call DescribeQuotaOverview --request '{}' -o json \
 ```
 
 该配额字段可能不返回。
+
+## MCP 服务器
+
+让客户端通过标准输入输出启动 `agr mcp --read-only`。**默认的 `agr mcp` 会执行写操作，
+不会通过终端提示确认。** 建议先用 `--read-only`，仅允许已审核的只读命令。
+客户端使用服务器进程的 AGR 配置和凭据，请勿将密钥写入项目配置。
+
+在 [Claude Code](https://code.claude.com/docs/en/mcp) 的 `.mcp.json` 或
+[Cursor](https://cursor.com/docs/context/mcp) 的 `.cursor/mcp.json` 中添加以下配置。
+
+```json
+{
+  "mcpServers": {
+    "agr": { "command": "agr", "args": ["mcp", "--read-only"] }
+  }
+}
+```
+
+在 [Codex](https://developers.openai.com/codex/mcp/) 的 `~/.codex/config.toml` 中添加以下配置。
+
+```toml
+[mcp_servers.agr]
+command = "agr"
+args = ["mcp", "--read-only"]
+```
+
+1. 调用 `agr_discover`，传入 `{"group":"instance"}` 查找可执行命令。
+2. 调用 `agr_schema`，传入 `{"command":"instance.list"}` 查看参数和执行权限。
+3. 调用 `agr_run`，传入 `{"command":"instance.list","flags":{"limit":5}}`。
+   位置参数放在 `args` 中。支持 `--request` 的命令也可以直接传入 `request` 对象。
+4. 如果调用失败，将返回的 `Failure.Code` 传给 `agr_explain`，例如 `{"code":"MCP_COMMAND_BLOCKED"}`。
+
+默认仅展示稳定命令。要启用预览命令，请在服务器进程环境中设置
+`AGR_UNSTABLE_PREVIEW=1` 并重启服务器。请勿为 stdio 服务器添加 `-o json` 或 `-o ndjson`。
 
 ## 机器可读输出
 

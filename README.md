@@ -731,6 +731,7 @@ agr                              Print help
 agr init                         Initialize local CLI config and credentials
 agr version                      Version info
 agr status                       Current configuration status
+agr mcp [--read-only]            Start the stdio MCP server
 agr schema [command]             Machine-readable command schema
 agr doctor                       Diagnose configuration and connectivity
 agr explain <CODE>               Explain errors and fixes
@@ -800,6 +801,42 @@ optional account concurrency limit, query:
 agr api call DescribeQuotaOverview --request '{}' -o json \
   --jq '.Data.Response.Response.AccountQuotaOverview.Quota.PreCacheImageConcurrency'
 ```
+
+## MCP server
+
+Have your client launch `agr mcp --read-only` over stdio. **By default, `agr mcp`
+runs mutations without terminal confirmation prompts.** Start with `--read-only`
+to limit execution to audited read-only commands. The server uses its own AGR
+configuration and credentials. Keep secrets out of shared project files.
+
+Add this entry to [Claude Code](https://code.claude.com/docs/en/mcp) `.mcp.json`
+or [Cursor](https://cursor.com/docs/context/mcp) `.cursor/mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "agr": { "command": "agr", "args": ["mcp", "--read-only"] }
+  }
+}
+```
+
+For [Codex](https://developers.openai.com/codex/mcp/), add this to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.agr]
+command = "agr"
+args = ["mcp", "--read-only"]
+```
+
+1. Call `agr_discover` with `{"group":"instance"}` to find runnable commands.
+2. Call `agr_schema` with `{"command":"instance.list"}` to inspect inputs and permissions.
+3. Call `agr_run` with `{"command":"instance.list","flags":{"limit":5}}`.
+   Pass positional arguments in `args`. Commands supporting `--request` also accept a `request` object.
+4. On failure, pass `Failure.Code` to `agr_explain`, for example `{"code":"MCP_COMMAND_BLOCKED"}`.
+
+Only stable commands are visible by default. To enable preview commands, set
+`AGR_UNSTABLE_PREVIEW=1` in the server environment and restart the server.
+Omit `-o json` and `-o ndjson` when launching the stdio server.
 
 ## Machine-readable output and `--jq`
 
