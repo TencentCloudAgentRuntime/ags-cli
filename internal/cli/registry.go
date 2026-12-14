@@ -15,19 +15,53 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
-// AttachCommandRegistry attaches generated and workflow command modules to the
-// process root command and registers their descriptors for schema lookup.
+var commandRegistry *command.Registry
+
+// AttachCommandRegistry attaches the routing tree. The same definitions back
+// schema queries and the selected command's flags and execution wrappers.
 func AttachCommandRegistry(registry *command.Registry) error {
-	registerRegistrySchemaDefs(registry.Defs())
-	return cmdtree.AddTo(rootCmd, registry, command.Deps{}, cmdtree.Options{
-		CommandBuilder: buildCLIRegistryCommand,
-	})
+	if err := cmdtree.AddSkeletons(rootCmd, registry); err != nil {
+		return err
+	}
+	commandRegistry = registry
+	invalidateSchemaCatalog()
+	return nil
 }
 
-func buildCLIRegistryCommand(module command.Def, _ command.Deps) (*cobra.Command, error) {
-	cmd, err := cmdtree.BuildCommand(module, command.Deps{})
-	if err != nil {
-		return nil, err
+func materialize(cmd *cobra.Command) error {
+	if cmd.RunE != nil || cmd.HasSubCommands() {
+		return nil
+	}
+	def, ok := commandRegistry.Lookup(canonicalCommandID(cmd))
+	if !ok {
+		return nil
+	}
+	return configureRegistryCommand(cmd, def)
+}
+
+// MaterializeAll is for consumers of the complete Cobra surface, including
+// completion and offline documentation generators.
+func MaterializeAll() error {
+	var walk func(*cobra.Command) error
+	walk = func(parent *cobra.Command) error {
+		// Bash completion enumerates each node's help flag explicitly.
+		parent.InitDefaultHelpFlag()
+		for _, cmd := range parent.Commands() {
+			if err := materialize(cmd); err != nil {
+				return err
+			}
+			if err := walk(cmd); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(rootCmd)
+}
+
+func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
+	if err := cmdtree.ConfigureLeaf(cmd, module); err != nil {
+		return err
 	}
 	spec := module.Spec
 	baseArgs := cmd.Args
@@ -61,7 +95,7 @@ func buildCLIRegistryCommand(module command.Def, _ command.Deps) (*cobra.Command
 			}
 			return nil
 		})
-		return cmd, nil
+		return nil
 	}
 	cmd.RunE = Wrap(spec.ID, func(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		if generateSkeleton {
@@ -76,7 +110,7 @@ func buildCLIRegistryCommand(module command.Def, _ command.Deps) (*cobra.Command
 		}
 		return FromCommandResult(result), nil
 	})
-	return cmd, nil
+	return nil
 }
 
 func runRegistryModule(cmd *cobra.Command, module command.Def, spec command.Spec, args []string) (*command.Result, error) {

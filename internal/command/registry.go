@@ -4,6 +4,7 @@ package command
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 	"sort"
 	"strings"
@@ -103,6 +104,12 @@ func (r *Registry) Lookup(id string) (Def, bool) {
 		return Def{}, false
 	}
 	return r.defs[index], true
+}
+
+// All iterates the registry in registration order without copying the table.
+// Definitions and their nested metadata are read-only.
+func (r *Registry) All() iter.Seq[Def] {
+	return slices.Values(r.defs)
 }
 
 // Defs returns definitions in registration order. Like Lookup, it shares

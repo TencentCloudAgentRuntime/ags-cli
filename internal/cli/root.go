@@ -92,7 +92,7 @@ func init() {
 		helpFlag, _ := cmd.Flags().GetBool("help")
 		if helpFlag && canonicalCommandID(cmd) == "help" {
 			if _, err := findHelpTopic(cmd.Root(), cmd.Flags().Args()); err != nil {
-				renderCommandError(cmd, "help", err, nil)
+				exitWithDebugLog(renderCommandError(cmd, "help", err, nil))
 			}
 		}
 		flags := cmd.Root().PersistentFlags()
@@ -109,7 +109,7 @@ func init() {
 
 		if effectiveOutput() == "json" {
 			if err := renderJSONHelp(cmd); err != nil {
-				renderCommandError(cmd, "help", err, nil)
+				exitWithDebugLog(renderCommandError(cmd, "help", err, nil))
 			}
 			return
 		}
@@ -199,6 +199,10 @@ func newHelpCommand() *cobra.Command {
 func findHelpTopic(root *cobra.Command, topics []string) (*cobra.Command, error) {
 	target, remaining, err := root.Find(topics)
 	if err == nil && len(remaining) == 0 {
+		if err := materialize(target); err != nil {
+			return nil, err
+		}
+		target.InitDefaultHelpFlag()
 		return target, nil
 	}
 	return nil, output.NewUsageError("INVALID_USAGE",
@@ -216,10 +220,58 @@ func renderJSONHelp(cmd *cobra.Command) error {
 
 // Execute initializes IO/configuration and runs the root Cobra command.
 func Execute() {
+	if code := execute(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+var previousCommand *cobra.Command
+
+// Cobra and pflag retain values, Changed bits and the inherited context.
+// Only the previous target and root can have been parsed. Leave the other
+// nodes (including unmaterialized siblings) alone.
+func resetInvocation(cmd *cobra.Command) error {
+	reset := func(f *pflag.Flag) {
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	}
+	rootCmd.Flags().VisitAll(reset)
+	if cmd == rootCmd {
+		return nil
+	}
+	if cmd.Name() == cobra.ShellCompRequestCmd {
+		rootCmd.RemoveCommand(cmd)
+		return nil
+	}
+	if def, ok := commandRegistry.Lookup(canonicalCommandID(cmd)); ok {
+		// Array flags also have private append state. Recreate just the local
+		// flag set, keeping the already installed Args and RunE wrappers.
+		cmd.ResetFlags()
+		return cmdtree.RegisterLeafFlags(cmd, def.Spec)
+	}
+	cmd.LocalNonPersistentFlags().VisitAll(reset)
+	return nil
+}
+
+func execute() int {
 	initIOStreams()
-	rootCmd.InitDefaultHelpCmd()
+	if previousCommand != nil {
+		if err := resetInvocation(previousCommand); err != nil {
+			fmt.Fprintln(ios.ErrOut, err)
+			return 1
+		}
+	}
+
 	args := os.Args[1:]
 	raw := parseRawArgs(args, true)
+	switch raw.commandToken() {
+	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		raw.buildErr = MaterializeAll()
+	}
+	if raw.buildErr != nil {
+		fmt.Fprintf(ios.ErrOut, "failed to build command tree: %v\n", raw.buildErr)
+		return 1
+	}
 	// Raw-argument values are applied before Cobra parses, so "explicitly set"
 	// must be tracked here rather than read from PersistentFlags().Changed.
 	cloudEndpointExplicit = false
@@ -248,21 +300,21 @@ func Execute() {
 		updateCh = updatecheck.Start(Version)
 	}
 
-	if cmd, err := rootCmd.ExecuteC(); err != nil {
+	if raw.target != rootCmd && rootCmd.Context() != nil {
+		raw.target.SetContext(rootCmd.Context())
+	}
+	cmd, err := rootCmd.ExecuteC()
+	previousCommand = cmd
+	if err != nil {
 		// Cobra reports an unknown command before it can invoke the help callback.
 		if raw.findErr != nil && raw.parseErr == nil && raw.flagValue("output") == "json" && raw.hasEnabledHelpFlag() {
-			renderCommandError(cmd, "help", err, updateCh)
+			return renderCommandError(cmd, "help", err, updateCh)
 		}
-		renderCommandError(cmd, commandIDForJSONError(cmd, raw), err, updateCh)
+		return renderCommandError(cmd, commandIDForJSONError(cmd, raw), err, updateCh)
 	}
 
-	// Print update notice after command finishes (never blocks the command).
-	// Note: renderCommandError calls os.Exit directly on the error path, so it
-	// prints the notice itself before exiting — this line covers the success
-	// path only.
-	if updateCh != nil && !nonInteractive && !isJSON() {
-		updatecheck.PrintNotice(ios.ErrOut, updateCh)
-	}
+	printUpdateNotice(updateCh)
+	return 0
 }
 
 // shouldRunUpdateCheck returns false for commands that should not trigger
@@ -353,12 +405,12 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 	return ""
 }
 
-func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-chan *updatecheck.Result) {
+func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-chan *updatecheck.Result) int {
 	debugError(err)
 	var envDone *envelopeAlreadyWritten
 	if errors.As(err, &envDone) {
 		printUpdateNotice(updateCh)
-		exitWithDebugLog(envDone.code)
+		return envDone.code
 	}
 	cliErr := ClassifyCLIError(err)
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
@@ -372,30 +424,26 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
 			errorJQ = ""
 		}
-		if jqErr := output.RenderEnvelope(os.Stdout, env, errorJQ); jqErr != nil {
+		if jqErr := output.RenderEnvelope(ios.Out, env, errorJQ); jqErr != nil {
 			jqFailure := output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 			jqEnv := output.NewFailedEnvelope(cmdID, jqFailure.Failure, config.GetBackend(), 0)
-			_ = output.RenderEnvelopeToStdout(jqEnv)
+			_ = output.RenderEnvelope(ios.Out, jqEnv, "")
 			// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.
 			printUpdateNotice(updateCh)
-			exitWithDebugLog(output.ExitUsage)
+			return output.ExitUsage
 		}
 		// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.
 		printUpdateNotice(updateCh)
-		exitWithDebugLog(cliErr.ExitCode)
+		return cliErr.ExitCode
 	}
 	failure := withIdempotencyHint(cmdID, cliErr.Failure)
 	output.CheckFailure(cmdID, failure)
 	writeFailureText(ios.ErrOut, failure)
 	printUpdateNotice(updateCh)
-	exitWithDebugLog(cliErr.ExitCode)
+	return cliErr.ExitCode
 }
 
-// printUpdateNotice prints the background update notice (if any) before the
-// process exits via os.Exit, which would otherwise skip the deferred print in
-// Execute(). It honors the same suppression rules (non-interactive, JSON) and
-// is a no-op when updateCh is nil (e.g. the pre-command help/config error paths
-// that run before the background check is started).
+// printUpdateNotice suppresses notices in non-interactive and JSON output.
 func printUpdateNotice(updateCh <-chan *updatecheck.Result) {
 	if updateCh == nil || nonInteractive || isJSON() {
 		return
@@ -538,6 +586,7 @@ type rawArgs struct {
 	target      *cobra.Command
 	flags       []rawFlag
 	positionals []string
+	buildErr    error
 	findErr     error
 	parseErr    error
 }
@@ -554,21 +603,37 @@ type rawFlag struct {
 	value string
 }
 
-// Cobra needs the boolean help flag on each group while resolving the path.
-func initDefaultHelpFlags(cmd *cobra.Command) {
-	cmd.InitDefaultHelpFlag()
-	for _, child := range cmd.Commands() {
-		initDefaultHelpFlags(child)
+// findTarget lets Cobra resolve the path. A help flag before a subcommand
+// can look like a value-taking flag until its group has been visited. Retry
+// Find after teaching newly reached groups about -h, without touching siblings.
+func findTarget(args []string) (*cobra.Command, []string, error) {
+	rootCmd.InitDefaultHelpCmd()
+	rootCmd.InitDefaultHelpFlag()
+	for {
+		target, remaining, err := rootCmd.Find(args)
+		retry := false
+		for c := target; c != rootCmd; c = c.Parent() {
+			if c.HasSubCommands() && c.Flags().Lookup("help") == nil {
+				c.InitDefaultHelpFlag()
+				retry = true
+			}
+		}
+		if !retry {
+			return target, remaining, err
+		}
 	}
 }
 
 // parseRawArgs reads flag occurrences without changing the live flag values.
 // Cobra resolves the command path, then pflag parses exactly the remaining args.
 func parseRawArgs(args []string, allowUnknown bool) rawArgs {
-	rootCmd.InitDefaultHelpCmd()
-	initDefaultHelpFlags(rootCmd)
-	target, remaining, findErr := rootCmd.Find(args)
+	target, remaining, findErr := findTarget(args)
 	raw := rawArgs{target: target, findErr: findErr}
+	if err := materialize(target); err != nil {
+		raw.buildErr = err
+		return raw
+	}
+	target.InitDefaultHelpFlag()
 	flags := pflag.NewFlagSet("raw", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	target.Flags().VisitAll(func(flag *pflag.Flag) {
@@ -745,20 +810,8 @@ func invalidNDJSONOutputError(cmd *cobra.Command) *output.CLIError {
 }
 
 func commandSupportsJSON(commandID string) bool {
-	if commandID == "" {
-		return true
-	}
-	// JSON support comes directly from the spec. Checking one command does
-	// not require enriching every API request schema.
-	if schema, ok := registrySchemaSeedsByID[commandID]; ok {
-		return schema.SupportsJson
-	}
-	for _, desc := range builtinSchemaDefs {
-		if desc.Spec.ID == commandID {
-			return desc.Spec.SupportsJSON
-		}
-	}
-	return true
+	def, ok := lookupDef(commandID)
+	return !ok || def.Spec.SupportsJSON
 }
 
 func isCobraUsageError(err error) bool {
@@ -777,7 +830,11 @@ func isCobraUsageError(err error) bool {
 }
 
 func isNDJSONAllowedCommand(cmd *cobra.Command) bool {
-	switch canonicalCommandID(cmd) {
+	id := canonicalCommandID(cmd)
+	if def, ok := lookupDef(id); ok {
+		return def.Spec.SupportsNDJSON
+	}
+	switch id {
 	case "instance.code.run", "instance.exec":
 		return true
 	default:
@@ -879,7 +936,14 @@ func effectiveDebug() bool {
 // tools (e.g. cmd/internal/docgen) use this entry point to render
 // markdown / man pages without exposing a user-facing `agr docs`
 // command (NextPlan §9.5).
-func RootCmd() *cobra.Command { return rootCmd }
+func RootCmd() *cobra.Command {
+	// Direct Cobra callers (including SetArgs followed by Execute) bypass
+	// parseRawArgs, so expose the complete tree at this boundary.
+	if err := MaterializeAll(); err != nil {
+		panic(err)
+	}
+	return rootCmd
+}
 
 // canSkipConfigDiskRead reports whether this command run does not depend on the
 // contents of the config file: an offline command, no --config, and an explicit

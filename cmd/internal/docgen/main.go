@@ -73,10 +73,10 @@ func defaultDir(sub string) string {
 }
 
 func renderMarkdown(dir string) error {
-	root := cli.RootCmd()
 	if err := attachCommands(); err != nil {
 		return err
 	}
+	root := cli.RootCmd()
 	if err := doc.GenMarkdownTree(root, dir); err != nil {
 		return fmt.Errorf("render markdown: %w", err)
 	}
@@ -91,10 +91,10 @@ func renderMarkdown(dir string) error {
 }
 
 func renderMan(dir string) error {
-	root := cli.RootCmd()
 	if err := attachCommands(); err != nil {
 		return err
 	}
+	root := cli.RootCmd()
 	header := &doc.GenManHeader{
 		Title: "AGR", Section: "1", Source: "AGR CLI", Manual: "AGR Manual",
 	}

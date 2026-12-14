@@ -295,17 +295,15 @@ func withIdempotencyHint(commandID string, failure *output.Failure) *output.Fail
 	if failure == nil || !failure.Retryable {
 		return failure
 	}
-	for _, s := range getAllSchemas() {
-		if s.Name == commandID && strings.Contains(s.Idempotency, "client_token") {
-			copyFailure := *failure
-			if !strings.Contains(copyFailure.Hint, "--client-token") {
-				if copyFailure.Hint != "" {
-					copyFailure.Hint += " "
-				}
-				copyFailure.Hint += "Safe to retry with --client-token <stable-uuid> for duplicate creation protection."
+	if def, ok := lookupDef(commandID); ok && strings.Contains(schemaFromDef(def).Idempotency, "client_token") {
+		copyFailure := *failure
+		if !strings.Contains(copyFailure.Hint, "--client-token") {
+			if copyFailure.Hint != "" {
+				copyFailure.Hint += " "
 			}
-			return &copyFailure
+			copyFailure.Hint += "Safe to retry with --client-token <stable-uuid> for duplicate creation protection."
 		}
+		return &copyFailure
 	}
 	return failure
 }

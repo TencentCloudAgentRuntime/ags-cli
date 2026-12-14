@@ -12,17 +12,10 @@ import (
 )
 
 func contractRoot() *cobra.Command {
-	root := cli.RootCmd()
-	have := map[string]bool{}
-	for _, c := range root.Commands() {
-		have[c.Name()] = true
+	if err := attachCommands(); err != nil {
+		panic(err)
 	}
-	if !have["instance"] {
-		if err := attachCommands(); err != nil {
-			panic(err)
-		}
-	}
-	return root
+	return cli.RootCmd()
 }
 
 func TestContract_GeneratedFlagsArePresentOnCobraCommands(t *testing.T) {

@@ -28,7 +28,7 @@ func EnableStrictFailureCodeCheck() {
 		if commandID == "instance.mobile.tunnel" {
 			commandID = "instance.mobile.connect"
 		}
-		schema, ok := buildSchemaCatalog(rootCmd).byName[commandID]
+		schema, ok := lookupSchema(rootCmd, commandID)
 		if !ok {
 			// Cobra can reject an unknown path before selecting a command.
 			if code == "INVALID_USAGE" || code == "INVALID_JQ_EXPRESSION" || (commandID == "agr" && code == "NDJSON_REQUIRES_STREAM") {

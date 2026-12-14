@@ -9,6 +9,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/spf13/cobra"
@@ -128,15 +129,14 @@ With a command name (dot-separated), shows that command's schema.`,
 }
 
 func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
-	catalog := buildSchemaCatalog(cmd.Root())
-
 	if len(args) == 1 {
-		if schema, ok := catalog.Lookup(cmd.Root(), args[0]); ok {
+		if schema, ok := lookupSchema(cmd.Root(), args[0]); ok {
 			return OK(schema, func(w io.Writer) { renderSchemaText(w, schema) }), nil
 		}
 		return nil, fmt.Errorf("unknown command: %s", args[0])
 	}
 
+	catalog := buildSchemaCatalog(cmd.Root())
 	data := map[string]any{
 		"Commands": catalog.Ordered, "ExitCodes": exitCodeTable(),
 		"GlobalFlags":   globalFlagSchemas(cmd.Root()),
@@ -255,21 +255,23 @@ type schemaCatalog struct {
 	allCommands, withoutJSON []string
 }
 
-// Lookup resolves a command schema by canonical command ID or visible command
-// path, recording ResolvedFrom when the input was an alias.
-func (c schemaCatalog) Lookup(root *cobra.Command, name string) (CommandSchema, bool) {
-	if schema, ok := c.byName[name]; ok {
-		return schema, true
-	}
+// lookupSchema resolves aliases against the lightweight tree without building
+// the catalog or loading any command's Cobra flags.
+func lookupSchema(root *cobra.Command, name string) (CommandSchema, bool) {
+	root.InitDefaultHelpCmd()
 	cmd, ok := findPublicCommandByID(root, name)
+	if !ok && name == "help" {
+		cmd, _, _ = root.Find([]string{"help"})
+		ok = cmd != root
+	}
 	if !ok {
 		return CommandSchema{}, false
 	}
-	schema, ok := c.byName[canonicalCommandID(cmd)]
-	if ok && name != "" && name != schema.Name {
+	schema := schemaForCommand(cmd)
+	if name != schema.Name {
 		schema.ResolvedFrom = name
 	}
-	return schema, ok
+	return schema, true
 }
 
 func deriveCommandSchema(cmd *cobra.Command, commandID string) CommandSchema {
@@ -332,15 +334,6 @@ func containsString(items []string, target string) bool {
 
 func cliFlag(name string) *string { return &name }
 
-func getAllSchemas() []CommandSchema {
-	schemas := registeredSchemaSeeds()
-	schemas = append(schemas, builtinSchemaSeeds()...)
-	for i := range schemas {
-		schemas[i] = finalizeSchema(schemas[i])
-	}
-	return schemas
-}
-
 // Registration and tree assembly happen before execution. Cache only the
 // process root, keeping the catalog and its inverse index in one snapshot.
 var rootCatalog struct {
@@ -370,41 +363,9 @@ func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
 
 func newSchemaCatalog(root *cobra.Command) schemaCatalog {
 	root.InitDefaultHelpCmd()
-	schemas := getAllSchemas()
-	seededByName := map[string]CommandSchema{}
-	for _, schema := range schemas {
-		seededByName[schema.Name] = schema
-	}
-
 	catalog := schemaCatalog{byName: map[string]CommandSchema{}}
-	seen := map[string]bool{}
 	addCommand := func(cmd *cobra.Command) {
-		commandID := canonicalCommandID(cmd)
-		if commandID == "" || seen[commandID] {
-			return
-		}
-		seen[commandID] = true
-
-		schema, ok := seededByName[commandID]
-		if !ok {
-			schema = deriveCommandSchema(cmd, commandID)
-		}
-		schema.Name = commandID
-		if cmd.Short != "" {
-			schema.Summary = cmd.Short
-		}
-		schema.Aliases = append([]string(nil), cmd.Aliases...)
-		if examples := exampleCommands(cmd.Example); len(examples) > 0 {
-			schema.Examples = examples
-		}
-		schema.Subcommands = publicSubcommandIDs(cmd)
-		if len(schema.Subcommands) > 0 {
-			schema.Kind = "group"
-			schema.Output = "CommandGroup"
-		} else if schema.Kind == "" {
-			schema.Kind = "command"
-		}
-		schema = finalizeSchema(schema)
+		schema := schemaForCommand(cmd)
 		catalog.Ordered = append(catalog.Ordered, schema)
 		catalog.byName[schema.Name] = schema
 	}
@@ -528,37 +489,46 @@ func isPublicCommand(cmd *cobra.Command) bool {
 	return cmd != nil && cmd.IsAvailableCommand() && !cmd.Hidden
 }
 
-var (
-	registrySchemaSeedOrder []string
-	registryBindings        = map[string]command.APIBinding{}
-	registrySchemaSeedsByID = map[string]CommandSchema{}
-	builtinSchemaDefs       []command.Def
-)
+var builtinSchemaDefs []command.Def
 
-func registerRegistrySchemaDefs(descriptors []command.Def) {
-	defer invalidateSchemaCatalog()
-	registrySchemaSeedOrder = registrySchemaSeedOrder[:0]
-	registrySchemaSeedsByID = map[string]CommandSchema{}
-	registryBindings = map[string]command.APIBinding{}
-	for _, desc := range descriptors {
-		if desc.Spec.Hidden {
-			continue
-		}
-		if api := desc.API; api != nil {
-			registryBindings[desc.Spec.ID] = *api
-		}
-		schema := schemaFromDef(desc)
-		registrySchemaSeedOrder = append(registrySchemaSeedOrder, schema.Name)
-		registrySchemaSeedsByID[schema.Name] = schema
+func lookupDef(id string) (command.Def, bool) {
+	if def, ok := commandRegistry.Lookup(id); ok {
+		return def, !def.Spec.Hidden
 	}
+	for _, def := range builtinSchemaDefs {
+		if def.Spec.ID == id {
+			return def, true
+		}
+	}
+	return command.Def{}, false
 }
 
-func registeredSchemaSeeds() []CommandSchema {
-	out := make([]CommandSchema, 0, len(registrySchemaSeedOrder))
-	for _, id := range registrySchemaSeedOrder {
-		out = append(out, cloneCommandSchema(registrySchemaSeedsByID[id]))
+func schemaForCommand(cmd *cobra.Command) CommandSchema {
+	id := canonicalCommandID(cmd)
+	def, ok := lookupDef(id)
+	var schema CommandSchema
+	examples := cmd.Example
+	if ok {
+		schema = schemaFromDef(def)
+		if examples == "" && def.Source != command.SourceBuiltin {
+			_, examples = cmdtree.HelpText(def.Spec)
+		}
+	} else {
+		schema = deriveCommandSchema(cmd, id)
 	}
-	return out
+	if cmd.Short != "" {
+		schema.Summary = cmd.Short
+	}
+	schema.Aliases = slices.Clone(cmd.Aliases)
+	if rendered := exampleCommands(examples); len(rendered) > 0 {
+		schema.Examples = rendered
+	}
+	schema.Subcommands = publicSubcommandIDs(cmd)
+	if len(schema.Subcommands) > 0 {
+		schema.Kind = "group"
+		schema.Output = "CommandGroup"
+	}
+	return finalizeSchema(schema)
 }
 
 // registerBuiltinSchemaDef registers schema metadata for a command that
@@ -567,14 +537,6 @@ func registeredSchemaSeeds() []CommandSchema {
 func registerBuiltinSchemaDef(desc command.Def) {
 	defer invalidateSchemaCatalog()
 	builtinSchemaDefs = append(builtinSchemaDefs, desc)
-}
-
-func builtinSchemaSeeds() []CommandSchema {
-	out := make([]CommandSchema, 0, len(builtinSchemaDefs))
-	for _, desc := range builtinSchemaDefs {
-		out = append(out, schemaFromDef(desc))
-	}
-	return out
 }
 
 func schemaFromDef(desc command.Def) CommandSchema {
@@ -733,55 +695,6 @@ func schemaFlagType(flagType command.FlagType) string {
 	}
 }
 
-func cloneCommandSchema(in CommandSchema) CommandSchema {
-	out := in
-	out.Aliases = append([]string(nil), in.Aliases...)
-	out.Subcommands = append([]string(nil), in.Subcommands...)
-	out.Args = cloneArgSchemas(in.Args)
-	out.Flags = append([]FlagSchema(nil), in.Flags...)
-	for i := range out.Flags {
-		out.Flags[i].Fields = append([]string(nil), in.Flags[i].Fields...)
-		out.Flags[i].Examples = append([]string(nil), in.Flags[i].Examples...)
-		out.Flags[i].Values = append([]string(nil), in.Flags[i].Values...)
-		out.Flags[i].IncompatibleWith = append([]string(nil), in.Flags[i].IncompatibleWith...)
-		out.Flags[i].AllowsOutput = append([]string(nil), in.Flags[i].AllowsOutput...)
-	}
-	out.Examples = append([]string(nil), in.Examples...)
-	out.Failures = append([]string(nil), in.Failures...)
-	out.RequestSchema = cloneRequestSchema(in.RequestSchema)
-	return out
-}
-
-func cloneArgSchemas(in []ArgSchema) []ArgSchema {
-	out := make([]ArgSchema, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneRequestSchema(in *RequestSchema) *RequestSchema {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	out.Required = append([]string(nil), in.Required...)
-	if in.AnyOf != nil {
-		out.AnyOf = make([]RequirementSchema, len(in.AnyOf))
-		for i, req := range in.AnyOf {
-			out.AnyOf[i] = RequirementSchema{Required: append([]string(nil), req.Required...)}
-		}
-	}
-	if in.Properties != nil {
-		out.Properties = map[string]PropertySchema{}
-		for key, prop := range in.Properties {
-			copied := prop
-			copied.Values = append([]string(nil), prop.Values...)
-			copied.Aliases = append([]string(nil), prop.Aliases...)
-			out.Properties[key] = copied
-		}
-	}
-	return &out
-}
-
 // applyAPIRequest uses the final descriptor for exposed inputs, including
 // wrapper overrides, and the wire contract for request-only properties.
 func applyAPIRequest(schema *CommandSchema, api command.APIBinding) {
@@ -936,8 +849,8 @@ func requestBindsPositional(schema CommandSchema) bool {
 	if schema.RequestSchema == nil {
 		return false
 	}
-	if api, ok := registryBindings[schema.Name]; ok {
-		for _, field := range api.Fields {
+	if def, ok := commandRegistry.Lookup(schema.Name); ok && def.API != nil {
+		for _, field := range def.API.Fields {
 			for _, input := range field.Inputs {
 				if input.Positional && hasArgName(schema.Args, commandArgSchemaName(input.Name)) {
 					return true

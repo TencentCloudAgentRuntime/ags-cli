@@ -66,7 +66,7 @@ func TestBuildSchemaCatalogUsesRenderedCommandExamples(t *testing.T) {
 		),
 	})
 
-	schema, ok := buildSchemaCatalog(root).Lookup(root, "show")
+	schema, ok := lookupSchema(root, "show")
 	if !ok {
 		t.Fatal("show schema not found")
 	}
@@ -82,7 +82,7 @@ func TestBuildSchemaCatalogUsesRenderedCommandExamples(t *testing.T) {
 func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 	root := RootCmd()
 	catalog := buildSchemaCatalog(root)
-	helpSchema, ok := catalog.Lookup(root, "help")
+	helpSchema, ok := catalog.byName["help"]
 	if !ok {
 		t.Fatal("help schema not found")
 	}
@@ -96,7 +96,7 @@ func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 			return
 		}
 		commandID := canonicalCommandID(cmd)
-		schema, ok := catalog.Lookup(root, commandID)
+		schema, ok := catalog.byName[commandID]
 		if !ok {
 			t.Errorf("schema for %s not found", commandID)
 			return
@@ -135,7 +135,7 @@ func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 	t.Cleanup(func() { root.RemoveCommand(synthetic); invalidateSchemaCatalog() })
 
 	catalog := buildSchemaCatalog(root)
-	schema, ok := catalog.Lookup(root, commandID)
+	schema, ok := catalog.byName[commandID]
 	if !ok {
 		t.Fatalf("%s is missing from the catalog", commandID)
 	}
