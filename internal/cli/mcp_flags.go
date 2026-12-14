@@ -69,7 +69,11 @@ func mcpArgv(s CommandSchema, leaf *cobra.Command, in mcpRunInput, readOnly bool
 		values := []any{flags[name]}
 		if items, ok := flags[name].([]any); ok && (typ == "stringArray" || typ == "stringSlice") {
 			if len(items) == 0 {
-				return nil, output.NewUsageError("INVALID_USAGE", "flag --"+name+" cannot be an empty array", "Omit the flag to leave it unchanged, or pass [] via 'request' for commands that support clearing lists.")
+				hint := "Omit the flag to leave it unchanged."
+				if s.SupportsRequest {
+					hint = "Omit the flag to leave it unchanged, or pass [] via 'request' for commands that support clearing lists."
+				}
+				return nil, output.NewUsageError("INVALID_USAGE", "flag --"+name+" cannot be an empty array", hint)
 			}
 			values = items
 		}

@@ -731,10 +731,13 @@ func testMCPArrayFlags(t *testing.T, cs *mcp.ClientSession) {
 	for _, key := range []string{"allowed-oauth2-return-urls", "tags"} {
 		env := callMCP(t, cs, "agr_run", args, "INVALID_USAGE")
 		f := env["Failure"].(mcpArgs)
-		if f["Message"] != "flag --"+key+" cannot be an empty array" || !strings.Contains(fmt.Sprint(f["Hint"]), "via 'request'") || calls.Load() != 0 {
+		if f["Message"] != "flag --"+key+" cannot be an empty array" || fmt.Sprint(f["Hint"]) != "Omit the flag to leave it unchanged." || calls.Load() != 0 {
 			t.Fatalf("calls=%d %v", calls.Load(), env)
 		}
 		flags["allowed-oauth2-return-urls"] = []string{"https://example.com/cb"}
+	}
+	if reqEnv := callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.list", "flags": mcpArgs{"instance-ids": []string{}}}, "INVALID_USAGE"); !strings.Contains(fmt.Sprint(reqEnv["Failure"].(mcpArgs)["Hint"]), "via 'request'") {
+		t.Fatalf("expected request hint for SupportsRequest command: %v", reqEnv)
 	}
 	flags["tags"] = []string{"k=v"}
 	callMCP(t, cs, "agr_run", args, "")
