@@ -66,8 +66,9 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, channel := range []string{"stable", "preview"} {
-		if _, err := os.Stat("internal/apimeta/generated_model_" + channel + ".go"); !os.IsNotExist(err) {
-			t.Fatalf("stale %s index retained: %v", channel, err)
+		data, err := os.ReadFile("internal/apimeta/generated_model_" + channel + ".go")
+		if err != nil || !bytes.Contains(data, []byte("var "+channel+"Catalog = Catalog{")) || bytes.Contains(data, []byte("go:build")) || bytes.Contains(data, []byte("PreviewProbe")) {
+			t.Fatalf("missing or stale %s index: %v", channel, err)
 		}
 	}
 	stable, err = os.ReadFile("internal/apimeta/generated_model.go")

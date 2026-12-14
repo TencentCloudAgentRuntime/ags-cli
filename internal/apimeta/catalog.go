@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"iter"
 	"slices"
+	"sync/atomic"
+	"testing"
 )
 
 type CatalogAction struct {
@@ -29,7 +31,46 @@ type Catalog struct {
 	migrations []*Migration
 }
 
-func Get() *Catalog { return &generated }
+func ForChannel(ch Channel) *Catalog {
+	if ch == Preview {
+		return &previewCatalog
+	}
+	return &stableCatalog
+}
+
+var active atomic.Pointer[Catalog]
+
+func ActiveChannel() Channel {
+	switch active.Load() {
+	case &previewCatalog:
+		return Preview
+	case &stableCatalog:
+		return Stable
+	default:
+		return BuildChannel
+	}
+}
+
+func SetActiveChannel(ch Channel) { active.Store(ForChannel(ch)) }
+
+// UseChannel temporarily changes the process channel for a non-parallel test.
+func UseChannel(t testing.TB, ch Channel) {
+	t.Helper()
+	prev := ActiveChannel()
+	SetActiveChannel(ch)
+	t.Cleanup(func() { SetActiveChannel(prev) })
+}
+
+func Get() *Catalog { return ForChannel(ActiveChannel()) }
+
+func (c *Catalog) HasMember(object, name string) bool {
+	for m := range c.Members(object) {
+		if m.Name == name {
+			return true
+		}
+	}
+	return false
+}
 
 func lookup[T any](rows []*T, name string, key func(*T) string) *T {
 	i, ok := slices.BinarySearchFunc(rows, name, func(row *T, name string) int { return cmp.Compare(key(row), name) })

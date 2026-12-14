@@ -86,14 +86,12 @@ func TestStaticMetadataInitialization(t *testing.T) {
 				if fn.Name.Name == "init" {
 					t.Errorf("explicit init in %s", path)
 				}
-				if fn.Name.Name != "Get" {
-					continue
-				}
+				continue
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					t.Errorf("runtime call during initialization or Get in %s: %v", path, x.Fun)
+					t.Errorf("runtime call during initialization in %s: %v", path, x.Fun)
 				case *ast.CompositeLit:
 					if _, ok := x.Type.(*ast.MapType); ok {
 						t.Errorf("static map in %s", path)
@@ -104,7 +102,7 @@ func TestStaticMetadataInitialization(t *testing.T) {
 		}
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		if Get() != &generated {
+		if Get() != ForChannel(BuildChannel) {
 			t.Fatal("not static")
 		}
 	}); allocs != 0 {

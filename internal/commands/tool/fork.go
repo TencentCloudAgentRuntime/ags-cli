@@ -202,7 +202,7 @@ func forkLogConfigurationHelp() apicli.InputSpec {
 		Examples: []string{`agr tool fork sdt-xxxx -n my-copy --log-configuration '{"CLSConfig":{"TopicId":"xxxxx-xxxx-xxxx"}}' -o text`},
 		Type:     command.FlagString,
 	}
-	if apimeta.BuildChannel != apimeta.Preview {
+	if !apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		return help
 	}
 	help.Format = `{"CLSConfig":{"TopicId":"<cls-topic-id>"},"ContentFormat":"raw|auto"}`

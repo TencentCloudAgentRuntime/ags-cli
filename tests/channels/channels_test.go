@@ -474,8 +474,8 @@ func PreviewDefs() []command.Def {
 	goRun("run", "./cmd/internal/cobragen")
 	goRun("run", "./cmd/internal/cobragen", "check")
 	goRun("run", "-tags=preview", "./cmd/internal/cobragen", "check")
-	if _, err := os.Stat(filepath.Join(work, "internal/apimeta/generated_model_preview.go")); !os.IsNotExist(err) {
-		t.Fatalf("obsolete preview output: %v", err)
+	if _, err := os.Stat(filepath.Join(work, "internal/apimeta/generated_model_preview.go")); err != nil {
+		t.Fatalf("missing preview index: %v", err)
 	}
 	goRun("build", "-buildvcs=false", "-o", stable, "./cmd/agr")
 	goRun("build", "-buildvcs=false", "-tags=preview", "-o", preview, "./cmd/agr")

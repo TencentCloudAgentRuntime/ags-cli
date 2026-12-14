@@ -14,7 +14,10 @@ type InputSpec = apimeta.InputSpec
 // BindingFor returns an independent binding so mixed commands can customize
 // the generated surface without changing the catalog or another invocation.
 func BindingFor(id string) command.APIBinding {
-	catalog := apimeta.Get()
+	return BindingIn(apimeta.Get(), id)
+}
+
+func BindingIn(catalog *apimeta.Catalog, id string) command.APIBinding {
 	binding, ok := catalog.Binding(id)
 	if !ok {
 		panic("unknown API command: " + id)
@@ -28,7 +31,7 @@ func BindingFor(id string) command.APIBinding {
 			Args: binding.Args, SupportsJSON: true,
 			Output: command.OutputSpec{DataType: action.Response, Description: binding.Output, Effects: binding.Effects},
 		},
-		Groups: GroupsFor(path[:len(path)-1]...),
+		Groups: groupsIn(catalog, path[:len(path)-1]...),
 		Action: action.Action, RequestType: action.Request, ResponseType: action.Response,
 		Fields:             binding.Fields,
 		DisableRequestFlag: len(binding.Fields)+len(binding.Excluded) == 0,
@@ -37,10 +40,14 @@ func BindingFor(id string) command.APIBinding {
 
 // GroupsFor resolves the parent chain shared by API commands and workflows.
 func GroupsFor(path ...string) []command.GroupSpec {
+	return groupsIn(apimeta.Get(), path...)
+}
+
+func groupsIn(catalog *apimeta.Catalog, path ...string) []command.GroupSpec {
 	groups := make([]command.GroupSpec, len(path))
 	for i := range path {
 		id := strings.Join(path[:i+1], ".")
-		group, ok := apimeta.Get().Group(id)
+		group, ok := catalog.Group(id)
 		if !ok {
 			panic("unknown API group: " + id)
 		}

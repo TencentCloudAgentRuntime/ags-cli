@@ -100,26 +100,23 @@ func renderTables(stable, preview *patch.Contract) (map[string][]byte, error) {
 	writeTable(&out, "groups", a.groups, b.groups)
 	writeTable(&out, "migrations", a.migrations, b.migrations)
 	files := map[string][]byte{}
-	write := func(suffix, tag, src string) error {
+	write := func(suffix, src string) error {
 		path := "internal/apimeta/generated_model" + suffix + ".go"
-		data, err := format.Source([]byte(tag + generatedMarker + "\n\npackage apimeta\n\n" + src))
+		data, err := format.Source([]byte(generatedMarker + "\n\npackage apimeta\n\n" + src))
 		if err != nil {
 			return fmt.Errorf("format %s: %w", path, err)
 		}
 		files[path] = data
 		return nil
 	}
-	catalog := func(body string) string { return "var generated = Catalog{\n" + body + "}\n" }
-	if out.stable.String() == out.preview.String() {
-		return files, write("", "", out.shared.String()+catalog(out.stable.String()))
-	}
-	if err := write("", "", out.shared.String()); err != nil {
+	catalog := func(name, body string) string { return "var " + name + "Catalog = Catalog{\n" + body + "}\n" }
+	if err := write("", out.shared.String()); err != nil {
 		return nil, err
 	}
-	if err := write("_stable", "//go:build !preview\n\n", catalog(out.stable.String())); err != nil {
+	if err := write("_stable", catalog("stable", out.stable.String())); err != nil {
 		return nil, err
 	}
-	return files, write("_preview", "//go:build preview\n\n", catalog(out.preview.String()))
+	return files, write("_preview", catalog("preview", out.preview.String()))
 }
 
 // Identical records have one backing array. Each channel contains only a
