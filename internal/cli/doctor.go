@@ -104,10 +104,10 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		checks = append(checks, DoctorCheck{Name: "Token", Status: "ok", Message: "Session token is configured (using STS credentials)"})
 	}
 
-	if _, err := token.NewCache(); err != nil {
-		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "warning", Message: fmt.Sprintf("Token cache initialization failed: %v", err), Hint: "Run: mkdir -p ~/.agr && chmod 700 ~/.agr"})
+	if count, err := token.InspectReadOnly(); err != nil {
+		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "warning", Message: fmt.Sprintf("Token cache inspection failed: %v", err), Hint: "Check the contents and permissions of ~/.agr/tokens.json."})
 	} else {
-		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "ok", Message: "Token cache is accessible"})
+		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "ok", Message: fmt.Sprintf("%d cached tokens", count)})
 	}
 	if permWarn := config.CheckConfigFilePermissions(); permWarn != "" {
 		checks = append(checks, DoctorCheck{Name: "ConfigFilePermission", Status: "warning", Message: permWarn, Hint: "Run: chmod 600 ~/.agr/config.toml"})

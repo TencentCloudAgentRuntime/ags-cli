@@ -88,7 +88,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		return nil, err
 	}
 
-	resolved, err := overlay.ResolveOverlay(ctx, opts.Overlay, req.Args, deps.OverlayCreate, deps.OverlayDelete, deps.Stderr)
+	resolved, err := resolveExecutionOverlay(ctx, deps, opts.Overlay, req.Args)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		resolved.CleanupForPreExecutionFailure()
-		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
+		return executionFailure(deps, resolved, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err))
 	}
 
 	runConfig := &toolcode.RunCodeConfig{Language: opts.Language}
@@ -113,7 +113,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "code.run", "InstanceId": instanceID})
 		if err != nil {
 			resolved.Cleanup(false)
-			return nil, err
+			return executionFailure(deps, resolved, err)
 		}
 		if result.Error != nil {
 			fmt.Fprintf(deps.IO.ErrOut, "\n--- error ---\n%s: %s\n", result.Error.Name, result.Error.Value)
@@ -131,7 +131,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "code.run", "InstanceId": instanceID})
 	if err != nil {
 		resolved.Cleanup(false)
-		return nil, fmt.Errorf("failed to execute code: %w", err)
+		return executionFailure(deps, resolved, fmt.Errorf("failed to execute code: %w", err))
 	}
 
 	codeData := &output.CodeRunData{
@@ -162,6 +162,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		}
 		resolved.Cleanup(false)
 		return &command.Result{
+			Warnings: resolved.CleanupWarnings(),
 			Data:     codeData,
 			Failure:  output.RemoteCodeFailure(),
 			ExitCode: output.ExitRemoteExecFailed,
@@ -176,7 +177,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	}
 
 	resolved.Cleanup(true)
-	return &command.Result{Data: codeData, Text: textFn}, nil
+	return &command.Result{Warnings: resolved.CleanupWarnings(), Data: codeData, Text: textFn}, nil
 }
 
 func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOptions, resolved *overlay.ResolvedOverlay, instanceID, codeStr string) (*command.Result, error) {

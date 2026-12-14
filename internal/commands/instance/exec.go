@@ -96,7 +96,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	resolved, err := overlay.ResolveOverlay(ctx, opts.Overlay, instanceArgs, deps.OverlayCreate, deps.OverlayDelete, deps.Stderr)
+	resolved, err := resolveExecutionOverlay(ctx, deps, opts.Overlay, instanceArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		resolved.CleanupForPreExecutionFailure()
-		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
+		return executionFailure(deps, resolved, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err))
 	}
 
 	procConfig := &sdkcommand.ProcessConfig{
@@ -129,7 +129,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 		if err != nil {
 			resolved.Cleanup(false)
-			return nil, fmt.Errorf("failed to execute command: %w", err)
+			return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
 		}
 		resolved.Cleanup(result.ExitCode == 0)
 		return &command.Result{StreamDone: true, ExitCode: int(result.ExitCode)}, nil
@@ -139,7 +139,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
 		resolved.Cleanup(false)
-		return nil, fmt.Errorf("failed to execute command: %w", err)
+		return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
 	}
 
 	data := &output.ExecData{
@@ -155,6 +155,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	if result.ExitCode != 0 {
 		resolved.Cleanup(false)
 		return &command.Result{
+			Warnings: resolved.CleanupWarnings(),
 			Data:     data,
 			ExitCode: int(result.ExitCode),
 			Failure:  output.RemoteCommandFailure(),
@@ -175,7 +176,8 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 
 	resolved.Cleanup(true)
 	return &command.Result{
-		Data: data,
+		Warnings: resolved.CleanupWarnings(),
+		Data:     data,
 		Text: func(w io.Writer) {
 			if len(result.Stdout) > 0 {
 				fmt.Fprint(w, string(result.Stdout))

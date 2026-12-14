@@ -22,8 +22,8 @@ type mobileADBStore interface {
 type mobileADBDeps struct {
 	NewStore        func() (mobileADBStore, error)
 	RequireADB      func() (string, error)
-	RunADBBuffered  func(adbPath string, args ...string) (stdout string, stderr string, exitCode int, err error)
-	RunADBStreaming func(adbPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
+	RunADBBuffered  func(ctx context.Context, adbPath string, args ...string) (stdout string, stderr string, exitCode int, err error)
+	RunADBStreaming func(ctx context.Context, adbPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
 }
 
 func mobileADBDef() command.Def { return mobileADBWithRuntime(mobileADBDeps{}) }
@@ -75,15 +75,15 @@ func defaultMobileADBDeps(rt mobileADBDeps) mobileADBDeps {
 		rt.RequireADB = mobileadb.Require
 	}
 	if rt.RunADBBuffered == nil {
-		rt.RunADBBuffered = mobileadb.RunBuffered
+		rt.RunADBBuffered = mobileadb.RunBufferedContext
 	}
 	if rt.RunADBStreaming == nil {
-		rt.RunADBStreaming = mobileadb.RunStreaming
+		rt.RunADBStreaming = mobileadb.RunStreamingContext
 	}
 	return rt
 }
 
-func runADB(_ context.Context, req command.Request, deps command.Deps, rt mobileADBDeps) (*command.Result, error) {
+func runADB(ctx context.Context, req command.Request, deps command.Deps, rt mobileADBDeps) (*command.Result, error) {
 	if req.DashPos != 1 || len(req.Args) <= 1 {
 		return nil, output.NewUsageError("MISSING_SEPARATOR",
 			"usage: agr instance mobile adb <instance-id> -- <adb-args...>\nUse '--' immediately after <instance-id> to separate the adb command.",
@@ -115,14 +115,14 @@ func runADB(_ context.Context, req command.Request, deps command.Deps, rt mobile
 
 	result := &command.Result{}
 	if deps.Globals.IsJSON {
-		stdout, stderr, exitCode, err := rt.RunADBBuffered(adbPath, fullArgs...)
+		stdout, stderr, exitCode, err := rt.RunADBBuffered(ctx, adbPath, fullArgs...)
 		if err != nil {
 			return nil, err
 		}
 		result.Data = map[string]any{"Stdout": stdout, "Stderr": stderr, "ExitCode": exitCode}
 		result.ExitCode = exitCode
 	} else {
-		exitCode, err := rt.RunADBStreaming(adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)
+		exitCode, err := rt.RunADBStreaming(ctx, adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)
 		if err != nil {
 			return nil, err
 		}

@@ -1,10 +1,13 @@
 package mobileadb
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -35,5 +38,34 @@ func TestNonzeroExitRemainsBusinessData(t *testing.T) {
 	code, err = RunStreaming(program, args, nil, io.Discard, io.Discard)
 	if err != nil || code != 17 {
 		t.Fatalf("streaming: code=%d err=%v", code, err)
+	}
+}
+
+func TestBoundedCapture(t *testing.T) {
+	if os.Getenv("AGR_ADB_OUTPUT_HELPER") == "1" {
+		_, _ = io.WriteString(os.Stdout, strings.Repeat("a", maxStreamBytes+1))
+		_, _ = io.WriteString(os.Stderr, strings.Repeat("b", maxStreamBytes+65536))
+		os.Exit(17)
+	}
+	t.Setenv("AGR_ADB_OUTPUT_HELPER", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stdout, stderr, code, err := RunBufferedContext(ctx, os.Args[0], "-test.run=^TestBoundedCapture$")
+	if err != nil || code != 17 {
+		t.Fatalf("code=%d, err=%v", code, err)
+	}
+	for prefix, stream := range map[string]string{"a": stdout, "b": stderr} {
+		if len(stream) != maxStreamBytes || !strings.HasPrefix(stream, prefix) || !strings.HasSuffix(stream, "\n[truncated]") {
+			t.Errorf("unexpected %s stream (%d bytes)", prefix, len(stream))
+		}
+	}
+}
+
+func TestStreamingCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := RunStreamingContext(ctx, os.Args[0], nil, nil, io.Discard, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }

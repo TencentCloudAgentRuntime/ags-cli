@@ -74,6 +74,14 @@ func (r *ResolvedOverlay) Cleanup(success bool) {
 	r.cleanup(success)
 }
 
+// CleanupWarnings reports a failed deletion without changing the primary outcome.
+func (r *ResolvedOverlay) CleanupWarnings() []string {
+	if !r.IsTemp || r.ExecContext == nil || r.ExecContext.Cleanup == nil || r.ExecContext.Cleanup.Status != "failed" {
+		return nil
+	}
+	return []string{fmt.Sprintf("Temporary sandbox %s cleanup failed (%s). Verify and delete it manually.", r.InstanceID, r.ExecContext.Cleanup.Reason)}
+}
+
 // CleanupForPreExecutionFailure runs the cleanup path used when execution
 // never started because validation failed after temp-instance creation.
 func (r *ResolvedOverlay) CleanupForPreExecutionFailure() {

@@ -490,7 +490,7 @@ func testMCPWire(t *testing.T, cs *mcp.ClientSession) {
 
 func testMCPCancellation(t *testing.T, catalog schemaCatalog) {
 	for _, name := range []string{"instance.exec", "instance.code.run"} {
-		for _, policy := range []string{"default", "never"} {
+		for _, policy := range []string{"default", "never", "cancel-stop-failure", "token-stop-failure"} {
 			t.Run(name+"/"+policy, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
@@ -506,6 +506,10 @@ func testMCPCancellation(t *testing.T, catalog schemaCatalog) {
 						fmt.Fprint(w, `{"Response":{"Instance":{"InstanceId":"ins-temp"}}}`)
 					case "AcquireSandboxInstanceToken":
 						tokens.Add(1)
+						if policy == "token-stop-failure" {
+							fmt.Fprint(w, `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"token denied"},"RequestId":"request-token"}}`)
+							return
+						}
 						cancel() // Client cancellation sends notifications/cancelled.
 						select {
 						case <-r.Context().Done():
@@ -517,19 +521,24 @@ func testMCPCancellation(t *testing.T, catalog schemaCatalog) {
 							t.Errorf("stopped wrong instance %q", body.InstanceId)
 						}
 						stops.Add(1)
+						if strings.HasSuffix(policy, "stop-failure") {
+							fmt.Fprint(w, `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"cleanup denied mock-key https://example.com/?token=private"}}}`)
+							return
+						}
 						fmt.Fprint(w, `{"Response":{}}`)
 					default:
 						t.Errorf("unexpected action %s", a)
 					}
 				})
 				server := newMCPServer(catalog, false)
-				done := make(chan struct{})
+				done := make(chan mcp.Result, 1)
 				server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 					return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+						res, err := next(ctx, method, req)
 						if method == "tools/call" {
-							defer close(done)
+							done <- res
 						}
-						return next(ctx, method, req)
+						return res, err
 					}
 				})
 				cs := connectMCPServer(t, server)
@@ -548,7 +557,30 @@ func testMCPCancellation(t *testing.T, catalog schemaCatalog) {
 				_, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "agr_run", Arguments: args})
 				// The client can return before the server has finished cleanup.
 				select {
-				case <-done:
+				case got := <-done:
+					if strings.HasSuffix(policy, "stop-failure") {
+						res, ok := got.(*mcp.CallToolResult)
+						if !ok || !res.IsError {
+							t.Fatalf("expected tool failure: %+v", got)
+						}
+						env := res.StructuredContent.(mcpArgs)
+						want := "CANCELED"
+						if policy == "token-stop-failure" {
+							want = "UnauthorizedOperation"
+						}
+						f := env["Failure"].(mcpArgs)
+						if env["Status"] != "failed" || f["Code"] != want || f["Details"].(mcpArgs)["InstanceId"] != "ins-temp" || (want == "UnauthorizedOperation" && (f["Message"] != "token denied" || f["Fix"] != "agr init / agr doctor")) {
+							t.Fatalf("lost original failure: %v", env)
+						}
+						warnings := fmt.Sprint(env["Warnings"])
+						if !strings.Contains(warnings, "ins-temp") || !strings.Contains(warnings, "cleanup failed") || !strings.Contains(warnings, "cleanup denied [REDACTED]") || strings.Contains(fmt.Sprint(env), "mock-key") || strings.Contains(fmt.Sprint(env), "private") {
+							t.Fatalf("bad cleanup diagnostics: %v", env)
+						}
+						cleanup := env["Data"].(mcpArgs)["ExecutionContext"].(mcpArgs)["Cleanup"].(mcpArgs)
+						if cleanup["Status"] != "failed" || !strings.Contains(fmt.Sprint(cleanup["Reason"]), "cleanup denied [REDACTED]") {
+							t.Fatalf("cleanup: %v", cleanup)
+						}
+					}
 				case <-time.After(6 * time.Second):
 					t.Fatal("server did not finish")
 				}
@@ -586,9 +618,11 @@ func testMCPReadOnlyTunnels(t *testing.T, ro *mcp.ClientSession) {
 	dir := filepath.Join(home, ".agr")
 	path := filepath.Join(dir, "tunnels.json")
 	args := mcpArgs{"command": "instance.mobile.list"}
-	callMCP(t, ro, "agr_run", args, "")
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Error("created store directory")
+	for _, name := range []string{"version", "instance.mobile.list", "doctor"} {
+		callMCP(t, ro, "agr_run", mcpArgs{"command": name}, "")
+		if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+			t.Fatalf("%s changed home: %v %v", name, entries, err)
+		}
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

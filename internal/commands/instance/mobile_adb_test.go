@@ -97,12 +97,12 @@ func (f *fakeMobileADBStore) Get(id string) (tunnelstore.TunnelEntry, bool, erro
 	return entry, ok, nil
 }
 
-func (f *fakeMobileADBStore) runBuffered(_ string, args ...string) (string, string, int, error) {
+func (f *fakeMobileADBStore) runBuffered(_ context.Context, _ string, args ...string) (string, string, int, error) {
 	f.bufferedArgs = append([]string(nil), args...)
 	return "out", "err", 9, nil
 }
 
-func (f *fakeMobileADBStore) runStreaming(_ string, args []string, _ io.Reader, _ io.Writer, _ io.Writer) (int, error) {
+func (f *fakeMobileADBStore) runStreaming(_ context.Context, _ string, args []string, _ io.Reader, _ io.Writer, _ io.Writer) (int, error) {
 	f.streamingArgs = append([]string(nil), args...)
 	return 7, nil
 }

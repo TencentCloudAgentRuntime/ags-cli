@@ -3,7 +3,7 @@
 package mobileadb
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -59,11 +59,23 @@ func Run(adbPath string, stdout, stderr io.Writer, args ...string) error {
 // RunStreaming executes adb with caller-provided streams and returns adb's exit
 // code as data instead of turning non-zero exits into Go errors.
 func RunStreaming(adbPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	cmd := exec.Command(adbPath, args...)
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	return RunStreamingContext(context.Background(), adbPath, args, stdin, stdout, stderr)
+}
+
+// RunStreamingContext stops adb when the caller cancels the request.
+func RunStreamingContext(ctx context.Context, adbPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	cmd := exec.CommandContext(ctx, adbPath, args...)
+	// Keep single-shot CLI invocations in the foreground terminal group
+	// so interactive adb can read stdin and receive terminal signals.
+	if ctx.Done() != nil {
+		configureCancellation(cmd)
+		cmd.WaitDelay = 250 * time.Millisecond
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return exitErr.ExitCode(), nil
 		}
@@ -72,20 +84,44 @@ func RunStreaming(adbPath string, args []string, stdin io.Reader, stdout, stderr
 	return 0, nil
 }
 
-// RunBuffered executes adb and captures stdout/stderr while preserving adb's
-// process exit code for JSON output.
-func RunBuffered(adbPath string, args ...string) (stdout string, stderr string, exitCode int, err error) {
-	cmd := exec.Command(adbPath, args...)
-	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
-	if runErr := cmd.Run(); runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			return stdoutBuf.String(), stderrBuf.String(), exitErr.ExitCode(), nil
-		}
-		return "", "", 0, processError(adbPath, runErr)
+const maxStreamBytes = 2 << 20
+
+type cappedBuffer struct {
+	data      []byte
+	truncated bool
+}
+
+// Continue draining both pipes even when a long-running logcat fills the buffers.
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	n := min(len(p), maxStreamBytes-len(b.data))
+	b.data = append(b.data, p[:n]...)
+	if n < len(p) {
+		b.truncated = true
 	}
-	return stdoutBuf.String(), stderrBuf.String(), 0, nil
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	if b.truncated {
+		const marker = "\n[truncated]"
+		return string(b.data[:maxStreamBytes-len(marker)]) + marker
+	}
+	return string(b.data)
+}
+
+// RunBuffered executes adb with bounded output capture.
+func RunBuffered(adbPath string, args ...string) (string, string, int, error) {
+	return RunBufferedContext(context.Background(), adbPath, args...)
+}
+
+// RunBufferedContext captures up to 2 MiB per stream, marking truncated output.
+func RunBufferedContext(ctx context.Context, adbPath string, args ...string) (string, string, int, error) {
+	var stdout, stderr cappedBuffer
+	code, err := RunStreamingContext(ctx, adbPath, args, nil, &stdout, &stderr)
+	if err != nil {
+		return "", "", 0, err
+	}
+	return stdout.String(), stderr.String(), code, nil
 }
 
 // ConnectWithRetry retries "adb connect" until adb reports a connected state or

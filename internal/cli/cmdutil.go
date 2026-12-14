@@ -244,12 +244,12 @@ func prepareResultFailure(ctx context.Context, result *CmdResult) {
 
 func resultStatus(result *CmdResult) string {
 	switch {
-	// A subprocess exit of 1 overlaps AGR's partial-success exit code.
-	case result.Failure != nil && result.Failure.Kind == output.KindRemoteExecFailed:
+	// Generic errors and subprocess exits can share the partial-success code.
+	case result.Failure != nil && result.Failure.Kind != output.KindPartialSuccess:
 		return "failed"
-	case result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess):
+	case result.ExitCode == output.ExitPartialSuccess || result.Failure != nil:
 		return "partial"
-	case result.Failure != nil || result.ExitCode != 0:
+	case result.ExitCode != 0:
 		return "failed"
 	default:
 		return "succeeded"
