@@ -775,8 +775,38 @@ agr pre-cache-image-task get "$image_digest" --image "$image" --image-registry-t
 ```
 
 Use `ImageDigest`, `Image`, and `ImageRegistryType` from the create response for
-the lookup. `pre-cache-image-task list` shows ordinary image tasks. To see the
-optional account concurrency limit, query:
+the lookup. `pre-cache-image-task list` shows ordinary image tasks.
+
+For standard pagination, pass `--offset` (including `--offset 0`) or `--limit`.
+The offset defaults to 0 and must be non-negative. The limit defaults to 20
+and accepts 1–100. Use these flags separately from `--max-results` and
+`--next-token`. In `--request`, omit unused pagination fields. JSON `null` is
+invalid. Standard pagination returns an empty `NextToken` and includes
+`TotalCount` by default. Pass `--need-total-count=false` to omit the count.
+
+```bash
+agr pre-cache-image-task list --offset 0 --limit 20 -o json
+agr pre-cache-image-task list --offset 20 --limit 20 -o json
+```
+
+Cursor pagination is the default. Use `--max-results` to set the page size
+and `--need-total-count` to request `TotalCount`, which is omitted by default.
+To continue, pass the returned `NextToken` to `--next-token` and keep the
+filters, page size, and total-count option unchanged.
+
+```bash
+agr pre-cache-image-task list --max-results 20 --need-total-count -o json
+agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json
+```
+
+In `--filters`, the `image` filter matches up to five case-insensitive
+literal prefixes from the start of the image address. These results are
+sorted by image address, then ID, both ascending. The
+`pre-cache-image-repository-id` filter matches an exact repository ID. If a
+cursor from an older `image` query is rejected, restart the query from the
+first page without `--next-token`.
+
+To see the optional account concurrency limit, query:
 
 ```bash
 agr api call DescribeQuotaOverview --request '{}' -o json \

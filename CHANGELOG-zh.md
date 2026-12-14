@@ -5,6 +5,12 @@
 ## Unreleased
 
 ### 新功能
+- 同步上游 AGS `v20250920` 契约中 `DescribePreCacheImageListRequest` 的
+  `Offset` 和 `Limit` 字段。`agr pre-cache-image-task list` 新增 `--offset` 和
+  `--limit` 标准分页，保留原有游标分页，并在本地提前拒绝 `--request` 中的分页字段
+  JSON `null`（返回 `INVALID_PAGINATION`，与云 API3 校验保持一致），同时将
+  `agr explain INVALID_PAGINATION` 调整为跨命令中性指引。帮助和 schema 补充说明了
+  `image` 不区分大小写的前缀匹配和 `pre-cache-image-repository-id` 精确匹配。 (#191)
 - 同步上游 AGS `v20250920` 契约中的 `StartSandboxInstanceRequest.ComputerConfiguration`、
   `WAAConfiguration.Resolution` 和 `WAAConfiguration.InitScript`（含 `InitScript` 与
   `Resolution` 对象）。`agr instance create` 新增 `--computer-configuration`（支持内联

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
+- Sync `DescribePreCacheImageListRequest.Offset` and `Limit` from the upstream
+  AGS `v20250920` contract. `agr pre-cache-image-task list` now supports
+  `--offset` and `--limit` alongside the existing cursor mode, rejects JSON
+  `null` pagination fields locally (`INVALID_PAGINATION`) to match Cloud API3
+  validation, and updates `agr explain INVALID_PAGINATION` to stay
+  command-neutral. Help and schema document case-insensitive `image` prefix
+  matching and exact `pre-cache-image-repository-id` matching. (#191)
 - Sync `StartSandboxInstanceRequest.ComputerConfiguration`,
   `WAAConfiguration.Resolution`, and `WAAConfiguration.InitScript` (`InitScript`
   and `Resolution` objects) from upstream AGS `v20250920` contracts. `agr

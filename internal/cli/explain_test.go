@@ -330,12 +330,9 @@ func TestExplainInvalidPaginationPageLimit(t *testing.T) {
 		!strings.Contains(got.Meaning, "--all") || !strings.Contains(got.Meaning, pageLimit) {
 		t.Fatalf("unexpected INVALID_PAGINATION explanation: %+v", got)
 	}
-	if !slices.ContainsFunc(got.Fix, func(fix string) bool {
-		return strings.Contains(fix, "--all") && strings.Contains(fix, pageLimit) &&
-			strings.Contains(fix, "narrow the query with filters") &&
-			strings.Contains(fix, "--offset and --limit")
-	}) {
-		t.Errorf("Fix = %v, want filtering and manual pagination guidance for --all", got.Fix)
+	wantFix := []string{"Follow the pagination bounds and supported flag combinations in the failure hint and command help."}
+	if !slices.Equal(got.Fix, wantFix) {
+		t.Errorf("Fix = %v, want %v", got.Fix, wantFix)
 	}
 }
 
