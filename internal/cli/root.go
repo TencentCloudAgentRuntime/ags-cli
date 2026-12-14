@@ -521,7 +521,7 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 
 	if err != nil {
 		cliErr := ClassifyCLIError(err)
-		if jqErr := writeEnvelope(ios.Out, commandID, "failed", nil, cliErr.Failure, nil, nil, dm, nil); jqErr != nil {
+		if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
 			return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 		}
 		return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
@@ -531,18 +531,7 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 		return nil
 	}
 
-	// Schema/help JSON shares the standard envelope contract so callers see the
-	// same succeeded/failed/partial shape as regular command execution.
-	status := "succeeded"
-	if result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess) {
-		status = "partial"
-	} else if result.Failure != nil {
-		status = "failed"
-	} else if result.ExitCode != 0 {
-		status = "failed"
-	}
-
-	if jqErr := writeEnvelope(ios.Out, commandID, status, result.Data, result.Failure, result.Warnings, result.Effects, dm, result.MetaExtra); jqErr != nil {
+	if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
 		return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 	}
 	if result.ExitCode != 0 {

@@ -151,7 +151,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		if err != nil {
 			cliErr := ClassifyCLIError(err)
 			if isJSON() {
-				if jqErr := writeEnvelope(ios.Out, commandID, "failed", nil, cliErr.Failure, nil, nil, dm, nil); jqErr != nil {
+				if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
 					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 				}
 				return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
@@ -170,27 +170,8 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
-		// Ensure Fix field is populated for result-path failures too.
-		if result.Failure != nil {
-			result.Failure = sanitizeFailure(result.Failure)
-			client.AttachFix(result.Failure)
-		}
-
-		status := "succeeded"
-		// The subprocess can return 1, which is also AGR's partial-success exit code.
-		if result.Failure != nil && result.Failure.Kind == output.KindRemoteExecFailed {
-			status = "failed"
-		} else if result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess) {
-			status = "partial"
-		} else if result.Failure != nil {
-			status = "failed"
-		} else if result.ExitCode != 0 {
-			status = "failed"
-		}
-
 		if isJSON() {
-			if jqErr := writeEnvelope(ios.Out, commandID, status, result.Data, result.Failure,
-				result.Warnings, result.Effects, dm, result.MetaExtra); jqErr != nil {
+			if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
 				return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 			}
 			if result.ExitCode != 0 {
@@ -199,6 +180,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
+		prepareResultFailure(result)
 		output.CheckFailure(commandID, result.Failure)
 		if result.RenderText != nil {
 			result.RenderText(ios.Out)
@@ -252,39 +234,42 @@ func resultFailureError(result *CmdResult) error {
 	return &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode, Cause: result.Cause}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// writeEnvelope — writes to the given writer (ios.Out or test buffer)
-// ═══════════════════════════════════════════════════════════════════════════
+func prepareResultFailure(result *CmdResult) {
+	if result.Failure != nil {
+		result.Failure = sanitizeFailure(result.Failure)
+		client.AttachFix(result.Failure)
+	}
+}
 
-func writeEnvelope(
-	w io.Writer,
-	commandID, status string,
-	data any, failure *output.Failure,
-	warnings []string, effects []output.Effect,
-	dm int64, extra map[string]any,
-) error {
-	failure = withIdempotencyHint(commandID, failure)
-	if warnings == nil {
-		warnings = []string{}
+func resultStatus(result *CmdResult) string {
+	switch {
+	// A subprocess exit of 1 overlaps AGR's partial-success exit code.
+	case result.Failure != nil && result.Failure.Kind == output.KindRemoteExecFailed:
+		return "failed"
+	case result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess):
+		return "partial"
+	case result.Failure != nil || result.ExitCode != 0:
+		return "failed"
+	default:
+		return "succeeded"
 	}
-	env := &output.Envelope{
-		SchemaVersion: "agr.v1",
-		Command:       commandID,
-		Status:        status,
-		Data:          data,
-		Failure:       failure,
-		Warnings:      warnings,
-		Meta: &output.Meta{
-			Backend:    config.GetBackend(),
-			DurationMs: dm,
-			Effects:    effects,
-			Extra:      extra,
-		},
+}
+
+// RenderEnvelope applies the channel watermark and checks the unfiltered failure.
+func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
+	prepareResultFailure(result)
+	env := output.NewSuccessEnvelope(commandID, result.Data, config.GetBackend(), durationMs)
+	env.Status = resultStatus(result)
+	env.Failure = withIdempotencyHint(commandID, result.Failure)
+	if result.Warnings != nil {
+		env.Warnings = result.Warnings
 	}
+	env.Meta.Effects = result.Effects
+	env.Meta.Extra = result.MetaExtra
 	if commandID == "schema" {
 		env.ExitCodes = exitCodeTable()
 	}
-	return output.RenderEnvelope(w, env, jqExpr)
+	return env
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

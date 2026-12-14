@@ -255,10 +255,21 @@ type schemaCatalog struct {
 	allCommands, withoutJSON []string
 }
 
+// Cobra removes and reattaches help on every InitDefaultHelpCmd call.
+// Once the tree is assembled, simultaneous schema lookups must only read it.
+func ensureDefaultHelpCmd(root *cobra.Command) {
+	for _, child := range root.Commands() {
+		if child.Name() == "help" {
+			return
+		}
+	}
+	root.InitDefaultHelpCmd()
+}
+
 // lookupSchema resolves aliases against the lightweight tree without building
 // the catalog or loading any command's Cobra flags.
 func lookupSchema(root *cobra.Command, name string) (CommandSchema, bool) {
-	root.InitDefaultHelpCmd()
+	ensureDefaultHelpCmd(root)
 	cmd, ok := findPublicCommandByID(root, name)
 	if !ok && name == "help" {
 		cmd, _, _ = root.Find([]string{"help"})
@@ -362,7 +373,7 @@ func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
 }
 
 func newSchemaCatalog(root *cobra.Command) schemaCatalog {
-	root.InitDefaultHelpCmd()
+	ensureDefaultHelpCmd(root)
 	catalog := schemaCatalog{byName: map[string]CommandSchema{}}
 	addCommand := func(cmd *cobra.Command) {
 		schema := schemaForCommand(cmd)
