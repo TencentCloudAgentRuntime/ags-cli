@@ -1469,6 +1469,13 @@ func runAGRExecute(t *testing.T, args ...string) (string, error) {
 
 func runAGRWithMode(t *testing.T, mode string, args ...string) (string, error) {
 	t.Helper()
+	cmd := characterizationCommand(t, mode, args...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func characterizationCommand(t *testing.T, mode string, args ...string) *exec.Cmd {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=TestCharacterizationHelperProcess", "--"}, args...)...)
 	home := t.TempDir()
 	cmd.Env = append(isolatedCharacterizationEnv(),
@@ -1482,8 +1489,7 @@ func runAGRWithMode(t *testing.T, mode string, args ...string) (string, error) {
 		"GOCOVERDIR="+t.TempDir(),
 		"GORACE="+characterizationGORACE(os.Getenv("GORACE")),
 	)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 func isolatedCharacterizationEnv() []string {
