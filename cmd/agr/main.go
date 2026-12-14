@@ -5,6 +5,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 )
@@ -23,6 +24,9 @@ var (
 
 func attachCommands() error {
 	attachOnce.Do(func() {
+		ch, err := cli.ResolveChannel(os.Args[1:], os.Getenv)
+		cli.SetPreviewError(err)
+		apimeta.SetActiveChannel(ch)
 		registry, err := commands.Registry()
 		if err != nil {
 			attachErr = err
@@ -35,10 +39,6 @@ func attachCommands() error {
 
 func main() {
 	cli.SetVersionInfo(Version, Commit, BuildTime)
-	if err := cli.ValidateBuildChannel(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 	if err := attachCommands(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to build command tree: %v\n", err)
 		os.Exit(1)

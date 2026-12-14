@@ -7,6 +7,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func previewDebugSourceTool(t *testing.T) map[string]any {
@@ -28,6 +29,10 @@ func previewDebugSourceTool(t *testing.T) map[string]any {
 }
 
 func TestDebugCopiesSandboxConfigurationToTheDebugTool(t *testing.T) {
+	testchannel.Both(t, testDebugCopiesSandboxConfigurationToTheDebugTool)
+}
+
+func testDebugCopiesSandboxConfigurationToTheDebugTool(t *testing.T) {
 	cp := &fakeDebugControlPlane{sourceTool: previewDebugSourceTool(t)}
 	runtime, err := debugDef().Build(command.Deps{ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp})
 	if err != nil {
@@ -45,7 +50,7 @@ func TestDebugCopiesSandboxConfigurationToTheDebugTool(t *testing.T) {
 	}
 	createReq := cp.requests[0]
 	startReq := cp.requests[1]
-	if apimeta.BuildChannel != apimeta.Preview {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		for _, name := range []string{"KeepaliveConfiguration", "AutoPause", "AutoResume"} {
 			if _, ok := createReq[name]; ok {
 				t.Fatalf("stable debug must not copy %s", name)

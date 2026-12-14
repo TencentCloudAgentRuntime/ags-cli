@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
@@ -89,6 +90,9 @@ func init() {
 		// Cobra has already parsed the persistent flags, including when the
 		// help command delegates to a topic's Help method.
 		initConfig()
+		if err := checkPreviewChannel(); err != nil {
+			exitWithDebugLog(renderCommandError(cmd, "help", err, nil))
+		}
 		helpFlag, _ := cmd.Flags().GetBool("help")
 		if helpFlag && canonicalCommandID(cmd) == "help" {
 			if _, err := findHelpTopic(cmd.Root(), cmd.Flags().Args()); err != nil {
@@ -135,6 +139,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&jqExpr, "jq", "", "jq expression (only with -o json)")
 	rootCmd.PersistentFlags().BoolVar(&nonInteractive, "non-interactive", false, "Disable interactive behaviors")
 	rootCmd.PersistentFlags().BoolVar(&noColor, "no-color", false, "Disable ANSI color output")
+	rootCmd.PersistentFlags().BoolVar(&previewFlag, "preview", false, "Enable preview commands and fields (or set AGR_PREVIEW=1)")
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Write bounded diagnostics to stderr and full redacted logs to $HOME/.agr/logs/agr-*.log")
 	rootCmd.PersistentFlags().StringVar(&debugLogFlag, "debug-log", "", "Append full redacted debug logs to this file (enables --debug)")
 	rootCmd.PersistentFlags().BoolVar(&generateSkeleton, "generate-skeleton", false, "print an empty JSON request skeleton for request-based commands")
@@ -152,6 +157,9 @@ func init() {
 }
 
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
+	if err := checkPreviewChannel(); err != nil {
+		return err
+	}
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
 		return output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'.")
 	}
@@ -205,9 +213,12 @@ func findHelpTopic(root *cobra.Command, topics []string) (*cobra.Command, error)
 		target.InitDefaultHelpFlag()
 		return target, nil
 	}
+	hint := fmt.Sprintf("Run '%s --help' to see available commands.", root.CommandPath())
+	if commands.PreviewOnly(strings.Join(topics, ".")) {
+		hint = apimeta.PreviewHint
+	}
 	return nil, output.NewUsageError("INVALID_USAGE",
-		fmt.Sprintf("Unknown help topic [%s]", strings.Join(topics, " ")),
-		fmt.Sprintf("Run '%s --help' to see available commands.", root.CommandPath()))
+		fmt.Sprintf("Unknown help topic [%s]", strings.Join(topics, " ")), hint)
 }
 
 func renderJSONHelp(cmd *cobra.Command) error {
@@ -391,7 +402,23 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 		if cmd.Parent() != nil {
 			name = canonicalCommandID(cmd) + "." + name
 		}
+		if commands.PreviewOnly(name) {
+			return apimeta.PreviewHint
+		}
 		return apimeta.MigrationHintFor(name)
+	}
+	if flag, ok := strings.CutPrefix(msg, "unknown flag: --"); ok && apimeta.ActiveChannel() == apimeta.Stable {
+		id := canonicalCommandID(cmd)
+		if def, ok := commandRegistry.Lookup(id); ok && def.API != nil {
+			if action, found := apimeta.ForChannel(apimeta.Preview).Action(def.API.Action); found {
+				id = action.Command
+			}
+		}
+		for name := range apimeta.ForChannel(apimeta.Preview).FlagNames(id) {
+			if name == flag {
+				return apimeta.PreviewHint
+			}
+		}
 	}
 	if !strings.Contains(msg, "unknown flag") && !strings.Contains(msg, "unknown shorthand") {
 		return ""

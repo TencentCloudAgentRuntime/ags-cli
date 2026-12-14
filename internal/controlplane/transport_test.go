@@ -165,3 +165,27 @@ func TestSDKMissingCredentialsBeforeDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestStableValidationPreviewHints(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Stable)
+	sdk := &SDK{RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
+		t.Fatal("invalid requests must not reach the transport")
+		return nil, nil
+	}}
+	for _, tc := range []struct {
+		action  string
+		request map[string]any
+		preview bool
+	}{
+		{"CreateHarness", nil, true},
+		{"UnknownAction", nil, false},
+		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"ContentFormat": "auto"}}, true},
+		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"NoSuchField": "auto"}}, false},
+	} {
+		_, err := sdk.Call(t.Context(), tc.action, tc.request)
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "INVALID_REQUEST_JSON" || strings.Contains(cliErr.Failure.Hint, "--preview") != tc.preview {
+			t.Errorf("%s %v: %v", tc.action, tc.request, err)
+		}
+	}
+}

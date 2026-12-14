@@ -83,7 +83,16 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		contract = apimeta.WorkflowSpec()
 	}
 	if err := contract.ValidateRequest(action, request); err != nil {
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.BuildChannel, err), "Use agr schema for the installed channel's fields.")
+		hint := "Use agr schema for the active channel's fields."
+		if s.Contract == nil && apimeta.ActiveChannel() == apimeta.Stable {
+			preview := apimeta.ForChannel(apimeta.Preview)
+			_, present := preview.Action(action)
+			var field *apimeta.UnknownFieldError
+			if present && (!official || errors.As(err, &field) && preview.HasMember(field.Object, field.Name)) {
+				hint += " " + apimeta.PreviewHint
+			}
+		}
+		return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.ActiveChannel(), err), hint)
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {

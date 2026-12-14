@@ -22,7 +22,7 @@ func EnableStrictFailureCodeCheck() {
 		if (code == "JQ_REQUIRES_JSON" && jqExpr != "" && !hasExplicitJSONOutput(rootCmd)) ||
 			(code == "SKELETON_UNSUPPORTED" && generateSkeleton && !supportsSkeleton(commandID)) ||
 			(code == "CONFIG_INIT_FAILED" && configInitErr != nil) ||
-			(code == "INVALID_CONFIG" && (configBasicsErr != nil || configCommandErr != nil)) {
+			(code == "INVALID_CONFIG" && (configBasicsErr != nil || configCommandErr != nil || previewEnvErr != nil)) {
 			return
 		}
 		if commandID == "instance.mobile.tunnel" {

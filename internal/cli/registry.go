@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -16,13 +17,19 @@ import (
 )
 
 var commandRegistry *command.Registry
+var attachedChannel apimeta.Channel
 
 // AttachCommandRegistry attaches the routing tree. The same definitions back
 // schema queries and the selected command's flags and execution wrappers.
 func AttachCommandRegistry(registry *command.Registry) error {
+	ch := apimeta.ActiveChannel()
+	if attachedChannel != "" && attachedChannel != ch {
+		return fmt.Errorf("command registry already attached for %s, cannot attach %s", attachedChannel, ch)
+	}
 	if err := cmdtree.AddSkeletons(rootCmd, registry); err != nil {
 		return err
 	}
+	attachedChannel = ch
 	commandRegistry = registry
 	invalidateSchemaCatalog()
 	return nil
@@ -139,6 +146,8 @@ func registryRuntimeDeps(commandID string) command.Deps {
 		NoColor:              noColor,
 		Debug:                debugFlag,
 		DebugExplicit:        debugFlagExplicit,
+		Preview:              apimeta.ActiveChannel() == apimeta.Preview,
+		PreviewExplicit:      rootCmd.PersistentFlags().Changed("preview"),
 		ConfigFile:           cfgFile,
 		Region:               region,
 		Domain:               domain,

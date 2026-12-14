@@ -24,6 +24,15 @@ func checkSorted[T any](t *testing.T, rows []*T, key func(*T) string) {
 }
 
 func TestStaticIndexesAndRequestReachability(t *testing.T) {
+	for _, ch := range []Channel{Stable, Preview} {
+		t.Run(string(ch), func(t *testing.T) {
+			UseChannel(t, ch)
+			testStaticIndexesAndRequestReachability(t)
+		})
+	}
+}
+
+func testStaticIndexesAndRequestReachability(t *testing.T) {
 	for _, c := range []*Catalog{Get(), WorkflowSpec()} {
 		checkSorted(t, c.actions, func(a *CatalogAction) string { return a.Action })
 		checkSorted(t, c.commands, func(b *Binding) string { return b.ID })
@@ -102,7 +111,7 @@ func TestStaticMetadataInitialization(t *testing.T) {
 		}
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		if Get() != ForChannel(BuildChannel) {
+		if Get() != ForChannel(ActiveChannel()) {
 			t.Fatal("not static")
 		}
 	}); allocs != 0 {
@@ -115,11 +124,7 @@ func TestLinkedCatalogHasNoInit(t *testing.T) {
 		t.Skip("links CLI")
 	}
 	binary := filepath.Join(t.TempDir(), "agr")
-	tags := ""
-	if BuildChannel == Preview {
-		tags = "preview"
-	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags="+tags, "-ldflags=", "-o", binary, "../../cmd/agr")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags=", "-o", binary, "../../cmd/agr")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -133,6 +138,15 @@ func TestLinkedCatalogHasNoInit(t *testing.T) {
 }
 
 func TestGeneratedHelpLookupsAreIsolated(t *testing.T) {
+	for _, ch := range []Channel{Stable, Preview} {
+		t.Run(string(ch), func(t *testing.T) {
+			UseChannel(t, ch)
+			testGeneratedHelpLookupsAreIsolated(t)
+		})
+	}
+}
+
+func testGeneratedHelpLookupsAreIsolated(t *testing.T) {
 	snapshot := func(v any) string {
 		t.Helper()
 		b, err := json.Marshal(v)

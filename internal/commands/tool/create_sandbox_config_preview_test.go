@@ -1,5 +1,3 @@
-//go:build preview
-
 package tool
 
 import (
@@ -9,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -39,6 +38,7 @@ func runPreviewToolCreate(t *testing.T, flags map[string]command.FlagValue, stdi
 }
 
 func TestPreviewKeepaliveInputsReachTheRequest(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	filePath := filepath.Join(t.TempDir(), "keepalive.json")
 	if err := os.WriteFile(filePath, []byte(`{"KeepaliveMode":"CONNECTION","KeepaliveTimeout":"30m"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -142,6 +142,7 @@ func TestPreviewKeepaliveInputsReachTheRequest(t *testing.T) {
 }
 
 func TestPreviewKeepaliveInputErrorsFailBeforeSending(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, tc := range []struct {
 		name  string
 		flags map[string]command.FlagValue

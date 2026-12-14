@@ -182,8 +182,8 @@ go run ./cmd/internal/apipatch rebase --upstream /tmp/ags-upstream-api.json
 所有改动（包括 API Patch）均以 `main` 为目标。长期 `preview` 分支及其同步流程
 已退役。PR 遵守仓库常规审批和 CI 要求；额外的补丁验证按上述改动影响范围执行。
 
-默认构建为 **stable**，只读取基础 `api.json`、`mapping.yaml` 和 `help.json`。
-preview 构建叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺文件直接报错。
+默认渠道为 **stable**，只读取基础 `api.json`、`mapping.yaml` 和 `help.json`。
+preview 渠道叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺文件直接报错。
 官方字段进入基础文件后即允许 stable 使用。`agr api call` 保留显式原始透传能力，
 不受普通资源命令的字段校验约束。
 
@@ -191,16 +191,18 @@ preview 构建叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺�
 go run ./cmd/internal/apipatch check-all
 go run ./cmd/internal/cobragen          # 同时生成两种渠道，清理过期生成文件
 go run ./cmd/internal/cobragen check
-go build -o /tmp/agr-stable ./cmd/agr
-go build -tags=preview -o /tmp/agr-preview ./cmd/agr
+go build -o /tmp/agr ./cmd/agr
+/tmp/agr version
+/tmp/agr --preview version
 go run ./cmd/internal/apigen --channel preview coverage
-GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
+go test ./cmd/... ./internal/... ./tests/integ
 go test ./tests/channels               # 非空补丁验收，仅访问本地模拟 HTTP
 ```
 
-`cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和互斥的 `!preview` 与
-`preview` 表。手写 preview 代码及测试使用 `//go:build preview`。仅 preview 提供的
-工作流通过业务域的 `Defs()` 和 `internal/commands/registry_preview.go` 注册为
+`cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和两个渠道的索引。
+使用 `--preview` 或 `AGR_PREVIEW=1` 启用预览命令和字段，显式传入
+`--preview=false` 可覆盖环境变量。仅 preview 提供的工作流通过业务域的
+`Defs()` 和 `internal/commands/registry.go` 中的 `previewCommands()` 注册为
 `command.Def`。preview 必须保留所有 stable 命令路径。手写定义会覆盖同 ID 的
 映射 API 命令。
 
@@ -209,9 +211,8 @@ go test ./tests/channels               # 非空补丁验收，仅访问本地模
 生成器不会删除手写文件。工作流接口契约放在 `internal/apimeta/workflow.go`，不写入
 官方基础快照。两个渠道的控制面调用均使用签名 JSON 传输，字段转正后也一样。
 
-正式 tag 使用 `vX.Y.Z`，预览 tag 使用 `vX.Y.Z-preview.N`；发布流水线选择构建 tag，
-并检查 `agr version` 的 `Channel`。版本号与构建通道不匹配会被拒绝。
-从源码安装 preview 必须显式使用 `go install -tags=preview github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr@vX.Y.Z-preview.N`。
+正式 tag 使用 `vX.Y.Z`，预览 tag 使用 `vX.Y.Z-preview.N`。
+两个版本均可用 `agr version` 查看当前运行渠道。
 每个正式/预览版本均在 `CHANGELOG.md` 与 `CHANGELOG-zh.md` 中记录对应条目。
 
 ## 编码规范

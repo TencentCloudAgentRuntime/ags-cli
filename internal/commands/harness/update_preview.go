@@ -1,12 +1,9 @@
-//go:build preview
-
 package harness
 
 import (
 	"context"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
@@ -14,7 +11,7 @@ import (
 // updateDef wraps ModifyHarness with the shared spec shortcuts. It edits only the
 // draft and points to the revision step that makes the change live.
 func updateDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.update"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.update"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(true)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
 		// The surface codes are listed first so their published order stays

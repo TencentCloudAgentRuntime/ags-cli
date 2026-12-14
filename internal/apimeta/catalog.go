@@ -38,20 +38,16 @@ func ForChannel(ch Channel) *Catalog {
 	return &stableCatalog
 }
 
-var active atomic.Pointer[Catalog]
+var previewActive atomic.Bool
 
 func ActiveChannel() Channel {
-	switch active.Load() {
-	case &previewCatalog:
+	if previewActive.Load() {
 		return Preview
-	case &stableCatalog:
-		return Stable
-	default:
-		return BuildChannel
 	}
+	return Stable
 }
 
-func SetActiveChannel(ch Channel) { active.Store(ForChannel(ch)) }
+func SetActiveChannel(ch Channel) { previewActive.Store(ch == Preview) }
 
 // UseChannel temporarily changes the process channel for a non-parallel test.
 func UseChannel(t testing.TB, ch Channel) {

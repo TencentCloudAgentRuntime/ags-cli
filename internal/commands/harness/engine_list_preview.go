@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (
@@ -8,7 +6,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
@@ -16,7 +13,7 @@ import (
 
 // engineListDef renders engine and version options as a table.
 func engineListDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.engine.list"), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.engine.list"), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(req)
 		if err != nil {
 			return nil, err

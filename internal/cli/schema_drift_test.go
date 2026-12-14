@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 )
 
@@ -45,6 +46,10 @@ func TestSchemaLeafCommandsDeclareUsageFailures(t *testing.T) {
 }
 
 func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
+	testchannel.Isolated(t, testSchemaSupportsDryRunMatchesFlagPresence)
+}
+
+func testSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	catalog := schemaCatalog(t)
 	for name, schema := range catalog {
 		if hasFlag := schema.hasFlag("dry-run"); schema.SupportsDryRun != hasFlag {
@@ -53,7 +58,7 @@ func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	}
 
 	expected := []string{"instance.delete", "tool.delete"}
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		expected = append(expected,
 			"harness.create", "harness.update", "harness.delete",
 			"model-provider.create", "model-provider.update",
@@ -135,6 +140,10 @@ func TestSchemaArgMetadataMatchesRuntime(t *testing.T) {
 }
 
 func TestMissingRequiredArgRuntimeAndSchema(t *testing.T) {
+	testchannel.Isolated(t, testMissingRequiredArgRuntimeAndSchema)
+}
+
+func testMissingRequiredArgRuntimeAndSchema(t *testing.T) {
 	catalog := schemaCatalog(t)
 	cases := []struct {
 		command     string
@@ -165,7 +174,7 @@ func TestMissingRequiredArgRuntimeAndSchema(t *testing.T) {
 		{command: "harness.revision.get", args: []string{"harness", "revision", "get"}, previewOnly: true},
 	}
 	for _, tc := range cases {
-		if tc.previewOnly && apimeta.BuildChannel != apimeta.Preview {
+		if tc.previewOnly && apimeta.ActiveChannel() != apimeta.Preview {
 			continue
 		}
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -556,6 +565,10 @@ func TestSchemaHelperIgnoresParentAGRAndCloudEnv(t *testing.T) {
 // unknown server-side error, which misleads users and agents. Assertions run
 // over the whole catalog so built-in and registry commands are both covered.
 func TestSchemaFailureCodesAreExplained(t *testing.T) {
+	testchannel.Isolated(t, testSchemaFailureCodesAreExplained)
+}
+
+func testSchemaFailureCodesAreExplained(t *testing.T) {
 	catalog := schemaCatalog(t)
 	checkedCommands := 0
 	checkedCodes := make(map[string]bool)
@@ -583,7 +596,7 @@ func TestSchemaFailureCodesAreExplained(t *testing.T) {
 	// Registry-owned codes fail if schema derivation ever stops flowing through
 	// the catalog, which is what the built-in-only version could not catch.
 	sentinels := []string{"PARTIAL_DELETE_FAILED", "MISSING_COMMAND_SEPARATOR", "NO_ACTIVE_TUNNEL", "CLIENT_TOKEN_CONFLICT"}
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		sentinels = append(sentinels, "INVALID_IDLE_TTL")
 	}
 	for _, code := range sentinels {

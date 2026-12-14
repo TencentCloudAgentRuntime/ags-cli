@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func previewInstanceResponse(t *testing.T) apivalue.Object {
@@ -28,6 +29,10 @@ func previewInstanceResponse(t *testing.T) apivalue.Object {
 }
 
 func TestInstanceListPreservesKeepaliveConfiguration(t *testing.T) {
+	testchannel.Both(t, testInstanceListPreservesKeepaliveConfiguration)
+}
+
+func testInstanceListPreservesKeepaliveConfiguration(t *testing.T) {
 	result, err := instanceListResult(previewInstanceResponse(t), 0, nil, &command.Result{})
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +52,7 @@ func TestInstanceListPreservesKeepaliveConfiguration(t *testing.T) {
 
 	var text bytes.Buffer
 	result.Text(&text)
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		if !strings.Contains(text.String(), "KEEPALIVE MODE") || !strings.Contains(text.String(), "REQUEST") {
 			t.Fatalf("preview table is missing keepalive columns:\n%s", text.String())
 		}
@@ -59,13 +64,17 @@ func TestInstanceListPreservesKeepaliveConfiguration(t *testing.T) {
 }
 
 func TestInstanceListAllPreservesKeepaliveWithRegion(t *testing.T) {
+	testchannel.Both(t, testInstanceListAllPreservesKeepaliveWithRegion)
+}
+
+func testInstanceListAllPreservesKeepaliveWithRegion(t *testing.T) {
 	result, err := instanceListResult(previewInstanceResponse(t), 0, nil, &command.Result{}, listRenderOptions{All: true, Region: "ap-guangzhou"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var text bytes.Buffer
 	result.Text(&text)
-	if apimeta.BuildChannel != apimeta.Preview {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		return
 	}
 	header := strings.SplitN(text.String(), "\n", 2)[0]

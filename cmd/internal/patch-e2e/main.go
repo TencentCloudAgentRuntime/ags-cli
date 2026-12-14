@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"debug/buildinfo"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchcoverage"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchscenarios"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
@@ -33,7 +31,6 @@ var runnerCommit string
 type Report struct {
 	Channel         string             `json:"channel"`
 	CandidateSHA256 string             `json:"candidate_sha256,omitempty"`
-	BuildTags       string             `json:"build_tags,omitempty"`
 	Version         string             `json:"entrypoint_version"`
 	Repository      string             `json:"repository"`
 	PR              int                `json:"pr"`
@@ -73,7 +70,7 @@ func git(ctx context.Context, args ...string) (string, error) {
 }
 
 func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr error) {
-	r := Report{Channel: string(apimeta.BuildChannel), Version: entrypointVersion, Started: time.Now().UTC(), Status: "fail"}
+	r := Report{Channel: "preview", Version: entrypointVersion, Started: time.Now().UTC(), Status: "fail"}
 	f := flag.NewFlagSet("patch-e2e", flag.ContinueOnError)
 	f.StringVar(&r.Repository, "repository", "", "public owner/repository")
 	f.IntVar(&r.PR, "pr", 0, "pull request number")
@@ -150,7 +147,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 		}
 		binary := filepath.Join(tmp, "patch-e2e-worker")
 		// The archive has no Git metadata; identity is bound explicitly above.
-		build := exec.CommandContext(ctx, "go", "build", "-tags=preview", "-buildvcs=false", "-mod=readonly", "-ldflags=-X main.runnerCommit="+r.Source, "-o", binary, "./cmd/internal/patch-e2e")
+		build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly", "-ldflags=-X main.runnerCommit="+r.Source, "-o", binary, "./cmd/internal/patch-e2e")
 		build.Dir = tmp
 		build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
 		build.Stderr = diagnostics
@@ -171,9 +168,6 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 			return fmt.Errorf("committed runner failed: %s", r.Reason)
 		}
 		return clean(ctx, r.Head)
-	}
-	if apimeta.BuildChannel != apimeta.Preview {
-		return fmt.Errorf("committed runner must be built with -tags=preview")
 	}
 	r.Plan, err = patchcoverage.Load(root, patchscenarios.Registry.Coverage(), true)
 	if err != nil {
@@ -211,24 +205,12 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 		return err
 	}
 	binary := filepath.Join(tmp, "agr-candidate")
-	build := exec.CommandContext(ctx, "go", "build", "-tags=preview", "-buildvcs=false", "-mod=readonly", "-o", binary, "./cmd/agr")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly", "-o", binary, "./cmd/agr")
 	build.Dir = tmp
 	build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
 	build.Stderr = diagnostics
 	if build.Run() != nil {
 		return fmt.Errorf("candidate CLI build failed")
-	}
-	info, err := buildinfo.ReadFile(binary)
-	if err != nil {
-		return fmt.Errorf("read candidate build info: %w", err)
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "-tags" {
-			r.BuildTags = setting.Value
-		}
-	}
-	if r.BuildTags != "preview" {
-		return fmt.Errorf("candidate must be built with -tags=preview")
 	}
 	candidate, err := os.ReadFile(binary)
 	if err != nil {
@@ -239,7 +221,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 	if os.Mkdir(home, 0700) != nil {
 		return fmt.Errorf("create isolated CLI home failed")
 	}
-	env := []string{"HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH")}
+	env := []string{"AGR_PREVIEW=1", "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH")}
 	for _, key := range []string{"TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY", "TENCENTCLOUD_TOKEN", "AGR_REGION", "AGR_CLOUD_ENDPOINT", "AGR_DOMAIN"} {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, key+"="+v)

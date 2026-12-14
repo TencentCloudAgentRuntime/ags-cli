@@ -1,11 +1,10 @@
-//go:build preview
-
 package instance
 
 import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 )
@@ -26,6 +25,7 @@ func runPreviewInstanceUpdate(t *testing.T, flags map[string]command.FlagValue) 
 }
 
 func TestPreviewInstanceUpdateKeepaliveFlags(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, tc := range []struct {
 		name   string
 		flags  map[string]command.FlagValue
@@ -85,6 +85,7 @@ func TestPreviewInstanceUpdateKeepaliveFlags(t *testing.T) {
 }
 
 func TestPreviewInstanceUpdateRejectsInvalidKeepaliveJSON(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	if _, err := runPreviewInstanceUpdate(t, map[string]command.FlagValue{
 		"keepalive-configuration": {Name: "keepalive-configuration", Type: command.FlagString, String: `{invalid`, Changed: true},
 	}); err == nil {

@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (
@@ -7,7 +5,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
@@ -16,7 +13,7 @@ import (
 
 // revisionPublishDef wraps PublishHarnessRevision and can wait for an ongoing publish.
 func revisionPublishDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.revision.publish"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.revision.publish"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, resourcewait.Flag())
 		spec.Failures = append(append(harnesscli.RevisionFailureCodes(), "INVALID_POSITIONAL_ARG"), resourcewait.FailureCodes()...)
 		spec.Output.DataType = "HarnessRevisionPublishData"

@@ -60,7 +60,7 @@ func TestVolumeSetRejectsMalformedLists(t *testing.T) {
 func TestVolumeLifecycleCandidate(t *testing.T) {
 	root := filepath.Clean("../..")
 	binary := filepath.Join(t.TempDir(), "agr-preview")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags=preview", "-o", binary, "./cmd/agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./cmd/agr")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -171,15 +171,9 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 		}
 	})
 	t.Run("channel-isolation", func(t *testing.T) {
-		stable := filepath.Join(t.TempDir(), "agr-stable")
-		build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-		build.Dir = root
-		build.Env = append(os.Environ(), "GOFLAGS=")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build stable: %v\n%s", err, out)
-		}
+		t.Setenv("AGR_PREVIEW", "1")
 		for _, group := range []string{"volume", "volume-template"} {
-			if out, err := exec.CommandContext(t.Context(), stable, group, "--help").CombinedOutput(); err == nil {
+			if out, err := exec.CommandContext(t.Context(), binary, "--preview=false", group, "--help").CombinedOutput(); err == nil {
 				t.Fatalf("stable exposes %s: %s", group, out)
 			}
 			if out, err := exec.CommandContext(t.Context(), binary, group, "--help").CombinedOutput(); err != nil {
@@ -199,8 +193,8 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 		if err != nil || strings.Contains(string(out), "AgentCbs") || strings.Contains(string(out), "AgentCBS") {
 			t.Fatalf("deferred AgentCBS create shape exposed: %v %s", err, out)
 		}
-		for _, candidate := range []string{binary, stable} {
-			out, err := exec.CommandContext(t.Context(), candidate, "tool", "create", "--generate-skeleton").CombinedOutput()
+		for _, channel := range []string{"0", "1"} {
+			out, err := exec.CommandContext(t.Context(), binary, "--preview="+channel, "tool", "create", "--generate-skeleton").CombinedOutput()
 			if err != nil {
 				t.Fatalf("skeleton: %v %s", err, out)
 			}
@@ -242,7 +236,7 @@ func volumeEnv(t *testing.T, serverURL string) []string {
 		"TENCENTCLOUD_SECRET_ID=fake",
 		"TENCENTCLOUD_SECRET_KEY=fake",
 		"TENCENTCLOUD_TOKEN=fake-session",
-		"AGR_REGION=ap-guangzhou",
+		"AGR_PREVIEW=1", "AGR_REGION=ap-guangzhou",
 		"AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(serverURL, "https://"),
 		"AGR_INSECURE_SKIP_VERIFY=1",
 	}

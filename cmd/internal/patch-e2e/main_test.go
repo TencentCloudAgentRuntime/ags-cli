@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchscenarios"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
 )
@@ -64,12 +63,6 @@ func TestStrictPreflight(t *testing.T) {
 		return r, err
 	}
 	r, err := runReport()
-	if apimeta.BuildChannel != apimeta.Preview {
-		if err == nil || !strings.Contains(err.Error(), "must be built with -tags=preview") {
-			t.Fatalf("stable worker accepted: %+v %v", r, err)
-		}
-		return
-	}
 	if err != nil || r.Status != "not_applicable" || r.Tree == "" || r.Plan.PatchDigest == "" {
 		t.Fatal(r, err)
 	}
@@ -121,7 +114,7 @@ func TestStrictPreflight(t *testing.T) {
 	}
 	for name, data := range map[string]string{
 		"go.mod":          "module example.com/fixture\n\ngo 1.25.0\n",
-		"cmd/agr/main.go": "package main\nimport \"fmt\"\nfunc main(){fmt.Print(\"committed-fixture\")}\n",
+		"cmd/agr/main.go": "package main\nimport (\"fmt\"; \"os\")\nfunc main(){fmt.Print(\"committed-fixture\",os.Getenv(\"AGR_PREVIEW\"))}\n",
 		".gitignore":      "cmd/agr/ignored.go\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
@@ -141,7 +134,7 @@ func TestStrictPreflight(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return s.Assert("behavior", string(b) == "committed-fixture")
+		return s.Assert("behavior", string(b) == "committed-fixture1")
 	}}}
 	t.Setenv("TENCENTCLOUD_SECRET_ID", "fixture-only")
 	t.Setenv("TENCENTCLOUD_SECRET_KEY", "fixture-only")

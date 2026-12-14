@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (
@@ -8,7 +6,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
@@ -17,7 +14,7 @@ import (
 // createDef wraps CreateHarness with model, registry and role shortcuts and an
 // optional wait for revision 1 to publish.
 func createDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.create"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.create"), func(spec *command.Spec) {
 		for i := range spec.Flags {
 			if spec.Flags[i].Name == "initialize-configuration" {
 				// --role-arn, --subnet-id and --security-group-id fill this object.

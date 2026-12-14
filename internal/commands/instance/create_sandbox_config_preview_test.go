@@ -1,11 +1,10 @@
-//go:build preview
-
 package instance
 
 import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -33,6 +32,7 @@ func runPreviewInstanceCreate(t *testing.T, flags map[string]command.FlagValue) 
 }
 
 func TestPreviewInstanceCreateKeepaliveForEverySelector(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	keepalive := command.FlagValue{Name: "keepalive-configuration", Type: command.FlagString,
 		String: `{"KeepaliveMode":"REQUEST","KeepaliveTimeout":"30m"}`, Changed: true}
 	for _, tc := range []struct {
@@ -71,6 +71,7 @@ func TestPreviewInstanceCreateKeepaliveForEverySelector(t *testing.T) {
 }
 
 func TestPreviewInstanceCreateOmitsOmittedKeepalive(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	request, err := runPreviewInstanceCreate(t, withChanged(previewInstanceCreateFlags(), "tool-id", "sdt-preview"))
 	if err != nil {
 		t.Fatal(err)

@@ -13589,6 +13589,12 @@
         "Type": "string"
       },
       {
+        "Default": "false",
+        "Description": "Enable preview commands and fields (or set AGR_PREVIEW=1)",
+        "Name": "preview",
+        "Type": "bool"
+      },
+      {
         "Description": "Region for API access (default: ap-guangzhou)",
         "Name": "region",
         "Type": "string"

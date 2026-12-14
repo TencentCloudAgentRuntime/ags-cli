@@ -1,13 +1,16 @@
-//go:build preview
-
 package toolcopy
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+)
 
 // A forked or debugged tool carries the preview configuration fields verbatim:
 // no member is dropped, no default is filled in, and an explicit false or an
 // empty keepalive override survives the projection.
 func TestRequestCopiesSandboxConfiguration(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	source := map[string]any{
 		"ToolName": "source-tool",
 		"ToolType": "code-interpreter",
@@ -56,6 +59,7 @@ func TestRequestCopiesSandboxConfiguration(t *testing.T) {
 }
 
 func TestRequestPreservesEmptyKeepaliveOverrideAndOmitsMissingMembers(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	request, err := Request(map[string]any{
 		"ToolType":               "code-interpreter",
 		"KeepaliveConfiguration": map[string]any{},

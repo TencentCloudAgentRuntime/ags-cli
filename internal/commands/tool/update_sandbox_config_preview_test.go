@@ -1,11 +1,10 @@
-//go:build preview
-
 package tool
 
 import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
@@ -25,6 +24,7 @@ func runPreviewToolUpdate(t *testing.T, flags map[string]command.FlagValue) (map
 }
 
 func TestPreviewToolUpdateKeepaliveFlags(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, tc := range []struct {
 		name   string
 		flags  map[string]command.FlagValue
@@ -86,6 +86,7 @@ func TestPreviewToolUpdateKeepaliveFlags(t *testing.T) {
 }
 
 func TestPreviewToolUpdateRejectsInvalidKeepaliveJSON(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	if _, err := runPreviewToolUpdate(t, map[string]command.FlagValue{
 		"keepalive-configuration": {Name: "keepalive-configuration", Type: command.FlagString, String: `{invalid`, Changed: true},
 	}); err == nil {

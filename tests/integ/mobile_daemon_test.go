@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
@@ -35,6 +36,10 @@ func TestDaemonParent(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("AGR_TEST_DAEMON_MODE")
+	preview := os.Getenv("AGR_TEST_DAEMON_PREVIEW")
+	if preview == "true" {
+		apimeta.UseChannel(t, apimeta.Preview)
+	}
 	module := registeredDef(t, "instance.mobile.connect")
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
 		rt := instance.MobileConnectDeps{
@@ -88,6 +93,9 @@ func TestDaemonParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Args = []string{os.Args[0], "instance", "mobile", "connect", "ins-test", "-o", os.Getenv("AGR_TEST_DAEMON_OUTPUT"), "--secret-id", "test-secret-id", "--secret-key", "test-secret-key", "--token", "test-session-token"}
+	if preview != "" {
+		os.Args = append(os.Args, "--preview="+preview)
+	}
 	if endpoint := os.Getenv("AGR_TEST_ENDPOINT_FLAG"); endpoint != "" || os.Getenv("AGR_TEST_ENDPOINT_FLAG_SET") == "1" {
 		os.Args = append(os.Args, "--cloud-endpoint="+endpoint)
 	}
@@ -134,6 +142,14 @@ func TestDaemonChild(t *testing.T) {
 		t.Fatal("missing child arguments")
 	}
 	args := append([]string{os.Args[0]}, os.Args[separator+1:]...)
+	if want := os.Getenv("AGR_TEST_DAEMON_PREVIEW"); want != "" && !slices.Contains(args, "--preview="+want) {
+		t.Fatalf("preview override missing in %q", args)
+	}
+	ch, err := cli.ResolveChannel(args[1:], os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apimeta.UseChannel(t, ch)
 	if want := fmt.Sprintf("--debug=%t", os.Getenv("AGR_TEST_DAEMON_DEBUG") == "1"); !slices.Contains(args, want) {
 		t.Fatalf("debug flag not forwarded: want %s in %q", want, args)
 	}
@@ -223,7 +239,9 @@ func TestDaemonFailureProcess(t *testing.T) {
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonParent$")
 				cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "AGR_TEST_DAEMON_PARENT=1", "AGR_TEST_DAEMON_MODE="+tc.mode, "AGR_TEST_DAEMON_DEBUG="+debugValue, "AGR_TEST_DAEMON_OUTPUT=json", "AGR_DEBUG=")
 				if debugValue == "env-off" {
-					cmd.Env = append(cmd.Env, "AGR_DEBUG=1")
+					cmd.Env = append(cmd.Env, "AGR_DEBUG=1", "AGR_PREVIEW=1", "AGR_TEST_DAEMON_PREVIEW=false")
+				} else {
+					cmd.Env = append(cmd.Env, "AGR_PREVIEW=0", fmt.Sprintf("AGR_TEST_DAEMON_PREVIEW=%t", debug))
 				}
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr

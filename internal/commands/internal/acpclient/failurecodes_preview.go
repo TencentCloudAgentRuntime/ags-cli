@@ -1,5 +1,3 @@
-//go:build preview
-
 package acpclient
 
 // FailureCodes returns every failure code this package can emit, so command

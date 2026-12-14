@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
@@ -51,6 +52,10 @@ func TestExplainCompatibilityCodes(t *testing.T) {
 // TestExplainRegisteredCodesMetadata pins the classification, retry hint and
 // guidance of the codes whose meaning a user relies on.
 func TestExplainRegisteredCodesMetadata(t *testing.T) {
+	testchannel.Isolated(t, testExplainRegisteredCodesMetadata)
+}
+
+func testExplainRegisteredCodesMetadata(t *testing.T) {
 	type commandReference struct {
 		path        string
 		flags       []string
@@ -259,7 +264,7 @@ func TestExplainRegisteredCodesMetadata(t *testing.T) {
 			}
 			var wantAffected []string
 			for _, ref := range tt.references {
-				if ref.previewOnly && apimeta.BuildChannel != apimeta.Preview {
+				if ref.previewOnly && apimeta.ActiveChannel() != apimeta.Preview {
 					continue
 				}
 				cmd, remaining, err := root.Find(strings.Fields(ref.path))

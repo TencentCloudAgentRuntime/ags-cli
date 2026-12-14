@@ -1,5 +1,3 @@
-//go:build preview
-
 // Package harness defines the harness commands.
 package harness
 

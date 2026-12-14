@@ -17,9 +17,9 @@ import (
 	"testing"
 )
 
-func TestChannelBinaries(t *testing.T) {
+func TestRuntimeChannels(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds channel binaries")
+		t.Skip("builds an isolated CLI fixture")
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -137,12 +137,6 @@ func TestChannelBinaries(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "go", args...)
 		cmd.Dir = work
 		cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
-		// Integration tests build their own CLI; propagate the tested channel.
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "-tags=") {
-				cmd.Env = append(cmd.Env, "GOFLAGS="+arg)
-			}
-		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("go %v: %v\n%s", args, err, out)
@@ -158,9 +152,7 @@ func TestChannelBinaries(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(handwritten, "shared.go"), []byte("package workspace\nconst summary = \"Handwritten preview fixture\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	source := `//go:build preview
-
-package workspace
+	source := `package workspace
 import (
  "context"
  "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -175,11 +167,12 @@ func PreviewDefs() []command.Def {
 	if err := os.WriteFile(filepath.Join(handwritten, "command_preview.go"), []byte(source), 0644); err != nil {
 		t.Fatal(err)
 	}
-	registry := filepath.Join(work, "internal/commands/registry_preview.go")
+	registry := filepath.Join(work, "internal/commands/registry.go")
 	sourceBytes, err := os.ReadFile(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
+	originalRegistry := sourceBytes
 	sourceBytes = bytes.Replace(sourceBytes, []byte("import ("), []byte("import (\n \"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/workspace\""), 1)
 	marker := []byte("return slices.Concat(")
 	if !bytes.Contains(sourceBytes, marker) {
@@ -191,27 +184,22 @@ func PreviewDefs() []command.Def {
 	}
 	goRun("run", "./cmd/internal/cobragen")
 	goRun("run", "./cmd/internal/cobragen", "check")
-	goRun("run", "-tags=preview", "./cmd/internal/cobragen", "check")
 	for _, channel := range []string{"stable", "preview"} {
 		report := goRun("run", "./cmd/internal/apigen", "--channel", channel, "list-actions", "--json")
 		if bytes.Contains(report, []byte("PreviewProbe")) != (channel == "preview") {
 			t.Fatalf("maintenance report mixes channels: %s", report)
 		}
 	}
-	goRun("test", "./internal/commands", "./cmd/agr")
-	goRun("test", "-tags=preview", "./internal/commands")
-	// Stable characterization freezes flags that this fixture intentionally excludes.
-	// Run contract-derived checks here; the binary assertions below verify the changes.
-	goRun("test", "-tags=preview", "./cmd/agr", "-run", "TestContract_")
+	// The fixture intentionally changes a stable parser and excludes a flag
+	// in preview, so exercise contract-derived checks on both surfaces.
+	goRun("test", "./internal/commands", "./cmd/agr", "-run", "TestRegistryIncludesAllKnownCommandModules|TestContract_")
 	goRun("test", "./tests/integ", "-run", "TestSchema_RegistryInvariants")
-	goRun("test", "-tags=preview", "./tests/integ", "-run", "TestSchema_RegistryInvariants")
-	stable, preview := filepath.Join(work, "agr-stable"), filepath.Join(work, "agr-preview")
+	const stable, preview = "0", "1"
+	executable := filepath.Join(work, "agr")
 	if os.PathSeparator == '\\' {
-		stable += ".exe"
-		preview += ".exe"
+		executable += ".exe"
 	}
-	goRun("build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-	goRun("build", "-buildvcs=false", "-tags=preview", "-o", preview, "./cmd/agr")
+	goRun("build", "-buildvcs=false", "-o", executable, "./cmd/agr")
 	var mu sync.Mutex
 	var requests []map[string]any
 	var invalidList bool
@@ -257,24 +245,24 @@ func PreviewDefs() []command.Def {
 	}))
 	defer server.Close()
 	home := t.TempDir()
-	run := func(binary string, wantOK bool, args ...string) []byte {
+	run := func(channel string, wantOK bool, args ...string) []byte {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), binary, args...)
+		cmd := exec.CommandContext(t.Context(), executable, args...)
 		cmd.Dir = work
-		cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=test-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+		cmd.Env = []string{"AGR_PREVIEW=" + channel, "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=test-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != wantOK {
-			t.Fatalf("%s %v: err=%v\n%s", filepath.Base(binary), args, err, out)
+			t.Fatalf("%s %v: err=%v\n%s", channel, args, err, out)
 		}
 		return out
 	}
 	// Compare whole trees so new handwritten modules cannot silently disappear.
-	commandNames := func(binary string) map[string]bool {
+	commandNames := func(channel string) map[string]bool {
 		t.Helper()
 		var envelope struct {
 			Data struct{ Commands []struct{ Name string } }
 		}
-		if err := json.Unmarshal(run(binary, true, "schema", "-o", "json"), &envelope); err != nil {
+		if err := json.Unmarshal(run(channel, true, "schema", "-o", "json"), &envelope); err != nil {
 			t.Fatal(err)
 		}
 		names := map[string]bool{}
@@ -294,7 +282,7 @@ func PreviewDefs() []command.Def {
 			t.Errorf("%s uses JSON parser but schema Flag.Type=%s", flag.Name, flag.Type)
 		}
 	}
-	for _, binary := range []string{stable, preview} {
+	for _, channel := range []string{stable, preview} {
 		var result struct {
 			Data struct {
 				Flags         []struct{ Name string }
@@ -306,11 +294,11 @@ func PreviewDefs() []command.Def {
 				}
 			}
 		}
-		if err := json.Unmarshal(run(binary, true, "schema", "instance.create", "-o", "json"), &result); err != nil {
+		if err := json.Unmarshal(run(channel, true, "schema", "instance.create", "-o", "json"), &result); err != nil {
 			t.Fatal(err)
 		}
 		property, ok := result.Data.RequestSchema.Properties["ClientToken"]
-		if !ok || property.Type != "string" || (property.CliFlag != nil) != (binary == stable) {
+		if !ok || property.Type != "string" || (property.CliFlag != nil) != (channel == stable) {
 			t.Fatalf("request-only contract mismatch: %+v", result)
 		}
 		found := false
@@ -319,11 +307,11 @@ func PreviewDefs() []command.Def {
 				found = true
 			}
 		}
-		if found != (binary == stable) {
+		if found != (channel == stable) {
 			t.Fatal("excluded flag leaked into schema")
 		}
-		help := run(binary, true, "instance", "create", "--help")
-		if bytes.Contains(help, []byte("--client-token")) != (binary == stable) {
+		help := run(channel, true, "instance", "create", "--help")
+		if bytes.Contains(help, []byte("--client-token")) != (channel == stable) {
 			t.Fatal("excluded flag leaked into help")
 		}
 	}
@@ -340,19 +328,19 @@ func PreviewDefs() []command.Def {
 	if stableNames["harness.web"] || !previewNames["harness.web"] {
 		t.Fatal("harness.web must be available only in preview")
 	}
-	for _, binary := range []string{stable, preview} {
-		completion := run(binary, true, "__complete", "")
-		if bytes.Contains(completion, []byte("workspace")) != (binary == preview) {
+	for _, channel := range []string{stable, preview} {
+		completion := run(channel, true, "__complete", "")
+		if bytes.Contains(completion, []byte("workspace")) != (channel == preview) {
 			t.Fatalf("completion channel mismatch: %s", completion)
 		}
 	}
-	for _, tc := range []struct{ binary, channel string }{{stable, "stable"}, {preview, "preview"}} {
-		out := run(tc.binary, true, "version", "-o", "json")
+	for _, tc := range []struct{ env, channel string }{{stable, "stable"}, {preview, "preview"}} {
+		out := run(tc.env, true, "version", "-o", "json")
 		if !bytes.Contains(out, []byte(`"Channel":"`+tc.channel+`"`)) {
 			t.Fatalf("channel missing: %s", out)
 		}
 		for _, args := range [][]string{{"instance", "create", "--help"}, {"schema", "instance.create", "-o", "json"}} {
-			out := run(tc.binary, true, args...)
+			out := run(tc.env, true, args...)
 			if bytes.Contains(out, []byte("PreviewProbe")) || bytes.Contains(out, []byte("preview-probe-alias")) {
 				if tc.channel == "stable" {
 					t.Fatalf("preview leaked: %s", out)
@@ -362,11 +350,36 @@ func PreviewDefs() []command.Def {
 			}
 		}
 	}
-	run(stable, false, "workspace", "local")
+	for _, tc := range []struct{ env, flag, want string }{
+		{"0", "--preview", "preview"}, {"1", "--preview=false", "stable"}, {"bogus", "--preview=true", "preview"}, {"bogus", "--preview=false", "stable"},
+	} {
+		if out := run(tc.env, true, tc.flag, "version", "-o", "json"); !bytes.Contains(out, []byte(`"Channel":"`+tc.want+`"`)) {
+			t.Fatalf("override: %s", out)
+		}
+	}
+	run(stable, true, "--preview", "workspace", "local", "-o", "json")
+	run(preview, false, "--preview=false", "workspace", "local", "-o", "json")
+	if out := run("bogus", false, "version", "-o", "json"); !bytes.Contains(out, []byte(`"Code":"INVALID_CONFIG"`)) {
+		t.Fatalf("invalid env: %s", out)
+	}
+	for _, args := range [][]string{
+		{"workspace", "local"}, {"workspace", "probe"}, {"volume", "list"}, {"harness", "list"},
+		{"instance", "create", "--preview-probe-alias", "x"},
+		{"instance", "update", "ins-1", "--keepalive-configuration", "{}"},
+		{"instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"x"}`},
+		{"tool", "create", "--request", `{"ToolName":"x","ToolType":"custom","NetworkConfiguration":{},"CustomConfiguration":{"PreviewNested":"x"}}`},
+		{"help", "workspace", "local"}, {"schema", "workspace.local"}, {"schema", "workspace.probe"},
+	} {
+		out := run(stable, false, append(args, "-o", "json")...)
+		var env struct{ Failure struct{ Hint string } }
+		if err := json.Unmarshal(out, &env); err != nil || !strings.Contains(env.Failure.Hint, "--preview") {
+			t.Fatalf("missing preview hint for %v: %s", args, out)
+		}
+	}
 	run(preview, true, "workspace", "local", "-o", "json")
-	for _, binary := range []string{stable, preview} {
-		schema := run(binary, true, "schema", "tool.fork", "-o", "json")
-		if bytes.Contains(schema, []byte("PreviewSetting")) != (binary == preview) {
+	for _, channel := range []string{stable, preview} {
+		schema := run(channel, true, "schema", "tool.fork", "-o", "json")
+		if bytes.Contains(schema, []byte("PreviewSetting")) != (channel == preview) {
 			t.Fatalf("fork schema channel mismatch: %s", schema)
 		}
 	}
@@ -449,11 +462,12 @@ func PreviewDefs() []command.Def {
 	}
 	// Withdraw only preview registrations. Do not remove domain packages or
 	// their shared files when withdrawing the corresponding contract overlays.
-	stableRegistry, err := os.ReadFile(filepath.Join(work, "internal/commands/registry_stable.go"))
-	if err != nil {
-		t.Fatal(err)
+	// Simulate deleting the handwritten registrations while retaining their source.
+	withdrawn := bytes.Replace(originalRegistry, []byte("return slices.Concat(harness.Defs(), modelprovider.Defs())"), []byte("return nil"), 1)
+	for _, domain := range []string{"harness", "modelprovider"} {
+		withdrawn = bytes.Replace(withdrawn, []byte(`"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/`+domain+`"`), nil, 1)
 	}
-	if err := os.WriteFile(registry, bytes.Replace(stableRegistry, []byte("!preview"), []byte("preview"), 1), 0644); err != nil {
+	if err := os.WriteFile(registry, withdrawn, 0644); err != nil {
 		t.Fatal(err)
 	}
 	promoted := goRun("run", "./cmd/internal/apipatch", "render")
@@ -473,19 +487,19 @@ func PreviewDefs() []command.Def {
 	}
 	goRun("run", "./cmd/internal/cobragen")
 	goRun("run", "./cmd/internal/cobragen", "check")
-	goRun("run", "-tags=preview", "./cmd/internal/cobragen", "check")
 	if _, err := os.Stat(filepath.Join(work, "internal/apimeta/generated_model_preview.go")); err != nil {
 		t.Fatalf("missing preview index: %v", err)
 	}
-	goRun("build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-	goRun("build", "-buildvcs=false", "-tags=preview", "-o", preview, "./cmd/agr")
-	for _, binary := range []string{stable, preview} {
-		names := commandNames(binary)
+	goRun("build", "-buildvcs=false", "-o", executable, "./cmd/agr")
+	for _, channel := range []string{stable, preview} {
+		names := commandNames(channel)
 		if names["workspace.local"] || names["workspace.probe"] || names["harness.web"] || !names["instance.create"] {
 			t.Fatal("withdrawn commands retained or stable command lost")
 		}
-		run(binary, false, "workspace", "probe", "--value", "x")
-		out = run(binary, true, "instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"promoted"}`, "-o", "json")
+		if out := run(channel, false, "workspace", "probe", "--value", "x"); bytes.Contains(out, []byte("AGR_PREVIEW=1")) {
+			t.Fatalf("withdrawn command still hinted: %s", out)
+		}
+		out = run(channel, true, "instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"promoted"}`, "-o", "json")
 		if !bytes.Contains(out, []byte("preserved")) {
 			t.Fatalf("promoted field lost: %s", out)
 		}

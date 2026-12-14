@@ -1,5 +1,3 @@
-//go:build preview
-
 // Package acpclient bridges newline-delimited ACP JSON-RPC to the remote ACP
 // Streamable HTTP transport served by managed harness Deployments.
 //

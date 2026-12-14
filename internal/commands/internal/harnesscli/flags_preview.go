@@ -1,5 +1,3 @@
-//go:build preview
-
 // Package harnesscli holds request shortcuts, waiters and text views shared by
 // the preview harness and model-provider commands.
 package harnesscli

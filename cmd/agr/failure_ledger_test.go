@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 type failurePair struct{ command, code string }
@@ -73,13 +77,22 @@ func failureTriggers(t *testing.T) map[failurePair]failureRun {
 		}
 		runs[pair] = run
 	}
-	for _, table := range []map[string]failureTrigger{stableFailureTriggers, previewFailureTriggers} {
+	tables := []map[string]failureTrigger{stableFailureTriggers}
+	if apimeta.ActiveChannel() == apimeta.Preview {
+		tables = append(tables, previewFailureTriggerTable())
+	}
+	for _, table := range tables {
 		for code, trigger := range table {
 			add(failurePair{trigger.command, code}, trigger.run)
 		}
 	}
 	local := func(pair failurePair, args []string, env []string) {
 		add(pair, declaredFailureCLITrigger(pair.command, cliInvocation{args: commandArgs(pair.command, args...), env: env}).run)
+	}
+	if apimeta.ActiveChannel() == apimeta.Preview {
+		for pair, args := range previewExtraFailureArgs {
+			local(pair, args, fakeCloudCredentials)
+		}
 	}
 	for pair, args := range extraFailureArgs {
 		local(pair, args, fakeCloudCredentials)
@@ -110,8 +123,14 @@ func failureTriggers(t *testing.T) map[failurePair]failureRun {
 	return runs
 }
 
+func TestFailureLedger(t *testing.T) { testchannel.Both(t, testFailureLedger) }
+
 func testFailureLedger(t *testing.T) {
-	if err := checkFailureLedger(loadFailureCatalog(t), failureTriggers(t), failureBoundaries); err != nil {
+	boundaries := failureBoundaries
+	if apimeta.ActiveChannel() == apimeta.Preview {
+		boundaries = slices.Concat(boundaries, previewFailureBoundaries)
+	}
+	if err := checkFailureLedger(loadFailureCatalog(t), failureTriggers(t), boundaries); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -172,5 +191,37 @@ func TestFailureLedgerRejectsMisattribution(t *testing.T) {
 	err := checkFailureLedger(catalog, failureTriggers(t), failureBoundaries)
 	if err == nil || !strings.Contains(err.Error(), "config.path PORT_IN_USE") {
 		t.Fatalf("expected rejection of misdeclared PORT_IN_USE, got %v", err)
+	}
+}
+
+func TestRuntimeChannelFailures(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		args []string
+		code string
+		hint bool
+	}{
+		{"0", []string{"harness", "list"}, "INVALID_USAGE", true},
+		{"0", []string{"volume", "list"}, "INVALID_USAGE", true},
+		{"1", []string{"--preview=false", "model-provider", "list"}, "INVALID_USAGE", true},
+		{"0", []string{"help", "harness", "web"}, "INVALID_USAGE", true},
+		{"0", []string{"schema", "volume.list"}, "INVALID_USAGE", true},
+		{"0", []string{"instance", "update", "ins-1", "--keepalive-configuration", "{}"}, "INVALID_USAGE", true},
+		{"0", []string{"instance", "update", "ins-1", "--request", `{"AutoPause":false}`}, "INVALID_REQUEST_JSON", true},
+		{"0", []string{"instance", "update", "ins-1", "--request", `{"FutureTypo":false}`}, "INVALID_REQUEST_JSON", false},
+		{"0", []string{"tool", "fork", "sdt-1", "--auto-pause"}, "INVALID_USAGE", true},
+		{"0", []string{"instance", "update", "ins-1", "--typo"}, "INVALID_USAGE", false},
+		{"0", []string{"instance", "code", "run", "x", "-c", "--preview"}, "INVALID_USAGE", false},
+		{"bogus", []string{"version"}, "INVALID_CONFIG", true},
+		{"bogus", []string{"schema"}, "INVALID_CONFIG", true},
+		{"bogus", []string{"--help"}, "INVALID_CONFIG", true},
+		{"0", []string{"version", "--preview=bogus"}, "INVALID_USAGE", false},
+	} {
+		inv := cliInvocation{args: append(tc.args, "-o", "json"), env: []string{"AGR_PREVIEW=" + tc.env}}
+		code, exit, stdout, stderr := runObservedFailureCapture(t, inv)
+		var envelope struct{ Failure struct{ Hint string } }
+		if err := json.Unmarshal([]byte(stdout), &envelope); err != nil || exit != 2 || code != tc.code || stderr != "" || strings.Contains(envelope.Failure.Hint, "AGR_PREVIEW=1") != tc.hint {
+			t.Errorf("%v: exit=%d stdout=%s stderr=%s", inv.args, exit, stdout, stderr)
+		}
 	}
 }

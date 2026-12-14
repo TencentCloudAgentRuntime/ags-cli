@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (
@@ -12,7 +10,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -58,7 +55,7 @@ func proxyWithRuntime(injected Runtime) command.Def {
 		}, harnesscli.DeploymentFailureCodes()...),
 	}
 	return command.Def{
-		Spec: spec, Groups: apicli.GroupsFor("harness"), Source: command.SourceWorkflow,
+		Spec: spec, Groups: harnesscli.Groups("harness"), Source: command.SourceWorkflow,
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			client, err := harnesscli.NewClient(deps, spec.ID)

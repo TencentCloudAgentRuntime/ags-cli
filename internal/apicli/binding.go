@@ -31,7 +31,7 @@ func BindingIn(catalog *apimeta.Catalog, id string) command.APIBinding {
 			Args: binding.Args, SupportsJSON: true,
 			Output: command.OutputSpec{DataType: action.Response, Description: binding.Output, Effects: binding.Effects},
 		},
-		Groups: groupsIn(catalog, path[:len(path)-1]...),
+		Groups: GroupsIn(catalog, path[:len(path)-1]...),
 		Action: action.Action, RequestType: action.Request, ResponseType: action.Response,
 		Fields:             binding.Fields,
 		DisableRequestFlag: len(binding.Fields)+len(binding.Excluded) == 0,
@@ -40,10 +40,10 @@ func BindingIn(catalog *apimeta.Catalog, id string) command.APIBinding {
 
 // GroupsFor resolves the parent chain shared by API commands and workflows.
 func GroupsFor(path ...string) []command.GroupSpec {
-	return groupsIn(apimeta.Get(), path...)
+	return GroupsIn(apimeta.Get(), path...)
 }
 
-func groupsIn(catalog *apimeta.Catalog, path ...string) []command.GroupSpec {
+func GroupsIn(catalog *apimeta.Catalog, path ...string) []command.GroupSpec {
 	groups := make([]command.GroupSpec, len(path))
 	for i := range path {
 		id := strings.Join(path[:i+1], ".")

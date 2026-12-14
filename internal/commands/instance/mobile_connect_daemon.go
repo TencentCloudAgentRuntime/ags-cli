@@ -41,9 +41,12 @@ func startTunnelDaemon(ctx context.Context, deps command.Deps, instanceID string
 // NewTunnelCommand forwards the parent invocation to the background tunnel.
 func NewTunnelCommand(path string, deps command.Deps, instanceID string, port int) *exec.Cmd {
 	g := deps.Globals
-	// An explicit value, including false, keeps an inherited AGR_DEBUG from
-	// overriding the parent's effective setting.
-	args := []string{"instance", "mobile", "tunnel", instanceID, "--daemon", fmt.Sprintf("--port=%d", port), fmt.Sprintf("--debug=%t", g.Debug)}
+	// Forward both values explicitly so inherited AGR_DEBUG and AGR_PREVIEW
+	// cannot override a false flag on the parent.
+	args := []string{
+		"instance", "mobile", "tunnel", instanceID, "--daemon", fmt.Sprintf("--port=%d", port),
+		fmt.Sprintf("--debug=%t", g.Debug), fmt.Sprintf("--preview=%t", g.Preview),
+	}
 	for _, flag := range []struct{ name, value string }{
 		{"--config", g.ConfigFile}, {"--region", g.Region}, {"--domain", g.Domain},
 	} {

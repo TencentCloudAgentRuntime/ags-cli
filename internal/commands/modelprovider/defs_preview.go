@@ -1,5 +1,3 @@
-//go:build preview
-
 package modelprovider
 
 import "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"

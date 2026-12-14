@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (

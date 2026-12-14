@@ -6,9 +6,14 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func TestForkCopiesSandboxConfiguration(t *testing.T) {
+	testchannel.Both(t, testForkCopiesSandboxConfiguration)
+}
+
+func testForkCopiesSandboxConfiguration(t *testing.T) {
 	cp := &fakeForkControlPlane{sourceTool: previewSourceTool("sdt-source")}
 	runFork(t, cp, command.Request{
 		Args: []string{"sdt-source"},
@@ -16,7 +21,7 @@ func TestForkCopiesSandboxConfiguration(t *testing.T) {
 			"tool-name": {Name: "tool-name", Type: command.FlagString, String: "copy", Changed: true},
 		},
 	})
-	if apimeta.BuildChannel != apimeta.Preview {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		for _, name := range []string{"KeepaliveConfiguration", "AutoPause", "AutoResume"} {
 			if _, ok := cp.request[name]; ok {
 				t.Fatalf("stable fork must not copy %s: %#v", name, cp.request)
@@ -37,6 +42,10 @@ func TestForkCopiesSandboxConfiguration(t *testing.T) {
 }
 
 func TestForkOverridesSandboxConfiguration(t *testing.T) {
+	testchannel.Both(t, testForkOverridesSandboxConfiguration)
+}
+
+func testForkOverridesSandboxConfiguration(t *testing.T) {
 	cp := &fakeForkControlPlane{sourceTool: previewSourceTool("sdt-source")}
 	runFork(t, cp, command.Request{
 		Args: []string{"sdt-source"},
@@ -46,7 +55,7 @@ func TestForkOverridesSandboxConfiguration(t *testing.T) {
 			"auto-pause":              {Name: "auto-pause", Type: command.FlagBool, Bool: false, Changed: true},
 		},
 	})
-	if apimeta.BuildChannel != apimeta.Preview {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		return
 	}
 	configuration, ok := cp.request["KeepaliveConfiguration"].(map[string]any)

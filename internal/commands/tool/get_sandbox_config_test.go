@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func previewTool(t *testing.T) apivalue.Object {
@@ -26,6 +27,10 @@ func previewTool(t *testing.T) apivalue.Object {
 }
 
 func TestResultPreservesKeepaliveAndLogFormat(t *testing.T) {
+	testchannel.Both(t, testResultPreservesKeepaliveAndLogFormat)
+}
+
+func testResultPreservesKeepaliveAndLogFormat(t *testing.T) {
 	result := getResult(previewTool(t))
 	data, _ := result.Data.(map[string]any)
 	if value, ok := data["AutoPause"]; !ok || value != false {
@@ -45,7 +50,7 @@ func TestResultPreservesKeepaliveAndLogFormat(t *testing.T) {
 
 	var text bytes.Buffer
 	result.Text(&text)
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		for _, fragment := range []string{"KeepaliveMode:", "MIXED", "KeepaliveTimeout:", "600s", "AutoPause:", "false", "LogConfiguration.ContentFormat:", "auto"} {
 			if !strings.Contains(text.String(), fragment) {
 				t.Fatalf("text output is missing %q:\n%s", fragment, text.String())

@@ -17,9 +17,12 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+
 	"connectrpc.com/connect"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -44,7 +47,7 @@ import (
 //     flags. One lane case is generated per catalog command that matches the
 //     lane's precondition, so the sweep always tracks the registry.
 //   - The per-code trigger tables (stableFailureTriggers, and
-//     previewFailureTriggers from the preview build) cover codes that need a
+//     previewFailureTriggerTable in preview mode) cover codes that need a
 //     specific command, argument, local file state, or faked dependency.
 //
 // The ledger checks every (command, code) pair in both directions. Only
@@ -56,9 +59,6 @@ type failureTrigger struct {
 	command string
 	run     func(t *testing.T) string
 }
-
-// previewFailureTriggers is populated by init() in schema_failures_trigger_preview_test.go.
-var previewFailureTriggers = map[string]failureTrigger{}
 
 // ── helper process ────────────────────────────────────────────────────────
 
@@ -89,6 +89,7 @@ func isolatedSubprocessEnv(home string) []string {
 		"PATH=" + os.Getenv("PATH"),
 		"GORACE=atexit_sleep_ms=0",
 		"AGR_NON_INTERACTIVE=1",
+		testchannel.Env(),
 		"AGR_CLOUD_ENDPOINT=" + closedLoopbackEndpoint,
 	}
 }
@@ -100,6 +101,10 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	}
 	if os.Getenv(remoteCodeFailureFixtureEnv) == "1" {
 		installRemoteCodeFailureFixture(t)
+	}
+	// Custom transports bypass main, but still need the selected catalog.
+	if os.Getenv("AGR_PREVIEW") == "1" {
+		apimeta.UseChannel(t, apimeta.Preview)
 	}
 	attach := attachCommands
 	if fixture := os.Getenv(execFailureFixtureEnv); fixture != "" {
@@ -251,26 +256,13 @@ type failureCatalogCommand struct {
 	Failures []string `json:"Failures"`
 }
 
-var schemaCatalogOnce struct {
-	once struct {
-		commands []failureCatalogCommand
-		err      error
-	}
-}
-
-// loadFailureCatalog reads the whole command catalog from the attached root
-// command. The catalog is the single source of truth for which commands exist
-// and which failure codes they declare.
 func loadFailureCatalog(t *testing.T) []failureCatalogCommand {
 	t.Helper()
-	if schemaCatalogOnce.once.commands == nil && schemaCatalogOnce.once.err == nil {
-		out := runSchemaOnly(t)
-		schemaCatalogOnce.once.commands, schemaCatalogOnce.once.err = parseFailureCatalog(out)
+	commands, err := parseFailureCatalog(runSchemaOnly(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if schemaCatalogOnce.once.err != nil {
-		t.Fatalf("load schema catalog: %v", schemaCatalogOnce.once.err)
-	}
-	return schemaCatalogOnce.once.commands
+	return commands
 }
 
 // runSchemaOnly re-executes the CLI once to print `schema -o json`.
@@ -824,14 +816,10 @@ var requestPropertyValueOverrides = map[string]any{
 
 func ruleLaneKey(code, command string) string { return code + "/" + command }
 
-// TestDeclaredFailures is the only entry point for both invariants in this
-// file, so a single -run selector covers the whole surface and each invariant
-// runs exactly once. The subtests are unexported helpers on purpose: a
-// top-level TestDeclaredFailures* function would also match -run
-// TestDeclaredFailures and execute the whole sweep a second time.
+// TestDeclaredFailures triggers each channel's failures. TestFailureLedger
+// separately checks that all declared command/code pairs are accounted for.
 func TestDeclaredFailures(t *testing.T) {
-	t.Run("AreTriggerable", testDeclaredFailuresAreTriggerable)
-	t.Run("Ledger", testFailureLedger)
+	testchannel.Both(t, testDeclaredFailuresAreTriggerable)
 }
 
 func TestNestedMidPathHelp(t *testing.T) {

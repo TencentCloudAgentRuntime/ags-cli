@@ -18,6 +18,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 type fakeForkControlPlane struct {
@@ -114,6 +115,10 @@ func TestForkWaitReportsForkedToolIsolatedAsUnavailable(t *testing.T) {
 }
 
 func TestForkCopiesCreateCapableFields(t *testing.T) {
+	testchannel.Both(t, testForkCopiesCreateCapableFields)
+}
+
+func testForkCopiesCreateCapableFields(t *testing.T) {
 	source := previewSourceTool("sdt-source")
 	cp := &fakeForkControlPlane{sourceTool: source}
 	runFork(t, cp, command.Request{
@@ -629,7 +634,7 @@ func forkInheritedCreateRequest() map[string]any {
 	}
 	// The preview contract adds the keepalive members and ContentFormat; the
 	// stable contract has neither, so an expectation for them would be stale.
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		inherited["LogConfiguration"] = map[string]any{
 			"LogSources":    map[string]any{"Files": []any{"/logs/app.log"}},
 			"ContentFormat": "auto",

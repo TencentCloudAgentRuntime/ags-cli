@@ -15,6 +15,13 @@ func (s *Spec) ValidateRequest(action string, payload map[string]any) error {
 	return validateRequest(s.Object, action, a.Input, ok, payload)
 }
 
+// UnknownFieldError identifies the exact nested member rejected by validation.
+type UnknownFieldError struct{ Object, Name, Path string }
+
+func (e *UnknownFieldError) Error() string {
+	return fmt.Sprintf("%s.%s: unknown field in current channel", e.Path, e.Name)
+}
+
 type objectLookup func(string) *Object
 
 func validateRequest(s objectLookup, action, request string, ok bool, payload map[string]any) error {
@@ -68,7 +75,7 @@ func (s objectLookup) validateValue(kind, member string, value any, path string)
 		for name, v := range object {
 			field, ok := fields[name]
 			if !ok {
-				return fmt.Errorf("%s.%s: unknown field in current channel", path, name)
+				return &UnknownFieldError{Object: member, Name: name, Path: path}
 			}
 			if err := s.validateValue(field.Type, field.Member, v, path+"."+name); err != nil {
 				return err

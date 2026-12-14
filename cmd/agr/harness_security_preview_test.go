@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -9,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func diagnosticMCP(value string) []any {
@@ -24,6 +24,7 @@ func diagnosticMCP(value string) []any {
 }
 
 func TestHarnessMCPDiagnosticRedaction(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, format := range []string{"json", "text"} {
 		for _, command := range []string{"status", "diff"} {
 			t.Run(command+"/"+format, func(t *testing.T) {
@@ -89,6 +90,7 @@ func TestHarnessMCPDiagnosticRedaction(t *testing.T) {
 }
 
 func TestHarnessPlaintextMCPHeaderWarning(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	const secret = "warning-secret-value"
 	for _, command := range []string{"create", "update"} {
 		for _, format := range []string{"json", "text"} {
@@ -132,6 +134,7 @@ func TestHarnessPlaintextMCPHeaderWarning(t *testing.T) {
 }
 
 func TestHarnessMCPHeaderWarningInputSources(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	const secret = "input-source-secret"
 	for _, flag := range []string{"mcp-servers", "request"} {
 		for _, source := range []string{"inline", "file", "stdin", "dry-run"} {

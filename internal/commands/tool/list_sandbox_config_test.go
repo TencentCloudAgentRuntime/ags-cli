@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func previewToolResponse(t *testing.T) apivalue.Object {
@@ -29,6 +30,10 @@ func previewToolResponse(t *testing.T) apivalue.Object {
 }
 
 func TestToolListPreservesKeepaliveAndLogFormat(t *testing.T) {
+	testchannel.Both(t, testToolListPreservesKeepaliveAndLogFormat)
+}
+
+func testToolListPreservesKeepaliveAndLogFormat(t *testing.T) {
 	result, err := toolListResult(previewToolResponse(t), 0, nil, &command.Result{})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +57,7 @@ func TestToolListPreservesKeepaliveAndLogFormat(t *testing.T) {
 
 	var text bytes.Buffer
 	result.Text(&text)
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		if !strings.Contains(text.String(), "LOG FORMAT") || !strings.Contains(text.String(), "KEEPALIVE MODE") {
 			t.Fatalf("preview table is missing the configuration columns:\n%s", text.String())
 		}
@@ -67,6 +72,10 @@ func TestToolListPreservesKeepaliveAndLogFormat(t *testing.T) {
 }
 
 func TestToolListRendersMissingConfigurationAsDash(t *testing.T) {
+	testchannel.Both(t, testToolListRendersMissingConfigurationAsDash)
+}
+
+func testToolListRendersMissingConfigurationAsDash(t *testing.T) {
 	response := apivalue.Object{
 		"SandboxToolSet": []any{map[string]any{"ToolId": "sdt-preview", "Status": "ACTIVE"}},
 		"TotalCount":     json.Number("1"),
@@ -77,7 +86,7 @@ func TestToolListRendersMissingConfigurationAsDash(t *testing.T) {
 	}
 	var text bytes.Buffer
 	result.Text(&text)
-	if apimeta.BuildChannel != apimeta.Preview {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		return
 	}
 	// One dash per missing configuration cell.

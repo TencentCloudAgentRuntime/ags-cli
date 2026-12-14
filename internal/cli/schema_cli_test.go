@@ -13,9 +13,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // The schema contract is only observable through the assembled CLI, so these
@@ -39,6 +41,9 @@ func TestSchemaCLIHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
+	ch, err := cli.ResolveChannel(os.Args[1:], os.Getenv)
+	cli.SetPreviewError(err)
+	apimeta.SetActiveChannel(ch)
 	registry, err := commands.Registry()
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
@@ -68,7 +73,7 @@ func runSchemaCLIWithEnv(t *testing.T, home string, extra []string, args ...stri
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestSchemaCLIHelper$", "--"}, args...)...)
 	cmd.Env = append(isolatedEnv(),
-		schemaHelperEnv+"=1",
+		schemaHelperEnv+"=1", testchannel.Env(),
 		"AGR_NON_INTERACTIVE=1",
 		"HOME="+home,
 		"USERPROFILE="+home,

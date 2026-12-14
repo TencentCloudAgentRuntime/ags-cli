@@ -1,12 +1,9 @@
-//go:build preview
-
 package harness
 
 import (
 	"context"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
@@ -21,7 +18,7 @@ var filters = []harnesscli.FilterFlag{
 
 // listDef wraps DescribeHarnessList with filter shortcuts and --all.
 func listDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.list"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.list"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.FilterFlags(filters)...)
 		spec.Failures = harnesscli.ListFailureCodes()
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {

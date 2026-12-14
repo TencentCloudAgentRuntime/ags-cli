@@ -1,19 +1,16 @@
-//go:build preview
-
 package modelprovider
 
 import (
 	"context"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
 
 // updateDef wraps ModifyModelProvider with source and model shortcuts.
 func updateDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("model-provider.update"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("model-provider.update"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.ProviderFlags(true)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
 		// The surface codes are listed first so their published order stays

@@ -11,6 +11,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -132,6 +134,9 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	if len(args) == 1 {
 		if schema, ok := lookupSchema(cmd.Root(), args[0]); ok {
 			return OK(schema, func(w io.Writer) { renderSchemaText(w, schema) }), nil
+		}
+		if commands.PreviewOnly(args[0]) {
+			return nil, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("unknown command: %s", args[0]), apimeta.PreviewHint)
 		}
 		return nil, fmt.Errorf("unknown command: %s", args[0])
 	}

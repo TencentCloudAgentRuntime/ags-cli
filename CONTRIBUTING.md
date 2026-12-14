@@ -194,8 +194,8 @@ branch and its synchronization workflow have been retired. Normal repository
 review and CI requirements apply; additional patch verification follows the
 change's impact as described above.
 
-The default build is **stable** and uses the unpatched `api.json`, `mapping.yaml`
-and `help.json`. Preview builds use all three corresponding `*.patch.json`
+The default channel is **stable** and uses the unpatched `api.json`, `mapping.yaml`
+and `help.json`. Preview uses all three corresponding `*.patch.json`
 overlays. Keep empty overlays as `[]`; missing files fail validation. Official
 fields entering the base are available to stable immediately. `agr api call`
 remains an explicit raw passthrough, outside resource-command validation.
@@ -204,17 +204,19 @@ remains an explicit raw passthrough, outside resource-command validation.
 go run ./cmd/internal/apipatch check-all
 go run ./cmd/internal/cobragen          # generates both projections; removes stale generated variants
 go run ./cmd/internal/cobragen check
-go build -o /tmp/agr-stable ./cmd/agr
-go build -tags=preview -o /tmp/agr-preview ./cmd/agr
+go build -o /tmp/agr ./cmd/agr
+/tmp/agr version
+/tmp/agr --preview version
 go run ./cmd/internal/apigen --channel preview coverage
-GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
+go test ./cmd/... ./internal/... ./tests/integ
 go test ./tests/channels               # nonempty overlays, local fake-credential HTTP only
 ```
 
-`cobragen` emits shared API metadata and mutually exclusive `!preview` and
-`preview` tables in `internal/apimeta`. Handwritten preview code and its tests
-must use `//go:build preview`. Register preview-only workflows as `command.Def`
-values through the domain's `Defs()` and `internal/commands/registry_preview.go`.
+`cobragen` emits shared API metadata and both channel indexes in
+`internal/apimeta`. Use `--preview` or `AGR_PREVIEW=1` to enable preview commands
+and fields. An explicit `--preview=false` overrides the environment. Register
+preview-only workflows as `command.Def` values through the domain's `Defs()`
+and `previewCommands()` in `internal/commands/registry.go`.
 Preview must retain all stable command paths. A handwritten definition overrides
 the mapped API command with the same ID.
 
@@ -226,10 +228,8 @@ outputs. New workflow-only API contracts belong in `internal/apimeta/workflow.go
 not the official snapshot. Both channels use signed JSON transport for all
 control-plane calls, including after promotion.
 
-Release tags are `vX.Y.Z` for stable and `vX.Y.Z-preview.N` for preview. The
-release pipeline selects the corresponding build tag and verifies `version`'s
-`Channel`; a formal version stamped on the wrong projection is rejected.
-Source installation of preview requires `go install -tags=preview github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr@vX.Y.Z-preview.N`.
+Release tags are `vX.Y.Z` for stable and `vX.Y.Z-preview.N` for preview. Run
+`agr version` to check the active runtime channel for either release.
 Record each stable/preview version in both `CHANGELOG.md` and `CHANGELOG-zh.md`.
 
 ## Coding Guidelines

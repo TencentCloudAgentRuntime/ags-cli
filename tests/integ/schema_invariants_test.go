@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 type schemaCatalogSnapshot struct {
@@ -70,6 +71,10 @@ const clientTokenProperty = "ClientToken"
 // reported Idempotency must agree. withIdempotencyHint reads Idempotency, so a
 // drifting command silently drops the "retry with --client-token" hint.
 func TestSchema_ClientTokenIdempotency(t *testing.T) {
+	testchannel.Both(t, testSchemaClientTokenIdempotency)
+}
+
+func testSchemaClientTokenIdempotency(t *testing.T) {
 	apiCatalog := apimeta.Get()
 	contractAccepts := map[string]bool{}
 	for mapped := range apiCatalog.Actions() {
@@ -86,7 +91,7 @@ func TestSchema_ClientTokenIdempotency(t *testing.T) {
 		t.Fatal("no mapped command accepts ClientToken; the invariant would be vacuous")
 	}
 
-	r := run(t, "schema", "-o", "json")
+	r := execAgr(t, append(credentialFreeEnv(t.TempDir()), testchannel.Env()), "schema", "-o", "json")
 	if r.exitCode != 0 {
 		t.Fatalf("exit code = %d\nstderr: %s\nstdout: %s", r.exitCode, r.stderr, r.stdout)
 	}
@@ -265,13 +270,17 @@ func apiFieldExclusionCommandIssues(seenAPICommands map[string]bool, exclusions 
 }
 
 func TestSchema_RegistryInvariants(t *testing.T) {
+	testchannel.Both(t, testSchemaRegistryInvariants)
+}
+
+func testSchemaRegistryInvariants(t *testing.T) {
 	registry, err := commands.Registry()
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
 	descriptors := registry.Defs()
 
-	r := run(t, "schema", "-o", "json")
+	r := execAgr(t, append(credentialFreeEnv(t.TempDir()), testchannel.Env()), "schema", "-o", "json")
 	if r.exitCode != 0 {
 		t.Fatalf("exit code = %d\nstderr: %s\nstdout: %s", r.exitCode, r.stderr, r.stdout)
 	}

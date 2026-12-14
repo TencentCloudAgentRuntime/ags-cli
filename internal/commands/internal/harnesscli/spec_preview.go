@@ -1,5 +1,3 @@
-//go:build preview
-
 package harnesscli
 
 import (
@@ -185,7 +183,7 @@ func mergeInitialization(req command.Request, request map[string]any) error {
 	}
 	// Validate the original value before merging: the final wire validator
 	// cannot see malformed fields that the shortcuts have already replaced.
-	catalog := apimeta.Get()
+	catalog := apimeta.ForChannel(apimeta.Preview)
 	if err := catalog.ValidateRequest("CreateHarness", map[string]any{"InitializeConfiguration": init}); err != nil {
 		return output.NewUsageError("INVALID_JSON_FLAG", err.Error(), "Provide --initialize-configuration matching the installed API contract.")
 	}

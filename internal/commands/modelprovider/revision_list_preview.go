@@ -1,19 +1,16 @@
-//go:build preview
-
 package modelprovider
 
 import (
 	"context"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
 
 // revisionListDef renders model provider revision history.
 func revisionListDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("model-provider.revision.list"), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
+	return harnesscli.Mixed(harnesscli.Binding("model-provider.revision.list"), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(req)
 		if err != nil {
 			return nil, err

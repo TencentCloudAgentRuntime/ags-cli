@@ -13,6 +13,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 )
 
@@ -1479,6 +1480,7 @@ func characterizationCommand(t *testing.T, mode string, args ...string) *exec.Cm
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=TestCharacterizationHelperProcess", "--"}, args...)...)
 	home := t.TempDir()
 	cmd.Env = append(isolatedCharacterizationEnv(),
+		testchannel.Env(),
 		"AGR_CHARACTERIZATION_HELPER="+mode,
 		"HOME="+home,
 		"USERPROFILE="+home,
@@ -1560,6 +1562,7 @@ func TestCharacterizationHelperProcess(t *testing.T) {
 	}
 	ios := &iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr}
 	cli.SetIOStreams(ios)
+	os.Args = append([]string{"agr"}, args...)
 	if err := attachCommands(); err != nil {
 		_, _ = os.Stderr.WriteString(err.Error() + "\n")
 		os.Exit(1)
@@ -1567,7 +1570,6 @@ func TestCharacterizationHelperProcess(t *testing.T) {
 	if mode == "execute" {
 		// Run the shipped Execute path when a test needs pre-parsed global flags,
 		// JSON error envelopes and production exit codes.
-		os.Args = append([]string{"agr"}, args...)
 		cli.Execute()
 		os.Exit(0)
 	}

@@ -8,12 +8,13 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func loadInputs(t *testing.T) *apimetapatch.Contract {
 	t.Helper()
 	root := filepath.Join("..", "..")
-	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +22,10 @@ func loadInputs(t *testing.T) *apimetapatch.Contract {
 }
 
 func TestGenerate_FlagsContainBaseLongFlags(t *testing.T) {
+	testchannel.Both(t, testGenerate_FlagsContainBaseLongFlags)
+}
+
+func testGenerate_FlagsContainBaseLongFlags(t *testing.T) {
 	contract := loadInputs(t)
 	flags := apimeta.BuildFlags(contract.Spec, contract.Mapping, contract.Help)
 	have := map[string]bool{}
@@ -46,6 +51,10 @@ func TestGenerate_FlagsContainBaseLongFlags(t *testing.T) {
 }
 
 func TestSpecIncludesLatestStorageContract(t *testing.T) {
+	testchannel.Both(t, testSpecIncludesLatestStorageContract)
+}
+
+func testSpecIncludesLatestStorageContract(t *testing.T) {
 	spec := loadInputs(t).Spec
 	tests := []struct {
 		object string
@@ -80,6 +89,10 @@ func TestSpecIncludesLatestStorageContract(t *testing.T) {
 }
 
 func TestGenerate_CoverageMatchesMappingStats(t *testing.T) {
+	testchannel.Both(t, testGenerate_CoverageMatchesMappingStats)
+}
+
+func testGenerate_CoverageMatchesMappingStats(t *testing.T) {
 	contract := loadInputs(t)
 	spec, mapping := contract.Spec, contract.Mapping
 	rep := apimeta.BuildCoverage(spec, mapping)
@@ -112,6 +125,10 @@ func TestCatalogIncludesRawOnlyReason(t *testing.T) {
 // Start from the disk contract, so a missing action, nested member, or entire
 // request type cannot disappear from both the binding and its validation.
 func TestCatalogMatchesDiskRequests(t *testing.T) {
+	testchannel.Both(t, testCatalogMatchesDiskRequests)
+}
+
+func testCatalogMatchesDiskRequests(t *testing.T) {
 	contract := loadInputs(t)
 	c := apimeta.Get()
 	seen := map[string]bool{}

@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 )
 
@@ -19,6 +20,10 @@ func contractRoot() *cobra.Command {
 }
 
 func TestContract_GeneratedFlagsArePresentOnCobraCommands(t *testing.T) {
+	testchannel.Isolated(t, testContract_GeneratedFlagsArePresentOnCobraCommands)
+}
+
+func testContract_GeneratedFlagsArePresentOnCobraCommands(t *testing.T) {
 	for _, f := range loadGeneratedFlags(t) {
 		if f.Positional || f.Excluded {
 			continue
@@ -40,6 +45,10 @@ func TestContract_GeneratedFlagsArePresentOnCobraCommands(t *testing.T) {
 }
 
 func TestContract_GeneratedFlagTypesMatchCobraTypes(t *testing.T) {
+	testchannel.Isolated(t, testContract_GeneratedFlagTypesMatchCobraTypes)
+}
+
+func testContract_GeneratedFlagTypesMatchCobraTypes(t *testing.T) {
 	for _, f := range loadGeneratedFlags(t) {
 		if f.Positional || f.Excluded {
 			continue
@@ -66,8 +75,12 @@ func TestContract_GeneratedFlagTypesMatchCobraTypes(t *testing.T) {
 }
 
 func TestContract_RequestFlagOnEveryMappedRequestCommand(t *testing.T) {
+	testchannel.Isolated(t, testContract_RequestFlagOnEveryMappedRequestCommand)
+}
+
+func testContract_RequestFlagOnEveryMappedRequestCommand(t *testing.T) {
 	root := filepath.Join("..", "..", "api", "ags", "v20250920")
-	contract, err := apimetapatch.LoadContract(root, apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(root, apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +135,7 @@ func expectedCobraType(f apimeta.FieldFlag) (string, bool) {
 func loadGeneratedFlags(t *testing.T) []apimeta.FieldFlag {
 	t.Helper()
 	root := filepath.Join("..", "..", "api", "ags", "v20250920")
-	contract, err := apimetapatch.LoadContract(root, apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(root, apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}

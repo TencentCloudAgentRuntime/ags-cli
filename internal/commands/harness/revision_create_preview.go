@@ -1,5 +1,3 @@
-//go:build preview
-
 package harness
 
 import (
@@ -8,7 +6,6 @@ import (
 	"io"
 	"slices"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
@@ -17,7 +14,7 @@ import (
 
 // revisionCreateDef wraps CreateHarnessRevision with an optional publish step.
 func revisionCreateDef() command.Def {
-	return harnesscli.Mixed(apicli.BindingFor("harness.revision.create"), func(spec *command.Spec) {
+	return harnesscli.Mixed(harnesscli.Binding("harness.revision.create"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags,
 			harnesscli.BoolFlag("publish", "Publish the new revision after creating it"),
 			resourcewait.Flag(),
@@ -57,7 +54,7 @@ func runRevisionCreate(ctx context.Context, req command.Request, env harnesscli.
 		}
 		return result, nil
 	}
-	published, err := publishRevision(ctx, req, env.WithAPI(apicli.BindingFor("harness.revision.publish")), harnessID, number)
+	published, err := publishRevision(ctx, req, env.WithAPI(harnesscli.Binding("harness.revision.publish")), harnessID, number)
 	if err != nil {
 		// The create step is not rolled back; keep the new number visible.
 		return nil, harnesscli.WithCreated(err, map[string]any{"HarnessId": harnessID, "Revision": number},
