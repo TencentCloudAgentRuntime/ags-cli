@@ -200,6 +200,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
+		output.CheckFailure(commandID, result.Failure)
 		if result.RenderText != nil {
 			result.RenderText(ios.Out)
 		}

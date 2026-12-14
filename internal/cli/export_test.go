@@ -35,11 +35,12 @@ func RegisterRegistrySchemaDescriptorsForTest(descriptors []command.Descriptor) 
 		registrySchemaSeedOrder = prevOrder
 		registrySchemaSeedsByID = prevSeeds
 		registryAPIDescriptors = prevAPI
+		invalidateSchemaCatalog()
 	}
 }
 
-// ExplainCodeForTest looks up explain metadata for a failure code.
-func ExplainCodeForTest(code string) (meaning, kind string, exitCode int) {
-	explained, _ := explainCodeData(normalizeExplainCode(code))
-	return explained.Meaning, explained.Kind, explained.ExitCode
+// ExplainResultForTest uses the same normalization and rendering as agr explain.
+func ExplainResultForTest(code string) *CmdResult {
+	result, _ := explainFn(explainCmd, []string{code})
+	return result
 }

@@ -30,10 +30,10 @@ func TestDebugErrorProcess(t *testing.T) {
 			cause = fmt.Errorf("opening test connection %s: %w", strings.Repeat("错", 3000), cause)
 		}
 		if os.Getenv("AGR_TEST_AUTH_PROSE") == "1" {
-			cause = output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindGenericError, Message: "failed to set authorization: permission denied by policy"})
+			cause = output.NewCLIError(&output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindGenericError, Message: "failed to set authorization: permission denied by policy"})
 		}
 		if os.Getenv("AGR_TEST_PRESERVE") == "1" {
-			cause = output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindGenericError, Message: strings.Repeat("x", 9000) + " Authorization: Bearer private-token-0123456789; upstream returned 403"})
+			cause = output.NewCLIError(&output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindGenericError, Message: strings.Repeat("x", 9000) + " Authorization: Bearer private-token-0123456789; upstream returned 403"})
 		}
 		spec := command.Spec{ID: "diagnostic-test", Path: []string{"diagnostic-test"}, Use: "diagnostic-test", Short: "test", SupportsJSON: route != "text-only"}
 		if mode == "ndjson" {

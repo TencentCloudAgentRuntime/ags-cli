@@ -42,6 +42,7 @@ func buildCLIRegistryCommand(module command.Module, _ command.Deps) (*cobra.Comm
 			if err != nil || result == nil {
 				return err
 			}
+			output.CheckFailure(spec.ID, result.Failure)
 			if result.StreamDone {
 				if result.ExitCode != 0 {
 					return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}

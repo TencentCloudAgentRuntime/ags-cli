@@ -384,6 +384,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		exitWithDebugLog(cliErr.ExitCode)
 	}
 	failure := withIdempotencyHint(cmdID, cliErr.Failure)
+	output.CheckFailure(cmdID, failure)
 	writeFailureText(ios.ErrOut, failure)
 	printUpdateNotice(updateCh)
 	exitWithDebugLog(cliErr.ExitCode)
@@ -746,9 +747,14 @@ func commandSupportsJSON(commandID string) bool {
 	if commandID == "" {
 		return true
 	}
-	for _, schema := range getAllSchemas() {
-		if schema.Name == commandID {
-			return schema.SupportsJson
+	// JSON support comes directly from the spec. Checking one command does
+	// not require enriching every API request schema.
+	if schema, ok := registrySchemaSeedsByID[commandID]; ok {
+		return schema.SupportsJson
+	}
+	for _, desc := range builtinSchemaDescriptors {
+		if desc.Spec.ID == commandID {
+			return desc.Spec.SupportsJSON
 		}
 	}
 	return true

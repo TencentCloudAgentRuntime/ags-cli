@@ -131,7 +131,8 @@ func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 	}
 	root := RootCmd()
 	root.AddCommand(synthetic)
-	t.Cleanup(func() { root.RemoveCommand(synthetic) })
+	invalidateSchemaCatalog()
+	t.Cleanup(func() { root.RemoveCommand(synthetic); invalidateSchemaCatalog() })
 
 	catalog := buildSchemaCatalog(root)
 	schema, ok := catalog.Lookup(root, commandID)

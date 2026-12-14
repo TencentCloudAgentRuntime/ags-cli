@@ -50,7 +50,7 @@ func testBinary(t *testing.T) string {
 			bin += ".exe"
 		}
 		// #nosec G204 -- test-only command with controlled args.
-		args := []string{"build", "-buildvcs=false", "-tags=" + string(apimeta.BuildChannel), "-o", bin, "./cmd/agr"}
+		args := []string{"build", "-buildvcs=false", "-tags=agr_strict_failures," + string(apimeta.BuildChannel), "-o", bin, "./cmd/agr"}
 		cmd := exec.Command("go", args...)
 		cmd.Dir = repoRoot
 		if out, err := cmd.CombinedOutput(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -357,33 +358,29 @@ func TestExplainExitCodeVaries(t *testing.T) {
 		{code: "255", exit: 255, text: "255"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			result := runSchemaCLI(t, "explain", tc.code, "-o", "json")
-			var envelope struct {
-				Data json.RawMessage
-			}
-			if err := decodeEnvelope(t, result, &envelope); err != nil {
-				t.Fatal(err)
-			}
-			var data cli.ExplainData
-			if err := json.Unmarshal(envelope.Data, &data); err != nil {
+			result := explainResult(t, tc.code)
+			data := result.Data.(cli.ExplainData)
+			raw, err := json.Marshal(data)
+			if err != nil {
 				t.Fatal(err)
 			}
 			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(envelope.Data, &fields); err != nil {
+			if err := json.Unmarshal(raw, &fields); err != nil {
 				t.Fatal(err)
 			}
 			_, present := fields["ExitCodeVaries"]
 			if data.ExitCode != tc.exit || data.ExitCodeVaries != tc.varies || present != tc.varies {
-				t.Errorf("agr explain %s JSON = %s, want ExitCode=%d and ExitCodeVaries present and true only when %t", tc.code, envelope.Data, tc.exit, tc.varies)
+				t.Errorf("agr explain %s JSON = %s, want ExitCode=%d and ExitCodeVaries present and true only when %t", tc.code, raw, tc.exit, tc.varies)
 			}
 
-			text := runSchemaCLI(t, "explain", tc.code)
+			var text strings.Builder
+			result.RenderText(&text)
 			want := "exit: " + tc.text + ","
 			if tc.varies {
 				want = "exit: varies (" + tc.text + "),"
 			}
-			if text.exitCode != 0 || len(text.stderr) != 0 || !strings.Contains(string(text.stdout), want) {
-				t.Errorf("agr explain %s: exit=%d stdout=%q stderr=%q, want %q", tc.code, text.exitCode, text.stdout, text.stderr, want)
+			if !strings.Contains(text.String(), want) {
+				t.Errorf("agr explain %s: got %q, want %q", tc.code, text.String(), want)
 			}
 		})
 	}
@@ -410,20 +407,46 @@ func TestExplainCommandFailedAffectedCommandsMatchSchema(t *testing.T) {
 	}
 }
 
-func readExplainData(t *testing.T, code string) cli.ExplainData {
+// Attach only in the process running the structural sweeps. Other test
+// helpers build their own isolated command trees.
+var attachExplainRegistry = sync.OnceValue(func() error {
+	registry, err := commands.Registry()
+	if err != nil {
+		return err
+	}
+	return cli.AttachCommandRegistry(registry)
+})
+
+func explainResult(t *testing.T, code string) *cli.CmdResult {
 	t.Helper()
-	result := runSchemaCLI(t, "explain", code, "-o", "json")
-	if result.exitCode != 0 {
-		t.Fatalf("agr explain %s failed: exit=%d stderr=%q", code, result.exitCode, result.stderr)
-	}
-	var envelope struct {
-		Data cli.ExplainData
-	}
-	if err := decodeEnvelope(t, result, &envelope); err != nil {
+	if err := attachExplainRegistry(); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Data.Code != code || envelope.Data.Meaning == "" || strings.Contains(envelope.Data.Meaning, "not registered") {
-		t.Fatalf("agr explain %s returned no registered explanation: %+v", code, envelope.Data)
+	return cli.ExplainResultForTest(code)
+}
+
+func readExplainData(t *testing.T, code string) cli.ExplainData {
+	t.Helper()
+	data := explainResult(t, code).Data.(cli.ExplainData)
+	if data.Code != code || data.Meaning == "" || strings.Contains(data.Meaning, "not registered") {
+		t.Fatalf("agr explain %s returned no registered explanation: %+v", code, data)
 	}
-	return envelope.Data
+	return data
+}
+
+func TestExplainCacheFollowsDescriptorReplacement(t *testing.T) {
+	before := readExplainData(t, "TOOL_NOT_FOUND").AffectedCommands
+	desc := command.Descriptor{Spec: command.Spec{ID: "tool.get", Path: []string{"tool", "get"}, Failures: []string{"INVALID_TOOL"}}}
+	t.Run("replacement", func(t *testing.T) {
+		t.Cleanup(cli.RegisterRegistrySchemaDescriptorsForTest([]command.Descriptor{desc}))
+		if got := readExplainData(t, "INVALID_TOOL").AffectedCommands; !slices.Equal(got, []string{"tool.get"}) {
+			t.Fatalf("replacement index = %v", got)
+		}
+	})
+	if got := readExplainData(t, "INVALID_TOOL").AffectedCommands; len(got) != 0 {
+		t.Fatalf("stale replacement index = %v", got)
+	}
+	if got := readExplainData(t, "TOOL_NOT_FOUND").AffectedCommands; len(before) == 0 || !slices.Equal(got, before) {
+		t.Fatalf("restored index = %v, want %v", got, before)
+	}
 }

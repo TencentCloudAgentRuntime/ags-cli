@@ -1,5 +1,15 @@
 package output
 
+// FailureCheckForTest is installed once at test startup, before any writes.
+var FailureCheckForTest func(commandID, code string)
+
+// CheckFailure checks the unfiltered command failure in strict test processes.
+func CheckFailure(commandID string, failure *Failure) {
+	if failure != nil && FailureCheckForTest != nil && (failure.sdkCode == "" || failure.sdkCode != failure.Code) {
+		FailureCheckForTest(commandID, failure.Code)
+	}
+}
+
 // Envelope is the unified JSON output for all commands using -o json.
 type Envelope struct {
 	SchemaVersion string      `json:"SchemaVersion"`
@@ -14,6 +24,7 @@ type Envelope struct {
 
 // Failure describes a CLI-level failure.
 type Failure struct {
+	sdkCode   string         // Original pass-through code, never serialized.
 	Code      string         `json:"Code"`
 	Kind      string         `json:"Kind"`
 	Message   string         `json:"Message"`
@@ -21,6 +32,14 @@ type Failure struct {
 	Fix       string         `json:"Fix,omitempty"`
 	Retryable bool           `json:"Retryable"`
 	Details   map[string]any `json:"Details,omitempty"`
+}
+
+// RecordSDKCode preserves provenance for strict tests. A translated code
+// (e.g. CLIENT_TOKEN_CONFLICT) still belongs to the CLI.
+func (f *Failure) RecordSDKCode(original string) {
+	if FailureCheckForTest != nil && f.Code == original {
+		f.sdkCode = original
+	}
 }
 
 // Meta holds envelope metadata.

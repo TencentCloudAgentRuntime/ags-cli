@@ -98,18 +98,6 @@ func RevisionFailureCodes() []string {
 	return []string{"INVALID_REVISION"}
 }
 
-// AllFailureCodes is the union of every code emitted anywhere in this package.
-func AllFailureCodes() []string {
-	return MergeFailureCodes(
-		SpecFailureCodes(), SpecCreateFailureCodes(), SpecUpdateFailureCodes(),
-		ModelRefFailureCodes(), TagFailureCodes(), FileInputFailureCodes(),
-		StdinFailureCodes(), ModelInputFailureCodes(), RequestFlagFailureCodes(),
-		MCPFailureCodes(), ListFailureCodes(), ProviderFailureCodes(),
-		ProviderUpdateFailureCodes(),
-		EndpointFailureCodes(), DeploymentFailureCodes(), MarketFailureCodes(), RevisionFailureCodes(),
-	)
-}
-
 // MergeFailureCodes concatenates ordered code lists and keeps the first
 // occurrence of each code, so a wrapper can compose helper areas that overlap
 // (for example SpecFailureCodes and MCPFailureCodes both declare

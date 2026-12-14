@@ -383,12 +383,26 @@ func TestDebugLogChunkingEquivalence(t *testing.T) {
 	}
 }
 
+func TestDebugLogBytewiseUTF8AndSecret(t *testing.T) {
+	useTestSecrets(t)
+	for _, end := range []string{"", "\nnext\n"} {
+		raw := "长 test-session-token 末" + end
+		chunks := make([]string, len(raw))
+		for i := range len(raw) {
+			chunks[i] = raw[i : i+1]
+		}
+		if got := captureDebugLogChunks(t, chunks); got != "长 [REDACTED] 末"+end {
+			t.Fatalf("bytewise capture = %q", got)
+		}
+	}
+}
+
 func TestDebugLogKeepsLongLinesWhole(t *testing.T) {
 	useTestSecrets(t)
 	long := strings.Repeat("长", 50000) + " test-session-token " + strings.Repeat("x", 200000)
 	for _, raw := range []string{long + "\nnext\n", long} {
 		want := strings.Replace(raw, "test-session-token", "[REDACTED]", 1)
-		for _, size := range []int{1, 7, 4096, len(raw)} {
+		for _, size := range []int{4096, 32 << 10, 150010, len(raw)} {
 			var chunks []string
 			for remaining := raw; remaining != ""; {
 				n := min(size, len(remaining))

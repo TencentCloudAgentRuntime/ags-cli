@@ -13,6 +13,7 @@ import (
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
+	CheckFailure(env.Command, env.Failure)
 	encoder := json.NewEncoder(w)
 
 	if jqExpr == "" {
@@ -67,6 +68,5 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 // RenderEnvelopeToStdout is a convenience for error paths (e.g. root.go)
 // that need to write a failed envelope without going through Wrap.
 func RenderEnvelopeToStdout(env *Envelope) error {
-	encoder := json.NewEncoder(os.Stdout)
-	return encoder.Encode(env)
+	return RenderEnvelope(os.Stdout, env, "")
 }

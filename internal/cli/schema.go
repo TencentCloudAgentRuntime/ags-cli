@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -19,6 +20,7 @@ import (
 const clientTokenProperty = "ClientToken"
 
 func init() {
+	rootCatalog.root = rootCmd
 	schemaCmd.RunE = Wrap("schema", schemaFn)
 	rootCmd.AddCommand(schemaCmd)
 	registerBuiltinSchemaDescriptor(command.Descriptor{
@@ -247,8 +249,10 @@ func renderSchemaText(w io.Writer, s CommandSchema) {
 }
 
 type schemaCatalog struct {
-	Ordered []CommandSchema
-	byName  map[string]CommandSchema
+	Ordered                  []CommandSchema
+	byName                   map[string]CommandSchema
+	byFailure                map[string][]string
+	allCommands, withoutJSON []string
 }
 
 // Lookup resolves a command schema by canonical command ID or visible command
@@ -338,7 +342,34 @@ func getAllSchemas() []CommandSchema {
 	return schemas
 }
 
+// Registration and tree assembly happen before execution. Cache only the
+// process root, keeping the catalog and its inverse index in one snapshot.
+var rootCatalog struct {
+	root *cobra.Command
+	sync.Mutex
+	snapshot *schemaCatalog
+}
+
+func invalidateSchemaCatalog() {
+	rootCatalog.Lock()
+	defer rootCatalog.Unlock()
+	rootCatalog.snapshot = nil
+}
+
 func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
+	if root != rootCatalog.root {
+		return newSchemaCatalog(root)
+	}
+	rootCatalog.Lock()
+	defer rootCatalog.Unlock()
+	if rootCatalog.snapshot == nil {
+		catalog := newSchemaCatalog(root)
+		rootCatalog.snapshot = &catalog
+	}
+	return *rootCatalog.snapshot
+}
+
+func newSchemaCatalog(root *cobra.Command) schemaCatalog {
 	root.InitDefaultHelpCmd()
 	schemas := getAllSchemas()
 	seededByName := map[string]CommandSchema{}
@@ -383,6 +414,31 @@ func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
 		addCommand(helpCmd)
 	}
 
+	catalog.byFailure = make(map[string][]string)
+	for _, s := range catalog.Ordered {
+		if s.Kind == "command" {
+			catalog.allCommands = append(catalog.allCommands, s.Name)
+			if !s.SupportsJson {
+				catalog.withoutJSON = append(catalog.withoutJSON, s.Name)
+			}
+		}
+		for _, code := range s.Failures {
+			catalog.byFailure[code] = append(catalog.byFailure[code], s.Name)
+		}
+		// Compatibility attribution for explain only. These aliases must not
+		// become declarations for strict envelope checks.
+		if s.RequiresAuth {
+			catalog.byFailure["AUTH_FAILED"] = append(catalog.byFailure["AUTH_FAILED"], s.Name)
+		}
+		if slices.Contains(s.Failures, "MISSING_INSTANCE") {
+			catalog.byFailure["INSTANCE_NOT_FOUND"] = append(catalog.byFailure["INSTANCE_NOT_FOUND"], s.Name)
+		}
+	}
+	catalog.allCommands = uniqueSorted(catalog.allCommands)
+	catalog.withoutJSON = uniqueSorted(catalog.withoutJSON)
+	for code, names := range catalog.byFailure {
+		catalog.byFailure[code] = uniqueSorted(names)
+	}
 	return catalog
 }
 
@@ -481,6 +537,7 @@ var (
 )
 
 func registerRegistrySchemaDescriptors(descriptors []command.Descriptor) {
+	defer invalidateSchemaCatalog()
 	registrySchemaSeedOrder = registrySchemaSeedOrder[:0]
 	registrySchemaSeedsByID = map[string]CommandSchema{}
 	registryAPIDescriptors = map[string]apicli.APIDescriptor{}
@@ -509,6 +566,7 @@ func registeredSchemaSeeds() []CommandSchema {
 // internal/cli builds by hand, so built-in commands and registry commands flow
 // through the same schemaFromDescriptor derivation.
 func registerBuiltinSchemaDescriptor(desc command.Descriptor) {
+	defer invalidateSchemaCatalog()
 	builtinSchemaDescriptors = append(builtinSchemaDescriptors, desc)
 }
 

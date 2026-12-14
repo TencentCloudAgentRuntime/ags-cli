@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"net/http"
 	"os"
@@ -59,8 +56,8 @@ import (
 //     previewFailureTriggers from the preview build) cover codes that need a
 //     specific command, argument, local file state, or faked dependency.
 //
-// Every trigger asserts that the catalog command it names really declares the
-// code, and that running the trigger observes exactly that Failure.Code.
+// The ledger checks every (command, code) pair in both directions. Only
+// explicitly named runtime boundaries may lack a trigger in this suite.
 
 // failureTrigger exercises one declared failure code in-process against a real
 // command that declares it, returning the observed Failure.Code.
@@ -843,7 +840,7 @@ func ruleLaneKey(code, command string) string { return code + "/" + command }
 // TestDeclaredFailures and execute the whole sweep a second time.
 func TestDeclaredFailures(t *testing.T) {
 	t.Run("AreTriggerable", testDeclaredFailuresAreTriggerable)
-	t.Run("ExemptionsStayHonest", testDeclaredFailuresExemptionsStayHonest)
+	t.Run("Ledger", testFailureLedger)
 }
 
 func TestNestedMidPathHelp(t *testing.T) {
@@ -1318,24 +1315,13 @@ func TestCredentialEmptyFlagFailures(t *testing.T) {
 	}
 }
 
-// testDeclaredFailuresAreTriggerable proves every failure code the schema
-// declares is observable from a command that declares it.
+// testDeclaredFailuresAreTriggerable runs the ledger's rule and table cases.
 func testDeclaredFailuresAreTriggerable(t *testing.T) {
 	catalog := loadFailureCatalog(t)
-	declared := map[string][]string{}
-	for _, command := range catalog {
-		for _, code := range command.Failures {
-			declared[code] = append(declared[code], command.Name)
-		}
-	}
-	if len(declared) == 0 {
-		t.Fatal("schema catalog declares no failure codes")
-	}
-
-	ruleCovered := map[string]bool{}
 	for _, lane := range declaredFailuresRuleLanes() {
-		lane := lane
 		t.Run("rule/"+lane.code, func(t *testing.T) {
+			// Each rule uses isolated child processes and a read-only catalog.
+			t.Parallel()
 			cases := 0
 			for _, command := range catalog {
 				if !lane.applies(command) {
@@ -1350,12 +1336,7 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					}
 					continue
 				}
-				want := lane.code
-				// A bulk handler may report credential failures in its result.
-				// Exercise it either way so an incorrect declaration is visible.
-				if lane.missingCredentials && !command.declares(lane.code) && command.declares("PARTIAL_DELETE_FAILED") {
-					want = "PARTIAL_DELETE_FAILED"
-				}
+				want := lane.expected(command)
 				if !command.declares(want) {
 					t.Errorf("%s (%s) does not declare %s; the lane precondition and the published schema disagree", command.Name, lane.label, lane.code)
 					if !lane.missingCredentials {
@@ -1395,53 +1376,15 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				}
 			}
 			t.Logf("%s: %d command(s) triggered", lane.code, cases)
-			ruleCovered[lane.code] = true
 		})
 	}
 
-	triggers, conflicts := declaredFailureTriggers()
-	for _, code := range conflicts {
-		t.Errorf("previewFailureTriggers[%s] duplicates a stable trigger; pick a code the stable build does not cover", code)
-	}
-	usedExemptions := map[string]bool{}
-	for _, code := range sortedKeys(declared) {
-		code := code
-		t.Run("table/"+code, func(t *testing.T) {
-			trigger, ok := triggers[code]
-			if !ok {
-				if ruleCovered[code] {
-					return
-				}
-				if exemption, exempt := stableFailureExemptions[code]; exempt {
-					usedExemptions[code] = true
-					t.Logf("declared by %s; exempt: %s", strings.Join(declared[code], ", "), exemption.reason)
-					return
-				}
-				t.Fatalf("declared by %s but no in-process trigger is registered: add a rule lane, a stableFailureTriggers entry, or a reasoned stableFailureExemptions entry",
-					strings.Join(declared[code], ", "))
-			}
-			command, ok := findFailureCatalogCommand(catalog, trigger.command)
-			if !ok {
-				t.Fatalf("trigger command %q is not in the schema catalog", trigger.command)
-			}
-			if !command.declares(code) {
-				t.Fatalf("trigger command %q does not declare %s (declared by %s)", trigger.command, code, strings.Join(declared[code], ", "))
-			}
-			if got := trigger.run(t); got != code {
-				t.Fatalf("trigger for %s via %s observed %s", code, trigger.command, got)
+	for pair, run := range failureTriggers(t) {
+		t.Run("table/"+pair.command+"/"+pair.code, func(t *testing.T) {
+			if got := run(t); got != pair.code {
+				t.Fatalf("observed %s, want %s", got, pair.code)
 			}
 		})
-	}
-
-	for code, trigger := range triggers {
-		if _, ok := declared[code]; !ok {
-			t.Errorf("stableFailureTriggers[%s] (via %s) is stale: no command declares %s", code, trigger.command, code)
-		}
-	}
-	for code := range stableFailureExemptions {
-		if _, declaredNow := declared[code]; !declaredNow {
-			t.Errorf("stableFailureExemptions[%s] is stale: no command declares %s", code, code)
-		}
 	}
 }
 
@@ -1454,20 +1397,11 @@ func findFailureCatalogCommand(commands []failureCatalogCommand, name string) (f
 	return failureCatalogCommand{}, false
 }
 
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 // ── per-code trigger table ────────────────────────────────────────────────
 
 // stableFailureTriggers maps a declared failure code to a real command that
-// declares it and an in-process run that observes the code. Codes covered by
-// declaredFailuresRuleLanes must not be duplicated here.
+// declares it and a run that observes the code. Additional commands sharing
+// the same code are keyed by the full pair in failureTriggers.
 var stableFailureTriggers = map[string]failureTrigger{
 	// ── isolated CLI invocations ─────────────────────────────────────────
 	// Each entry re-executes the real command tree with fake cloud credentials
@@ -1718,335 +1652,14 @@ var stableFailureTriggers = map[string]failureTrigger{
 	}},
 }
 
-// stableFailureExemptions documents declared codes that this file cannot
-// trigger in-process. Every entry must also carry a verifiable claim, checked in
-// TestDeclaredFailuresExemptionsStayHonest, so an exemption cannot silently
-// hide a code that lost its only emitter or gained an unreachable declaration.
-type failureExemption struct {
-	reason string
-	// emitters is the number of production emission sites the reason depends on.
-	emitters int
-}
-
-var stableFailureExemptions = map[string]failureExemption{
-	// Reachable in production, but only from the connect daemon parent, which
-	// spawns a real tunnel child process. TestDaemonFailureProcess in
-	// internal/commands/instance/mobile/connect asserts every one of them.
-	"TUNNEL_START_FAILED":   {reason: "emitted by the connect daemon parent when spawning the tunnel child", emitters: 3},
-	"TUNNEL_EXITED":         {reason: "emitted by the connect daemon parent when the tunnel child exits early", emitters: 1},
-	"TUNNEL_PROTOCOL_ERROR": {reason: "emitted by the connect daemon parent on a malformed readiness frame", emitters: 2},
-	"TUNNEL_READY_TIMEOUT":  {reason: "emitted by the connect daemon parent when tunnel readiness times out", emitters: 1},
-	// The poll timeout lives in internal/commands/internal/resourcewait, which
-	// cmd/agr cannot import (nested internal boundary). The internal command
-	// tests shorten it through resourcewait.OptionsKey.
-	"WAIT_TIMEOUT": {reason: "requires shortening the resourcewait poll timeout, unavailable from cmd/agr", emitters: 1},
-}
-
-// testDeclaredFailuresExemptionsStayHonest re-derives each exemption's claim
-// from the production sources. Every exemption must have a runtime emitter,
-// and a changed emitter count requires reviewing the trigger or exemption.
-func testDeclaredFailuresExemptionsStayHonest(t *testing.T) {
-	counts := countEmissionSites(t, loadProductionSources(t))
-	for code, exemption := range stableFailureExemptions {
-		if exemption.emitters <= 0 {
-			t.Errorf("stableFailureExemptions[%s] must have a runtime emitter", code)
-		}
-		got := counts[code]
-		if got != exemption.emitters {
-			t.Errorf("stableFailureExemptions[%s] claims %d emission site(s) (%s), found %d: %s",
-				code, exemption.emitters, exemption.reason, got, "fix the trigger or the exemption")
-		}
-	}
-}
-
-// loadProductionSources reads every production Go file in the module, keyed by
-// repo-relative path, so the exemption audit never depends on a hand list.
-func loadProductionSources(t *testing.T) map[string]string {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	sources := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			switch entry.Name() {
-			case ".git", "node_modules", "testdata":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		content, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		relative, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return relErr
-		}
-		sources[relative] = string(content)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk production sources: %v", err)
-	}
-	if len(sources) < 100 {
-		t.Fatalf("read only %d production sources", len(sources))
-	}
-	return sources
-}
-
-// countEmissionSites counts failure constructions, code assignments, and calls
-// that pass a code to an error constructor. The AST keeps declaration lists,
-// comments, and comparisons outside those positions.
-func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
-	t.Helper()
-	type packageKey struct{ dir, name string }
-	files := make(map[string]*ast.File, len(sources))
-	packageConsts := map[packageKey]map[string]*ast.ValueSpec{}
-	consts := map[*ast.ValueSpec][]ast.Expr{}
-	for path, content := range sources {
-		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		files[path] = file
-		collectEmissionConstValues(file, consts)
-		key := packageKey{filepath.Dir(path), file.Name.Name}
-		pkg := packageConsts[key]
-		if pkg == nil {
-			pkg = map[string]*ast.ValueSpec{}
-			packageConsts[key] = pkg
-		}
-		for name, object := range file.Scope.Objects {
-			if object.Kind == ast.Con {
-				pkg[name] = object.Decl.(*ast.ValueSpec)
-			}
-		}
-	}
-
-	counts := map[string]int{}
-	for path, file := range files {
-		dir := filepath.Dir(path)
-		pkg := packageConsts[packageKey{dir, file.Name.Name}]
-		outputName := ""
-		for _, imp := range file.Imports {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			if path == "github.com/TencentCloudAgentRuntime/ags-cli/internal/output" {
-				outputName = "output"
-				if imp.Name != nil {
-					outputName = imp.Name.Name
-				}
-				break
-			}
-		}
-		unqualifiedOutput := filepath.ToSlash(dir) == "internal/output" || outputName == "."
-		count := func(expr ast.Expr) {
-			if code := resolveEmissionCode(expr, consts, pkg); code != "" {
-				counts[code]++
-			}
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.CallExpr:
-				name := emissionOutputMember(node.Fun, outputName, unqualifiedOutput)
-				if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "daemonFailure" {
-					name = id.Name
-				}
-				switch name {
-				case "NewUsageError", "NewNotFoundError", "NewAuthError", "NewConflictError", "NewRemoteExecutionError", "daemonFailure":
-					if len(node.Args) > 0 {
-						count(node.Args[0])
-					}
-				}
-			case *ast.CompositeLit:
-				if emissionOutputMember(node.Type, outputName, unqualifiedOutput) != "Failure" {
-					break
-				}
-				for _, element := range node.Elts {
-					if field, ok := element.(*ast.KeyValueExpr); ok {
-						if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Code" {
-							count(field.Value)
-						}
-					}
-				}
-			case *ast.AssignStmt:
-				if node.Tok != token.ASSIGN || len(node.Lhs) != len(node.Rhs) {
-					break
-				}
-				for i, lhs := range node.Lhs {
-					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Code" {
-						count(node.Rhs[i])
-					}
-				}
-			}
-			return true
-		})
-	}
-	return counts
-}
-
-// emissionOutputMember recognizes qualified output members and members used
-// without a qualifier inside the output package.
-func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) string {
-	switch node := ast.Unparen(expr).(type) {
-	case *ast.SelectorExpr:
-		if qualifier, ok := node.X.(*ast.Ident); ok && qualifier.Obj == nil && qualifier.Name == outputName {
-			return node.Sel.Name
-		}
-	case *ast.Ident:
-		if unqualified {
-			return node.Name
-		}
-	}
-	return ""
-}
-
-// collectEmissionConstValues records explicit and inherited initializers for each
-// const spec. Identifier references are resolved to the declaring spec, so a
-// later local shadow cannot change an earlier alias's value.
-func collectEmissionConstValues(file *ast.File, values map[*ast.ValueSpec][]ast.Expr) {
-	ast.Inspect(file, func(node ast.Node) bool {
-		decl, ok := node.(*ast.GenDecl)
-		if !ok || decl.Tok != token.CONST {
-			return true
-		}
-		var initializers []ast.Expr
-		for _, spec := range decl.Specs {
-			value := spec.(*ast.ValueSpec)
-			if len(value.Values) > 0 {
-				initializers = value.Values
-			}
-			values[value] = initializers
-		}
-		return false
-	})
-}
-
-func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr, packageConsts map[string]*ast.ValueSpec) string {
-	seen := map[*ast.Ident]bool{}
-	for {
-		switch value := ast.Unparen(expr).(type) {
-		case *ast.BasicLit:
-			if value.Kind == token.STRING {
-				code, _ := strconv.Unquote(value.Value)
-				return code
-			}
-		case *ast.Ident:
-			if seen[value] {
-				return ""
-			}
-			seen[value] = true
-			var spec *ast.ValueSpec
-			if value.Obj == nil {
-				spec = packageConsts[value.Name]
-			} else {
-				spec, _ = value.Obj.Decl.(*ast.ValueSpec)
-			}
-			expr = nil
-			for i, initializer := range consts[spec] {
-				if i < len(spec.Names) && spec.Names[i].Name == value.Name {
-					expr = initializer
-					break
-				}
-			}
-			continue
-		}
-		return ""
-	}
-}
-
-func TestStringConstAliasesGroupedConst(t *testing.T) {
-	const source = `package sample
-
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-
-const (
-	authCode = "AUTH_FAILED"
-)
-
-var failure = output.Failure{Code: authCode}
-`
-	counts := countEmissionSites(t, map[string]string{"sample.go": source})
-	if got := counts["AUTH_FAILED"]; got != 1 {
-		t.Fatalf("grouped const authCode produced %d emissions, want 1", got)
-	}
-}
-
-func TestCountEmissionSitesGroupedTransitiveConst(t *testing.T) {
-	const source = `package sample
-
-import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-
-const (
-	a = "AUTH_FAILED"
-	b = a
-)
-
-func emit() {
-	%s
-}
-`
-	for _, tc := range []struct {
-		name  string
-		body  string
-		count int
-	}{
-		{"failure literal", `_ = out.NewCLIError(&out.Failure{Code: b})`, 1},
-		{"field assignment", `var failure out.Failure; failure.Code = b`, 1},
-		{"error constructor", `_ = out.NewAuthError(b, "denied", "fix")`, 1},
-		{"declaration and comparison", `var failure out.Failure; _ = []string{b}; _ = failure.Code == b`, 0},
-		{"shadowed alias", `const b = "OTHER"; _ = out.Failure{Code: b}`, 0},
-		{"earlier alias", `const c = b; const b = "OTHER"; _ = out.Failure{Code: c}`, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
-			if got := counts["AUTH_FAILED"]; got != tc.count {
-				t.Fatalf("AUTH_FAILED emissions = %d, want %d", got, tc.count)
-			}
-		})
-	}
-	t.Run("cross-file package const", func(t *testing.T) {
-		counts := countEmissionSites(t, map[string]string{
-			"sample/codes.go": `package sample
-const a = "AUTH_FAILED"
-`,
-			"sample/aliases.go": `package sample
-const (
-	b = a
-	c
-)
-`,
-			"sample/emit.go": `package sample
-import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-func emit() {
-	const earlier = c
-	const c = "OTHER"
-	_ = out.NewAuthError(earlier, "denied", "fix")
-	_ = out.Failure{Code: c}
-}
-func emitLocalVariable() {
-	c := "RUNTIME_CODE"
-	_ = out.Failure{Code: c}
-}
-`,
-			"elsewhere/codes.go": `package sample
-const a = "WRONG_PACKAGE"
-`,
-		})
-		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || len(counts) != 2 {
-			t.Fatalf("emissions = %v, want one each for AUTH_FAILED and OTHER", counts)
-		}
-	})
-}
-
 // declaredFailureCLITrigger builds a table entry that runs one isolated CLI
 // invocation.
 func declaredFailureCLITrigger(command string, invocation cliInvocation) failureTrigger {
 	return failureTrigger{command: command, run: func(t *testing.T) string {
+		path := strings.Split(command, ".")
+		if len(invocation.args) < len(path) || !slices.Equal(invocation.args[:len(path)], path) {
+			t.Fatalf("%s trigger invokes %v", command, invocation.args)
+		}
 		return runObservedFailureCode(t, invocation)
 	}}
 }
@@ -2289,27 +1902,6 @@ func (c invariantWaitControlPlane) GetInstance(context.Context, string) (apivalu
 	return apivalue.Object{"InstanceId": "ins-invariant", "Status": c.status}, nil
 }
 
-// declaredFailureTriggers merges the stable table with the preview extension
-// hook. A code present in both is a conflict, not an override: the preview
-// table exists for codes the stable build cannot cover, so a duplicate means the
-// extension was pointed at the wrong code.
-func declaredFailureTriggers() (map[string]failureTrigger, []string) {
-	out := make(map[string]failureTrigger, len(stableFailureTriggers)+len(previewFailureTriggers))
-	for code, trigger := range stableFailureTriggers {
-		out[code] = trigger
-	}
-	var conflicts []string
-	for code, trigger := range previewFailureTriggers {
-		if _, exists := out[code]; exists {
-			conflicts = append(conflicts, code)
-			continue
-		}
-		out[code] = trigger
-	}
-	slices.Sort(conflicts)
-	return out, conflicts
-}
-
 // ── in-process module triggers ────────────────────────────────────────────
 
 // runModuleFailure builds a real command module with injected dependencies and
@@ -2386,4 +1978,13 @@ func withFakeCloudCredentials(t *testing.T) {
 		config.SetSource("secret_id", previousIDSource)
 		config.SetSource("secret_key", previousKeySource)
 	})
+}
+
+// Debug validates JSON after the source tool has been resolved.
+func runDebugInputFailure(t *testing.T, value string) string {
+	cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "RoleArn": "role"}}
+	return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		"tool-id":  stringFlagValue("tool-id", "sdt-invariant"),
+		"metadata": stringFlagValue("metadata", value),
+	}))
 }
