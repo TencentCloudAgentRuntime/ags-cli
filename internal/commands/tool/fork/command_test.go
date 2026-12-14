@@ -19,7 +19,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
@@ -51,12 +50,12 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 		if status == "" {
 			status = "ACTIVE"
 		}
-		return apivalue.Decode(&ags.SandboxTool{ToolId: &toolID, Status: &status})
+		return apivalue.Object{"ToolId": toolID, "Status": status}, nil
 	}
 	if f.sourceTool != nil {
 		return apivalue.Decode(f.sourceTool)
 	}
-	return apivalue.Decode(sourceTool(toolID))
+	return sourceTool(toolID), nil
 }
 
 func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
@@ -338,9 +337,9 @@ func TestModuleOverridesWAAComputerConfigurationNestedFields(t *testing.T) {
 }
 
 func TestModuleKeepsSourcePersistentWhenFlagOmitted(t *testing.T) {
-	typedSource := sourceTool("sdt-source")
-	cp := &fakeControlPlane{sourceTool: typedSource}
-	*typedSource.Persistent = true
+	source := sourceTool("sdt-source")
+	cp := &fakeControlPlane{sourceTool: source}
+	source["Persistent"] = true
 	runFork(t, cp, command.Request{
 		Args: []string{"sdt-source"},
 		Flags: map[string]command.FlagValue{
@@ -367,10 +366,10 @@ func TestModuleDoesNotCopyClientToken(t *testing.T) {
 
 func TestModuleFiltersInheritedQcsTags(t *testing.T) {
 	source := sourceTool("sdt-source")
-	source.Tags = []*ags.Tag{
-		{Key: strPtr("env"), Value: strPtr("unit")},
-		{Key: strPtr("qcs:project-123"), Value: strPtr("internal")},
-		{Key: strPtr("qcs-region-gz"), Value: strPtr("internal")},
+	source["Tags"] = []apivalue.Object{
+		{"Key": "env", "Value": "unit"},
+		{"Key": "qcs:project-123", "Value": "internal"},
+		{"Key": "qcs-region-gz", "Value": "internal"},
 	}
 	cp := &fakeControlPlane{sourceTool: source}
 	runFork(t, cp, command.Request{
@@ -387,7 +386,7 @@ func TestModuleFiltersInheritedQcsTags(t *testing.T) {
 
 func TestModuleOmitsTagsWhenOnlyInheritedQcsTagsRemain(t *testing.T) {
 	source := sourceTool("sdt-source")
-	source.Tags = []*ags.Tag{{Key: strPtr("qcs:project-123"), Value: strPtr("internal")}}
+	source["Tags"] = []apivalue.Object{{"Key": "qcs:project-123", "Value": "internal"}}
 	cp := &fakeControlPlane{sourceTool: source}
 	runFork(t, cp, command.Request{
 		Args: []string{"sdt-source"},
@@ -477,13 +476,9 @@ func runForkResult(t *testing.T, cp *fakeControlPlane, req command.Request) (*co
 
 // previewSourceTool returns the same source as sourceTool plus the preview-only
 // configuration members, so the derived source-copy policy test covers them in
-// the preview build without changing the typed stable fixture.
+// the preview build without changing the stable fixture.
 func previewSourceTool(id string) map[string]any {
-	tool := sourceTool(id)
-	value, err := apivalue.Decode(tool)
-	if err != nil {
-		panic(err)
-	}
+	value := sourceTool(id)
 	value["KeepaliveConfiguration"] = map[string]any{"KeepaliveMode": "MIXED", "KeepaliveTimeout": "600s"}
 	value["AutoPause"] = false
 	value["AutoResume"] = true
@@ -495,7 +490,7 @@ func previewSourceTool(id string) map[string]any {
 	return map[string]any(value)
 }
 
-func sourceTool(id string) *ags.SandboxTool {
+func sourceTool(id string) apivalue.Object {
 	toolType := "code-interpreter"
 	description := "source description"
 	networkMode := "SANDBOX"
@@ -518,32 +513,28 @@ func sourceTool(id string) *ags.SandboxTool {
 	statusReason := "ready"
 	createTime := "2026-01-01T00:00:00Z"
 	updateTime := "2026-01-02T00:00:00Z"
-	return &ags.SandboxTool{
-		ToolId:                &id,
-		ToolName:              strPtr("source"),
-		ToolType:              &toolType,
-		Status:                &status,
-		Description:           &description,
-		Persistent:            &persistent,
-		DefaultTimeoutSeconds: &timeout,
-		NetworkConfiguration:  &ags.NetworkConfiguration{NetworkMode: &networkMode},
-		Tags:                  []*ags.Tag{{Key: &tagKey, Value: &tagValue}},
-		CreateTime:            &createTime,
-		UpdateTime:            &updateTime,
-		RoleArn:               &roleArn,
-		StorageMounts:         []*ags.StorageMount{{Name: &mountName, MountPath: &mountPath, ReadOnly: &readOnly}},
-		CustomConfiguration:   &ags.CustomConfigurationDetail{Image: &image, ImageRegistryType: &registryType, ImageDigest: &imageDigest, Command: []*string{&commandValue}},
-		ComputerConfiguration: &ags.ComputerConfiguration{
-			WAAConfiguration:     &ags.WAAConfiguration{ImageId: &waaImageID},
-			OSWorldConfiguration: &ags.OSWorldConfiguration{Version: &osWorldVersion},
+	return apivalue.Object{
+		"ToolId":                id,
+		"ToolName":              "source",
+		"ToolType":              toolType,
+		"Status":                status,
+		"Description":           description,
+		"Persistent":            persistent,
+		"DefaultTimeoutSeconds": timeout,
+		"NetworkConfiguration":  apivalue.Object{"NetworkMode": networkMode},
+		"Tags":                  []apivalue.Object{{"Key": tagKey, "Value": tagValue}},
+		"CreateTime":            createTime,
+		"UpdateTime":            updateTime,
+		"RoleArn":               roleArn,
+		"StorageMounts":         []apivalue.Object{{"Name": mountName, "MountPath": mountPath, "ReadOnly": readOnly}},
+		"CustomConfiguration":   apivalue.Object{"Image": image, "ImageRegistryType": registryType, "ImageDigest": imageDigest, "Command": []string{commandValue}},
+		"ComputerConfiguration": apivalue.Object{
+			"WAAConfiguration":     apivalue.Object{"ImageId": waaImageID},
+			"OSWorldConfiguration": apivalue.Object{"Version": osWorldVersion},
 		},
-		LogConfiguration: &ags.LogConfiguration{LogSources: &ags.LogSources{Files: []*string{&logFile}}},
-		StatusReason:     &statusReason,
+		"LogConfiguration": apivalue.Object{"LogSources": apivalue.Object{"Files": []string{logFile}}},
+		"StatusReason":     statusReason,
 	}
-}
-
-func strPtr(value string) *string {
-	return &value
 }
 
 var _ ControlPlane = (*fakeControlPlane)(nil)

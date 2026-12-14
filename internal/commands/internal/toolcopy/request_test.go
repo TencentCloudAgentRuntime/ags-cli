@@ -93,3 +93,9 @@ func TestRequestProjectsWAAComputerConfigurationEmptyScriptContent(t *testing.T)
 		t.Fatalf("Content = %#v, want empty string", script["Content"])
 	}
 }
+
+func TestRequestRejectsMalformedInheritedTags(t *testing.T) {
+	if _, err := Request(map[string]any{"Tags": []any{nil}}); err == nil {
+		t.Fatal("malformed tags silently omitted")
+	}
+}

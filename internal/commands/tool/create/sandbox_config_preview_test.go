@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func previewToolCreateFlags() map[string]command.FlagValue {
@@ -23,7 +23,7 @@ func previewToolCreateFlags() map[string]command.FlagValue {
 
 func runPreviewToolCreate(t *testing.T, flags map[string]command.FlagValue, stdin string) (map[string]any, error) {
 	t.Helper()
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: stringPtr("sdt-preview")}}
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{"ToolId": "sdt-preview"}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -37,8 +37,6 @@ func runPreviewToolCreate(t *testing.T, flags map[string]command.FlagValue, stdi
 	}
 	return cp.request, nil
 }
-
-func stringPtr(value string) *string { return &value }
 
 func TestPreviewKeepaliveInputsReachTheRequest(t *testing.T) {
 	filePath := filepath.Join(t.TempDir(), "keepalive.json")

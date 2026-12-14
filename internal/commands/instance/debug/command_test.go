@@ -13,13 +13,12 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
 	sourceTool        any
-	debugTool         *ags.SandboxTool
-	instance          *ags.SandboxInstance
+	debugTool         apivalue.Object
+	instance          apivalue.Object
 	getIDs            []string
 	actions           []string
 	requests          []map[string]any
@@ -45,10 +44,10 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 		return nil, f.toolReadyErr
 	}
 	if f.debugTool != nil {
-		return apivalue.Decode(f.debugTool)
+		return f.debugTool, nil
 	}
 	active := "ACTIVE"
-	return apivalue.Decode(&ags.SandboxTool{ToolId: strPtr(toolID), ToolName: strPtr("source-debug"), Status: &active})
+	return apivalue.Object{"ToolId": toolID, "ToolName": "source-debug", "Status": active}, nil
 }
 
 func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
@@ -82,10 +81,10 @@ func (f *fakeControlPlane) GetInstance(_ context.Context, instanceID string) (ap
 		return nil, f.instanceReadyErr
 	}
 	if f.instance != nil {
-		return apivalue.Decode(f.instance)
+		return f.instance, nil
 	}
 	running := "RUNNING"
-	return apivalue.Decode(&ags.SandboxInstance{InstanceId: strPtr(instanceID), ToolId: strPtr("sdt-debug"), ToolName: strPtr("source-debug"), Status: &running})
+	return apivalue.Object{"InstanceId": instanceID, "ToolId": "sdt-debug", "ToolName": "source-debug", "Status": running}, nil
 }
 
 func (f *fakeControlPlane) DeleteTool(_ context.Context, toolID string) error {
@@ -218,7 +217,7 @@ func TestModuleCleansUpOnToolReadyFailure(t *testing.T) {
 	failed := "FAILED"
 	cp := &fakeControlPlane{
 		sourceTool: sourceTool(),
-		debugTool:  &ags.SandboxTool{ToolId: strPtr("sdt-debug"), Status: &failed},
+		debugTool:  apivalue.Object{"ToolId": "sdt-debug", "Status": failed},
 	}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -237,7 +236,7 @@ func TestModuleCleansUpInstanceThenToolOnInstanceFailure(t *testing.T) {
 	failed := "STARTING_FAILED"
 	cp := &fakeControlPlane{
 		sourceTool: sourceTool(),
-		instance:   &ags.SandboxInstance{InstanceId: strPtr("ins-debug"), Status: &failed},
+		instance:   apivalue.Object{"InstanceId": "ins-debug", "Status": failed},
 	}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -259,7 +258,7 @@ func TestModuleCleansUpInstanceThenToolOnInstanceFailure(t *testing.T) {
 
 func TestWaitForInstanceRunningReturnsStructuredErrorWhenPreempted(t *testing.T) {
 	stopped := "STOPPED"
-	cp := &fakeControlPlane{instance: &ags.SandboxInstance{InstanceId: strPtr("ins-debug"), Status: &stopped}}
+	cp := &fakeControlPlane{instance: apivalue.Object{"InstanceId": "ins-debug", "Status": stopped}}
 	_, err := waitForInstanceRunning(context.Background(), cp, "ins-debug", resourcewait.Options{
 		Interval: time.Millisecond,
 		Timeout:  50 * time.Millisecond,
@@ -271,7 +270,7 @@ func TestModuleInstanceWaitTimeoutIncludesLastStatus(t *testing.T) {
 	starting := "STARTING"
 	cp := &fakeControlPlane{
 		sourceTool: sourceTool(),
-		instance:   &ags.SandboxInstance{InstanceId: strPtr("ins-debug"), Status: &starting},
+		instance:   apivalue.Object{"InstanceId": "ins-debug", "Status": starting},
 	}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -296,7 +295,7 @@ func TestModuleReturnsCleanupWarnings(t *testing.T) {
 	failed := "FAILED"
 	cp := &fakeControlPlane{
 		sourceTool:        sourceTool(),
-		instance:          &ags.SandboxInstance{InstanceId: strPtr("ins-debug"), Status: &failed},
+		instance:          apivalue.Object{"InstanceId": "ins-debug", "Status": failed},
 		deleteInstanceErr: errors.New("delete instance boom"),
 		deleteToolErr:     errors.New("delete tool boom"),
 	}
@@ -315,10 +314,10 @@ func TestModuleReturnsCleanupWarnings(t *testing.T) {
 
 func TestModuleFiltersInheritedQcsTags(t *testing.T) {
 	tool := sourceTool()
-	tool.Tags = []*ags.Tag{
-		{Key: strPtr("env"), Value: strPtr("unit")},
-		{Key: strPtr("qcs:project-123"), Value: strPtr("internal")},
-		{Key: strPtr("qcs-region-gz"), Value: strPtr("internal")},
+	tool["Tags"] = []apivalue.Object{
+		{"Key": "env", "Value": "unit"},
+		{"Key": "qcs:project-123", "Value": "internal"},
+		{"Key": "qcs-region-gz", "Value": "internal"},
 	}
 	cp := &fakeControlPlane{sourceTool: tool}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -337,7 +336,7 @@ func TestModuleFiltersInheritedQcsTags(t *testing.T) {
 
 func TestModuleOmitsTagsWhenOnlyInheritedQcsTagsRemain(t *testing.T) {
 	tool := sourceTool()
-	tool.Tags = []*ags.Tag{{Key: strPtr("qcs:project-123"), Value: strPtr("internal")}}
+	tool["Tags"] = []apivalue.Object{{"Key": "qcs:project-123", "Value": "internal"}}
 	cp := &fakeControlPlane{sourceTool: tool}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -367,14 +366,14 @@ func TestModuleRejectsMissingToolID(t *testing.T) {
 func TestModuleRejectsDebugMountConflict(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		mount *ags.StorageMount
+		mount apivalue.Object
 	}{
-		{name: "name", mount: &ags.StorageMount{Name: strPtr(envdMountName), MountPath: strPtr("/other")}},
-		{name: "path", mount: &ags.StorageMount{Name: strPtr("other"), MountPath: strPtr(envdMountPath)}},
+		{name: "name", mount: apivalue.Object{"Name": envdMountName, "MountPath": "/other"}},
+		{name: "path", mount: apivalue.Object{"Name": "other", "MountPath": envdMountPath}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := sourceTool()
-			tool.StorageMounts = []*ags.StorageMount{tc.mount}
+			tool["StorageMounts"] = []apivalue.Object{tc.mount}
 			cp := &fakeControlPlane{sourceTool: tool}
 			runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 			if err != nil {
@@ -393,7 +392,7 @@ func TestModuleRejectsDebugMountConflict(t *testing.T) {
 
 func TestModuleRejectsSourceWithoutRoleArn(t *testing.T) {
 	tool := sourceTool()
-	tool.RoleArn = nil
+	tool["RoleArn"] = nil
 	cp := &fakeControlPlane{sourceTool: tool}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -430,57 +429,57 @@ func TestDefaultDebugToolNameTruncatesToAPILimit(t *testing.T) {
 	}
 }
 
-func sourceTool() *ags.SandboxTool {
+func sourceTool() apivalue.Object {
 	timeout := uint64(300)
 	network := "PUBLIC"
 	persistent := true
 	role := "qcs::role"
-	return &ags.SandboxTool{
-		ToolId:                strPtr("sdt-source"),
-		ToolName:              strPtr("source"),
-		ToolType:              strPtr("custom"),
-		Description:           strPtr("source description"),
-		Persistent:            &persistent,
-		DefaultTimeoutSeconds: &timeout,
-		RoleArn:               &role,
-		NetworkConfiguration:  &ags.NetworkConfiguration{NetworkMode: &network},
-		Tags:                  []*ags.Tag{{Key: strPtr("env"), Value: strPtr("unit")}},
-		StorageMounts: []*ags.StorageMount{{
-			Name:      strPtr("workspace"),
-			MountPath: strPtr("/workspace"),
-			ReadOnly:  boolPtr(true),
-			StorageSource: &ags.StorageSource{Image: &ags.ImageStorageSource{
-				Reference:         strPtr("example.com/workspace:latest"),
-				ImageRegistryType: strPtr("personal"),
-				SubPath:           strPtr("/data"),
-				Digest:            strPtr("sha256:abc"),
+	return apivalue.Object{
+		"ToolId":                "sdt-source",
+		"ToolName":              "source",
+		"ToolType":              "custom",
+		"Description":           "source description",
+		"Persistent":            persistent,
+		"DefaultTimeoutSeconds": timeout,
+		"RoleArn":               role,
+		"NetworkConfiguration":  apivalue.Object{"NetworkMode": network},
+		"Tags":                  []apivalue.Object{{"Key": "env", "Value": "unit"}},
+		"StorageMounts": []apivalue.Object{{
+			"Name":      "workspace",
+			"MountPath": "/workspace",
+			"ReadOnly":  true,
+			"StorageSource": apivalue.Object{"Image": apivalue.Object{
+				"Reference":         "example.com/workspace:latest",
+				"ImageRegistryType": "personal",
+				"SubPath":           "/data",
+				"Digest":            "sha256:abc",
 			}},
 		}},
-		CustomConfiguration: &ags.CustomConfigurationDetail{
-			Image:             strPtr("example.com/source:latest"),
-			ImageRegistryType: strPtr("personal"),
-			ImageDigest:       strPtr("sha256:def"),
-			Command:           []*string{strPtr("/bin/app")},
-			Args:              []*string{strPtr("--serve")},
-			Ports: []*ags.PortConfiguration{{
-				Name:     strPtr("app"),
-				Port:     int64Ptr(8080),
-				Protocol: strPtr("TCP"),
+		"CustomConfiguration": apivalue.Object{
+			"Image":             "example.com/source:latest",
+			"ImageRegistryType": "personal",
+			"ImageDigest":       "sha256:def",
+			"Command":           []string{"/bin/app"},
+			"Args":              []string{"--serve"},
+			"Ports": []apivalue.Object{{
+				"Name":     "app",
+				"Port":     8080,
+				"Protocol": "TCP",
 			}},
-			Probe: &ags.ProbeConfiguration{
-				HttpGet: &ags.HttpGetAction{
-					Path:   strPtr("/ready"),
-					Port:   int64Ptr(8080),
-					Scheme: strPtr("HTTP"),
+			"Probe": apivalue.Object{
+				"HttpGet": apivalue.Object{
+					"Path":   "/ready",
+					"Port":   8080,
+					"Scheme": "HTTP",
 				},
-				ReadyTimeoutMs:   int64Ptr(10000),
-				ProbeTimeoutMs:   int64Ptr(5000),
-				ProbePeriodMs:    int64Ptr(10000),
-				SuccessThreshold: int64Ptr(1),
-				FailureThreshold: int64Ptr(3),
+				"ReadyTimeoutMs":   10000,
+				"ProbeTimeoutMs":   5000,
+				"ProbePeriodMs":    10000,
+				"SuccessThreshold": 1,
+				"FailureThreshold": 3,
 			},
 		},
-		LogConfiguration: &ags.LogConfiguration{},
+		"LogConfiguration": apivalue.Object{},
 	}
 }
 
@@ -498,12 +497,6 @@ func stringSlice(value any) []string {
 		return nil
 	}
 }
-
-func strPtr(value string) *string { return &value }
-
-func boolPtr(value bool) *bool { return &value }
-
-func int64Ptr(value int64) *int64 { return &value }
 
 func assertDebugWaitError(t *testing.T, err error, code, lastStatus string) {
 	t.Helper()

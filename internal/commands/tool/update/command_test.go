@@ -15,7 +15,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
@@ -39,7 +38,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.Object, error) {
 	f.getCalls++
 	status := "ACTIVE"
-	return apivalue.Decode(&ags.SandboxTool{ToolId: &toolID, Status: &status})
+	return apivalue.Object{"ToolId": toolID, "Status": status}, nil
 }
 
 func TestModuleWaitsAfterUpdatingExactlyOnce(t *testing.T) {

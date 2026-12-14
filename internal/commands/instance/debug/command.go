@@ -352,11 +352,7 @@ func connectionData(instanceID string) map[string]string {
 	}
 }
 
-func buildCreateRequest(value any, toolName, description, clientToken string, addedMount map[string]any) (map[string]any, error) {
-	sourceTool, err := apivalue.Decode(value)
-	if err != nil {
-		return nil, err
-	}
+func buildCreateRequest(sourceTool apivalue.Object, toolName, description, clientToken string, addedMount map[string]any) (map[string]any, error) {
 	req, err := toolcopy.Request(sourceTool)
 	if err != nil {
 		return nil, err
@@ -512,8 +508,7 @@ func defaultDebugToolName(sourceName, sourceToolID string, now time.Time) string
 	return base + suffix
 }
 
-func displayToolName(value any, fallbackID string) string {
-	tool, _ := apivalue.Decode(value)
+func displayToolName(tool apivalue.Object, fallbackID string) string {
 	if name := tool.String("ToolName"); name != "" {
 		return name
 	}

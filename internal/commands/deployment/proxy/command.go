@@ -17,7 +17,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ControlPlane supplies Deployment configuration and short-lived data-plane credentials.
@@ -144,9 +143,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp Co
 
 	tokenLifecycle, cancelTokens := context.WithCancel(ctx)
 	defer cancelTokens()
-	manager := newTokenManager(tokenLifecycle, func(tokenCtx context.Context) (*ags.AcquireDeploymentTokenResponseParams, error) {
-		return acquireToken(tokenCtx, cp, deploymentID)
-	}, runtime.Now)
+	manager := deploymentTokenManager(tokenLifecycle, cp, deploymentID, runtime.Now)
 	cfg := config.Get()
 	domain := fmt.Sprintf("%s.agents.%s", cfg.Region, cfg.DataPlaneDomain())
 	listenAddress := net.JoinHostPort(address, strconv.Itoa(localPort))
@@ -196,25 +193,18 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	return &command.Result{StreamDone: true}, nil
 }
 
-func acquireToken(ctx context.Context, cp ControlPlane, deploymentID string) (*ags.AcquireDeploymentTokenResponseParams, error) {
+func acquireToken(ctx context.Context, cp ControlPlane, deploymentID string) (apivalue.Object, error) {
 	value, err := cp.GetDeploymentToken(ctx, deploymentID)
 	if err != nil {
 		return nil, err
 	}
-	var token ags.AcquireDeploymentTokenResponseParams
-	if err := apivalue.Project(value, &token); err != nil {
-		return nil, err
-	}
-	if token.Token != nil {
-		cli.MaskSecret(*token.Token)
-	}
-	return &token, nil
+	cli.MaskSecret(value.String("Token"))
+	return value, nil
 }
 
 const defaultAffinityHeader = "X-Tencent-Agr-Affinity-Id"
 
-func deploymentAffinity(value any) (string, bool) {
-	deployment, _ := apivalue.Decode(value)
+func deploymentAffinity(deployment apivalue.Object) (string, bool) {
 	affinity := deployment.Object("AffinityConfiguration")
 	if strings.TrimSpace(affinity.String("Mode")) == "" {
 		return "", false

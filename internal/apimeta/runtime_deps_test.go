@@ -11,11 +11,16 @@ import (
 // binary. Build-time metadata transforms belong to internal/apimeta/patch; the
 // runtime metadata package itself may only depend on the standard library.
 const (
+	cloudSDK   = "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud"
+	agentSDK   = "github.com/TencentCloudAgentRuntime/ags-go-sdk"
 	runtimePkg = "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	cliCmd     = "github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr"
 )
 
 var runtimeForbidden = []string{
+	cloudSDK + "/ags",
+	agentSDK + "/sandbox/core",
+	agentSDK + "/sandbox/code",
 	"github.com/evanphx/json-patch/v5",
 	"go.yaml.in/yaml/v3",
 	"github.com/spf13/viper",

@@ -11,7 +11,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func TestModuleAddsWaitWithoutChangingGeneratedAPIDescriptor(t *testing.T) {
@@ -245,7 +244,7 @@ func (f *fakeControlPlane) GetInstance(_ context.Context, instanceID string) (ap
 		index = len(statuses) - 1
 	}
 	status := statuses[index]
-	return apivalue.Decode(&ags.SandboxInstance{InstanceId: &instanceID, Status: &status})
+	return apivalue.Object{"InstanceId": instanceID, "Status": status}, nil
 }
 
 func (f *fakeControlPlane) IsNotFound(err error) bool {

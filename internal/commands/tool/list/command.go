@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -13,9 +12,9 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/tooltags"
 	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // Module returns this package's command module.
@@ -92,7 +91,7 @@ func toolListResult(response apivalue.Object, offset int, limit *int, base *comm
 	}
 	items := make([]map[string]any, len(tools))
 	for i, tool := range tools {
-		items[i] = canonicalToolData(tool)
+		items[i] = toolget.CanonicalData(tool)
 	}
 	pagination := map[string]any{
 		"Offset":     offset,
@@ -115,67 +114,43 @@ func toolListResult(response apivalue.Object, offset int, limit *int, base *comm
 		Failure:   base.Failure,
 		MetaExtra: base.MetaExtra,
 		Text: func(w io.Writer) {
-			renderToolList(w, response)
+			renderToolList(w, tools, int(response.Int64("TotalCount")))
 		},
 	}, nil
 }
 
-func renderToolList(w io.Writer, value any) {
-	var response ags.DescribeSandboxToolListResponseParams
-	if err := apivalue.Project(value, &response); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
-
-	if len(response.SandboxToolSet) == 0 {
+func renderToolList(w io.Writer, tools []apivalue.Object, total int) {
+	if len(tools) == 0 {
 		fmt.Fprintln(w, "No tools found")
 		return
 	}
 	headers := []string{"ID", "NAME", "TYPE", "STATUS", "NETWORK", "DESCRIPTION", "TAGS", "CREATED"}
 	headers = append(headers, sandboxconfig.Headers(true)...)
-	rawTools := rawToolRows(value)
-	rows := make([][]string, len(response.SandboxToolSet))
-	for i, tool := range response.SandboxToolSet {
-		networkMode := "-"
-		if tool.NetworkConfiguration != nil && tool.NetworkConfiguration.NetworkMode != nil && *tool.NetworkConfiguration.NetworkMode != "" {
-			networkMode = *tool.NetworkConfiguration.NetworkMode
+
+	rows := make([][]string, len(tools))
+	for i, tool := range tools {
+		networkMode := tool.Object("NetworkConfiguration").String("NetworkMode")
+		if networkMode == "" {
+			networkMode = "-"
 		}
-		status := derefString(tool.Status)
+		status := tool.String("Status")
 		if status == "" {
 			status = "-"
 		}
 		rows[i] = []string{
-			derefString(tool.ToolId),
-			derefString(tool.ToolName),
-			derefString(tool.ToolType),
+			tool.String("ToolId"),
+			tool.String("ToolName"),
+			tool.String("ToolType"),
 			status,
 			networkMode,
-			output.TruncateString(derefString(tool.Description), 40),
-			strings.Join(sortedTagStrings(tool.Tags), ","),
-			formatShortTime(derefString(tool.CreateTime)),
+			output.TruncateString(tool.String("Description"), 40),
+			strings.Join(tooltags.Sorted(tool.Objects("Tags")), ","),
+			formatShortTime(tool.String("CreateTime")),
 		}
-		if i < len(rawTools) {
-			rows[i] = append(rows[i], sandboxconfig.Values(rawTools[i], true)...)
-		} else {
-			rows[i] = append(rows[i], make([]string, len(sandboxconfig.Headers(true)))...)
-		}
+		rows[i] = append(rows[i], sandboxconfig.Values(tool, true)...)
 	}
-	printTableWithPagination(w, headers, rows, len(rows), derefInt64(response.TotalCount))
+	printTableWithPagination(w, headers, rows, len(rows), total)
 }
-
-func rawToolRows(value any) []apivalue.Object {
-	raw, err := apivalue.Decode(value)
-	if err != nil {
-		return nil
-	}
-	rows, err := raw.ReadObjects("SandboxToolSet")
-	if err != nil {
-		return nil
-	}
-	return rows
-}
-
-func canonicalToolData(value any) map[string]any { return toolget.CanonicalData(value) }
 
 func printTableWithPagination(w io.Writer, headers []string, rows [][]string, shown, total int) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -187,30 +162,6 @@ func printTableWithPagination(w io.Writer, headers []string, rows [][]string, sh
 	if total > shown {
 		fmt.Fprintf(w, "\nShowing %d of %d items (use --offset and --limit for pagination)\n", shown, total)
 	}
-}
-
-func sdkTagsToMap(tags []*ags.Tag) map[string]string {
-	result := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		if tag != nil && tag.Key != nil && tag.Value != nil {
-			result[*tag.Key] = *tag.Value
-		}
-	}
-	return result
-}
-
-func sortedTagStrings(tags []*ags.Tag) []string {
-	tagMap := sdkTagsToMap(tags)
-	keys := make([]string, 0, len(tagMap))
-	for key := range tagMap {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
-		out = append(out, fmt.Sprintf("%s=%s", key, tagMap[key]))
-	}
-	return out
 }
 
 func intFlag(req command.Request, name string) int {
@@ -250,18 +201,4 @@ func formatShortTime(isoTime string) string {
 		return isoTime[5:16]
 	}
 	return isoTime
-}
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-func derefInt64(i *int64) int {
-	if i == nil {
-		return 0
-	}
-	return int(*i)
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 )
 
 func TestRenderDetailsKubernetesStyle(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRenderDetailsKubernetesStyle(t *testing.T) {
 func TestRenderListUsesFrozenColumnsAndKubernetesAge(t *testing.T) {
 	now := time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
-	RenderList(&out, []*ags.Deployment{fixtureDeployment()}, 1, now)
+	RenderList(&out, []apivalue.Object{fixtureDeployment()}, 1, now)
 	got := out.String()
 	if !strings.Contains(got, "ID            NAME               TOOL          STATUS  SCALING   LIFECYCLE  AFFINITY   AGE") {
 		t.Fatalf("unexpected table header:\n%s", got)
@@ -65,34 +65,30 @@ func TestAgeMatchesKubernetesHumanDurationThresholds(t *testing.T) {
 	}
 }
 
-func fixtureDeployment() *ags.Deployment {
-	return &ags.Deployment{
-		DeploymentId:   ptr("dpl-a1b2c3d4"),
-		DeploymentName: ptr("workspace-service"),
-		ToolId:         ptr("sdt-a1b2c3d4"),
-		Status:         ptr("ACTIVE"),
-		CreatedTime:    ptr("2026-08-22T08:00:00Z"),
-		UpdatedTime:    ptr("2026-08-24T08:00:00Z"),
-		ScalingConfiguration: &ags.ScalingConfiguration{
-			MinInstanceCount:              int64ptr(0),
-			MaxInstanceCount:              int64ptr(10),
-			MaxInstanceRequestConcurrency: int64ptr(100),
+func fixtureDeployment() apivalue.Object {
+	return apivalue.Object{
+		"DeploymentId":   "dpl-a1b2c3d4",
+		"DeploymentName": "workspace-service",
+		"ToolId":         "sdt-a1b2c3d4",
+		"Status":         "ACTIVE",
+		"CreatedTime":    "2026-08-22T08:00:00Z",
+		"UpdatedTime":    "2026-08-24T08:00:00Z",
+		"ScalingConfiguration": apivalue.Object{
+			"MinInstanceCount":              0,
+			"MaxInstanceCount":              10,
+			"MaxInstanceRequestConcurrency": 100,
 		},
-		LifecycleConfiguration: &ags.LifecycleConfiguration{
-			IdleAction:         ptr("PAUSE"),
-			IdleTimeoutSeconds: int64ptr(300),
+		"LifecycleConfiguration": apivalue.Object{
+			"IdleAction":         "PAUSE",
+			"IdleTimeoutSeconds": 300,
 		},
-		AffinityConfiguration: &ags.AffinityConfiguration{
-			Mode:       ptr("EXCLUSIVE"),
-			HeaderName: ptr("X-Session-ID"),
+		"AffinityConfiguration": apivalue.Object{
+			"Mode":       "EXCLUSIVE",
+			"HeaderName": "X-Session-ID",
 		},
-		Tags: []*ags.Tag{
-			{Key: ptr("owner"), Value: ptr("runtime")},
-			{Key: ptr("env"), Value: ptr("test")},
+		"Tags": []apivalue.Object{
+			{"Key": "owner", "Value": "runtime"},
+			{"Key": "env", "Value": "test"},
 		},
 	}
 }
-
-func ptr(value string) *string { return &value }
-
-func int64ptr(value int64) *int64 { return &value }

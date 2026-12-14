@@ -17,7 +17,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // fakeMixedControlPlane implements apicli.ControlPlane for testing the full
@@ -25,10 +24,10 @@ import (
 type fakeMixedControlPlane struct {
 	action    string
 	request   map[string]any
-	resp      *ags.CreateSandboxToolResponseParams
+	resp      apivalue.Object
 	calls     int
 	getCalls  int
-	finalTool *ags.SandboxTool
+	finalTool apivalue.Object
 }
 
 func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
@@ -36,14 +35,14 @@ func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request m
 	f.request = request
 	f.calls++
 	if f.resp != nil {
-		return apivalue.Decode(f.resp)
+		return f.resp, nil
 	}
 	return map[string]any{"ok": true}, nil
 }
 
 func (f *fakeMixedControlPlane) GetTool(_ context.Context, _ string) (apivalue.Object, error) {
 	f.getCalls++
-	return apivalue.Decode(f.finalTool)
+	return f.finalTool, nil
 }
 
 // allToolCreateFlags returns a complete flag set mimicking what Cobra registers
@@ -109,7 +108,7 @@ func TestModuleBuildsComputerConfigurationFromSupportedInputs(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: func() *string { s := "sdt-test"; return &s }()}}
+			cp := &fakeMixedControlPlane{resp: apivalue.Object{"ToolId": "sdt-test"}}
 			runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 			if err != nil {
 				t.Fatalf("Build: %v", err)
@@ -139,7 +138,7 @@ func TestModuleBuildsComputerConfigurationFromSupportedInputs(t *testing.T) {
 
 func TestModuleBuildsWAAComputerConfigurationNestedFields(t *testing.T) {
 	const payload = `{"WAAConfiguration":{"ImageId":"img-unit","Resolution":{"Width":1280,"Height":720},"InitScript":{"Type":"python","Content":"print('ok')","TimeoutSeconds":45}}}`
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: func() *string { s := "sdt-test"; return &s }()}}
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{"ToolId": "sdt-test"}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -291,8 +290,8 @@ func TestModuleRequiresNetworkConfiguration(t *testing.T) {
 
 func TestModuleCreatesToolAndRendersText(t *testing.T) {
 	toolID := "sdt-new123"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{
-		ToolId: &toolID,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"ToolId": toolID,
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -347,8 +346,8 @@ func TestModuleWaitsAfterCreatingExactlyOnce(t *testing.T) {
 	toolID := "sdt-new123"
 	active := "ACTIVE"
 	cp := &fakeMixedControlPlane{
-		resp:      &ags.CreateSandboxToolResponseParams{ToolId: &toolID},
-		finalTool: &ags.SandboxTool{ToolId: &toolID, Status: &active},
+		resp:      apivalue.Object{"ToolId": toolID},
+		finalTool: apivalue.Object{"ToolId": toolID, "Status": active},
 	}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
 		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
@@ -374,8 +373,8 @@ func TestModuleWaitReportsNewToolIsolatedAsUnavailable(t *testing.T) {
 	toolID := "sdt-new123"
 	isolated := "ISOLATED"
 	cp := &fakeMixedControlPlane{
-		resp:      &ags.CreateSandboxToolResponseParams{ToolId: &toolID},
-		finalTool: &ags.SandboxTool{ToolId: &toolID, Status: &isolated},
+		resp:      apivalue.Object{"ToolId": toolID},
+		finalTool: apivalue.Object{"ToolId": toolID, "Status": isolated},
 	}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
 		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
@@ -397,8 +396,8 @@ func TestModuleWaitReportsNewToolIsolatedAsUnavailable(t *testing.T) {
 
 func TestModuleCreatesToolWithAllOptionalFlags(t *testing.T) {
 	toolID := "sdt-full"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{
-		ToolId: &toolID,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"ToolId": toolID,
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -459,8 +458,8 @@ func TestModuleCreatesToolWithStorageMountsRequiresRoleArn(t *testing.T) {
 
 func TestModuleCreatesToolWithStorageMountsAndRoleArn(t *testing.T) {
 	toolID := "sdt-cos"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{
-		ToolId: &toolID,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"ToolId": toolID,
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -485,8 +484,8 @@ func TestModuleCreatesToolWithStorageMountsAndRoleArn(t *testing.T) {
 func TestModuleBypassesConvenienceValidationWithRequestFlag(t *testing.T) {
 	// --request mode sends raw JSON; convenience validation is skipped.
 	toolID := "sdt-raw456"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{
-		ToolId: &toolID,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"ToolId": toolID,
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -518,7 +517,7 @@ func TestModuleBypassesConvenienceValidationWithRequestFlag(t *testing.T) {
 }
 
 func TestModuleRejectsMalformedResponse(t *testing.T) {
-	// Non-typed response (e.g. API schema change) should not panic.
+	// A response without a ToolId must fail without panicking.
 	cp := &fakeMixedControlPlane{} // returns map[string]any{"ok": true}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -550,7 +549,7 @@ func TestSpinnerWritesSuccessLineWhenStderrIsTTY(t *testing.T) {
 	// Interactive terminal (stderr TTY, text mode, interactive): the spinner
 	// runs and emits "✓ Tool created" to stderr; stdout stays pure.
 	toolID := "sdt-sp"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: &toolID}}
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{"ToolId": toolID}}
 	ios, stderrBuf := stderrIO(true)
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios, NewSpinner: testSpinner(ios)})
 	if err != nil {
@@ -580,7 +579,7 @@ func TestSpinnerIsNopWhenStderrIsNotTTY(t *testing.T) {
 	// Piped/redirected stderr (non-TTY): spinner is a Nop — no frames, no
 	// status line — and the command still succeeds normally.
 	toolID := "sdt-nop"
-	cp := &fakeMixedControlPlane{resp: &ags.CreateSandboxToolResponseParams{ToolId: &toolID}}
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{"ToolId": toolID}}
 	ios, stderrBuf := stderrIO(false)
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios, NewSpinner: testSpinner(ios)})
 	if err != nil {

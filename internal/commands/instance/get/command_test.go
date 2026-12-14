@@ -11,7 +11,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	instanceview "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/internal/instanceview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func TestModuleDescriptor(t *testing.T) {
@@ -44,23 +43,23 @@ func TestModuleGetsInstance(t *testing.T) {
 	mountPath := "/workspace"
 	subPath := "src"
 	readOnly := true
-	cp := &fakeControlPlane{instance: &ags.SandboxInstance{
-		InstanceId:     &id,
-		ToolId:         &toolID,
-		ToolName:       &toolName,
-		Status:         &status,
-		CreateTime:     &created,
-		UpdateTime:     &updated,
-		ExpiresAt:      &expires,
-		StopReason:     &stopReason,
-		NetworkMode:    &networkMode,
-		AuthMode:       &authMode,
-		TimeoutSeconds: &timeout,
-		MountOptions: []*ags.MountOption{{
-			Name:      &mountName,
-			MountPath: &mountPath,
-			SubPath:   &subPath,
-			ReadOnly:  &readOnly,
+	cp := &fakeControlPlane{instance: apivalue.Object{
+		"InstanceId":     id,
+		"ToolId":         toolID,
+		"ToolName":       toolName,
+		"Status":         status,
+		"CreateTime":     created,
+		"UpdateTime":     updated,
+		"ExpiresAt":      expires,
+		"StopReason":     stopReason,
+		"NetworkMode":    networkMode,
+		"AuthMode":       authMode,
+		"TimeoutSeconds": timeout,
+		"MountOptions": []apivalue.Object{{
+			"Name":      mountName,
+			"MountPath": mountPath,
+			"SubPath":   subPath,
+			"ReadOnly":  readOnly,
 		}},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -111,8 +110,8 @@ func TestModuleRejectsMissingInstanceID(t *testing.T) {
 
 type fakeControlPlane struct {
 	instanceID string
-	instance   *ags.SandboxInstance
-	instances  []*ags.SandboxInstance
+	instance   apivalue.Object
+	instances  []apivalue.Object
 	calls      int
 }
 
@@ -124,17 +123,17 @@ func (f *fakeControlPlane) GetInstance(_ context.Context, instanceID string) (ap
 		if index >= len(f.instances) {
 			index = len(f.instances) - 1
 		}
-		return apivalue.Decode(f.instances[index])
+		return f.instances[index], nil
 	}
-	return apivalue.Decode(f.instance)
+	return f.instance, nil
 }
 
 func TestModuleWaitsForInstanceTerminalState(t *testing.T) {
 	starting := "STARTING"
 	running := "RUNNING"
-	cp := &fakeControlPlane{instances: []*ags.SandboxInstance{
-		{Status: &starting},
-		{Status: &running},
+	cp := &fakeControlPlane{instances: []apivalue.Object{
+		{"Status": starting},
+		{"Status": running},
 	}}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -189,7 +188,7 @@ func TestFormatTimeout(t *testing.T) {
 
 func TestFormatMountOptionsDetailDefaults(t *testing.T) {
 	name := "workspace"
-	detail := instanceview.MountOptionsDetail([]*ags.MountOption{{Name: &name}})
+	detail := instanceview.MountOptionsDetail([]apivalue.Object{{"Name": name}})
 	if !strings.Contains(detail, "MountPath: (default)") || !strings.Contains(detail, "ReadOnly:  (default)") {
 		t.Fatalf("detail = %q", detail)
 	}

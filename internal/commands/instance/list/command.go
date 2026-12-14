@@ -19,7 +19,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 const allPageLimit = 100
@@ -369,7 +368,7 @@ func instanceListResult(response apivalue.Object, offset int, limit *int, base *
 		Failure:   base.Failure,
 		MetaExtra: base.MetaExtra,
 		Text: func(w io.Writer) {
-			renderInstanceList(w, response, renderOpts)
+			renderInstanceList(w, instances, int(response.Int64("TotalCount")), renderOpts)
 		},
 	}, nil
 }
@@ -410,67 +409,37 @@ func flagChanged(req command.Request, name string) bool {
 	return ok && flag.Changed
 }
 
-func renderInstanceList(w io.Writer, value any, opts ...listRenderOptions) {
-	var response ags.DescribeSandboxInstanceListResponseParams
-	if err := apivalue.Project(value, &response); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
-
-	if len(response.InstanceSet) == 0 {
+func renderInstanceList(w io.Writer, instances []apivalue.Object, total int, renderOpts listRenderOptions) {
+	if len(instances) == 0 {
 		fmt.Fprintln(w, "No instances found")
 		return
 	}
 
 	headers := []string{"ID", "TOOL", "STATUS", "TIMEOUT", "EXPIRES", "MOUNTS", "CREATED"}
 	headers = append(headers, sandboxconfig.Headers(false)...)
-	var renderOpts listRenderOptions
-	if len(opts) > 0 {
-		renderOpts = opts[0]
-	}
 	if renderOpts.Region != "" {
 		headers = append([]string{"REGION"}, headers...)
 	}
-	rows := make([][]string, len(response.InstanceSet))
-	rawInstances := rawInstanceRows(value)
-	for i, inst := range response.InstanceSet {
+	rows := make([][]string, len(instances))
+	for i, inst := range instances {
 		timeout := "-"
-		if inst.TimeoutSeconds != nil {
-			timeout = instanceview.Timeout(*inst.TimeoutSeconds)
+		if inst["TimeoutSeconds"] != nil {
+			timeout = instanceview.Timeout(uint64(inst.Int64("TimeoutSeconds")))
 		}
-		expires := "-"
-		if inst.ExpiresAt != nil && *inst.ExpiresAt != "" {
-			expires = instanceview.TimeShort(*inst.ExpiresAt)
-		}
+		expires := instanceview.TimeShort(inst.String("ExpiresAt"))
 		rows[i] = []string{
-			instanceview.DerefString(inst.InstanceId),
-			instanceview.DerefString(inst.ToolName),
-			instanceview.DerefString(inst.Status),
+			inst.String("InstanceId"),
+			inst.String("ToolName"),
+			inst.String("Status"),
 			timeout,
 			expires,
-			instanceview.MountOptionsSummary(inst.MountOptions),
-			instanceview.TimeShort(instanceview.DerefString(inst.CreateTime)),
+			instanceview.MountOptionsSummary(inst.Objects("MountOptions")),
+			instanceview.TimeShort(inst.String("CreateTime")),
 		}
-		if i < len(rawInstances) {
-			rows[i] = append(rows[i], sandboxconfig.Values(rawInstances[i], false)...)
-		} else {
-			rows[i] = append(rows[i], make([]string, len(sandboxconfig.Headers(false)))...)
-		}
+		rows[i] = append(rows[i], sandboxconfig.Values(inst, false)...)
 		if renderOpts.Region != "" {
 			rows[i] = append([]string{renderOpts.Region}, rows[i]...)
 		}
 	}
-	instanceview.PrintTableWithPagination(w, headers, rows, len(response.InstanceSet), instanceview.DerefInt64(response.TotalCount))
-}
-
-func rawInstanceRows(value any) []apivalue.Object {
-	raw, err := apivalue.Decode(value)
-	if err != nil {
-		return nil
-	}
-	rows, err := raw.ReadObjects("InstanceSet")
-	if err != nil {
-		return nil
-	}
-	return rows
+	instanceview.PrintTableWithPagination(w, headers, rows, len(instances), total)
 }

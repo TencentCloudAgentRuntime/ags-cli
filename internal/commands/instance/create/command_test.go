@@ -18,7 +18,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // fakeMixedControlPlane implements apicli.ControlPlane for testing the full
@@ -26,10 +25,10 @@ import (
 type fakeMixedControlPlane struct {
 	action        string
 	request       map[string]any
-	resp          *ags.StartSandboxInstanceResponseParams
+	resp          apivalue.Object
 	calls         int
 	getCalls      int
-	finalInstance *ags.SandboxInstance
+	finalInstance apivalue.Object
 }
 
 func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
@@ -37,14 +36,14 @@ func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request m
 	f.request = request
 	f.calls++
 	if f.resp != nil {
-		return apivalue.Decode(f.resp)
+		return f.resp, nil
 	}
 	return map[string]any{"ok": true}, nil
 }
 
 func (f *fakeMixedControlPlane) GetInstance(_ context.Context, _ string) (apivalue.Object, error) {
 	f.getCalls++
-	return apivalue.Decode(f.finalInstance)
+	return f.finalInstance, nil
 }
 
 // allInstanceCreateFlags returns a complete flag set mimicking what Cobra registers
@@ -133,13 +132,13 @@ func TestModuleCreatesInstanceAndRendersText(t *testing.T) {
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
 	mountName := "workspace"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId:   &id,
-			ToolName:     &name,
-			Status:       &status,
-			CreateTime:   &created,
-			MountOptions: []*ags.MountOption{{Name: &mountName}},
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId":   id,
+			"ToolName":     name,
+			"Status":       status,
+			"CreateTime":   created,
+			"MountOptions": []apivalue.Object{{"Name": mountName}},
 		},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -187,8 +186,8 @@ func TestModuleWaitsAfterCreatingExactlyOnce(t *testing.T) {
 	starting := "STARTING"
 	running := "RUNNING"
 	cp := &fakeMixedControlPlane{
-		resp:          &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id, Status: &starting}},
-		finalInstance: &ags.SandboxInstance{InstanceId: &id, Status: &running},
+		resp:          apivalue.Object{"Instance": apivalue.Object{"InstanceId": id, "Status": starting}},
+		finalInstance: apivalue.Object{"InstanceId": id, "Status": running},
 	}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
 		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
@@ -219,8 +218,8 @@ func TestModuleWaitDoesNotTreatStoppedInstanceAsCreated(t *testing.T) {
 	starting := "STARTING"
 	stopped := "STOPPED"
 	cp := &fakeMixedControlPlane{
-		resp:          &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id, Status: &starting}},
-		finalInstance: &ags.SandboxInstance{InstanceId: &id, Status: &stopped},
+		resp:          apivalue.Object{"Instance": apivalue.Object{"InstanceId": id, "Status": starting}},
+		finalInstance: apivalue.Object{"InstanceId": id, "Status": stopped},
 	}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
 		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
@@ -245,12 +244,12 @@ func TestModuleCreatesInstanceWithToolID(t *testing.T) {
 	toolID := "sdt-abc123"
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId: &id,
-			ToolId:     &toolID,
-			Status:     &status,
-			CreateTime: &created,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId": id,
+			"ToolId":     toolID,
+			"Status":     status,
+			"CreateTime": created,
 		},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -284,11 +283,11 @@ func TestModuleCreatesInstanceWithMetadata(t *testing.T) {
 	id := "ins-meta"
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId: &id,
-			Status:     &status,
-			CreateTime: &created,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId": id,
+			"Status":     status,
+			"CreateTime": created,
 		},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -316,11 +315,11 @@ func TestModuleBypassesValidationWithRequestFlag(t *testing.T) {
 	id := "ins-raw"
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId: &id,
-			Status:     &status,
-			CreateTime: &created,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId": id,
+			"Status":     status,
+			"CreateTime": created,
 		},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -348,7 +347,7 @@ func TestModuleBypassesValidationWithRequestFlag(t *testing.T) {
 }
 
 func TestModuleRejectsMalformedResponse(t *testing.T) {
-	// When the fake CP returns a non-typed response, the handler should not panic.
+	// A response without an Instance must fail without panicking.
 	cp := &fakeMixedControlPlane{} // no resp → returns map[string]any{"ok": true}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -362,10 +361,10 @@ func TestModuleRejectsMalformedResponse(t *testing.T) {
 }
 
 func TestModuleReturnsErrorWhenInstanceIsNil(t *testing.T) {
-	// Regression: when API returns a typed response but Instance is nil,
+	// Regression: when the API returns a null Instance,
 	// the spinner must NOT print "✓ Instance created".
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: nil, // no instance in response
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": nil, // no instance in response
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -412,9 +411,9 @@ func TestSpinnerWritesSuccessLineWhenStderrIsTTY(t *testing.T) {
 	id := "ins-sp"
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId: &id, Status: &status, CreateTime: &created,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId": id, "Status": status, "CreateTime": created,
 		},
 	}}
 	ios, stderrBuf := stderrIO(true)
@@ -451,9 +450,9 @@ func TestSpinnerIsNopWhenStderrIsNotTTY(t *testing.T) {
 	id := "ins-nop"
 	status := "RUNNING"
 	created := "2026-05-21T10:00:00Z"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{
-		Instance: &ags.SandboxInstance{
-			InstanceId: &id, Status: &status, CreateTime: &created,
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{
+		"Instance": apivalue.Object{
+			"InstanceId": id, "Status": status, "CreateTime": created,
 		},
 	}}
 	ios, stderrBuf := stderrIO(false)
@@ -830,12 +829,10 @@ func TestModuleRejectsInvalidComputerConfigurationLocally(t *testing.T) {
 	}
 }
 
-func createdInstanceResponse(id string) *ags.StartSandboxInstanceResponseParams {
+func createdInstanceResponse(id string) apivalue.Object {
 	status := "RUNNING"
-	return &ags.StartSandboxInstanceResponseParams{
-		Instance:  &ags.SandboxInstance{InstanceId: &id, Status: &status},
-		RequestId: ptr("request-create"),
+	return apivalue.Object{
+		"Instance":  apivalue.Object{"InstanceId": id, "Status": status},
+		"RequestId": "request-create",
 	}
 }
-
-func ptr(value string) *string { return &value }

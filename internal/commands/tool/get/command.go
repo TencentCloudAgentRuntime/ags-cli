@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 
@@ -12,8 +11,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/tooltags"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ControlPlane supplies the tool lookup used by the get workflow.
@@ -87,95 +86,72 @@ func Module() command.Module {
 
 // Result returns the canonical command result for a Tool. Lifecycle mutation
 // commands reuse it after --wait reaches ACTIVE.
-func Result(tool any) *command.Result {
+func Result(tool apivalue.Object) *command.Result {
 	return &command.Result{
-		Data: canonicalToolData(tool),
+		Data: CanonicalData(tool),
 		Text: func(w io.Writer) {
 			renderToolDetails(w, tool)
 		},
 	}
 }
 
-func renderToolDetails(w io.Writer, value any) {
-	var tool ags.SandboxTool
-	if err := apivalue.Project(value, &tool); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
-	tagsStr := strings.Join(sortedTagStrings(tool.Tags), ", ")
+func renderToolDetails(w io.Writer, tool apivalue.Object) {
+	tagsStr := strings.Join(tooltags.Sorted(tool.Objects("Tags")), ", ")
 	if tagsStr == "" {
 		tagsStr = "-"
 	}
-	networkMode := "-"
-	if tool.NetworkConfiguration != nil && tool.NetworkConfiguration.NetworkMode != nil && *tool.NetworkConfiguration.NetworkMode != "" {
-		networkMode = *tool.NetworkConfiguration.NetworkMode
+	networkMode := tool.Object("NetworkConfiguration").String("NetworkMode")
+	if networkMode == "" {
+		networkMode = "-"
 	}
 	kvs := []keyValue{
-		{key: "ID", value: derefString(tool.ToolId)},
-		{key: "Name", value: derefString(tool.ToolName)},
-		{key: "Type", value: derefString(tool.ToolType)},
-		{key: "Status", value: derefString(tool.Status)},
+		{key: "ID", value: tool.String("ToolId")},
+		{key: "Name", value: tool.String("ToolName")},
+		{key: "Type", value: tool.String("ToolType")},
+		{key: "Status", value: tool.String("Status")},
 		{key: "NetworkMode", value: networkMode},
-		{key: "Description", value: derefString(tool.Description)},
+		{key: "Description", value: tool.String("Description")},
 		{key: "Tags", value: tagsStr},
-		{key: "Created", value: formatShortTime(derefString(tool.CreateTime))},
+		{key: "Created", value: formatShortTime(tool.String("CreateTime"))},
 	}
-	if tool.StatusReason != nil && *tool.StatusReason != "" {
-		kvs = append(kvs, keyValue{key: "StatusReason", value: *tool.StatusReason})
+	if value := tool.String("StatusReason"); value != "" {
+		kvs = append(kvs, keyValue{key: "StatusReason", value: value})
 	}
-	if tool.RoleArn != nil && *tool.RoleArn != "" {
-		kvs = append(kvs, keyValue{key: "RoleArn", value: *tool.RoleArn})
+	if value := tool.String("RoleArn"); value != "" {
+		kvs = append(kvs, keyValue{key: "RoleArn", value: value})
 	}
-	if mounts := formatStorageMountsDetail(tool.StorageMounts); mounts != "" {
+	if mounts := formatStorageMountsDetail(tool.Objects("StorageMounts")); mounts != "" {
 		kvs = append(kvs, keyValue{key: "StorageMounts", value: mounts})
 	}
-	if raw, err := apivalue.Decode(value); err == nil {
-		for _, field := range sandboxconfig.Details(raw, true) {
-			kvs = append(kvs, keyValue{key: field.Name, value: field.Value})
-		}
+	for _, field := range sandboxconfig.Details(tool, true) {
+		kvs = append(kvs, keyValue{key: field.Name, value: field.Value})
 	}
 	printKV(w, kvs)
 }
 
-func canonicalToolData(value any) map[string]any {
-	var t ags.SandboxTool
-	if err := apivalue.Project(value, &t); err != nil {
-		raw, _ := apivalue.Decode(value)
-		return map[string]any(raw)
+// CanonicalData is shared by get, list and waited mutation results.
+func CanonicalData(tool apivalue.Object) map[string]any {
+	data := map[string]any{}
+	for _, field := range []string{"ToolId", "ToolName", "ToolType", "Status", "StatusReason", "Description", "CreateTime", "UpdateTime", "RoleArn"} {
+		data[field] = tool.String(field)
 	}
-	data := map[string]any{
-		"ToolId":                derefString(t.ToolId),
-		"ToolName":              derefString(t.ToolName),
-		"ToolType":              derefString(t.ToolType),
-		"Status":                derefString(t.Status),
-		"StatusReason":          derefString(t.StatusReason),
-		"Persistent":            t.Persistent,
-		"DefaultTimeoutSeconds": t.DefaultTimeoutSeconds,
-		"NetworkConfiguration":  t.NetworkConfiguration,
-		"Description":           derefString(t.Description),
-		"Tags":                  sdkTagsToMap(t.Tags),
-		"CreateTime":            derefString(t.CreateTime),
-		"UpdateTime":            derefString(t.UpdateTime),
-		"RoleArn":               derefString(t.RoleArn),
-		"StorageMounts":         t.StorageMounts,
-		"CustomConfiguration":   t.CustomConfiguration,
-		"ComputerConfiguration": t.ComputerConfiguration,
-		"LogConfiguration":      t.LogConfiguration,
+	for _, field := range []string{"Persistent", "DefaultTimeoutSeconds", "NetworkConfiguration", "StorageMounts", "CustomConfiguration", "ComputerConfiguration", "LogConfiguration"} {
+		data[field] = tool[field]
 	}
-	data = apivalue.Extend(data, value)
-	raw, _ := apivalue.Decode(value)
-	extendedTags := false
-	for _, tag := range raw.Objects("Tags") {
+	// Keep the historical tag map unless it would discard wire extensions.
+	tags, err := tool.ReadObjects("Tags")
+	if err != nil {
+		return apivalue.ExtendResponse(data, tool)
+	}
+	for _, tag := range tags {
 		for name := range tag {
 			if name != "Key" && name != "Value" {
-				extendedTags = true
+				return apivalue.ExtendResponse(data, tool)
 			}
 		}
 	}
-	if !extendedTags {
-		data["Tags"] = sdkTagsToMap(t.Tags)
-	}
-	return data
+	data["Tags"] = tooltags.Values(tags)
+	return apivalue.ExtendResponse(data, tool)
 }
 
 type keyValue struct {
@@ -195,46 +171,19 @@ func printKV(w io.Writer, pairs []keyValue) {
 	}
 }
 
-func sdkTagsToMap(tags []*ags.Tag) map[string]string {
-	result := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		if tag != nil && tag.Key != nil && tag.Value != nil {
-			result[*tag.Key] = *tag.Value
-		}
-	}
-	return result
-}
-
-func sortedTagStrings(tags []*ags.Tag) []string {
-	tagMap := sdkTagsToMap(tags)
-	keys := make([]string, 0, len(tagMap))
-	for key := range tagMap {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
-		out = append(out, fmt.Sprintf("%s=%s", key, tagMap[key]))
-	}
-	return out
-}
-
-func formatStorageMountsDetail(mounts []*ags.StorageMount) string {
+func formatStorageMountsDetail(mounts []apivalue.Object) string {
 	if len(mounts) == 0 {
 		return ""
 	}
 	var lines []string
 	for i, mount := range mounts {
-		lines = append(lines, fmt.Sprintf("\n  [%d] %s", i+1, derefString(mount.Name)))
-		if mount.StorageSource != nil && mount.StorageSource.Cos != nil {
-			lines = append(lines, fmt.Sprintf("      Bucket: %s", derefString(mount.StorageSource.Cos.BucketName)))
-			lines = append(lines, fmt.Sprintf("      Path:   %s", derefString(mount.StorageSource.Cos.BucketPath)))
+		lines = append(lines, fmt.Sprintf("\n  [%d] %s", i+1, mount.String("Name")))
+		if cos := mount.Object("StorageSource").Object("Cos"); cos != nil {
+			lines = append(lines, fmt.Sprintf("      Bucket: %s", cos.String("BucketName")))
+			lines = append(lines, fmt.Sprintf("      Path:   %s", cos.String("BucketPath")))
 		}
-		lines = append(lines, fmt.Sprintf("      Mount:  %s", derefString(mount.MountPath)))
-		readOnly := false
-		if mount.ReadOnly != nil {
-			readOnly = *mount.ReadOnly
-		}
+		lines = append(lines, fmt.Sprintf("      Mount:  %s", mount.String("MountPath")))
+		readOnly, _ := mount["ReadOnly"].(bool)
 		lines = append(lines, fmt.Sprintf("      RO:     %t", readOnly))
 	}
 	return strings.Join(lines, "\n")
@@ -252,13 +201,3 @@ func formatShortTime(isoTime string) string {
 	}
 	return isoTime
 }
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-// CanonicalData is shared by get, list and waited mutation results.
-func CanonicalData(value any) map[string]any { return canonicalToolData(value) }

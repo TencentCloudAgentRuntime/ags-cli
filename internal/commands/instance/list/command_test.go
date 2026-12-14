@@ -21,7 +21,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
@@ -88,16 +87,16 @@ func TestModuleBuildsAndRendersInstanceList(t *testing.T) {
 	timeout := uint64(300)
 	total := int64(2)
 	mountName := "workspace"
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{
-		TotalCount: &total,
-		InstanceSet: []*ags.SandboxInstance{{
-			InstanceId:     &id,
-			ToolName:       &toolName,
-			Status:         &status,
-			CreateTime:     &created,
-			ExpiresAt:      &expires,
-			TimeoutSeconds: &timeout,
-			MountOptions:   []*ags.MountOption{{Name: &mountName}},
+	cp := &fakeMixedControlPlane{response: apivalue.Object{
+		"TotalCount": total,
+		"InstanceSet": []apivalue.Object{{
+			"InstanceId":     id,
+			"ToolName":       toolName,
+			"Status":         status,
+			"CreateTime":     created,
+			"ExpiresAt":      expires,
+			"TimeoutSeconds": timeout,
+			"MountOptions":   []apivalue.Object{{"Name": mountName}},
 		}},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
@@ -125,7 +124,7 @@ func TestModuleBuildsAndRendersInstanceList(t *testing.T) {
 
 func TestModuleRendersEmptyInstanceList(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -143,7 +142,7 @@ func TestModuleRendersEmptyInstanceList(t *testing.T) {
 
 func TestModuleUsesDefaultLimitWhenUnset(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -167,7 +166,7 @@ func TestModuleUsesDefaultLimitWhenUnset(t *testing.T) {
 
 func TestModuleAllowsZeroLimit(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -193,9 +192,9 @@ func TestModuleAllowsZeroLimit(t *testing.T) {
 func TestModuleBuildsTokenPaginationRequestAndPreservesCursor(t *testing.T) {
 	total := int64(2)
 	nextToken := "next-page"
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{
-		TotalCount: &total,
-		NextToken:  &nextToken,
+	cp := &fakeMixedControlPlane{response: apivalue.Object{
+		"TotalCount": total,
+		"NextToken":  nextToken,
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -222,7 +221,7 @@ func TestModuleBuildsTokenPaginationRequestAndPreservesCursor(t *testing.T) {
 }
 
 func TestModuleAcceptsTokenPaginationRequestJSON(t *testing.T) {
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxInstanceListResponseParams{}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -240,20 +239,20 @@ func TestModuleAcceptsTokenPaginationRequestJSON(t *testing.T) {
 
 func TestModuleListAllFetchesEveryPage(t *testing.T) {
 	total := int64(allPageLimit + 1)
-	firstPage := make([]*ags.SandboxInstance, allPageLimit)
+	firstPage := make([]apivalue.Object, allPageLimit)
 	for i := range firstPage {
 		id := "ins-page-1"
-		firstPage[i] = &ags.SandboxInstance{InstanceId: &id}
+		firstPage[i] = apivalue.Object{"InstanceId": id}
 	}
 	secondID := "ins-page-2"
 	cp := &fakeMixedControlPlane{responses: []any{
-		&ags.DescribeSandboxInstanceListResponseParams{
-			TotalCount:  &total,
-			InstanceSet: firstPage,
+		apivalue.Object{
+			"TotalCount":  total,
+			"InstanceSet": firstPage,
 		},
-		&ags.DescribeSandboxInstanceListResponseParams{
-			TotalCount:  &total,
-			InstanceSet: []*ags.SandboxInstance{{InstanceId: &secondID}},
+		apivalue.Object{
+			"TotalCount":  total,
+			"InstanceSet": []apivalue.Object{{"InstanceId": secondID}},
 		},
 	}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})

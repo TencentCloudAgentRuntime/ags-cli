@@ -12,7 +12,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ControlPlane supplies the instance lookup used by the get workflow.
@@ -77,7 +76,7 @@ func Module() command.Module {
 
 // Result returns the canonical command result for an Instance. Lifecycle
 // mutation commands reuse it after --wait reaches the expected state.
-func Result(instance any) *command.Result {
+func Result(instance apivalue.Object) *command.Result {
 	return &command.Result{
 		Data: instanceview.CanonicalData(instance),
 		Text: func(w io.Writer) {
@@ -86,38 +85,31 @@ func Result(instance any) *command.Result {
 	}
 }
 
-func renderInstanceDetails(w io.Writer, value any) {
-	var instance ags.SandboxInstance
-	if err := apivalue.Project(value, &instance); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
+func renderInstanceDetails(w io.Writer, instance apivalue.Object) {
 	kvs := []instanceview.KeyValue{
-		{Key: "ID", Value: instanceview.DerefString(instance.InstanceId)},
-		{Key: "ToolID", Value: instanceview.DerefString(instance.ToolId)},
-		{Key: "ToolName", Value: instanceview.DerefString(instance.ToolName)},
-		{Key: "Status", Value: instanceview.DerefString(instance.Status)},
-		{Key: "Created", Value: instanceview.DerefString(instance.CreateTime)},
+		{Key: "ID", Value: instance.String("InstanceId")},
+		{Key: "ToolID", Value: instance.String("ToolId")},
+		{Key: "ToolName", Value: instance.String("ToolName")},
+		{Key: "Status", Value: instance.String("Status")},
+		{Key: "Created", Value: instance.String("CreateTime")},
 	}
-	if instance.UpdateTime != nil && *instance.UpdateTime != "" {
-		kvs = append(kvs, instanceview.KeyValue{Key: "Updated", Value: *instance.UpdateTime})
+	if value := instance.String("UpdateTime"); value != "" {
+		kvs = append(kvs, instanceview.KeyValue{Key: "Updated", Value: value})
 	}
-	if instance.TimeoutSeconds != nil {
-		kvs = append(kvs, instanceview.KeyValue{Key: "Timeout", Value: instanceview.Timeout(*instance.TimeoutSeconds)})
+	if instance["TimeoutSeconds"] != nil {
+		kvs = append(kvs, instanceview.KeyValue{Key: "Timeout", Value: instanceview.Timeout(uint64(instance.Int64("TimeoutSeconds")))})
 	}
-	if instance.ExpiresAt != nil && *instance.ExpiresAt != "" {
-		kvs = append(kvs, instanceview.KeyValue{Key: "Expires", Value: *instance.ExpiresAt})
+	if value := instance.String("ExpiresAt"); value != "" {
+		kvs = append(kvs, instanceview.KeyValue{Key: "Expires", Value: value})
 	}
-	if instance.StopReason != nil && *instance.StopReason != "" {
-		kvs = append(kvs, instanceview.KeyValue{Key: "StopReason", Value: *instance.StopReason})
+	if value := instance.String("StopReason"); value != "" {
+		kvs = append(kvs, instanceview.KeyValue{Key: "StopReason", Value: value})
 	}
-	if mountOpts := instanceview.MountOptionsDetail(instance.MountOptions); mountOpts != "" {
+	if mountOpts := instanceview.MountOptionsDetail(instance.Objects("MountOptions")); mountOpts != "" {
 		kvs = append(kvs, instanceview.KeyValue{Key: "MountOptions", Value: mountOpts})
 	}
-	if raw, err := apivalue.Decode(value); err == nil {
-		for _, field := range sandboxconfig.Details(raw, false) {
-			kvs = append(kvs, instanceview.KeyValue{Key: field.Name, Value: field.Value})
-		}
+	for _, field := range sandboxconfig.Details(instance, false) {
+		kvs = append(kvs, instanceview.KeyValue{Key: field.Name, Value: field.Value})
 	}
 	instanceview.PrintKV(w, kvs)
 }

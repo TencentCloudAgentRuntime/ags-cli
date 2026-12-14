@@ -1,5 +1,4 @@
-// Package instanceview formats sandbox instance SDK objects for instance
-// commands without coupling each command to the SDK pointer-heavy shape.
+// Package instanceview formats sandbox instance responses.
 package instanceview
 
 import (
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // KeyValue is one row in the text details view.
@@ -19,37 +17,17 @@ type KeyValue struct {
 	Value string
 }
 
-// CanonicalData converts an SDK SandboxInstance into the JSON shape shared by
-// instance get/list commands.
-func CanonicalData(value any) map[string]any {
-	var inst ags.SandboxInstance
-	if err := apivalue.Project(value, &inst); err != nil {
-		raw, _ := apivalue.Decode(value)
-		return map[string]any(raw)
+// CanonicalData supplies the published defaults while retaining optional fields
+// (including explicit nulls such as UpdateTime) and nested wire extensions.
+func CanonicalData(instance apivalue.Object) map[string]any {
+	data := map[string]any{}
+	for _, field := range []string{"InstanceId", "ToolId", "ToolName", "Status", "ExpiresAt", "StopReason", "CreateTime", "NetworkMode", "AuthMode"} {
+		data[field] = instance.String(field)
 	}
-	data := map[string]any{
-		"InstanceId":          DerefString(inst.InstanceId),
-		"ToolId":              DerefString(inst.ToolId),
-		"ToolName":            DerefString(inst.ToolName),
-		"Status":              DerefString(inst.Status),
-		"Persistent":          inst.Persistent,
-		"TimeoutSeconds":      inst.TimeoutSeconds,
-		"ExpiresAt":           DerefString(inst.ExpiresAt),
-		"StopReason":          DerefString(inst.StopReason),
-		"CreateTime":          DerefString(inst.CreateTime),
-		"MountOptions":        inst.MountOptions,
-		"CustomConfiguration": inst.CustomConfiguration,
-		"NetworkMode":         DerefString(inst.NetworkMode),
-		"Metadata":            inst.Metadata,
-		"AuthMode":            DerefString(inst.AuthMode),
+	for _, field := range []string{"Persistent", "TimeoutSeconds", "MountOptions", "CustomConfiguration", "Metadata"} {
+		data[field] = instance[field]
 	}
-	if inst.UpdateTime != nil {
-		data["UpdateTime"] = DerefString(inst.UpdateTime)
-	}
-	if inst.TimeoutSeconds != nil {
-		data["TimeoutSeconds"] = *inst.TimeoutSeconds
-	}
-	return apivalue.Extend(data, value)
+	return apivalue.ExtendResponse(data, instance)
 }
 
 // PrintKV renders aligned key/value rows for text output.
@@ -80,34 +58,34 @@ func PrintTableWithPagination(w io.Writer, headers []string, rows [][]string, sh
 }
 
 // MountOptionsSummary returns a compact comma-separated mount name list.
-func MountOptionsSummary(opts []*ags.MountOption) string {
+func MountOptionsSummary(opts []apivalue.Object) string {
 	if len(opts) == 0 {
 		return "-"
 	}
 	var parts []string
 	for _, opt := range opts {
-		parts = append(parts, DerefString(opt.Name))
+		parts = append(parts, opt.String("Name"))
 	}
 	return strings.Join(parts, ", ")
 }
 
 // MountOptionsDetail returns the multi-line mount detail block used by text
 // output.
-func MountOptionsDetail(opts []*ags.MountOption) string {
+func MountOptionsDetail(opts []apivalue.Object) string {
 	if len(opts) == 0 {
 		return ""
 	}
 
 	var lines []string
 	for i, opt := range opts {
-		lines = append(lines, fmt.Sprintf("\n  [%d] %s", i+1, DerefString(opt.Name)))
-		lines = append(lines, fmt.Sprintf("      MountPath: %s", valueOrDefault(DerefString(opt.MountPath), "(default)")))
-		if opt.SubPath != nil && *opt.SubPath != "" {
-			lines = append(lines, fmt.Sprintf("      SubPath:   %s", *opt.SubPath))
+		lines = append(lines, fmt.Sprintf("\n  [%d] %s", i+1, opt.String("Name")))
+		lines = append(lines, fmt.Sprintf("      MountPath: %s", valueOrDefault(opt.String("MountPath"), "(default)")))
+		if value := opt.String("SubPath"); value != "" {
+			lines = append(lines, fmt.Sprintf("      SubPath:   %s", value))
 		}
 		readOnly := "(default)"
-		if opt.ReadOnly != nil {
-			readOnly = fmt.Sprintf("%t", *opt.ReadOnly)
+		if value, ok := opt["ReadOnly"].(bool); ok {
+			readOnly = fmt.Sprintf("%t", value)
 		}
 		lines = append(lines, fmt.Sprintf("      ReadOnly:  %s", readOnly))
 	}
@@ -135,22 +113,6 @@ func TimeShort(isoTime string) string {
 		return isoTime
 	}
 	return t.Local().Format("01-02 15:04")
-}
-
-// DerefString returns the SDK string pointer value or an empty string.
-func DerefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-// DerefInt64 returns the SDK int64 pointer value as int, or zero.
-func DerefInt64(i *int64) int {
-	if i == nil {
-		return 0
-	}
-	return int(*i)
 }
 
 func valueOrDefault(value, defaultValue string) string {

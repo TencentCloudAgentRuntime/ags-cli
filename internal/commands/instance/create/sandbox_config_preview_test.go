@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func previewInstanceCreateFlags() map[string]command.FlagValue {
@@ -23,7 +23,7 @@ func previewInstanceCreateFlags() map[string]command.FlagValue {
 func runPreviewInstanceCreate(t *testing.T, flags map[string]command.FlagValue) (map[string]any, error) {
 	t.Helper()
 	id := "ins-preview"
-	cp := &fakeMixedControlPlane{resp: &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id}}}
+	cp := &fakeMixedControlPlane{resp: apivalue.Object{"Instance": apivalue.Object{"InstanceId": id}}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)

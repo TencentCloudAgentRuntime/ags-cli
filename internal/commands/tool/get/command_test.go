@@ -12,7 +12,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
@@ -36,7 +35,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 		return apivalue.Decode(f.tools[index])
 	}
 	id := toolID
-	return apivalue.Decode(&ags.SandboxTool{ToolId: &id})
+	return apivalue.Object{"ToolId": id}, nil
 }
 
 func TestModuleDescriptorIncludesWait(t *testing.T) {
@@ -52,8 +51,8 @@ func TestModuleWaitsForToolTerminalState(t *testing.T) {
 	creating := "CREATING"
 	active := "ACTIVE"
 	cp := &fakeControlPlane{tools: []any{
-		&ags.SandboxTool{Status: &creating},
-		&ags.SandboxTool{Status: &active},
+		apivalue.Object{"Status": creating},
+		apivalue.Object{"Status": active},
 	}}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -237,29 +236,29 @@ func TestRenderToolDetailsIncludesOptionalFields(t *testing.T) {
 	readOnly := true
 	waaImageID := "img-unit"
 	osWorldVersion := "osworld2"
-	tool := &ags.SandboxTool{
-		ToolId:      &id,
-		ToolName:    &name,
-		ToolType:    &toolType,
-		Description: &desc,
-		CreateTime:  &created,
-		RoleArn:     &role,
-		Tags:        []*ags.Tag{{Key: &tagKeyZ, Value: &tagValueZ}, {Key: &tagKeyA, Value: &tagValueA}},
-		NetworkConfiguration: &ags.NetworkConfiguration{
-			NetworkMode: &network,
+	tool := apivalue.Object{
+		"ToolId":      id,
+		"ToolName":    name,
+		"ToolType":    toolType,
+		"Description": desc,
+		"CreateTime":  created,
+		"RoleArn":     role,
+		"Tags":        []apivalue.Object{{"Key": tagKeyZ, "Value": tagValueZ}, {"Key": tagKeyA, "Value": tagValueA}},
+		"NetworkConfiguration": apivalue.Object{
+			"NetworkMode": network,
 		},
-		StorageMounts: []*ags.StorageMount{{
-			Name:      &mountName,
-			MountPath: &mountPath,
-			ReadOnly:  &readOnly,
-			StorageSource: &ags.StorageSource{Cos: &ags.CosStorageSource{
-				BucketName: &bucket,
-				BucketPath: &bucketPath,
+		"StorageMounts": []apivalue.Object{{
+			"Name":      mountName,
+			"MountPath": mountPath,
+			"ReadOnly":  readOnly,
+			"StorageSource": apivalue.Object{"Cos": apivalue.Object{
+				"BucketName": bucket,
+				"BucketPath": bucketPath,
 			}},
 		}},
-		ComputerConfiguration: &ags.ComputerConfiguration{
-			WAAConfiguration:     &ags.WAAConfiguration{ImageId: &waaImageID},
-			OSWorldConfiguration: &ags.OSWorldConfiguration{Version: &osWorldVersion},
+		"ComputerConfiguration": apivalue.Object{
+			"WAAConfiguration":     apivalue.Object{"ImageId": waaImageID},
+			"OSWorldConfiguration": apivalue.Object{"Version": osWorldVersion},
 		},
 	}
 	var text bytes.Buffer
@@ -270,7 +269,7 @@ func TestRenderToolDetailsIncludesOptionalFields(t *testing.T) {
 			t.Fatalf("text missing %q: %s", want, got)
 		}
 	}
-	data := canonicalToolData(tool)
+	data := CanonicalData(tool)
 	if data["ToolId"] != id || data["Tags"].(map[string]string)["alpha"] != "1" {
 		t.Fatalf("data = %#v", data)
 	}
@@ -286,9 +285,9 @@ func TestRenderToolDetailsIncludesOptionalFields(t *testing.T) {
 func TestRenderToolDetailsIncludesFailedStatusReason(t *testing.T) {
 	status := "FAILED"
 	statusReason := "provider image pull failed"
-	tool := &ags.SandboxTool{
-		Status:       &status,
-		StatusReason: &statusReason,
+	tool := apivalue.Object{
+		"Status":       status,
+		"StatusReason": statusReason,
 	}
 
 	var text bytes.Buffer
@@ -298,5 +297,14 @@ func TestRenderToolDetailsIncludesFailedStatusReason(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("text missing %q: %s", want, got)
 		}
+	}
+}
+
+func TestCanonicalDataRetainsExtendedTags(t *testing.T) {
+	tags := []any{map[string]any{"Key": "env", "Value": "test", "Extra": true}}
+	data := CanonicalData(apivalue.Object{"Tags": tags})
+	got, ok := data["Tags"].([]any)
+	if !ok || len(got) != 1 || got[0].(map[string]any)["Extra"] != true {
+		t.Fatalf("extended tags = %#v", data["Tags"])
 	}
 }

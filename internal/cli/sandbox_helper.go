@@ -6,15 +6,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/connection"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/constant"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/code"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/core"
-	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 )
 
 // resolveUser returns the effective sandbox user.
@@ -31,41 +25,8 @@ func resolveUser(flagValue string) string {
 
 // ConnectWithToken connects to an existing sandbox instance using an access token.
 // Only data-plane clients (Files, Commands, Code) are initialized.
-func ConnectWithToken(ctx context.Context, instanceID string, accessToken string) (*code.Sandbox, error) {
-	cfg := config.Get()
-	domain := cfg.DataPlaneRegionDomain()
-
-	connConfig := &connection.Config{
-		Domain:      domain,
-		AccessToken: accessToken,
-	}
-
-	coreInstance := core.NewCore(nil, instanceID, connConfig)
-	sandbox := &code.Sandbox{Core: coreInstance}
-
-	var err error
-	sandbox.Files, err = filesystem.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.EnvdPort),
-		AccessToken: accessToken,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize filesystem client: %w", err)
-	}
-
-	sandbox.Commands, err = command.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.EnvdPort),
-		AccessToken: accessToken,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize command client: %w", err)
-	}
-
-	sandbox.Code = toolcode.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.CodePort),
-		AccessToken: accessToken,
-	})
-
-	return sandbox, nil
+func ConnectWithToken(ctx context.Context, instanceID string, accessToken string) (*sandbox.Clients, error) {
+	return sandbox.New(instanceID, config.Get().DataPlaneRegionDomain(), accessToken)
 }
 
 type instanceTokenCache interface {
@@ -142,7 +103,7 @@ func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) 
 // Tests can override this to inject fakes.
 var connectSandbox = connectSandboxDefault
 
-func connectSandboxDefault(ctx context.Context, instanceID string) (*code.Sandbox, error) {
+func connectSandboxDefault(ctx context.Context, instanceID string) (*sandbox.Clients, error) {
 	accessToken, err := GetCachedTokenOrAcquire(ctx, instanceID)
 	if err != nil {
 		return nil, err
@@ -151,7 +112,7 @@ func connectSandboxDefault(ctx context.Context, instanceID string) (*code.Sandbo
 }
 
 // ConnectSandboxWithCache connects to an existing sandbox using cached token.
-func ConnectSandboxWithCache(ctx context.Context, instanceID string) (*code.Sandbox, error) {
+func ConnectSandboxWithCache(ctx context.Context, instanceID string) (*sandbox.Clients, error) {
 	sandbox, err := connectSandbox(ctx, instanceID)
 	return sandbox, output.WithContext(err, map[string]any{"Stage": "remote_connect", "InstanceId": instanceID})
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // Module returns this package's command module.
@@ -50,13 +49,13 @@ func Module() command.Module {
 				if decodeErr != nil {
 					return nil, decodeErr
 				}
-				data, err := apiKeyListData(response)
+				keys, err := response.ReadObjects("APIKeySet")
 				if err != nil {
 					return nil, err
 				}
-				result.Data = data
+				result.Data = apiKeyListData(response, keys)
 				result.Text = func(w io.Writer) {
-					renderAPIKeyList(w, response)
+					renderAPIKeyList(w, keys)
 				}
 				return result, nil
 			})}, nil
@@ -64,11 +63,7 @@ func Module() command.Module {
 	}
 }
 
-func apiKeyListData(response apivalue.Object) (map[string]any, error) {
-	keys, err := response.ReadObjects("APIKeySet")
-	if err != nil {
-		return nil, err
-	}
+func apiKeyListData(response apivalue.Object, keys []apivalue.Object) map[string]any {
 	items := make([]map[string]any, len(keys))
 	for i, key := range keys {
 		items[i] = map[string]any(key)
@@ -78,16 +73,10 @@ func apiKeyListData(response apivalue.Object) (map[string]any, error) {
 			}
 		}
 	}
-	return apivalue.ExtendResponse(map[string]any{"Items": items}, response, "APIKeySet", "RequestId"), nil
+	return apivalue.ExtendResponse(map[string]any{"Items": items}, response, "APIKeySet", "RequestId")
 }
 
-func renderAPIKeyList(w io.Writer, value any) {
-	var result ags.DescribeAPIKeyListResponseParams
-	if err := apivalue.Project(value, &result); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
-	keys := result.APIKeySet
+func renderAPIKeyList(w io.Writer, keys []apivalue.Object) {
 	if len(keys) == 0 {
 		fmt.Fprintln(w, "No API keys found")
 		return
@@ -95,7 +84,7 @@ func renderAPIKeyList(w io.Writer, value any) {
 	headers := []string{"KEY ID", "NAME", "STATUS", "MASKED KEY", "CREATED"}
 	rows := make([][]string, len(keys))
 	for i, k := range keys {
-		rows[i] = []string{derefString(k.KeyId), derefString(k.Name), derefString(k.Status), derefString(k.MaskedKey), derefString(k.CreatedAt)}
+		rows[i] = []string{k.String("KeyId"), k.String("Name"), k.String("Status"), k.String("MaskedKey"), k.String("CreatedAt")}
 	}
 	printTable(w, headers, rows)
 }
@@ -107,11 +96,4 @@ func printTable(w io.Writer, headers []string, rows [][]string) {
 		fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
 	_ = tw.Flush()
-}
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

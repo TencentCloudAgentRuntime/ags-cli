@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -18,14 +18,14 @@ type tokenManager struct {
 	token     string
 	expires   time.Time
 	lifecycle context.Context
-	acquire   func(context.Context) (*ags.AcquireDeploymentTokenResponseParams, error)
+	acquire   func(context.Context) (apivalue.Object, error)
 	now       func() time.Time
 	group     singleflight.Group
 }
 
 func newTokenManager(
 	lifecycle context.Context,
-	acquire func(context.Context) (*ags.AcquireDeploymentTokenResponseParams, error),
+	acquire func(context.Context) (apivalue.Object, error),
 	now func() time.Time,
 ) *tokenManager {
 	if now == nil {
@@ -55,7 +55,7 @@ func NewPrefetchedTokenSource(ctx, lifecycle context.Context, cp ControlPlane, d
 }
 
 func deploymentTokenManager(lifecycle context.Context, cp ControlPlane, deploymentID string, now func() time.Time) *tokenManager {
-	return newTokenManager(lifecycle, func(ctx context.Context) (*ags.AcquireDeploymentTokenResponseParams, error) {
+	return newTokenManager(lifecycle, func(ctx context.Context) (apivalue.Object, error) {
 		return acquireToken(ctx, cp, deploymentID)
 	}, now)
 }
@@ -89,20 +89,21 @@ func (m *tokenManager) refresh(ctx context.Context) (string, error) {
 	if err != nil {
 		return m.fallback(err)
 	}
-	if response == nil || response.Token == nil || strings.TrimSpace(*response.Token) == "" {
+	token := response.String("Token")
+	if strings.TrimSpace(token) == "" {
 		return m.fallback(fmt.Errorf("deployment token response did not contain a token"))
 	}
-	if response.ExpiresAt == nil {
+	expiry, ok := response["ExpiresAt"].(string)
+	if !ok {
 		return m.fallback(fmt.Errorf("deployment token response did not contain an expiry"))
 	}
-	expires, err := time.Parse(time.RFC3339, *response.ExpiresAt)
+	expires, err := time.Parse(time.RFC3339, expiry)
 	if err != nil {
 		return m.fallback(fmt.Errorf("invalid deployment token expiry: %w", err))
 	}
 	if !expires.After(m.now()) {
 		return m.fallback(fmt.Errorf("deployment token is already expired"))
 	}
-	token := *response.Token
 	m.mu.Lock()
 	m.token, m.expires = token, expires
 	m.mu.Unlock()

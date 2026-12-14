@@ -13,7 +13,6 @@ import (
 	instanceview "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/internal/instanceview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // Module returns this package's command module.
@@ -158,8 +157,7 @@ func validateToolSelection(req command.Request) error {
 	return nil
 }
 
-func instanceCreateResult(value any, base *command.Result) *command.Result {
-	response, _ := apivalue.Decode(value)
+func instanceCreateResult(response apivalue.Object, base *command.Result) *command.Result {
 	instance := response.Object("Instance")
 	data := instanceview.CanonicalData(instance)
 	data["Instance"] = instance
@@ -179,22 +177,17 @@ func instanceCreateResult(value any, base *command.Result) *command.Result {
 	}
 }
 
-func renderCreatedInstance(w io.Writer, value any) {
-	var instance ags.SandboxInstance
-	if err := apivalue.Project(value, &instance); err != nil {
-		fmt.Fprintln(w, value)
-		return
-	}
-	instanceID := instanceview.DerefString(instance.InstanceId)
+func renderCreatedInstance(w io.Writer, instance apivalue.Object) {
+	instanceID := instance.String("InstanceId")
 	fmt.Fprintf(w, "Instance created: %s\n", instanceID)
 	kvs := []instanceview.KeyValue{
 		{Key: "ID", Value: instanceID},
-		{Key: "Tool", Value: instanceview.DerefString(instance.ToolName)},
-		{Key: "Status", Value: instanceview.DerefString(instance.Status)},
-		{Key: "Created", Value: instanceview.DerefString(instance.CreateTime)},
+		{Key: "Tool", Value: instance.String("ToolName")},
+		{Key: "Status", Value: instance.String("Status")},
+		{Key: "Created", Value: instance.String("CreateTime")},
 	}
-	if len(instance.MountOptions) > 0 {
-		kvs = append(kvs, instanceview.KeyValue{Key: "MountOptions", Value: instanceview.MountOptionsSummary(instance.MountOptions)})
+	if mounts := instance.Objects("MountOptions"); len(mounts) > 0 {
+		kvs = append(kvs, instanceview.KeyValue{Key: "MountOptions", Value: instanceview.MountOptionsSummary(mounts)})
 	}
 	instanceview.PrintKV(w, kvs)
 }

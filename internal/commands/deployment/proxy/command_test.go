@@ -11,13 +11,12 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
 	tokenCalls      int
 	deploymentCalls int
-	deployment      *ags.Deployment
+	deployment      apivalue.Object
 }
 
 func (f *fakeControlPlane) GetDeployment(ctx context.Context, deploymentID string) (apivalue.Object, error) {
@@ -29,9 +28,9 @@ func (f *fakeControlPlane) GetDeployment(ctx context.Context, deploymentID strin
 		panic("unexpected deployment id")
 	}
 	if f.deployment != nil {
-		return apivalue.Decode(f.deployment)
+		return f.deployment, nil
 	}
-	return apivalue.Decode(&ags.Deployment{})
+	return apivalue.Object{}, nil
 }
 
 func (f *fakeControlPlane) GetDeploymentToken(ctx context.Context, deploymentID string) (apivalue.Object, error) {
@@ -43,7 +42,7 @@ func (f *fakeControlPlane) GetDeploymentToken(ctx context.Context, deploymentID 
 	if deploymentID != "dpl-a1b2c3d4" {
 		panic("unexpected deployment id")
 	}
-	return apivalue.Decode(&ags.AcquireDeploymentTokenResponseParams{Token: &token, ExpiresAt: &expires})
+	return apivalue.Object{"Token": token, "ExpiresAt": expires}, nil
 }
 
 func TestModuleIsTextOnlyLocalDebuggingWorkflow(t *testing.T) {
@@ -123,9 +122,9 @@ func TestRunProxyUsesLazyRefreshableTokenProvider(t *testing.T) {
 func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 	setupProxyConfig(t)
 	mode, headerName := "STRICT", "X-Workspace-Session"
-	cp := &fakeControlPlane{deployment: &ags.Deployment{AffinityConfiguration: &ags.AffinityConfiguration{
-		Mode:       &mode,
-		HeaderName: &headerName,
+	cp := &fakeControlPlane{deployment: apivalue.Object{"AffinityConfiguration": apivalue.Object{
+		"Mode":       mode,
+		"HeaderName": headerName,
 	}}}
 	fake := &fakeProxy{addr: "127.0.0.1:3000"}
 	var options dataplaneproxy.Options
@@ -168,7 +167,7 @@ func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 func TestRunProxyUsesDefaultAffinityHeader(t *testing.T) {
 	setupProxyConfig(t)
 	mode := "BEST_EFFORT"
-	cp := &fakeControlPlane{deployment: &ags.Deployment{AffinityConfiguration: &ags.AffinityConfiguration{Mode: &mode}}}
+	cp := &fakeControlPlane{deployment: apivalue.Object{"AffinityConfiguration": apivalue.Object{"Mode": mode}}}
 	var options dataplaneproxy.Options
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,

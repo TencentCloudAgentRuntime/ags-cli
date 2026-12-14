@@ -3,6 +3,7 @@ package testutil
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,22 +13,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cloudapi"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
-	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
-	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
 )
 
 var state *SuiteState
 
-// SuiteState holds shared live-test resources such as the built binary, SDK
+// SuiteState holds shared live-test resources such as the built binary, Cloud API
 // client, and resources created for cleanup.
 type SuiteState struct {
 	BinaryPath string
 	BuildDir   string
 	Config     LiveConfig
-	sdk        *ags.Client
+	api        *cloudapi.Caller
 	toolID     string
 	createdIDs []string
 }
@@ -39,7 +39,7 @@ func RunSpecs(t *testing.T, description string) {
 }
 
 // SetupSuite loads live-test configuration, builds the CLI binary, and creates
-// the shared SDK client.
+// the shared signed Cloud API client.
 func SetupSuite() {
 	cfg := LoadConfig()
 	if missing := cfg.Missing(); len(missing) > 0 {
@@ -66,10 +66,10 @@ func SetupSuite() {
 	cmd.Stderr = &stderr
 	gomega.Expect(cmd.Run()).To(gomega.Succeed(), "go build failed\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
 
-	sdk, err := newSDKClient(cfg)
+	api, err := newLiveClient(cfg)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-	state = &SuiteState{BinaryPath: binaryPath, BuildDir: buildDir, Config: cfg, sdk: sdk}
+	state = &SuiteState{BinaryPath: binaryPath, BuildDir: buildDir, Config: cfg, api: api}
 	ginkgo.GinkgoWriter.Printf("AGR live tests initialized: binary=%s region=%s\n", binaryPath, cfg.Region)
 }
 
@@ -88,9 +88,7 @@ func CleanupSuite() {
 		defer cancel()
 		for i := len(state.createdIDs) - 1; i >= 0; i-- {
 			id := state.createdIDs[i]
-			req := ags.NewDeleteSandboxToolRequest()
-			req.ToolId = &id
-			if _, err := state.sdk.DeleteSandboxToolWithContext(ctx, req); err != nil {
+			if _, err := state.call(ctx, "DeleteSandboxTool", apivalue.Object{"ToolId": id}); err != nil {
 				ginkgo.GinkgoWriter.Printf("Warning: failed to delete test tool %s: %v\n", id, err)
 			}
 		}
@@ -127,15 +125,34 @@ func FindRepoRoot() (string, error) {
 	}
 }
 
-func newSDKClient(cfg LiveConfig) (*ags.Client, error) {
-	credential := common.NewCredential(cfg.SecretID, cfg.SecretKey)
-	cpf := profile.NewClientProfile()
-	if cfg.CloudEndpoint != "" {
-		cpf.HttpProfile.Endpoint = cfg.CloudEndpoint
-	} else {
-		cpf.HttpProfile.Endpoint = "ags.tencentcloudapi.com"
+func newLiveClient(cfg LiveConfig) (*cloudapi.Caller, error) {
+	endpoint := firstNonEmpty(cfg.CloudEndpoint, "ags.tencentcloudapi.com")
+	return cloudapi.New(cfg.SecretID, cfg.SecretKey, cfg.Region, endpoint)
+}
+
+// Use the suite's credentials and endpoint independently of CLI process globals.
+func (s *SuiteState) call(ctx context.Context, action string, request apivalue.Object) (apivalue.Object, error) {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
 	}
-	return ags.NewClient(credential, cfg.Region, cpf)
+	body, err := s.api.Call(ctx, action, payload)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct{ Response apivalue.Object }
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&envelope); err != nil {
+		return nil, fmt.Errorf("%s: invalid response: %w", action, err)
+	}
+	if envelope.Response == nil {
+		return nil, fmt.Errorf("%s: missing Response", action)
+	}
+	if failure := envelope.Response.Object("Error"); failure != nil {
+		return nil, fmt.Errorf("%s: %s: %s (request %s)", action, failure.String("Code"), failure.String("Message"), envelope.Response.String("RequestId"))
+	}
+	return envelope.Response, nil
 }
 
 // EnsureToolID returns a configured test tool or creates one for the suite.
@@ -147,20 +164,15 @@ func (s *SuiteState) EnsureToolID(ctx context.Context) string {
 		return s.toolID
 	}
 
-	name := fmt.Sprintf("agr-live-test-%d", time.Now().UnixNano())
-	toolType := "code-interpreter"
-	networkMode := "PUBLIC"
-	timeout := "5m"
-	req := ags.NewCreateSandboxToolRequest()
-	req.ToolName = &name
-	req.ToolType = &toolType
-	req.DefaultTimeout = &timeout
-	req.NetworkConfiguration = &ags.NetworkConfiguration{NetworkMode: &networkMode}
-	resp, err := s.sdk.CreateSandboxToolWithContext(ctx, req)
+	resp, err := s.call(ctx, "CreateSandboxTool", apivalue.Object{
+		"ToolName":             fmt.Sprintf("agr-live-test-%d", time.Now().UnixNano()),
+		"ToolType":             "code-interpreter",
+		"DefaultTimeout":       "5m",
+		"NetworkConfiguration": apivalue.Object{"NetworkMode": "PUBLIC"},
+	})
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
-	gomega.ExpectWithOffset(1, resp.Response).NotTo(gomega.BeNil())
-	gomega.ExpectWithOffset(1, resp.Response.ToolId).NotTo(gomega.BeNil())
-	s.toolID = *resp.Response.ToolId
+	s.toolID = resp.String("ToolId")
+	gomega.ExpectWithOffset(1, s.toolID).NotTo(gomega.BeEmpty())
 	s.createdIDs = append(s.createdIDs, s.toolID)
 	s.WaitForToolStatus(ctx, s.toolID, "ACTIVE")
 	return s.toolID
@@ -169,25 +181,18 @@ func (s *SuiteState) EnsureToolID(ctx context.Context) string {
 // WaitForToolStatus polls the Cloud API until the tool reaches one of the
 // expected statuses.
 func (s *SuiteState) WaitForToolStatus(ctx context.Context, toolID string, statuses ...string) {
-	allowed := map[string]bool{}
-	for _, status := range statuses {
-		allowed[status] = true
-	}
-	gomega.EventuallyWithOffset(1, func(g gomega.Gomega) string {
-		req := ags.NewDescribeSandboxToolListRequest()
-		req.ToolIds = []*string{&toolID}
-		resp, err := s.sdk.DescribeSandboxToolListWithContext(ctx, req)
+	s.waitForStatus(ctx, "DescribeSandboxToolList", apivalue.Object{"ToolIds": []string{toolID}}, "SandboxToolSet", statuses)
+}
+
+func (s *SuiteState) waitForStatus(ctx context.Context, action string, request apivalue.Object, field string, statuses []string) {
+	gomega.EventuallyWithOffset(2, func(g gomega.Gomega) string {
+		response, err := s.call(ctx, action, request)
 		g.Expect(err).NotTo(gomega.HaveOccurred())
-		g.Expect(resp.Response).NotTo(gomega.BeNil())
-		g.Expect(resp.Response.SandboxToolSet).NotTo(gomega.BeEmpty())
-		status := ""
-		if resp.Response.SandboxToolSet[0].Status != nil {
-			status = *resp.Response.SandboxToolSet[0].Status
-		}
-		return status
-	}, s.Config.EventuallyTimeout, 10*time.Second).Should(gomega.Satisfy(func(status string) bool {
-		return allowed[status]
-	}))
+		items, err := response.ReadObjects(field)
+		g.Expect(err).NotTo(gomega.HaveOccurred())
+		g.Expect(items).NotTo(gomega.BeEmpty())
+		return items[0].String("Status")
+	}, s.Config.EventuallyTimeout, 10*time.Second).Should(gomega.BeElementOf(statuses))
 }
 
 // ContainsAny reports whether value contains any of the provided substrings.

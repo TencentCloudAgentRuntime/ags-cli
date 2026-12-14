@@ -9,7 +9,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeMixedControlPlane struct {
@@ -40,22 +39,22 @@ func TestModuleBuildsAndRendersToolList(t *testing.T) {
 	tagValue := "unit"
 	waaImageID := "img-unit"
 	osWorldVersion := "osworld2"
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxToolListResponseParams{
-		TotalCount: &total,
-		SandboxToolSet: []*ags.SandboxTool{{
-			ToolId:      &id,
-			ToolName:    &name,
-			ToolType:    &toolType,
-			Status:      &status,
-			Description: &desc,
-			CreateTime:  &created,
-			Tags:        []*ags.Tag{{Key: &tagKey, Value: &tagValue}},
-			NetworkConfiguration: &ags.NetworkConfiguration{
-				NetworkMode: &network,
+	cp := &fakeMixedControlPlane{response: apivalue.Object{
+		"TotalCount": total,
+		"SandboxToolSet": []apivalue.Object{{
+			"ToolId":      id,
+			"ToolName":    name,
+			"ToolType":    toolType,
+			"Status":      status,
+			"Description": desc,
+			"CreateTime":  created,
+			"Tags":        []apivalue.Object{{"Key": tagKey, "Value": tagValue}},
+			"NetworkConfiguration": apivalue.Object{
+				"NetworkMode": network,
 			},
-			ComputerConfiguration: &ags.ComputerConfiguration{
-				WAAConfiguration:     &ags.WAAConfiguration{ImageId: &waaImageID},
-				OSWorldConfiguration: &ags.OSWorldConfiguration{Version: &osWorldVersion},
+			"ComputerConfiguration": apivalue.Object{
+				"WAAConfiguration":     apivalue.Object{"ImageId": waaImageID},
+				"OSWorldConfiguration": apivalue.Object{"Version": osWorldVersion},
 			},
 		}},
 	}}
@@ -160,7 +159,7 @@ func TestModulePreservesWAAComputerConfigurationEmptyInitScriptContent(t *testin
 
 func TestModuleRendersEmptyToolList(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxToolListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -178,7 +177,7 @@ func TestModuleRendersEmptyToolList(t *testing.T) {
 
 func TestModuleUsesDefaultLimitWhenUnset(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxToolListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -202,7 +201,7 @@ func TestModuleUsesDefaultLimitWhenUnset(t *testing.T) {
 
 func TestModuleAllowsZeroLimit(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxToolListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -249,7 +248,7 @@ func TestModuleRejectsInvalidFilters(t *testing.T) {
 
 func TestModuleSkipsPaginationValidationForRequestFlag(t *testing.T) {
 	total := int64(0)
-	cp := &fakeMixedControlPlane{response: &ags.DescribeSandboxToolListResponseParams{TotalCount: &total}}
+	cp := &fakeMixedControlPlane{response: apivalue.Object{"TotalCount": total}}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -283,19 +282,19 @@ func TestRenderToolListSortsTagsAndFormatsCreatedTime(t *testing.T) {
 	toolName := "demo"
 	toolType := "code-interpreter"
 	status := "ACTIVE"
-	response := &ags.DescribeSandboxToolListResponseParams{
-		TotalCount: &total,
-		SandboxToolSet: []*ags.SandboxTool{{
-			ToolId:     &toolID,
-			ToolName:   &toolName,
-			ToolType:   &toolType,
-			Status:     &status,
-			CreateTime: &created,
-			Tags:       []*ags.Tag{{Key: &tagKeyZ, Value: &tagValueZ}, {Key: &tagKeyA, Value: &tagValueA}},
+	response := apivalue.Object{
+		"TotalCount": total,
+		"SandboxToolSet": []apivalue.Object{{
+			"ToolId":     toolID,
+			"ToolName":   toolName,
+			"ToolType":   toolType,
+			"Status":     status,
+			"CreateTime": created,
+			"Tags":       []apivalue.Object{{"Key": tagKeyZ, "Value": tagValueZ}, {"Key": tagKeyA, "Value": tagValueA}},
 		}},
 	}
 	var text bytes.Buffer
-	renderToolList(&text, response)
+	renderToolList(&text, response.Objects("SandboxToolSet"), int(response.Int64("TotalCount")))
 	got := text.String()
 	if !strings.Contains(got, "alpha=1,zeta=2") {
 		t.Fatalf("text = %q", got)

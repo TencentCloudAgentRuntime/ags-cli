@@ -12,7 +12,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeControlPlane struct {
@@ -58,7 +57,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 		return nil, err
 	}
 	status := "DELETING"
-	return apivalue.Decode(&ags.SandboxTool{ToolId: &toolID, Status: &status})
+	return apivalue.Object{"ToolId": toolID, "Status": status}, nil
 }
 
 func (f *fakeControlPlane) IsNotFound(err error) bool {

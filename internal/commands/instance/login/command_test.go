@@ -11,14 +11,13 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func TestModuleLogsIntoRunningInstance(t *testing.T) {
 	setupConfig(t)
 	status := "RUNNING"
 	authMode := "TOKEN"
-	cp := &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status, AuthMode: &authMode}}
+	cp := &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}}
 	session := &fakeSession{}
 	runtime, err := Module().Build(command.Deps{
 		ControlPlane: cp,
@@ -54,7 +53,7 @@ func TestModuleSkipsTokenForAuthNone(t *testing.T) {
 	authMode := "NONE"
 	tokenCalls := 0
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status, AuthMode: &authMode}},
+		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 		DataPlane: RuntimeDeps{
 			RequireTTY:  func() error { return nil },
 			Interactive: func() bool { return true },
@@ -81,7 +80,7 @@ func TestModuleRejectsStoppedInstance(t *testing.T) {
 	setupConfig(t)
 	status := "STOPPED"
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status}},
+		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status}},
 		DataPlane: RuntimeDeps{
 			RequireTTY:  func() error { return nil },
 			Interactive: func() bool { return true },
@@ -102,7 +101,7 @@ func TestModuleClassifiesDataPlaneConnectError(t *testing.T) {
 	status := "RUNNING"
 	authMode := "TOKEN"
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status, AuthMode: &authMode}},
+		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 		DataPlane: RuntimeDeps{
 			RequireTTY:  func() error { return nil },
 			Interactive: func() bool { return true },
@@ -132,7 +131,7 @@ func TestModuleClassifiesNonZeroPTYExit(t *testing.T) {
 	status := "RUNNING"
 	authMode := "TOKEN"
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status, AuthMode: &authMode}},
+		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 		DataPlane: RuntimeDeps{
 			RequireTTY:  func() error { return nil },
 			Interactive: func() bool { return true },
@@ -159,7 +158,7 @@ func TestModulePropagatesCleanExit(t *testing.T) {
 	status := "RUNNING"
 	authMode := "TOKEN"
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: &ags.SandboxInstance{Status: &status, AuthMode: &authMode}},
+		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 		DataPlane: RuntimeDeps{
 			RequireTTY:  func() error { return nil },
 			Interactive: func() bool { return true },
@@ -217,12 +216,12 @@ func TestSessionClassificationRetainsCause(t *testing.T) {
 
 type fakeControlPlane struct {
 	instanceID string
-	instance   *ags.SandboxInstance
+	instance   apivalue.Object
 }
 
 func (f *fakeControlPlane) GetInstance(_ context.Context, instanceID string) (apivalue.Object, error) {
 	f.instanceID = instanceID
-	return apivalue.Decode(f.instance)
+	return f.instance, nil
 }
 
 type fakeSession struct {

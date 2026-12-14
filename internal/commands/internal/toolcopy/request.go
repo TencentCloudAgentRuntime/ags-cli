@@ -12,11 +12,7 @@ import (
 
 // Request copies all current create-capable fields, including preview additions.
 // Response-only fields are deliberately omitted using the request contract.
-func Request(value any) (map[string]any, error) {
-	tool, err := apivalue.Decode(value)
-	if err != nil {
-		return nil, err
-	}
+func Request(tool apivalue.Object) (map[string]any, error) {
 	catalog, err := apimeta.Get()
 	if err != nil {
 		return nil, err
@@ -30,7 +26,11 @@ func Request(value any) (map[string]any, error) {
 		req["DefaultTimeout"] = fmt.Sprintf("%ds", tool.Int64("DefaultTimeoutSeconds"))
 	}
 	delete(req, "Tags")
-	if tags := tooltags.FilterInheritedValue(tool["Tags"]); len(tags) > 0 {
+	sourceTags, err := tool.ReadObjects("Tags")
+	if err != nil {
+		return nil, err
+	}
+	if tags := tooltags.FilterInheritedTags(sourceTags); len(tags) > 0 {
 		req["Tags"] = tags
 	}
 	if custom, ok := req["CustomConfiguration"].(map[string]any); ok {

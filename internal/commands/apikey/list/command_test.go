@@ -3,22 +3,26 @@ package list
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeMixedControlPlane struct {
-	action  string
-	request map[string]any
+	response apivalue.Object
+	action   string
+	request  map[string]any
 }
 
 func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
+	if f.response != nil {
+		return f.response, nil
+	}
 	name, id, status, masked, created := "unit-key", "ak-unit", "ACTIVE", "abc***", "2026-05-21T10:00:00Z"
 	return apivalue.Object{"APIKeySet": []any{map[string]any{"Name": name, "KeyId": id, "Status": status, "MaskedKey": masked, "CreatedAt": created}}}, nil
 }
@@ -49,8 +53,29 @@ func TestModuleListsAPIKeysAndRendersText(t *testing.T) {
 
 func TestRenderEmptyAPIKeyList(t *testing.T) {
 	var text bytes.Buffer
-	renderAPIKeyList(&text, &ags.DescribeAPIKeyListResponseParams{})
+	renderAPIKeyList(&text, nil)
 	if !strings.Contains(text.String(), "No API keys found") {
 		t.Fatalf("text = %q", text.String())
+	}
+}
+
+func TestAPIKeyListNormalizesItemsAndConsumesRequestID(t *testing.T) {
+	cp := &fakeMixedControlPlane{response: apivalue.Object{
+		"APIKeySet": []any{map[string]any{"Name": nil, "Extra": true}},
+		"RequestId": "req-test", "NextToken": "next",
+	}}
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Handler.Run(t.Context(), command.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"NextToken": "next", "Items": []map[string]any{{
+		"Name": "", "KeyId": "", "MaskedKey": "", "Status": "", "CreatedAt": "", "Extra": true,
+	}}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("data = %#v, want %#v", result.Data, want)
 	}
 }
