@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -70,8 +75,13 @@ func TestMCPReadOnlySet(t *testing.T) {
 
 func connectMCP(t *testing.T, catalog schemaCatalog, readOnly bool) *mcp.ClientSession {
 	t.Helper()
+	return connectMCPServer(t, newMCPServer(catalog, readOnly))
+}
+
+func connectMCPServer(t *testing.T, server *mcp.Server) *mcp.ClientSession {
+	t.Helper()
 	a, b := mcp.NewInMemoryTransports()
-	ss, err := newMCPServer(catalog, readOnly).Connect(t.Context(), a, nil)
+	ss, err := server.Connect(t.Context(), a, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,6 +187,12 @@ func TestMCPTools(t *testing.T) {
 		t.Run("metadata", func(t *testing.T) { testMCPMetadata(t, cs) })
 		t.Run("run", func(t *testing.T) { testMCPRun(t, cs) })
 		t.Run("blocked", func(t *testing.T) { testMCPBlocked(t, cs, ro) })
+		t.Run("wire", func(t *testing.T) { testMCPWire(t, cs) })
+		t.Run("cancellation", func(t *testing.T) { testMCPCancellation(t, catalog) })
+		t.Run("read-only tunnels", func(t *testing.T) { testMCPReadOnlyTunnels(t, ro) })
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			t.Run("concurrent preview", func(t *testing.T) { testMCPConcurrentPreview(t, cs) })
+		}
 		t.Run("concurrent", func(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range 16 {
@@ -211,7 +227,7 @@ func TestMCPTools(t *testing.T) {
 
 func installMCPCloud(t *testing.T) {
 	t.Helper()
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
 		var body mcpArgs
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -232,7 +248,14 @@ func installMCPCloud(t *testing.T) {
 		default:
 			t.Errorf("unexpected action %s", action)
 		}
-	}))
+	})
+}
+
+func installMCPHandler(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewTLSServer(handler)
+	endpoint := config.GetCloudEndpointRaw()
+	t.Cleanup(func() { config.SetCloudEndpoint(endpoint) })
 	t.Cleanup(server.Close)
 	old := http.DefaultTransport
 	http.DefaultTransport = server.Client().Transport
@@ -314,12 +337,13 @@ func testMCPMetadata(t *testing.T, cs *mcp.ClientSession) {
 func testMCPRun(t *testing.T, cs *mcp.ClientSession) {
 	for _, name := range []string{"version", "status", "doctor", "config.path", "config.show"} {
 		callMCP(t, cs, "agr_run", mcpArgs{"command": name}, "")
-		callMCP(t, cs, "agr_run", mcpArgs{"command": name, "flags": mcpArgs{"unused": nil}}, "")
+		callMCP(t, cs, "agr_run", mcpArgs{"command": name, "flags": mcpArgs{"unused": nil}}, "INVALID_USAGE")
 		callMCP(t, cs, "agr_run", mcpArgs{"command": name, "request": mcpArgs{}}, "INVALID_USAGE")
 		callMCP(t, cs, "agr_run", mcpArgs{"command": name, "stdin": "x"}, "INVALID_USAGE")
 	}
 	callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.list", "flags": mcpArgs{"instance-ids": []any{"i1", nil}}}, "INVALID_USAGE")
-	d := callMCP(t, cs, "agr_run", mcpArgs{"command": "agr i ls", "flags": mcpArgs{"instance-ids": []string{"i1", "i2"}, "max-results": 2, "need-total-count": false, "next-token": "-abc", "limit": nil}}, "")
+	callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.list", "flags": mcpArgs{"limit": nil}}, "INVALID_USAGE")
+	d := callMCP(t, cs, "agr_run", mcpArgs{"command": "agr i ls", "flags": mcpArgs{"instance-ids": []string{"i1", "i2"}, "max-results": 2, "need-total-count": false, "next-token": "-abc"}}, "")
 	if d["Command"] != "instance.list" || !strings.Contains(fmt.Sprint(d["Data"]), "ins-list") {
 		t.Fatal(d)
 	}
@@ -381,4 +405,224 @@ func testMCPBlocked(t *testing.T, cs, ro *mcp.ClientSession) {
 		callMCP(t, ro, "agr_run", mcpArgs{"command": "instance.list", "flags": mcpArgs{flag: "@missing"}}, "MCP_COMMAND_BLOCKED")
 	}
 	callMCP(t, ro, "agr_run", mcpArgs{"command": "instance.mobile.list", "flags": mcpArgs{"prune": true}}, "MCP_COMMAND_BLOCKED")
+}
+
+func testMCPWire(t *testing.T, cs *mcp.ClientSession) {
+	var calls atomic.Int32
+	var body atomic.Value
+	var actionName atomic.Value
+	installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var fields map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+			t.Error(err)
+		}
+		body.Store(fields)
+		actionName.Store(r.Header.Get("X-TC-Action"))
+		switch action := r.Header.Get("X-TC-Action"); action {
+		case "DeleteManagedSecret":
+			fmt.Fprint(w, `{"Response":{}}`)
+		case "DescribeSandboxSnapshotList":
+			fmt.Fprint(w, `{"Response":{"SnapshotSet":[]}}`)
+		case "StartSandboxInstance":
+			fmt.Fprint(w, `{"Response":{"Instance":{"InstanceId":"ins-jq","AuthMode":"NONE"}}}`)
+		default:
+			t.Errorf("unexpected action %s", action)
+		}
+	})
+	for _, tc := range []struct {
+		name       string
+		value      any
+		code, want string
+	}{
+		{"omitted", nil, "", ""}, {"null", nil, "INVALID_USAGE", ""}, {"empty", "", "INVALID_REQUEST_INPUT", ""}, {"valid", "valid", "", `"valid"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := mcpArgs{"credential-provider-id": "agc-1", "user-id": "user-1"}
+			if tc.name != "omitted" {
+				flags["scope"] = tc.value
+			}
+			calls.Store(0)
+			callMCP(t, cs, "agr_run", mcpArgs{"command": "credential.secret.delete", "flags": flags}, tc.code)
+			if tc.code != "" {
+				if calls.Load() != 0 {
+					t.Fatal("invalid scope reached cloud")
+				}
+			} else if calls.Load() != 1 || actionName.Load() != "DeleteManagedSecret" || string(body.Load().(map[string]json.RawMessage)["Scope"]) != tc.want {
+				t.Fatalf("calls=%d body=%s", calls.Load(), body.Load())
+			}
+		})
+	}
+	const offset = 9007199254740993
+	for _, args := range []mcpArgs{{"flags": mcpArgs{"offset": int64(offset)}}, {"request": mcpArgs{"Offset": int64(offset)}}} {
+		calls.Store(0)
+		args["command"] = "instance.snapshot.list"
+		callMCP(t, cs, "agr_run", args, "")
+		if calls.Load() != 1 || actionName.Load() != "DescribeSandboxSnapshotList" || string(body.Load().(map[string]json.RawMessage)["Offset"]) != "9007199254740993" {
+			t.Errorf("calls=%d body=%s", calls.Load(), body.Load())
+		}
+	}
+	calls.Store(0)
+	callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.snapshot.list", "flags": mcpArgs{"offset": json.Number("1e21")}}, "INVALID_USAGE")
+	if calls.Load() != 0 {
+		t.Fatal("out-of-range offset reached cloud")
+	}
+	for _, expr := range []string{"[", "missing_function", ".Data + 1"} {
+		d := callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.create", "flags": mcpArgs{"tool-id": "sdt-test"}, "jq": expr}, "INVALID_JQ_EXPRESSION")
+		if expr != ".Data + 1" {
+			if calls.Load() != 0 {
+				t.Errorf("jq %s caused %d writes", expr, calls.Load())
+			}
+			continue
+		}
+		if calls.Load() != 1 || d["Data"] == nil || d["Data"].(mcpArgs)["InstanceId"] != "ins-jq" || d["Meta"].(mcpArgs)["Effects"].([]any)[0].(mcpArgs)["Id"] != "ins-jq" || d["Failure"].(mcpArgs)["Details"].(mcpArgs)["OriginalStatus"] != "succeeded" {
+			t.Fatalf("calls=%d envelope=%v", calls.Load(), d)
+		}
+	}
+}
+
+func testMCPCancellation(t *testing.T, catalog schemaCatalog) {
+	for _, name := range []string{"instance.exec", "instance.code.run"} {
+		for _, policy := range []string{"default", "never"} {
+			t.Run(name+"/"+policy, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				var starts, tokens, stops atomic.Int32
+				installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
+					var body struct{ InstanceId string }
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					switch a := r.Header.Get("X-TC-Action"); a {
+					case "StartSandboxInstance":
+						starts.Add(1)
+						fmt.Fprint(w, `{"Response":{"Instance":{"InstanceId":"ins-temp"}}}`)
+					case "AcquireSandboxInstanceToken":
+						tokens.Add(1)
+						cancel() // Client cancellation sends notifications/cancelled.
+						select {
+						case <-r.Context().Done():
+						case <-time.After(5 * time.Second):
+							t.Error("token request not cancelled")
+						}
+					case "StopSandboxInstance":
+						if body.InstanceId != "ins-temp" {
+							t.Errorf("stopped wrong instance %q", body.InstanceId)
+						}
+						stops.Add(1)
+						fmt.Fprint(w, `{"Response":{}}`)
+					default:
+						t.Errorf("unexpected action %s", a)
+					}
+				})
+				server := newMCPServer(catalog, false)
+				done := make(chan struct{})
+				server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+					return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+						if method == "tools/call" {
+							defer close(done)
+						}
+						return next(ctx, method, req)
+					}
+				})
+				cs := connectMCPServer(t, server)
+				flags := mcpArgs{"create-temp-instance": true, "tool-id": "sdt-test"}
+				args := mcpArgs{"command": name, "flags": flags}
+				if name == "instance.exec" {
+					args["args"] = []string{"--", "true"}
+				} else {
+					flags["code"] = "pass"
+				}
+				wantStops := int32(1)
+				if policy == "never" {
+					flags["cleanup"] = policy
+					wantStops = 0
+				}
+				_, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "agr_run", Arguments: args})
+				// The client can return before the server has finished cleanup.
+				select {
+				case <-done:
+				case <-time.After(6 * time.Second):
+					t.Fatal("server did not finish")
+				}
+				if starts.Load() != 1 || tokens.Load() != 1 || stops.Load() != wantStops {
+					t.Fatalf("starts=%d tokens=%d stops=%d", starts.Load(), tokens.Load(), stops.Load())
+				}
+			})
+		}
+	}
+}
+
+func testMCPConcurrentPreview(t *testing.T, cs *mcp.ClientSession) {
+	var wg sync.WaitGroup
+	for _, args := range []mcpArgs{
+		{"command": "harness.create", "flags": mcpArgs{"dry-run": true, "name": "a", "engine": "pi", "engine-version": "1.3.0", "model": "mp-a:hy3", "role-arn": "r", "subnet-id": "subnet-1", "security-group-id": "sg-1"}},
+		{"command": "harness.update", "args": []string{"hns-test"}, "flags": mcpArgs{"dry-run": true, "skill": ""}},
+		{"command": "model-provider.update", "args": []string{"mp-test"}, "flags": mcpArgs{"dry-run": true, "model": "hy3"}},
+	} {
+		for range 32 {
+			wg.Go(func() {
+				res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "agr_run", Arguments: args})
+				if err != nil || res.IsError || res.StructuredContent == nil || res.StructuredContent.(mcpArgs)["Data"].(mcpArgs)["DryRun"] != true {
+					t.Errorf("%s: %v %+v", args["command"], err, res)
+				}
+			})
+		}
+	}
+	wg.Wait()
+}
+
+func testMCPReadOnlyTunnels(t *testing.T, ro *mcp.ClientSession) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".agr")
+	path := filepath.Join(dir, "tunnels.json")
+	args := mcpArgs{"command": "instance.mobile.list"}
+	callMCP(t, ro, "agr_run", args, "")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("created store directory")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ data, code string }{{`{"dead":{"pid":99999999}}`, ""}, {"{", "INTERNAL_ERROR"}} {
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := callMCP(t, ro, "agr_run", args, tc.code)
+		if tc.code == "" && d["Data"].(mcpArgs)["Total"] != json.Number("0") {
+			t.Fatal(d)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != tc.data {
+			t.Fatalf("contents changed: %s %v", data, err)
+		}
+		after, err := os.Stat(path)
+		if err != nil || !before.ModTime().Equal(after.ModTime()) || !os.SameFile(before, after) {
+			t.Fatal("file replaced or modified")
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 1 || files[0].Name() != "tunnels.json" {
+			t.Fatalf("store directory changed: %v %v", files, err)
+		}
+	}
+}
+
+func TestMCPIntegerFlags(t *testing.T) {
+	for _, tc := range []struct{ kind, value, want string }{
+		{"int", "1e6", "1000000"}, {"int64", "1000000.0", "1000000"},
+		{"int64", "1e21", ""}, {"uint", "-1", ""}, {"uint64", "1.5", ""},
+		{"uint64", "18446744073709551615", "18446744073709551615"},
+		{"uint64", "18446744073709551616", ""},
+	} {
+		got, err := mcpFlagValue(tc.kind, json.Number(tc.value))
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s %s: %q %v", tc.kind, tc.value, got, err)
+		}
+	}
 }

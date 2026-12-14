@@ -9,6 +9,7 @@ package tunnelstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,15 +64,24 @@ func (e *CorruptStoreRecoveredError) Error() string {
 
 // NewStore creates a Store instance. The registry is stored at ~/.agr/tunnels.json.
 func NewStore() (*Store, error) {
+	s, err := NewReadOnlyStore()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return nil, fmt.Errorf("failed to create store directory: %w", err)
+	}
+	return s, nil
+}
+
+// NewReadOnlyStore resolves the registry path without creating its directory.
+func NewReadOnlyStore() (*Store, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user home directory: %w", err)
 	}
 
 	dir := filepath.Join(homeDir, storeDir)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, fmt.Errorf("failed to create store directory: %w", err)
-	}
 
 	storePath := filepath.Join(dir, storeFile)
 	lockPath := storePath + ".lock"
@@ -153,7 +163,24 @@ func (s *Store) List() (map[string]TunnelEntry, error) {
 		return nil, err
 	}
 
-	// Clean zombies
+	if removeDead(entries) {
+		_ = s.saveLocked(entries) // best-effort cleanup
+	}
+	return entries, nil
+}
+
+// ListReadOnly filters an atomic snapshot without creating locks, repairing
+// corrupt state or persisting the removal of dead entries.
+func (s *Store) ListReadOnly() (map[string]TunnelEntry, error) {
+	entries, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	removeDead(entries)
+	return entries, nil
+}
+
+func removeDead(entries map[string]TunnelEntry) bool {
 	cleaned := false
 	for id, entry := range entries {
 		if !isProcessAlive(entry.PID) {
@@ -162,11 +189,7 @@ func (s *Store) List() (map[string]TunnelEntry, error) {
 		}
 	}
 
-	if cleaned {
-		_ = s.saveLocked(entries) // best-effort cleanup
-	}
-
-	return entries, nil
+	return cleaned
 }
 
 // Cleanup kills the tunnel process for the given sandbox ID (if alive)
@@ -266,8 +289,8 @@ func (s *Store) CleanupAll() error {
 	return nil
 }
 
-// loadLocked reads the store file. Must be called while holding the lock.
-func (s *Store) loadLocked() (map[string]TunnelEntry, error) {
+// Writers publish complete snapshots by atomic rename.
+func (s *Store) read() (map[string]TunnelEntry, error) {
 	// Defense-in-depth: reject symlinks to prevent redirection attacks
 	if info, err := os.Lstat(s.path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -285,6 +308,20 @@ func (s *Store) loadLocked() (map[string]TunnelEntry, error) {
 
 	entries := make(map[string]TunnelEntry)
 	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, fmt.Errorf("%w: %w", errCorruptStore, err)
+	}
+	if entries == nil {
+		return nil, errCorruptStore
+	}
+	return entries, nil
+}
+
+var errCorruptStore = errors.New("tunnel state is corrupted")
+
+// loadLocked may recover a corrupt store and requires the exclusive lock.
+func (s *Store) loadLocked() (map[string]TunnelEntry, error) {
+	entries, err := s.read()
+	if errors.Is(err, errCorruptStore) {
 		backupPath := s.path + fmt.Sprintf(".corrupt-%d", time.Now().Unix())
 		if renameErr := os.Rename(s.path, backupPath); renameErr != nil {
 			return nil, fmt.Errorf("tunnel state is corrupted and could not be backed up: %w", err)
@@ -293,7 +330,7 @@ func (s *Store) loadLocked() (map[string]TunnelEntry, error) {
 		return make(map[string]TunnelEntry), &CorruptStoreRecoveredError{Path: s.path, BackupPath: backupPath}
 	}
 
-	return entries, nil
+	return entries, err
 }
 
 // saveLocked writes the entries to a temp file then atomically renames it.

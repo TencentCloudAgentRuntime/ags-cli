@@ -2,6 +2,7 @@ package harnesscli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -11,7 +12,7 @@ import (
 var credentialFlags = []string{"credential-provider-id", "credential-user-id", "credential-scope"}
 
 // ProviderShortcuts are the model provider workflow flags.
-var ProviderShortcuts = append([]string{"base-url", "tokenhub-api-key-id", "model", "models", "tags"}, credentialFlags...)
+var ProviderShortcuts = slices.Concat([]string{"base-url", "tokenhub-api-key-id", "model", "models", "tags"}, credentialFlags)
 
 // ProviderFlags returns source, credential, model and tag shortcuts.
 func ProviderFlags(update bool) []command.FlagSpec {
@@ -42,13 +43,14 @@ func ProviderFlags(update bool) []command.FlagSpec {
 
 // BuildProviderRequest assembles Create/ModifyModelProvider from shortcuts or --request.
 func BuildProviderRequest(req command.Request, env Env, update bool) (map[string]any, error) {
+	workflowFlags := slices.Concat(ProviderShortcuts, []string{"dry-run"})
 	if RequestMode(req) {
 		if err := RejectWithRequest(req, ProviderShortcuts...); err != nil {
 			return nil, err
 		}
-		return env.Builder.Build(WithoutFlags(req, append(ProviderShortcuts, "dry-run")...))
+		return env.Builder.Build(WithoutFlags(req, workflowFlags...))
 	}
-	request, err := env.Builder.Build(WithoutFlags(req, append(ProviderShortcuts, "dry-run")...))
+	request, err := env.Builder.Build(WithoutFlags(req, workflowFlags...))
 	if err != nil {
 		return nil, err
 	}

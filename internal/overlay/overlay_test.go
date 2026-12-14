@@ -174,3 +174,24 @@ var errFakeDelete = &fakeError{}
 type fakeError struct{}
 
 func (e *fakeError) Error() string { return "fake delete error" }
+
+func TestCleanupAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r, err := ResolveOverlay(ctx, OverlayFlags{CreateTempInstance: true, ToolID: "sdt-test"}, nil,
+		func(context.Context, string, string) (string, error) { return "ins-test", nil },
+		func(cleanup context.Context, id string) error {
+			if _, ok := cleanup.Deadline(); !ok || cleanup.Err() != nil || id != "ins-test" {
+				t.Errorf("unusable cleanup context %v for %s", cleanup, id)
+			}
+			return cleanup.Err()
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	r.CleanupForPreExecutionFailure()
+	if r.ExecContext.Cleanup.Status != "deleted" {
+		t.Fatal(r.ExecContext.Cleanup)
+	}
+}

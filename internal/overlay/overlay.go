@@ -8,6 +8,7 @@ package overlay
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -182,7 +183,10 @@ func ResolveOverlay(
 				return
 			}
 		}
-		if err := apiDelete(ctx, id); err != nil {
+		// A cancelled operation still owns the temporary instance.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if err := apiDelete(cleanupCtx, id); err != nil {
 			exec.Cleanup.Status = "failed"
 			exec.Cleanup.Reason = err.Error()
 			notify("Warning: failed to delete temporary sandbox %s: %v\n", id, err)

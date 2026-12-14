@@ -4,17 +4,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-func checkMCPGlobalFlag(name string) error {
+func checkMCPFlag(name string, value any) error {
+	if value == nil {
+		return output.NewUsageError("INVALID_USAGE", "flag --"+name+" cannot be null; omit the flag to leave it unset", "Omit the flag or provide a value.")
+	}
 	var hint string
 	switch name {
 	case "jq":
@@ -37,11 +40,8 @@ func mcpArgv(s CommandSchema, leaf *cobra.Command, in mcpRunInput, readOnly bool
 	flags := make(map[string]any, len(in.Flags)+1)
 	for _, key := range slices.Sorted(maps.Keys(in.Flags)) {
 		name := strings.TrimPrefix(key, "--")
-		if err := checkMCPGlobalFlag(name); err != nil {
+		if err := checkMCPFlag(name, in.Flags[key]); err != nil {
 			return nil, err
-		}
-		if in.Flags[key] == nil {
-			continue
 		}
 		if _, dup := flags[name]; dup {
 			return nil, output.NewUsageError("INVALID_USAGE", "duplicate flag --"+name, "Specify each flag once.")
@@ -110,10 +110,17 @@ func mcpFlagValue(typ string, value any) (string, error) {
 	case bool:
 		return strconv.FormatBool(v), nil
 	case float64:
-		if (typ == "int" || typ == "int64" || typ == "uint") && math.Trunc(v) != v {
-			return "", fmt.Errorf("expected an integer")
+		return mcpFlagValue(typ, json.Number(strconv.FormatFloat(v, 'f', -1, 64)))
+	case json.Number:
+		switch typ {
+		case "int", "int64", "uint", "uint64":
+			n, ok := apimeta.ParseInteger(typ, v)
+			if !ok {
+				return "", fmt.Errorf("expected an integer in the %s range", typ)
+			}
+			return n.String(), nil
 		}
-		return strconv.FormatFloat(v, 'f', -1, 64), nil
+		return v.String(), nil
 	case map[string]any, []any:
 		if typ == "string" {
 			data, err := json.Marshal(v)

@@ -27,6 +27,7 @@ type mcpRouter struct {
 
 func newMCPServer(catalog schemaCatalog, readOnly bool) *mcp.Server {
 	globals := runtimeGlobals()
+	globals.ReadOnly = readOnly
 	globals.Output, globals.IsJSON, globals.IsNDJSON = "json", true, false
 	globals.NonInteractive, globals.NoColor, globals.GenerateSkeleton = true, true, false
 	r := &mcpRouter{catalog: catalog, readOnly: readOnly, globals: globals}
@@ -188,6 +189,14 @@ type mcpRunInput struct {
 	Stdin   string         `json:"stdin,omitempty" jsonschema:"UTF-8 input for commands that read stdin"`
 }
 
+// Preserve integer precision throughout nested requests and flag values.
+func (in *mcpRunInput) UnmarshalJSON(data []byte) error {
+	type input mcpRunInput
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode((*input)(in))
+}
+
 func (r *mcpRouter) run(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunInput) (res *mcp.CallToolResult, out any, err error) {
 	start := time.Now()
 	id := normalizeMCPCommand(in.Command)
@@ -199,6 +208,9 @@ func (r *mcpRouter) run(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunIn
 			res, out, err = mcpFailure(id, fmt.Errorf("internal error running AGR command"), start, "")
 		}
 	}()
+	if err := output.ValidateJQ(in.JQ); err != nil {
+		return mcpFailure(id, output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), "Check your jq expression before running the command."), start, "")
+	}
 	s, err := r.lookup(in.Command)
 	if err != nil {
 		return mcpFailure(id, err, start, in.JQ)
@@ -241,16 +253,12 @@ var mcpBuiltins = map[string]CmdFunc{
 
 func (r *mcpRouter) execute(ctx context.Context, s CommandSchema, in mcpRunInput, stdout *bytes.Buffer) (*CmdResult, error) {
 	if fn := mcpBuiltins[s.Name]; fn != nil {
-		hasFlag := false
 		for key, val := range in.Flags {
-			if err := checkMCPGlobalFlag(strings.TrimPrefix(key, "--")); err != nil {
+			if err := checkMCPFlag(strings.TrimPrefix(key, "--"), val); err != nil {
 				return nil, err
 			}
-			if val != nil {
-				hasFlag = true
-			}
 		}
-		if len(in.Args) > 0 || hasFlag || in.Request != nil || in.Stdin != "" {
+		if len(in.Args) > 0 || len(in.Flags) > 0 || in.Request != nil || in.Stdin != "" {
 			return nil, output.NewUsageError("INVALID_USAGE", s.Name+" accepts no args, flags, request or stdin", "Pass only command and optionally jq.")
 		}
 		cmd := &cobra.Command{}
@@ -307,7 +315,19 @@ func mcpRender(env *output.Envelope, jq string) (*mcp.CallToolResult, any, error
 		if jq == "" {
 			return nil, nil, err
 		}
-		return mcpFailure(env.Command, output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), "Check your jq expression syntax."), time.Now(), "")
+		// Filtering happens after execution. Keep the unfiltered result so
+		// callers can reconcile mutations even when jq evaluation fails.
+		hint := "Inspect the original failure in Details before retrying."
+		if env.Status != "failed" {
+			hint = "The command already ran. Inspect Data and Meta.Effects before retrying any mutation."
+		}
+		failure := ClassifyCLIError(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint)).Failure
+		failure.Details = map[string]any{"OriginalStatus": env.Status}
+		if env.Failure != nil {
+			failure.Details["OriginalFailure"] = env.Failure
+		}
+		env.Status, env.Failure = "failed", failure
+		return mcpRender(env, "")
 	}
 	res := mcpText(rendered.String(), env.Status == "failed")
 	if jq == "" {

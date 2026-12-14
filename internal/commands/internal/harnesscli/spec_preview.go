@@ -13,10 +13,10 @@ import (
 )
 
 // Workflow flags that feed Harness spec fields excluded from generated flags.
-var specShortcuts = append([]string{"model", "default-model", "skill", "plugin", "session-space-id", "tags"}, MCPShortcuts...)
+var specShortcuts = slices.Concat([]string{"model", "default-model", "skill", "plugin", "session-space-id", "tags"}, MCPShortcuts)
 
 // CreateShortcuts adds the create-only initialization shortcuts.
-var CreateShortcuts = append(slices.Clone(specShortcuts), "role-arn", "subnet-id", "security-group-id")
+var CreateShortcuts = slices.Concat(specShortcuts, []string{"role-arn", "subnet-id", "security-group-id"})
 
 // UpdateShortcuts are the update shortcut flags.
 var UpdateShortcuts = specShortcuts
@@ -129,16 +129,17 @@ func BuildCreateRequest(ctx context.Context, req command.Request, env Env) (map[
 	if err := SingleStdin(req, "mcp-servers", "initialize-configuration"); err != nil {
 		return nil, err
 	}
+	workflowFlags := slices.Concat(CreateShortcuts, []string{"dry-run", "wait"})
 	if RequestMode(req) {
 		if err := RejectWithRequest(req, CreateShortcuts...); err != nil {
 			return nil, err
 		}
-		return env.Builder.Build(WithoutFlags(req, append(CreateShortcuts, "dry-run", "wait")...))
+		return env.Builder.Build(WithoutFlags(req, workflowFlags...))
 	}
 	if !Changed(req, "engine-version") && Changed(req, "engine") {
 		return nil, missingEngineVersion(ctx, env, String(req, "engine"))
 	}
-	buildReq := WithoutFlags(req, append(CreateShortcuts, "dry-run", "wait")...)
+	buildReq := WithoutFlags(req, workflowFlags...)
 	if !Changed(req, "initialize-configuration") {
 		// The wrapper fills the generated required field from shortcuts and
 		// checks for missing role and VPC inputs when they are merged below.
@@ -282,13 +283,14 @@ func BuildUpdateRequest(req command.Request, env Env) (map[string]any, error) {
 	if err := SingleStdin(req, "mcp-servers"); err != nil {
 		return nil, err
 	}
+	workflowFlags := slices.Concat(UpdateShortcuts, []string{"dry-run"})
 	if RequestMode(req) {
 		if err := RejectWithRequest(req, UpdateShortcuts...); err != nil {
 			return nil, err
 		}
-		return env.Builder.Build(WithoutFlags(req, append(UpdateShortcuts, "dry-run")...))
+		return env.Builder.Build(WithoutFlags(req, workflowFlags...))
 	}
-	request, err := env.Builder.Build(WithoutFlags(req, append(UpdateShortcuts, "dry-run")...))
+	request, err := env.Builder.Build(WithoutFlags(req, workflowFlags...))
 	if err != nil {
 		return nil, err
 	}
