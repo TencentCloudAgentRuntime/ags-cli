@@ -15,11 +15,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ReadFlag reads a --request-style value from inline JSON, @file, or stdin.
-func ReadFlag(value string) ([]byte, error) {
-	return readFlagFrom("request", value, os.Stdin)
-}
-
 // ReadFlagFrom reads a --request-style value from inline JSON, @file, or the provided stdin reader.
 func ReadFlagFrom(value string, stdin io.Reader) ([]byte, error) {
 	return readFlagFrom("request", value, stdin)
@@ -67,8 +62,8 @@ func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
 }
 
 // ParseFlag reads a --request value and decodes it as a top-level JSON object.
-func ParseFlag(value string) (map[string]any, error) {
-	data, err := ReadFlag(value)
+func ParseFlag(value string, stdin io.Reader) (map[string]any, error) {
+	data, err := ReadFlagFrom(value, stdin)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +83,8 @@ func ParseFlag(value string) (map[string]any, error) {
 }
 
 // ParseJSONFlagValue reads a JSON-valued flag from inline JSON, @file, or stdin.
-func ParseJSONFlagValue(flagName, value string, target any) error {
-	data, err := readFlagFrom(flagName, value, os.Stdin)
+func ParseJSONFlagValue(flagName, value string, stdin io.Reader, target any) error {
+	data, err := readFlagFrom(flagName, value, stdin)
 	if err != nil {
 		return err
 	}
@@ -102,8 +97,8 @@ func ParseJSONFlagValue(flagName, value string, target any) error {
 }
 
 // MergePositional reads a --request payload and overlays one positional field.
-func MergePositional(rawRequest, fieldName, positional string) ([]byte, error) {
-	raw, err := ReadFlag(rawRequest)
+func MergePositional(rawRequest, fieldName, positional string, stdin io.Reader) ([]byte, error) {
+	raw, err := ReadFlagFrom(rawRequest, stdin)
 	if err != nil {
 		return nil, err
 	}

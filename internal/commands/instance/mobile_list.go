@@ -31,7 +31,7 @@ func mobileListWithRuntime(injected mobileStoreDeps) command.Def {
 		Source: command.SourceWorkflow,
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := defaultMobileStoreDeps(injected)
+			rt := defaultMobileStoreDeps(injected, deps)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				prune := false
 				if flag, ok := req.Flags["prune"]; ok {

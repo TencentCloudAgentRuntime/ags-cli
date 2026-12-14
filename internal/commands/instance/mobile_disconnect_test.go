@@ -3,6 +3,7 @@ package instance
 import (
 	"bytes"
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,3 +118,19 @@ func (f *fakeMobileStore) CleanupAll() error {
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestMobileADBOutputRouting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	for _, jsonMode := range []bool{false, true} {
+		streams, _, out, diagnostics := iostreams.Test()
+		deps := command.Deps{IO: streams, Globals: command.Globals{IsJSON: jsonMode}}
+		if err := runMobileADB(deps, "sh", "-c", "echo adb-out; echo adb-err >&2"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "adb-out") == jsonMode || strings.Contains(diagnostics.String(), "adb-out") != jsonMode || !strings.Contains(diagnostics.String(), "adb-err") {
+			t.Fatalf("json=%v stdout=%q stderr=%q", jsonMode, out, diagnostics)
+		}
+	}
+}

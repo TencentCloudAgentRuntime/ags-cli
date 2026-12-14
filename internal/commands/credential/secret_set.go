@@ -75,7 +75,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			params["OverwriteAllowed"] = true
 		}
 		if meta := req.Flags["metadata"]; meta.Changed {
-			metadata, err := parseObjectArrayFlag("metadata", meta.String, "Name")
+			metadata, err := parseObjectArrayFlag("metadata", meta.String, "Name", req.Stdin)
 			if err != nil {
 				return nil, err
 			}

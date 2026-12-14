@@ -374,6 +374,7 @@ func TestCredentialObjectArrayFlags(t *testing.T) {
 			{"boolean key", fmt.Sprintf(`[{%q:true,"Value":"v"}]`, tc.fieldKey), nil},
 			{"object value", fmt.Sprintf(`[{%q:%q,"Value":{}}]`, tc.fieldKey, tc.sample), nil},
 			{"array value", fmt.Sprintf(`[{%q:%q,"Value":[]}]`, tc.fieldKey, tc.sample), nil},
+			{"stdin", "-", []map[string]string{{tc.fieldKey: tc.sample, "Value": "from stdin"}}},
 			{"empty array", `[]`, []map[string]string{}},
 			{"empty strings", fmt.Sprintf(`[{%q:%q,"Value":""},{%q:"","Value":"v"}]`, tc.fieldKey, tc.sample, tc.fieldKey),
 				[]map[string]string{{tc.fieldKey: tc.sample, "Value": ""}, {tc.fieldKey: "", "Value": "v"}}},
@@ -385,7 +386,8 @@ func TestCredentialObjectArrayFlags(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, err = rt.Handler.Run(t.Context(), command.Request{
-					Args: []string{"agc-1"},
+					Args:  []string{"agc-1"},
+					Stdin: strings.NewReader(fmt.Sprintf(`[{%q:%q,"Value":"from stdin"}]`, tc.fieldKey, tc.sample)),
 					Flags: map[string]command.FlagValue{
 						"scope":  {String: "read:user", Changed: true},
 						"secret": {String: "example", Changed: true},

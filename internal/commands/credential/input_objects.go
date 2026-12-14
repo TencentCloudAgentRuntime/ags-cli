@@ -2,6 +2,7 @@ package credential
 
 import (
 	"fmt"
+	"io"
 	"maps"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -9,9 +10,9 @@ import (
 )
 
 // parseObjectArrayFlag parses a JSON array of objects with keyName and Value fields.
-func parseObjectArrayFlag(flagName, raw, keyName string) ([]map[string]string, error) {
+func parseObjectArrayFlag(flagName, raw, keyName string, stdin io.Reader) ([]map[string]string, error) {
 	var rawItems []map[string]any
-	if err := request.ParseJSONFlagValue(flagName, raw, &rawItems); err != nil {
+	if err := request.ParseJSONFlagValue(flagName, raw, stdin, &rawItems); err != nil {
 		return nil, err
 	}
 	invalid := func(problem string) error {

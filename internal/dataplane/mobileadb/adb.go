@@ -48,12 +48,11 @@ func Require() (string, error) {
 	return path, nil
 }
 
-// Run executes adb with inherited stdout/stderr for commands that should behave
-// like direct adb passthrough.
-func Run(adbPath string, args ...string) error {
+// Run executes adb with the caller’s output streams.
+func Run(adbPath string, stdout, stderr io.Writer, args ...string) error {
 	cmd := exec.Command(adbPath, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	return processError(adbPath, cmd.Run())
 }
 

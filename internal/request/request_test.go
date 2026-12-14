@@ -25,7 +25,7 @@ func errorCode(err error) string {
 }
 
 func TestParseFlagAcceptsObject(t *testing.T) {
-	got, err := ParseFlag(`{"Limit":1}`)
+	got, err := ParseFlag(`{"Limit":1}`, nil)
 	if err != nil {
 		t.Fatalf("ParseFlag error: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestParseFlagAcceptsObject(t *testing.T) {
 }
 
 func TestParseFlagRejectsArray(t *testing.T) {
-	_, err := ParseFlag(`[1]`)
+	_, err := ParseFlag(`[1]`, nil)
 	if code := errorCode(err); code != "INVALID_REQUEST_JSON" {
 		t.Fatalf("code=%s err=%v", code, err)
 	}
@@ -49,7 +49,7 @@ func TestValidatePayloadRejectsEmpty(t *testing.T) {
 }
 
 func TestMergePositionalAddsField(t *testing.T) {
-	raw, err := MergePositional(`{"Timeout":"5m"}`, "InstanceId", "ins-1")
+	raw, err := MergePositional(`{"Timeout":"5m"}`, "InstanceId", "ins-1", nil)
 	if err != nil {
 		t.Fatalf("MergePositional error: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMergePositionalAddsField(t *testing.T) {
 }
 
 func TestMergePositionalRejectsMismatch(t *testing.T) {
-	_, err := MergePositional(`{"InstanceId":"ins-other"}`, "InstanceId", "ins-1")
+	_, err := MergePositional(`{"InstanceId":"ins-other"}`, "InstanceId", "ins-1", nil)
 	if code := errorCode(err); code != "REQUEST_ARG_CONFLICT" {
 		t.Fatalf("code=%s err=%v", code, err)
 	}
@@ -71,7 +71,7 @@ func TestMergePositionalRejectsMismatch(t *testing.T) {
 
 func TestMissingRequestRetainsCause(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.json")
-	_, err := ReadFlag("@" + path)
+	_, err := ReadFlagFrom("@"+path, nil)
 	got := output.ClassifyError(err)
 	if got == nil || got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected INVALID_REQUEST_INPUT (exit 2) wrapping os.ErrNotExist, got %#v", got)
@@ -87,7 +87,7 @@ func TestMissingRequestRetainsCause(t *testing.T) {
 func TestJSONFlagMissingFileReportsFlagAndRetainsCause(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.json")
 	var target []map[string]any
-	err := ParseJSONFlagValue("custom-parameters", "@"+path, &target)
+	err := ParseJSONFlagValue("custom-parameters", "@"+path, nil, &target)
 	got := output.ClassifyError(err)
 	if got == nil || got.Failure.Code != "INVALID_REQUEST_INPUT" || got.ExitCode != 2 || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected INVALID_REQUEST_INPUT (exit 2) wrapping os.ErrNotExist, got %#v", got)

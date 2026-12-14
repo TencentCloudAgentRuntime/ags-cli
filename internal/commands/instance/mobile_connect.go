@@ -88,7 +88,7 @@ func defaultMobileConnectDeps(rt MobileConnectDeps, deps command.Deps) MobileCon
 	}
 	if rt.DisconnectADB == nil {
 		rt.DisconnectADB = func(adbPath, addr string) error {
-			return mobileadb.Run(adbPath, "disconnect", addr)
+			return runMobileADB(deps, adbPath, "disconnect", addr)
 		}
 	}
 	if rt.StartTunnel == nil {

@@ -50,7 +50,7 @@ func mobileDisconnectWithRuntime(injected mobileStoreDeps) command.Def {
 		Source: command.SourceWorkflow,
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := defaultMobileStoreDeps(injected)
+			rt := defaultMobileStoreDeps(injected, deps)
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					return runDisconnect(ctx, req, deps, rt)
@@ -60,7 +60,15 @@ func mobileDisconnectWithRuntime(injected mobileStoreDeps) command.Def {
 	}
 }
 
-func defaultMobileStoreDeps(rt mobileStoreDeps) mobileStoreDeps {
+func runMobileADB(deps command.Deps, adbPath string, args ...string) error {
+	out := deps.IO.Out
+	if deps.Globals.IsJSON {
+		out = deps.IO.ErrOut
+	}
+	return mobileadb.Run(adbPath, out, deps.IO.ErrOut, args...)
+}
+
+func defaultMobileStoreDeps(rt mobileStoreDeps, deps command.Deps) mobileStoreDeps {
 	if rt.NewStore == nil {
 		rt.NewStore = func() (mobileStore, error) { return tunnelstore.NewStore() }
 	}
@@ -68,7 +76,7 @@ func defaultMobileStoreDeps(rt mobileStoreDeps) mobileStoreDeps {
 		rt.RequireADB = mobileadb.Require
 	}
 	if rt.RunADB == nil {
-		rt.RunADB = mobileadb.Run
+		rt.RunADB = func(path string, args ...string) error { return runMobileADB(deps, path, args...) }
 	}
 	return rt
 }
