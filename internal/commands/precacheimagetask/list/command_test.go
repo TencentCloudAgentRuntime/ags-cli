@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
@@ -19,9 +20,12 @@ type fakeControlPlane struct {
 	err      error
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action, f.request = action, request
-	return f.response, f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return apivalue.Decode(f.response)
 }
 
 func TestListRequestAndPresentationPreserveWireData(t *testing.T) {
@@ -50,7 +54,7 @@ func TestListRequestAndPresentationPreserveWireData(t *testing.T) {
 	if cp.action != "DescribePreCacheImageList" || !reflect.DeepEqual(cp.request, want) {
 		t.Fatalf("action=%s request=%v", cp.action, cp.request)
 	}
-	if !reflect.DeepEqual(result.Data, response) {
+	if !reflect.DeepEqual(result.Data, apivalue.Object(response)) {
 		t.Fatalf("wire data changed: %v", result.Data)
 	}
 	var text bytes.Buffer

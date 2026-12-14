@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	credoauth2acquire "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/oauth2/acquire"
 	credoauth2complete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/oauth2/complete"
@@ -26,10 +27,10 @@ import (
 type fakeCP struct {
 	action  string
 	request map[string]any
-	resp    any
+	resp    apivalue.Object
 }
 
-func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	return f.resp, nil
@@ -39,7 +40,7 @@ func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) 
 func TestProviderCreate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ProviderId": "agc-123"}}
 	rt, _ := credprovidercreate.Module().Build(command.Deps{ControlPlane: fake})
-	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
+	result, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"name": {String: "my-p", Changed: true}, "type": {String: "OAuth2", Changed: true},
 		"description":     {String: "desc", Changed: true},
 		"provider-config": {String: `[{"Key":"client_id","Value":"x"}]`, Changed: true},
@@ -48,6 +49,10 @@ func TestProviderCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Data.(apivalue.Object).String("ProviderId") != "agc-123" || len(result.Effects) != 1 || result.Effects[0].Id != "agc-123" {
+		t.Fatalf("unexpected create result: %#v", result)
+	}
+
 	assertEqual(t, "action", fake.action, "CreateCredentialProvider")
 	assertEqual(t, "Name", fake.request["Name"], "my-p")
 	assertEqual(t, "Type", fake.request["Type"], "OAuth2")
@@ -270,7 +275,7 @@ func TestSecretGet(t *testing.T) {
 	assertEqual(t, "action", fake.action, "GetManagedSecret")
 	assertEqual(t, "WorkloadIdentityToken", fake.request["WorkloadIdentityToken"], "eyJ-token")
 	assertEqual(t, "Scope", fake.request["Scope"], "read:user")
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	assertEqual(t, "Secret", data["Secret"], "real-secret")
 }
 
@@ -334,7 +339,7 @@ func TestOAuth2Acquire(t *testing.T) {
 	if got, want := fake.request["CustomParameters"], []map[string]string{{"Key": "prompt", "Value": "consent"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("CustomParameters = %#v, want %#v", got, want)
 	}
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	assertEqual(t, "SessionStatus", data["SessionStatus"], "IN_PROGRESS")
 }
 

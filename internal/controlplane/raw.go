@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
@@ -26,30 +27,40 @@ type RawAPIClient struct {
 	Sender RawAPISender
 }
 
+// sendSignedJSON is the shared wire boundary. It leaves decoding, error
+// classification and resource side effects to each caller.
+func sendSignedJSON(ctx context.Context, action string, raw []byte, sender RawAPISender) ([]byte, error) {
+	if err := config.Validate(); err != nil {
+		return nil, &InitializationError{err}
+	}
+	endpoint := config.GetCloudEndpoint()
+	if sender != nil {
+		return sender(ctx, action, endpoint, raw)
+	}
+	caller, err := cloudapi.NewWithToken(config.GetSecretID(), config.GetSecretKey(), config.GetToken(), config.GetRegion(), endpoint)
+	if err != nil {
+		return nil, &InitializationError{err}
+	}
+	return caller.Call(ctx, action, raw)
+}
+
+// InitializationError distinguishes client setup from errors during a probe.
+type InitializationError struct{ error }
+
+func (e *InitializationError) Unwrap() error { return e.error }
+
 // RawCall invokes action with raw JSON bytes and returns parsed response metadata.
 func (c RawAPIClient) RawCall(ctx context.Context, action string, raw []byte) (*RawCallResult, error) {
-	if err := config.Validate(); err != nil {
-		return nil, err
-	}
 	cloudEndpoint := config.GetCloudEndpoint()
 	diagnose := client.CloudCallContext(ctx, action)
-	var (
-		respBody []byte
-		err      error
-	)
-	if c.Sender != nil {
-		respBody, err = c.Sender(ctx, action, cloudEndpoint, raw)
-	} else {
-		caller, cerr := cloudapi.NewWithToken(config.GetSecretID(), config.GetSecretKey(), config.GetToken(), config.GetRegion(), cloudEndpoint)
-		if cerr != nil {
-			return nil, cerr
-		}
-		respBody, err = caller.Call(ctx, action, raw)
-	}
+	respBody, err := sendSignedJSON(ctx, action, raw, c.Sender)
 	if err != nil {
+		var initErr *InitializationError
+		if errors.As(err, &initErr) {
+			return nil, initErr.Unwrap()
+		}
 		return nil, diagnose(fmt.Errorf("api call %s: %w", action, err))
 	}
-
 	var parsed any
 	decoder := json.NewDecoder(bytes.NewReader(respBody))
 	decoder.UseNumber()

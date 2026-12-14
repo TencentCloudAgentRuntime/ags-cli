@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
-type fixtureControlPlane struct{ response any }
+type fixtureControlPlane struct{ response apivalue.Object }
 
-func (f fixtureControlPlane) Call(context.Context, string, map[string]any) (any, error) {
+func (f fixtureControlPlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
 	return f.response, nil
 }
 
@@ -30,7 +31,7 @@ func TestSessionModuleOwnsTextWithoutChangingResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result.Data, data) || result.Text == nil {
+	if !reflect.DeepEqual(result.Data, apivalue.Object(data)) || result.Text == nil {
 		t.Fatal("response changed or text renderer absent")
 	}
 	var text bytes.Buffer

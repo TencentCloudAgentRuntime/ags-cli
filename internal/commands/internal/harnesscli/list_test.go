@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -95,7 +96,7 @@ func TestListAllRetriesRateLimit(t *testing.T) {
 			action: "DescribeHarnessList", limit: allPageLimit,
 			pages: map[int]listTestPage{
 				0: harnessListPage(0, 0, 100, 101, 0),
-				100: func(ctx context.Context) (any, error) {
+				100: func(ctx context.Context) (apivalue.Object, error) {
 					if attempts.Add(1) == 1 {
 						return nil, &sdkerrors.TencentCloudSDKError{Code: "RequestLimitExceeded", Message: "rate limited"}
 					}
@@ -121,7 +122,7 @@ func TestListAllCancelsOtherPagesAndPreservesFailure(t *testing.T) {
 			action: "DescribeHarnessList", limit: allPageLimit,
 			pages: map[int]listTestPage{
 				0: harnessListPage(0, 0, 100, 250, 0),
-				100: func(context.Context) (any, error) {
+				100: func(context.Context) (apivalue.Object, error) {
 					select {
 					case <-started:
 						return nil, original
@@ -129,7 +130,7 @@ func TestListAllCancelsOtherPagesAndPreservesFailure(t *testing.T) {
 						return nil, errors.New("other page never started")
 					}
 				},
-				200: func(ctx context.Context) (any, error) {
+				200: func(ctx context.Context) (apivalue.Object, error) {
 					close(started)
 					select {
 					case <-ctx.Done():
@@ -275,10 +276,10 @@ func assertHarnessList(t *testing.T, result *command.Result, wantCount int, want
 	}
 }
 
-type listTestPage func(context.Context) (any, error)
+type listTestPage func(context.Context) (apivalue.Object, error)
 
 func listPageResponse(response map[string]any, delay time.Duration) listTestPage {
-	return func(context.Context) (any, error) {
+	return func(context.Context) (apivalue.Object, error) {
 		time.Sleep(delay)
 		return response, nil
 	}
@@ -296,7 +297,7 @@ type listTestControlPlane struct {
 	maxInFlight int
 }
 
-func (cp *listTestControlPlane) Call(ctx context.Context, action string, request map[string]any) (any, error) {
+func (cp *listTestControlPlane) Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	offset, ok := request["Offset"].(int)
 	page := cp.pages[offset]
 	limit := cp.limit

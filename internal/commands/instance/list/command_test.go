@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -39,7 +40,7 @@ type fakeMixedControlPlane struct {
 	completedOffsets  []int
 }
 
-func (f *fakeMixedControlPlane) Call(ctx context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.mu.Lock()
 	f.action = action
 	f.request = maps.Clone(request)
@@ -60,16 +61,20 @@ func (f *fakeMixedControlPlane) Call(ctx context.Context, action string, request
 			f.inFlight--
 			f.completedOffsets = append(f.completedOffsets, offset)
 		}()
-		return page(ctx)
+		value, err := page(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return apivalue.Decode(value)
 	}
 	defer f.mu.Unlock()
 	if len(f.responses) > 0 {
 		response := f.responses[0]
 		f.responses = f.responses[1:]
-		return response, nil
+		return apivalue.Decode(response)
 	}
 	if f.response != nil {
-		return f.response, nil
+		return apivalue.Decode(f.response)
 	}
 	return map[string]any{"ok": true}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy/create"
@@ -22,12 +23,12 @@ import (
 type fakeControlPlane struct {
 	action   string
 	request  map[string]any
-	response any
+	response apivalue.Object
 	err      error
 	calls    int
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	f.calls++
@@ -160,7 +161,7 @@ func TestResponseValidation(t *testing.T) {
 		descriptor  apicli.APIDescriptor
 		argValues   map[string]string
 		flags       map[string]command.FlagValue
-		response    any
+		response    apivalue.Object
 		wantMessage string
 	}{
 		{
@@ -215,7 +216,7 @@ func TestTextRendering(t *testing.T) {
 		descriptor apicli.APIDescriptor
 		argValues  map[string]string
 		flags      map[string]command.FlagValue
-		response   any
+		response   apivalue.Object
 		want       []string
 		absent     []string
 	}{
@@ -287,7 +288,7 @@ func TestEffectsCarryPolicyID(t *testing.T) {
 		argValues  map[string]string
 		flags      map[string]command.FlagValue
 		kind       string
-		response   any
+		response   apivalue.Object
 	}{
 		{"create", createDescriptor(), nil, map[string]command.FlagValue{
 			"name":     {Name: "name", Type: command.FlagString, String: "demo", Changed: true},

@@ -75,12 +75,10 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 					params["Tags"] = parseTags(tags.Strings)
 				}
 
-				resp, err := cp.Call(ctx, "CreateCredentialProvider", params)
+				data, err := cp.Call(ctx, "CreateCredentialProvider", params)
 				if err != nil {
 					return nil, err
 				}
-
-				data := normalizeResponse(resp)
 				providerID := strVal(data, "ProviderId")
 
 				return &command.Result{
@@ -115,13 +113,6 @@ func parseTags(tags []string) []map[string]string {
 		}
 	}
 	return result
-}
-
-func normalizeResponse(resp any) map[string]any {
-	if m, ok := resp.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{"raw": resp}
 }
 
 func strVal(m map[string]any, key string) string {

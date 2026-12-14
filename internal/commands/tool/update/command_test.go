@@ -26,7 +26,7 @@ type fakeControlPlane struct {
 	getCalls int
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	f.calls++

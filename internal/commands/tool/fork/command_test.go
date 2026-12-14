@@ -59,7 +59,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 	return apivalue.Decode(sourceTool(toolID))
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	f.callCount++

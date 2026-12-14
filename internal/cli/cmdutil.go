@@ -22,9 +22,6 @@ import (
 
 var ios *iostreams.IOStreams
 
-// cloud SDK factory; production returns a thin Tencent Cloud SDK holder.
-var newCloudClient = client.NewCloudClient
-
 func initIOStreams() {
 	if ios == nil {
 		ios = iostreams.System()
@@ -392,8 +389,6 @@ func printTableWithPagination(w io.Writer, headers []string, rows [][]string, sh
 // ═══════════════════════════════════════════════════════════════════════════
 // PascalCase converters
 // ═══════════════════════════════════════════════════════════════════════════
-
-func int64Ptr(i int64) *int64 { return &i }
 
 func derefString(s *string) string {
 	if s == nil {

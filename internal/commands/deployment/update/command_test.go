@@ -3,16 +3,17 @@ package update
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func TestModuleRendersModifiedDeploymentAndPreservesResponse(t *testing.T) {
 	id, name := "dpl-update", "workspace-service"
-	response := &ags.ModifyDeploymentResponseParams{Deployment: &ags.Deployment{DeploymentId: &id, DeploymentName: &name}}
+	response := apivalue.Object{"Deployment": apivalue.Object{"DeploymentId": id, "DeploymentName": name}}
 	cp := &fakeControlPlane{response: response}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -22,7 +23,7 @@ func TestModuleRendersModifiedDeploymentAndPreservesResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cp.action != "ModifyDeployment" || cp.request["DeploymentId"] != id || result.Data != response {
+	if cp.action != "ModifyDeployment" || cp.request["DeploymentId"] != id || !reflect.DeepEqual(result.Data, response) {
 		t.Fatalf("action=%q request=%#v data=%T", cp.action, cp.request, result.Data)
 	}
 	if len(result.Effects) != 1 || result.Effects[0].Kind != "update" || result.Effects[0].Resource != "deployment" || result.Effects[0].Id != id {
@@ -37,7 +38,7 @@ func TestModuleRendersModifiedDeploymentAndPreservesResponse(t *testing.T) {
 
 func TestModulePreservesExplicitEmptyTags(t *testing.T) {
 	id := "dpl-update"
-	response := &ags.ModifyDeploymentResponseParams{Deployment: &ags.Deployment{DeploymentId: &id}}
+	response := apivalue.Object{"Deployment": apivalue.Object{"DeploymentId": id}}
 	cp := &fakeControlPlane{response: response}
 	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
 	if err != nil {
@@ -61,10 +62,10 @@ func TestModulePreservesExplicitEmptyTags(t *testing.T) {
 type fakeControlPlane struct {
 	action   string
 	request  map[string]any
-	response any
+	response apivalue.Object
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action, f.request = action, request
 	return f.response, nil
 }

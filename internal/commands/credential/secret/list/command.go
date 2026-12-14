@@ -54,13 +54,9 @@ func Module() command.Module {
 				if filters := req.Flags["filter"]; filters.Changed {
 					params["Filters"] = parseFilters(filters.Strings)
 				}
-				resp, err := cp.Call(ctx, "DescribeManagedSecretList", params)
+				data, err := cp.Call(ctx, "DescribeManagedSecretList", params)
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 				return &command.Result{Data: data, Text: func(w io.Writer) {
 					items, _ := data["ManagedSecretSet"].([]any)

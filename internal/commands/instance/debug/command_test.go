@@ -51,7 +51,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 	return apivalue.Decode(&ags.SandboxTool{ToolId: strPtr(toolID), ToolName: strPtr("source-debug"), Status: &active})
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.actions = append(f.actions, action)
 	f.requests = append(f.requests, request)
 	if f.err != nil {
@@ -60,17 +60,17 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 	switch action {
 	case "CreateSandboxTool":
 		if f.createResp != nil {
-			return f.createResp, nil
+			return apivalue.Decode(f.createResp)
 		}
 		id := "sdt-debug"
-		return &ags.CreateSandboxToolResponseParams{ToolId: &id}, nil
+		return apivalue.Object{"ToolId": id}, nil
 	case "StartSandboxInstance":
 		if f.startResp != nil {
-			return f.startResp, nil
+			return apivalue.Decode(f.startResp)
 		}
 		id := "ins-debug"
 		status := "STARTING"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id, Status: &status}}, nil
+		return apivalue.Object{"Instance": map[string]any{"InstanceId": id, "Status": status}}, nil
 	default:
 		return nil, errors.New("unexpected action: " + action)
 	}

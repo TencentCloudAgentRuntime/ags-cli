@@ -12,7 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 func TestModuleDescriptor(t *testing.T) {
@@ -31,23 +31,7 @@ func TestModuleDescriptor(t *testing.T) {
 
 func TestRunExecWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	setupConfig(t)
-	createCalls := 0
-	deleteCalls := 0
-	defer cli.SetCloudStartSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, req *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error) {
-		createCalls++
-		id := "ins-temp-exec"
-		toolName := stringValue(req.ToolName)
-		status := "RUNNING"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id, ToolName: &toolName, Status: &status}}, nil
-	})()
-	defer cli.SetCloudStopSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, req *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error) {
-		deleteCalls++
-		if id := stringValue(req.InstanceId); id != "ins-temp-exec" {
-			t.Fatalf("unexpected delete id: %s", id)
-		}
-		rid := "rid"
-		return &ags.StopSandboxInstanceResponseParams{RequestId: &rid}, nil
-	})()
+	calls := cloudmock.Overlay(t, "ins-temp-exec")
 
 	dp := &fakeExecDataPlane{}
 	defer cli.SetTestDataPlaneForTest(dp)()
@@ -69,8 +53,8 @@ func TestRunExecWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
-	if createCalls != 1 || deleteCalls != 1 {
-		t.Fatalf("create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 1 || calls.Stops != 1 {
+		t.Fatalf("create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 	if dp.gotInstanceID != "ins-temp-exec" {
 		t.Fatalf("data-plane saw instanceID=%s", dp.gotInstanceID)
@@ -107,18 +91,7 @@ func TestRunExecRejectsMissingSeparator(t *testing.T) {
 
 func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	setupConfig(t)
-	createCalls := 0
-	deleteCalls := 0
-	defer cli.SetCloudStartSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, _ *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error) {
-		createCalls++
-		id := "ins-temp-exec"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id}}, nil
-	})()
-	defer cli.SetCloudStopSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, _ *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error) {
-		deleteCalls++
-		rid := "rid"
-		return &ags.StopSandboxInstanceResponseParams{RequestId: &rid}, nil
-	})()
+	calls := cloudmock.Overlay(t, "ins-temp-exec")
 	runtime, err := Module().Build(command.Deps{})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -134,8 +107,8 @@ func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "usage: agr instance exec") {
 		t.Fatalf("error = %v, want separator usage error", err)
 	}
-	if createCalls != 0 || deleteCalls != 0 {
-		t.Fatalf("missing separator should not create temp instance: create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 0 || calls.Stops != 0 {
+		t.Fatalf("missing separator should not create temp instance: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 	_, err = runtime.Handler.Run(context.Background(), command.Request{
 		Args:    []string{"echo", "hi"},
@@ -150,8 +123,8 @@ func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "invalid environment variable format") {
 		t.Fatalf("error = %v, want invalid env error", err)
 	}
-	if createCalls != 0 || deleteCalls != 0 {
-		t.Fatalf("invalid env should not create temp instance: create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 0 || calls.Stops != 0 {
+		t.Fatalf("invalid env should not create temp instance: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 }
 
@@ -207,11 +180,4 @@ func setupConfig(t *testing.T) {
 	config.SetSecretID("AKIDfake")
 	config.SetSecretKey("fakeSecretKey")
 	config.SetRegion("ap-guangzhou")
-}
-
-func stringValue(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }

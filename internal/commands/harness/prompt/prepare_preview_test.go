@@ -30,7 +30,7 @@ func (p *blockedPreparePlane) wait(ctx context.Context, phase string) error {
 	return ctx.Err()
 }
 
-func (p *blockedPreparePlane) Call(ctx context.Context, action string, _ map[string]any) (any, error) {
+func (p *blockedPreparePlane) Call(ctx context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	if err := p.wait(ctx, action); err != nil {
 		return nil, err
 	}

@@ -65,13 +65,9 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 					"WorkloadIdentityToken": token,
 					"Scope":                 scope,
 				}
-				resp, err := cp.Call(ctx, "GetManagedSecret", params)
+				data, err := cp.Call(ctx, "GetManagedSecret", params)
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 				return &command.Result{Data: data, Text: func(w io.Writer) {
 					// Mask secret in text mode for security.

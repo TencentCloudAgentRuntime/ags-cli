@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
 // ControlPlane is the minimal dependency required to execute a generated API
-// command. The concrete implementation adapts map-based requests to the typed
-// TencentCloud SDK.
+// command. Responses retain all fields returned by the service.
 type ControlPlane interface {
-	Call(ctx context.Context, action string, request map[string]any) (any, error)
+	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
 }
 
 // Executor sends generated API requests through the configured control plane.

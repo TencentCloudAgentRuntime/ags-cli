@@ -22,7 +22,7 @@ type preparePlane struct {
 	tokenCalls atomic.Int32
 }
 
-func (p *preparePlane) Call(ctx context.Context, action string, request map[string]any) (any, error) {
+func (p *preparePlane) Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	if action != "DescribeHarness" || request["HarnessId"] != "hns-test" {
 		return nil, fmt.Errorf("unexpected %s: %v", action, request)
 	}

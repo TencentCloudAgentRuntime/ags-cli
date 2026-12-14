@@ -29,7 +29,7 @@ type webPlane struct {
 	beforeRead func(context.Context, string) error
 }
 
-func (p *webPlane) Call(ctx context.Context, action string, _ map[string]any) (any, error) {
+func (p *webPlane) Call(ctx context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	if p.beforeRead != nil {
 		if err := p.beforeRead(ctx, action); err != nil {
 			return nil, err

@@ -1643,7 +1643,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		}))
 	}},
 	"CLIENT_TOKEN_CONFLICT": {command: "instance.create", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) {
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) {
 			return nil, sdkerrors.NewTencentCloudSDKError("DuplicatedClientToken", "token reused", "req-invariant")
 		}}
 		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
@@ -1668,7 +1668,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		}))
 	}},
 	"IDENTITY_NOT_FOUND": {command: "identity.get", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
 		return runModuleFailure(t, identityget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("identity.get", []string{"wi-invariant"}, nil))
 	}},
 	"INSTANCE_NOT_FOUND": {command: "instance.get", run: func(t *testing.T) string {
@@ -1679,7 +1679,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 	}},
 	"INTERNAL_ERROR": {command: "instance.create", run: func(t *testing.T) string {
 		// The control plane answers without an Instance object.
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
 		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
@@ -1692,12 +1692,12 @@ var stableFailureTriggers = map[string]failureTrigger{
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: syscall.EADDRINUSE})
 	}},
 	"PROVIDER_NOT_FOUND": {command: "credential.provider.get", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
 		return runModuleFailure(t, providerget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("credential.provider.get", []string{"p-invariant"}, nil))
 	}},
 	"TOOL_NOT_FOUND": {command: "instance.debug", run: func(t *testing.T) string {
 		// The name lookup returns no matching tool.
-		cp := invariantDebugControlPlane{toolNameLookup: func() (any, error) { return map[string]any{}, nil }}
+		cp := invariantDebugControlPlane{toolNameLookup: func() (apivalue.Object, error) { return map[string]any{}, nil }}
 		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-missing-tool"),
 		}))
@@ -2069,10 +2069,10 @@ func writeInvariantHomeFile(t *testing.T, home, relative, content string) {
 
 // invariantCallControlPlane serves the generated API commands.
 type invariantCallControlPlane struct {
-	call func(action string, request map[string]any) (any, error)
+	call func(action string, request map[string]any) (apivalue.Object, error)
 }
 
-func (c invariantCallControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (c invariantCallControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	return c.call(action, request)
 }
 
@@ -2148,7 +2148,7 @@ func (invariantSession) Connect(context.Context, string, string) (int, error) {
 // tool lookup and the tool-name search.
 type invariantDebugControlPlane struct {
 	tool           apivalue.Object
-	toolNameLookup func() (any, error)
+	toolNameLookup func() (apivalue.Object, error)
 }
 
 func (c invariantDebugControlPlane) GetTool(context.Context, string) (apivalue.Object, error) {
@@ -2162,7 +2162,7 @@ func (c invariantDebugControlPlane) GetInstance(context.Context, string) (apival
 func (invariantDebugControlPlane) DeleteTool(context.Context, string) error     { return nil }
 func (invariantDebugControlPlane) DeleteInstance(context.Context, string) error { return nil }
 
-func (c invariantDebugControlPlane) Call(_ context.Context, action string, _ map[string]any) (any, error) {
+func (c invariantDebugControlPlane) Call(_ context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	if action == "DescribeSandboxToolList" && c.toolNameLookup != nil {
 		return c.toolNameLookup()
 	}
@@ -2281,7 +2281,7 @@ func (*emptyStdinReader) Len() int                 { return 0 }
 // poll with one fixed status.
 type invariantWaitControlPlane struct{ status string }
 
-func (c invariantWaitControlPlane) Call(context.Context, string, map[string]any) (any, error) {
+func (c invariantWaitControlPlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
 	return map[string]any{"InstanceId": "ins-invariant"}, nil
 }
 

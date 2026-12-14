@@ -90,13 +90,9 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 					params["SessionUri"] = uri.String
 				}
 
-				resp, err := cp.Call(ctx, "AcquireOAuth2AccessToken", params)
+				data, err := cp.Call(ctx, "AcquireOAuth2AccessToken", params)
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 				return &command.Result{Data: data, Text: func(w io.Writer) {
 					status, _ := data["SessionStatus"].(string)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,28 +13,27 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 var errDeploymentNotFound = errors.New("ResourceNotFound.Deployment")
 
 type getResult struct {
-	deployment *ags.Deployment
+	deployment apivalue.Object
 	err        error
 }
 
 type fakeControlPlane struct {
 	callAction  string
 	callRequest map[string]any
-	response    any
+	response    apivalue.Object
 	gets        []getResult
 	getCalls    int
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.callAction, f.callRequest = action, request
 	if f.response == nil {
-		f.response = &ags.DeleteDeploymentResponseParams{}
+		f.response = apivalue.Object{}
 	}
 	return f.response, nil
 }
@@ -47,7 +47,7 @@ func (f *fakeControlPlane) GetDeployment(_ context.Context, _ string) (apivalue.
 	if resourceErr := f.gets[index].err; resourceErr != nil {
 		return nil, resourceErr
 	}
-	return apivalue.Decode(f.gets[index].deployment)
+	return f.gets[index].deployment, nil
 }
 
 func (f *fakeControlPlane) IsDeploymentNotFound(err error) bool {
@@ -74,7 +74,7 @@ func TestModuleUsesSharedOptionalWaitFlag(t *testing.T) {
 func TestModuleWaitsUntilExactDeploymentNotFound(t *testing.T) {
 	deleting := "DELETING"
 	cp := &fakeControlPlane{gets: []getResult{
-		{deployment: &ags.Deployment{Status: &deleting}},
+		{deployment: apivalue.Object{"Status": deleting}},
 		{err: errDeploymentNotFound},
 	}}
 	runtime := buildRuntime(t, cp)
@@ -92,7 +92,7 @@ func TestModuleWaitsUntilExactDeploymentNotFound(t *testing.T) {
 	if text.String() != "Deployment deleted: dpl-a1b2c3d4\n" {
 		t.Fatalf("text = %q", text.String())
 	}
-	if result.Data != cp.response {
+	if !reflect.DeepEqual(result.Data, cp.response) {
 		t.Fatal("delete JSON response was not preserved")
 	}
 }
@@ -113,7 +113,7 @@ func TestModuleReturnsAfterDeleteRequestByDefault(t *testing.T) {
 
 func TestModuleSurfacesDeleteFailedStatusReason(t *testing.T) {
 	status, reason := "DELETE_FAILED", "ProviderError: sandbox cleanup failed"
-	cp := &fakeControlPlane{gets: []getResult{{deployment: &ags.Deployment{Status: &status, StatusReason: &reason}}}}
+	cp := &fakeControlPlane{gets: []getResult{{deployment: apivalue.Object{"Status": status, "StatusReason": reason}}}}
 	runtime := buildRuntime(t, cp)
 	_, err := runtime.Handler.Run(context.Background(), deleteRequest(map[string]command.FlagValue{
 		"wait": {Name: "wait", Type: command.FlagBool, Bool: true, Changed: true},

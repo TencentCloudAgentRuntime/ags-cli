@@ -13,7 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 func TestModuleDescriptor(t *testing.T) {
@@ -41,23 +41,7 @@ func TestValidateRunLanguage(t *testing.T) {
 
 func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	setupConfig(t)
-	createCalls := 0
-	deleteCalls := 0
-	defer cli.SetCloudStartSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, req *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error) {
-		createCalls++
-		id := "ins-temp-1"
-		toolName := stringValue(req.ToolName)
-		status := "RUNNING"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id, ToolName: &toolName, Status: &status}}, nil
-	})()
-	defer cli.SetCloudStopSandboxInstanceForTest(func(_ context.Context, _ *ags.Client, req *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error) {
-		deleteCalls++
-		if id := stringValue(req.InstanceId); id != "ins-temp-1" {
-			t.Fatalf("unexpected delete id: %s", id)
-		}
-		rid := "rid"
-		return &ags.StopSandboxInstanceResponseParams{RequestId: &rid}, nil
-	})()
+	calls := cloudmock.Overlay(t, "ins-temp-1")
 
 	dp := &fakeCodeDataPlane{}
 	defer cli.SetTestDataPlaneForTest(dp)()
@@ -79,8 +63,8 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
-	if createCalls != 1 || deleteCalls != 1 {
-		t.Fatalf("create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 1 || calls.Stops != 1 {
+		t.Fatalf("create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 	if dp.gotInstanceID != "ins-temp-1" || dp.gotCode != "print('hi')" || dp.gotLanguage != "python" {
 		t.Fatalf("dp=%#v", dp)
@@ -105,18 +89,7 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 
 func TestRunCodeCleanupNever(t *testing.T) {
 	setupConfig(t)
-	createCalls := 0
-	deleteCalls := 0
-	defer cli.SetCloudStartSandboxInstanceForTest(func(context.Context, *ags.Client, *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error) {
-		createCalls++
-		id := "ins-temp-keep"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id}}, nil
-	})()
-	defer cli.SetCloudStopSandboxInstanceForTest(func(context.Context, *ags.Client, *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error) {
-		deleteCalls++
-		rid := "rid"
-		return &ags.StopSandboxInstanceResponseParams{RequestId: &rid}, nil
-	})()
+	calls := cloudmock.Overlay(t, "ins-temp-keep")
 	defer cli.SetTestDataPlaneForTest(&fakeCodeDataPlane{})()
 
 	runtime, err := Module().Build(command.Deps{IO: testIO()})
@@ -133,25 +106,14 @@ func TestRunCodeCleanupNever(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
-	if createCalls != 1 || deleteCalls != 0 {
-		t.Fatalf("create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 1 || calls.Stops != 0 {
+		t.Fatalf("create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 }
 
 func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	setupConfig(t)
-	createCalls := 0
-	deleteCalls := 0
-	defer cli.SetCloudStartSandboxInstanceForTest(func(context.Context, *ags.Client, *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error) {
-		createCalls++
-		id := "ins-tmp-bad"
-		return &ags.StartSandboxInstanceResponseParams{Instance: &ags.SandboxInstance{InstanceId: &id}}, nil
-	})()
-	defer cli.SetCloudStopSandboxInstanceForTest(func(context.Context, *ags.Client, *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error) {
-		deleteCalls++
-		rid := "rid"
-		return &ags.StopSandboxInstanceResponseParams{RequestId: &rid}, nil
-	})()
+	calls := cloudmock.Overlay(t, "ins-tmp-bad")
 
 	runtime, err := Module().Build(command.Deps{IO: testIO()})
 	if err != nil {
@@ -166,23 +128,23 @@ func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	if _, err := runtime.Handler.Run(context.Background(), request); err == nil {
 		t.Fatalf("expected pre-execution failure")
 	}
-	if createCalls != 0 || deleteCalls != 0 {
-		t.Fatalf("--cleanup success: create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 0 || calls.Stops != 0 {
+		t.Fatalf("--cleanup success: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 	request.Flags["cleanup"] = command.FlagValue{Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)}
 	if _, err := runtime.Handler.Run(context.Background(), request); err == nil {
 		t.Fatalf("expected pre-execution failure")
 	}
-	if createCalls != 0 || deleteCalls != 0 {
-		t.Fatalf("--cleanup always: create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 0 || calls.Stops != 0 {
+		t.Fatalf("--cleanup always: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 	request.Flags["language"] = command.FlagValue{Name: "language", Type: command.FlagString, String: "ruby"}
 	request.Flags["code"] = command.FlagValue{Name: "code", Type: command.FlagString, String: "print('hi')", Changed: true}
 	if _, err := runtime.Handler.Run(context.Background(), request); err == nil {
 		t.Fatalf("expected invalid language failure")
 	}
-	if createCalls != 0 || deleteCalls != 0 {
-		t.Fatalf("invalid language should not create temp instance: create=%d delete=%d", createCalls, deleteCalls)
+	if calls.Starts != 0 || calls.Stops != 0 {
+		t.Fatalf("invalid language should not create temp instance: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
 }
 
@@ -275,11 +237,4 @@ func setupConfig(t *testing.T) {
 
 func testIO() *iostreams.IOStreams {
 	return &iostreams.IOStreams{In: &bytes.Buffer{}, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}
-}
-
-func stringValue(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }

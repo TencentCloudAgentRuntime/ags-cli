@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -24,10 +25,13 @@ type fakeControlPlane struct {
 	err      error
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.calls++
 	f.action, f.request = action, request
-	return f.response, f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return apivalue.Decode(f.response)
 }
 
 func object(t *testing.T, raw string) map[string]any {
@@ -85,7 +89,7 @@ func TestQueryRequestAndPresentationPreserveWireData(t *testing.T) {
 				if cp.action != "DescribeEventCenterEvents" || !reflect.DeepEqual(cp.request, object(t, query)) {
 					t.Fatalf("action=%s request=%v", cp.action, cp.request)
 				}
-				if !reflect.DeepEqual(result.Data, wire) {
+				if !reflect.DeepEqual(result.Data, apivalue.Object(wire)) {
 					t.Fatal("wire data was projected or normalized")
 				}
 				before, _ := json.Marshal(wire)
@@ -205,7 +209,7 @@ func TestQueryOptionalFieldsEmptyResultsAndErrors(t *testing.T) {
 			}
 			var text bytes.Buffer
 			result.Text(&text)
-			if !reflect.DeepEqual(result.Data, wire) || !strings.Contains(text.String(), "-") || strings.Contains(text.String(), "StartTime:") || strings.Contains(text.String(), "Mode:") {
+			if !reflect.DeepEqual(result.Data, apivalue.Object(wire)) || !strings.Contains(text.String(), "-") || strings.Contains(text.String(), "StartTime:") || strings.Contains(text.String(), "Mode:") {
 				t.Fatalf("invented optional fields: %v %s", result.Data, text.String())
 			}
 		})

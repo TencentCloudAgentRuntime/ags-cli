@@ -70,3 +70,15 @@ func assertWorkflowUnknownField(t *testing.T, err error, path string) {
 		t.Errorf("expected unknown field error for %s, got %v", path, err)
 	}
 }
+
+func TestWorkflowActionsAreDisjointFromOfficialActions(t *testing.T) {
+	catalog, err := Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for action := range WorkflowSpec().Actions {
+		if _, ok := catalog.Spec.Actions[action]; ok {
+			t.Errorf("%s is now official; remove its workflow-only contract", action)
+		}
+	}
+}

@@ -2,18 +2,20 @@ package commands
 
 import (
 	"context"
+	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	apikeylist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/apikey/list"
 	deploymentlist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/list"
 	instancelist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/list"
 	toollist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/list"
-	"testing"
 )
 
 type listResponseControlPlane struct{ response map[string]any }
 
-func (f listResponseControlPlane) Call(context.Context, string, map[string]any) (any, error) {
-	return f.response, nil
+func (f listResponseControlPlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
+	return apivalue.Decode(f.response)
 }
 
 func TestListResponseValidation(t *testing.T) {

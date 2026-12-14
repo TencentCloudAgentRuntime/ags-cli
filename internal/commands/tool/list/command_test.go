@@ -18,11 +18,11 @@ type fakeMixedControlPlane struct {
 	response any
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	if f.response != nil {
-		return f.response, nil
+		return apivalue.Decode(f.response)
 	}
 	return map[string]any{"ok": true}, nil
 }

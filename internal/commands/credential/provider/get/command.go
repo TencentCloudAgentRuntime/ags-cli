@@ -37,16 +37,12 @@ func Module() command.Module {
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				providerID := req.Args[0]
 				// Use DescribeCredentialProviderList with single ID to get details.
-				resp, err := cp.Call(ctx, "DescribeCredentialProviderList", map[string]any{
+				data, err := cp.Call(ctx, "DescribeCredentialProviderList", map[string]any{
 					"ProviderIds": []string{providerID},
 					"Limit":       1,
 				})
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 
 				// Extract single provider from ProviderSet.

@@ -12,7 +12,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeMixedControlPlane struct {
@@ -24,11 +23,11 @@ type fakeMixedControlPlane struct {
 	statuses []string
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	f.calls++
-	return &ags.PauseSandboxInstanceResponseParams{}, nil
+	return apivalue.Object{}, nil
 }
 
 func (f *fakeMixedControlPlane) GetInstance(_ context.Context, instanceID string) (apivalue.Object, error) {
@@ -41,7 +40,7 @@ func (f *fakeMixedControlPlane) GetInstance(_ context.Context, instanceID string
 		status = f.statuses[index]
 	}
 	f.getCalls++
-	return apivalue.Decode(&ags.SandboxInstance{InstanceId: &instanceID, Status: &status})
+	return apivalue.Object{"InstanceId": instanceID, "Status": status}, nil
 }
 
 func TestModulePausesInstanceAndRendersText(t *testing.T) {

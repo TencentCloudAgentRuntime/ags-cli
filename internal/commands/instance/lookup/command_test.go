@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
@@ -20,9 +21,12 @@ type fakeControlPlane struct {
 	err      error
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action, f.request = action, request
-	return f.response, f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return apivalue.Decode(f.response)
 }
 
 func positionalRequest(ids ...string) command.Request {
@@ -79,7 +83,7 @@ func TestLookupPreservesRequestAndResponse(t *testing.T) {
 	if cp.action != "DescribeSandboxInstances" || !reflect.DeepEqual(cp.request, map[string]any{"InstanceIds": []string{"ins-b", "ins-a", "ins-b"}}) {
 		t.Fatalf("unexpected call: %s %#v", cp.action, cp.request)
 	}
-	if !reflect.DeepEqual(result.Data, response) || result.MetaExtra["Action"] != cp.action {
+	if !reflect.DeepEqual(result.Data, apivalue.Object(response)) || result.MetaExtra["Action"] != cp.action {
 		t.Fatalf("response or metadata changed: %#v", result)
 	}
 	var text bytes.Buffer

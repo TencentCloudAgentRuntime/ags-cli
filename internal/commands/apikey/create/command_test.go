@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeMixedControlPlane struct {
@@ -16,11 +16,11 @@ type fakeMixedControlPlane struct {
 	request map[string]any
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	keyID, name, apiKey := "ak-unit", "unit-key", "secret"
-	return &ags.CreateAPIKeyResponseParams{KeyId: &keyID, Name: &name, APIKey: &apiKey}, nil
+	return apivalue.Object{"KeyId": keyID, "Name": name, "APIKey": apiKey}, nil
 }
 
 func TestModuleCreatesAPIKeyAndRendersText(t *testing.T) {

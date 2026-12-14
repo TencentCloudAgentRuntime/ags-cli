@@ -3,29 +3,25 @@ package pause
 import (
 	"testing"
 
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 )
 
 func TestPauseResultText(t *testing.T) {
-	paused := "PAUSED"
-	pausing := "PAUSING"
-	failed := "PAUSE_FAILED"
-	tests := []struct {
-		name   string
-		status *string
-		want   string
+	for _, tc := range []struct {
+		name string
+		data apivalue.Object
+		want string
 	}{
-		{name: "paused", status: &paused, want: "Instance paused: ins-unit"},
-		{name: "pausing", status: &pausing, want: "Instance pause status: PAUSING (ins-unit)"},
-		{name: "failed", status: &failed, want: "Instance pause status: PAUSE_FAILED (ins-unit)"},
-		{name: "missing status", want: "Pause requested: ins-unit"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			data := &ags.PauseSandboxInstanceResponseParams{InstanceStatus: tt.status}
-			if got := pauseResultText(data, "ins-unit"); got != tt.want {
-				t.Fatalf("pauseResultText() = %q, want %q", got, tt.want)
+		{"paused", apivalue.Object{"InstanceStatus": "PAUSED"}, "Instance paused: ins-unit"},
+		{"pausing", apivalue.Object{"InstanceStatus": "PAUSING"}, "Instance pause status: PAUSING (ins-unit)"},
+		{"failed", apivalue.Object{"InstanceStatus": "PAUSE_FAILED"}, "Instance pause status: PAUSE_FAILED (ins-unit)"},
+		{"missing", apivalue.Object{}, "Pause requested: ins-unit"},
+		{"empty", apivalue.Object{"InstanceStatus": ""}, "Pause requested: ins-unit"},
+		{"null", apivalue.Object{"InstanceStatus": nil}, "Pause requested: ins-unit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pauseResultText(tc.data, "ins-unit"); got != tc.want {
+				t.Fatalf("pauseResultText() = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -59,12 +59,10 @@ to obtain WorkloadAccessTokens and associate with CredentialProviders.`,
 					params["Tags"] = parseTags(tags.Strings)
 				}
 
-				resp, err := cp.Call(ctx, "CreateWorkloadIdentity", params)
+				data, err := cp.Call(ctx, "CreateWorkloadIdentity", params)
 				if err != nil {
 					return nil, err
 				}
-
-				data := normalizeResponse(resp)
 				wid := strVal(data, "WorkloadIdentityId")
 
 				return &command.Result{
@@ -96,13 +94,6 @@ func parseTags(tags []string) []map[string]string {
 		}
 	}
 	return result
-}
-
-func normalizeResponse(resp any) map[string]any {
-	if m, ok := resp.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{"raw": resp}
 }
 
 func strVal(m map[string]any, key string) string {

@@ -463,7 +463,7 @@ func previewLivePlane() previewHarnessPlane {
 	}
 }
 
-func (p previewHarnessPlane) Call(_ context.Context, action string, _ map[string]any) (any, error) {
+func (p previewHarnessPlane) Call(_ context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	switch action {
 	case "DescribeHarness":
 		return map[string]any{"Harness": p.harness, "RequestId": "req-preview"}, nil

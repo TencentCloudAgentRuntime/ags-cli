@@ -31,11 +31,7 @@ func NewClient(deps command.Deps, commandID string) (Client, error) {
 }
 
 func (c Client) object(ctx context.Context, action string, request map[string]any, field string) (apivalue.Object, error) {
-	value, err := c.cp.Call(ctx, action, request)
-	if err != nil {
-		return nil, err
-	}
-	response, err := apivalue.Decode(value)
+	response, err := c.cp.Call(ctx, action, request)
 	if err != nil {
 		return nil, err
 	}
@@ -59,11 +55,7 @@ func (c Client) Revision(ctx context.Context, harnessID string, revision int64) 
 func (c Client) Revisions(ctx context.Context, harnessID string) ([]apivalue.Object, error) {
 	var all []apivalue.Object
 	for offset := 0; ; {
-		value, err := c.cp.Call(ctx, "DescribeHarnessRevisionList", map[string]any{"HarnessId": harnessID, "Offset": offset, "Limit": 100})
-		if err != nil {
-			return nil, err
-		}
-		response, err := apivalue.Decode(value)
+		response, err := c.cp.Call(ctx, "DescribeHarnessRevisionList", map[string]any{"HarnessId": harnessID, "Offset": offset, "Limit": 100})
 		if err != nil {
 			return nil, err
 		}
@@ -80,11 +72,7 @@ func (c Client) Revisions(ctx context.Context, harnessID string) ([]apivalue.Obj
 }
 
 func (c Client) Engines(ctx context.Context) ([]apivalue.Object, error) {
-	value, err := c.cp.Call(ctx, "DescribeHarnessEngineList", map[string]any{})
-	if err != nil {
-		return nil, err
-	}
-	response, err := apivalue.Decode(value)
+	response, err := c.cp.Call(ctx, "DescribeHarnessEngineList", map[string]any{})
 	if err != nil {
 		return nil, err
 	}

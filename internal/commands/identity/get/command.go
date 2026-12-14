@@ -33,13 +33,12 @@ func Module() command.Module {
 			cp := deps.ControlPlane.(identity.ControlPlane)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				wid := req.Args[0]
-				resp, err := cp.Call(ctx, "DescribeWorkloadIdentityList", map[string]any{
+				data, err := cp.Call(ctx, "DescribeWorkloadIdentityList", map[string]any{
 					"WorkloadIdentityIds": []string{wid}, "Limit": 1,
 				})
 				if err != nil {
 					return nil, err
 				}
-				data, _ := resp.(map[string]any)
 				var item map[string]any
 				if set, ok := data["WorkloadIdentitySet"].([]any); ok && len(set) > 0 {
 					item, _ = set[0].(map[string]any)

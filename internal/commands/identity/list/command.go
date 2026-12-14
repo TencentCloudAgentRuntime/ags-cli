@@ -52,13 +52,9 @@ func Module() command.Module {
 					params["Filters"] = parseFilters(filters.Strings)
 				}
 
-				resp, err := cp.Call(ctx, "DescribeWorkloadIdentityList", params)
+				data, err := cp.Call(ctx, "DescribeWorkloadIdentityList", params)
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 				return &command.Result{
 					Data: data,

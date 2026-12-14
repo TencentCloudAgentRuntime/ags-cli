@@ -53,14 +53,9 @@ get the full token value.`,
 					"UserId":             req.Flags["user-id"].String,
 				}
 
-				resp, err := cp.Call(ctx, "CreateWorkloadAccessTokenForUserId", params)
+				data, err := cp.Call(ctx, "CreateWorkloadAccessTokenForUserId", params)
 				if err != nil {
 					return nil, err
-				}
-
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 
 				return &command.Result{

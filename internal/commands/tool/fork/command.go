@@ -16,13 +16,12 @@ import (
 	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
 	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ControlPlane supplies the source lookup and create call used by tool fork.
 type ControlPlane interface {
 	GetTool(ctx context.Context, toolID string) (apivalue.Object, error)
-	Call(ctx context.Context, action string, request map[string]any) (any, error)
+	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
 }
 
 // Module returns this package's command module.
@@ -80,21 +79,13 @@ func Module() command.Module {
 					if err != nil {
 						return nil, err
 					}
-					if createdToolID(result) == "" {
+					toolID := result.String("ToolId")
+					if toolID == "" {
 						return nil, fmt.Errorf("create response is missing ToolId")
 					}
 					mutationResult := createResult(result, req)
 					if !resourcewait.Requested(req) {
 						return mutationResult, nil
-					}
-					toolID := createdToolID(result)
-					if toolID == "" {
-						return nil, output.NewCLIError(&output.Failure{
-							Code:    "INTERNAL_ERROR",
-							Kind:    output.KindGenericError,
-							Message: "cannot wait because the create response did not include a tool id",
-							Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-						})
 					}
 					tool, err := resourcewait.WaitForToolWithPolicy(
 						ctx,
@@ -268,8 +259,8 @@ func stringValue(value any) string {
 	return s
 }
 
-func createResult(data any, req command.Request) *command.Result {
-	toolID := createdToolID(data)
+func createResult(data apivalue.Object, req command.Request) *command.Result {
+	toolID := data.String("ToolId")
 	result := &command.Result{
 		Data:    data,
 		Effects: []output.Effect{{Kind: "create", Resource: "tool", Id: toolID}},
@@ -284,20 +275,6 @@ func createResult(data any, req command.Request) *command.Result {
 		})
 	}
 	return result
-}
-
-func createdToolID(data any) string {
-	switch v := data.(type) {
-	case *ags.CreateSandboxToolResponseParams:
-		if v.ToolId != nil {
-			return *v.ToolId
-		}
-	case map[string]any:
-		if s, ok := v["ToolId"].(string); ok {
-			return s
-		}
-	}
-	return ""
 }
 
 type kv struct {

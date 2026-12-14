@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	createsnapshot "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/create"
@@ -30,10 +31,13 @@ type snapshotControlPlane struct {
 	calls    int
 }
 
-func (f *snapshotControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *snapshotControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action, f.request = action, request
 	f.calls++
-	return f.response, f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return apivalue.Decode(f.response)
 }
 
 func stringFlag(value string) command.FlagValue {
@@ -89,7 +93,7 @@ func TestCreateSnapshotPreservesInputTransportsAndResponse(t *testing.T) {
 				t.Fatalf("unexpected call: %+v", cp)
 			}
 			wantTags := []any{map[string]any{"Key": "env", "Value": "test"}}
-			if !reflect.DeepEqual(cp.request["Tags"], wantTags) || !reflect.DeepEqual(result.Data, response) {
+			if !reflect.DeepEqual(cp.request["Tags"], wantTags) || !reflect.DeepEqual(result.Data, apivalue.Object(response)) {
 				t.Fatalf("request or response changed: request=%#v response=%#v", cp.request, result.Data)
 			}
 			var text bytes.Buffer
@@ -198,7 +202,7 @@ func TestDeleteSnapshotSupportsPositionalAndRawRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cp.calls != 1 || cp.action != "DeleteSandboxSnapshot" || cp.request["SnapshotId"] != "snapshot-test" || !reflect.DeepEqual(result.Data, response) {
+			if cp.calls != 1 || cp.action != "DeleteSandboxSnapshot" || cp.request["SnapshotId"] != "snapshot-test" || !reflect.DeepEqual(result.Data, apivalue.Object(response)) {
 				t.Fatalf("call=%+v result=%#v", cp, result.Data)
 			}
 			var text bytes.Buffer
@@ -334,7 +338,7 @@ func TestSnapshotInvalidInputDoesNotCallAPI(t *testing.T) {
 func TestListSnapshotsPreservesPaginationAndResponse(t *testing.T) {
 	response := map[string]any{
 		"SnapshotSet": []any{map[string]any{"SnapshotId": "snapshot-test", "SourceInstanceId": "ssi-source", "MemoryIncluded": false, "Status": "ACTIVE"}},
-		"TotalCount":  2, "NextToken": "next-page", "RequestId": "req-list", "FutureField": "preserved",
+		"TotalCount":  json.Number("2"), "NextToken": "next-page", "RequestId": "req-list", "FutureField": "preserved",
 	}
 	cp := &snapshotControlPlane{response: response}
 	runtime := snapshotRuntime(t, listsnapshots.GeneratedModule(), cp)
@@ -344,7 +348,7 @@ func TestListSnapshotsPreservesPaginationAndResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cp.action != "DescribeSandboxSnapshotList" || cp.request["NextToken"] != "previous-page" || !reflect.DeepEqual(result.Data, response) {
+	if cp.action != "DescribeSandboxSnapshotList" || cp.request["NextToken"] != "previous-page" || !reflect.DeepEqual(result.Data, apivalue.Object(response)) {
 		t.Fatalf("call=%+v result=%#v", cp, result.Data)
 	}
 	var text bytes.Buffer

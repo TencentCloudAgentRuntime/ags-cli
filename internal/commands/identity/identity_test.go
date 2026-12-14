@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	identitycreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/create"
 	identitydelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/delete"
@@ -19,11 +20,11 @@ import (
 type fakeCP struct {
 	action  string
 	request map[string]any
-	resp    any
+	resp    apivalue.Object
 	err     error
 }
 
-func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	return f.resp, f.err
@@ -55,7 +56,7 @@ func TestIdentityCreate(t *testing.T) {
 	tags := fake.request["Tags"].([]map[string]string)
 	assertEqual(t, "tag count", fmt.Sprint(len(tags)), "2")
 	assertEqual(t, "tag[0].Key", tags[0]["Key"], "env")
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	assertEqual(t, "WorkloadIdentityId", data["WorkloadIdentityId"], "wi-abc")
 }
 
@@ -88,7 +89,7 @@ func TestIdentityList(t *testing.T) {
 	assertEqual(t, "action", fake.action, "DescribeWorkloadIdentityList")
 	ids := fake.request["WorkloadIdentityIds"].([]string)
 	assertEqual(t, "ids count", fmt.Sprint(len(ids)), "2")
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	if got := data["WorkloadIdentitySet"]; !reflect.DeepEqual(got, []any{item}) {
 		t.Errorf("WorkloadIdentitySet = %#v, want %#v", got, []any{item})
 	}
@@ -207,7 +208,7 @@ func TestIdentityTokenCreate(t *testing.T) {
 	assertEqual(t, "action", fake.action, "CreateWorkloadAccessTokenForUserId")
 	assertEqual(t, "WorkloadIdentityId", fake.request["WorkloadIdentityId"], "wi-tok")
 	assertEqual(t, "UserId", fake.request["UserId"], "user-123")
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	if data["WorkloadAccessToken"] == nil {
 		t.Error("expected WorkloadAccessToken in result")
 	}

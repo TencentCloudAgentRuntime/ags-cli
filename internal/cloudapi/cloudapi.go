@@ -1,7 +1,6 @@
 // Package cloudapi exposes a thin wrapper around the Tencent Cloud
-// common client. It is the runtime backend for `agr api call`, which
-// sends JSON payloads to AGS without typed SDK models. Resource commands
-// also use this transport when the SDK cannot express their active contract.
+// common client. It signs JSON payloads for resource commands and
+// `agr api call` without decoding responses into typed SDK models.
 //
 // The wrapper deliberately keeps the surface small: caller passes an
 // Action name and a raw JSON byte slice, the package returns the raw

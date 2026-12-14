@@ -2,9 +2,7 @@
 // See identity/controlplane.go for the migration-friendly adapter pattern notes.
 package credential
 
-import "context"
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 
-// ControlPlane is the minimal interface required by credential commands.
-type ControlPlane interface {
-	Call(ctx context.Context, action string, request map[string]any) (any, error)
-}
+// ControlPlane shares the object contract of generated commands.
+type ControlPlane = apicli.ControlPlane

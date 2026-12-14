@@ -4,6 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/connection"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/constant"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/code"
@@ -11,11 +15,6 @@ import (
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
-
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // resolveUser returns the effective sandbox user.
@@ -130,18 +129,11 @@ func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, er
 // it with the output redactor. It neither reads nor writes the token cache, so
 // each caller decides its own cache policy without a second lookup.
 func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) (string, error) {
-	apiClient, err := newCloudClient()
-	if err != nil {
-		return "", fmt.Errorf("failed to create API client: %w", err)
-	}
-
-	req := ags.NewAcquireSandboxInstanceTokenRequest()
-	req.InstanceId = &instanceID
-	resp, err := cloudAcquireSandboxInstanceToken(ctx, apiClient, req)
+	resp, err := (&controlplane.SDK{}).Call(ctx, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": instanceID})
 	if err != nil {
 		return "", err
 	}
-	accessToken := derefString(resp.Token)
+	accessToken := resp.String("Token")
 	MaskSecret(accessToken)
 	return accessToken, nil
 }

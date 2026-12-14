@@ -89,13 +89,9 @@ func ToolFilters(kind, search, engine, version string) ([]map[string]any, error)
 // ToolVersions lists market versions. With all it follows every page.
 func (c Client) ToolVersions(ctx context.Context, filters []map[string]any, offset, limit int, all bool, sp *progress.Spinner) ([]apivalue.Object, int64, error) {
 	fetch := func(pageCtx context.Context, offset, limit int) (pagination.Page[apivalue.Object], error) {
-		value, err := c.cp.Call(pageCtx, "DescribeRegistryRecordVersionList", map[string]any{
+		response, err := c.cp.Call(pageCtx, "DescribeRegistryRecordVersionList", map[string]any{
 			"RegistryId": MarketRegistry, "Offset": offset, "Limit": limit, "Filters": filters,
 		})
-		if err != nil {
-			return pagination.Page[apivalue.Object]{}, err
-		}
-		response, err := apivalue.Decode(value)
 		if err != nil {
 			return pagination.Page[apivalue.Object]{}, err
 		}
@@ -140,11 +136,7 @@ func (c Client) ToolVersion(ctx context.Context, recordID, versionID string) (ap
 	if versionID != "" {
 		request["VersionId"] = versionID
 	}
-	value, err := c.cp.Call(ctx, "DescribeRegistryRecord", request)
-	if err != nil {
-		return nil, err
-	}
-	response, err := apivalue.Decode(value)
+	response, err := c.cp.Call(ctx, "DescribeRegistryRecord", request)
 	if err != nil {
 		return nil, err
 	}

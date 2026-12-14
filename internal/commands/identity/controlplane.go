@@ -14,11 +14,7 @@
 // Cloud API field names, ensuring a seamless transition.
 package identity
 
-import "context"
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 
-// ControlPlane is the minimal interface required by identity commands.
-// It matches the signature used by apicli.Executor, so migration to
-// mixed-api mode requires zero interface changes.
-type ControlPlane interface {
-	Call(ctx context.Context, action string, request map[string]any) (any, error)
-}
+// ControlPlane shares the object contract of generated commands.
+type ControlPlane = apicli.ControlPlane

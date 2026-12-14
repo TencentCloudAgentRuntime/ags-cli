@@ -27,7 +27,7 @@ type fakePlane struct {
 	affinity bool
 }
 
-func (p *fakePlane) Call(context.Context, string, map[string]any) (any, error) {
+func (p *fakePlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
 	p.calls++
 	return map[string]any{"Harness": map[string]any{"ResourceInfo": map[string]any{"DeploymentId": "dpl-test"}}}, nil
 }

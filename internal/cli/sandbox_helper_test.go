@@ -1,13 +1,12 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 // testHome puts the token cache in a directory the test owns, so a real
@@ -20,25 +19,15 @@ func testHome(t *testing.T) string {
 	return home
 }
 
-// stubControlPlane replaces the client factory and the acquire-token call with
-// counters. The fake client is only ever passed through, never used.
 func stubControlPlane(t *testing.T, tokenValue string, err error) *int {
 	t.Helper()
 	calls := 0
-	previousClient := newCloudClient
-	previousAcquire := cloudAcquireSandboxInstanceToken
-	newCloudClient = func() (*ags.Client, error) { return nil, nil }
-	cloudAcquireSandboxInstanceToken = func(context.Context, *ags.Client, *ags.AcquireSandboxInstanceTokenRequest) (*ags.AcquireSandboxInstanceTokenResponseParams, error) {
+	cloudmock.Install(t, func(action string, request map[string]any) (map[string]any, error) {
 		calls++
-		if err != nil {
-			return nil, err
+		if action != "AcquireSandboxInstanceToken" || request["InstanceId"] == nil {
+			t.Fatalf("unexpected %s: %v", action, request)
 		}
-		resp := &ags.AcquireSandboxInstanceTokenResponseParams{Token: &tokenValue}
-		return resp, nil
-	}
-	t.Cleanup(func() {
-		newCloudClient = previousClient
-		cloudAcquireSandboxInstanceToken = previousAcquire
+		return map[string]any{"Token": tokenValue}, err
 	})
 	return &calls
 }
@@ -158,5 +147,55 @@ func TestSandboxHelperReturnsCacheCreationError(t *testing.T) {
 	rpcCalls := stubControlPlane(t, "uncached-token", nil)
 	if got, err := acquireInstanceToken(t.Context(), "ins-nohome"); err != nil || got != "uncached-token" || *rpcCalls != 1 {
 		t.Fatalf("acquireInstanceToken with unusable cache: token=%q err=%v RPCs=%d", got, err, *rpcCalls)
+	}
+}
+
+func TestOverlayAcquiresOnceAtConnectAndLeavesCacheOnStop(t *testing.T) {
+	testHome(t)
+	const id = "ins-overlay"
+	const secret = "overlay-mock-token"
+	var calls []string
+	cloudmock.Install(t, func(action string, request map[string]any) (map[string]any, error) {
+		calls = append(calls, action)
+		if action != "StartSandboxInstance" && request["InstanceId"] != id {
+			t.Fatalf("unexpected %s request: %v", action, request)
+		}
+		switch action {
+		case "StartSandboxInstance":
+			if len(request) != 1 || request["ToolId"] != "sdt-test" {
+				t.Fatalf("unexpected start request: %v", request)
+			}
+			return map[string]any{"Instance": map[string]any{"InstanceId": id, "AuthMode": "TOKEN"}}, nil
+		case "AcquireSandboxInstanceToken":
+			return map[string]any{"Token": secret}, nil
+		case "StopSandboxInstance":
+			return map[string]any{}, nil
+		default:
+			t.Fatalf("unexpected action %s", action)
+			return nil, nil
+		}
+	})
+	got, err := overlayCloudCreate(t.Context(), "", "sdt-test")
+	if err != nil || got != id || len(calls) != 1 {
+		t.Fatalf("start: %q %v calls=%v", got, err, calls)
+	}
+	if _, err := ConnectSandboxWithCache(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	if redactSensitive(secret) == secret {
+		t.Error("acquired token was not masked")
+	}
+	if err := overlayCloudDelete(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := token.NewCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := cache.Get(id); !ok || value != secret {
+		t.Fatal("overlay cleanup evicted the cached token")
+	}
+	if fmt.Sprint(calls) != "[StartSandboxInstance AcquireSandboxInstanceToken StopSandboxInstance]" {
+		t.Errorf("unexpected overlay calls: %v", calls)
 	}
 }

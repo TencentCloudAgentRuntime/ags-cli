@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
@@ -15,13 +16,11 @@ type fakeMixedControlPlane struct {
 	request map[string]any
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	name, id, status, masked, created := "unit-key", "ak-unit", "ACTIVE", "abc***", "2026-05-21T10:00:00Z"
-	return &ags.DescribeAPIKeyListResponseParams{
-		APIKeySet: []*ags.APIKeyInfo{{Name: &name, KeyId: &id, Status: &status, MaskedKey: &masked, CreatedAt: &created}},
-	}, nil
+	return apivalue.Object{"APIKeySet": []any{map[string]any{"Name": name, "KeyId": id, "Status": status, "MaskedKey": masked, "CreatedAt": created}}}, nil
 }
 
 func TestModuleListsAPIKeysAndRendersText(t *testing.T) {

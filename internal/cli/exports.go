@@ -7,7 +7,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // GenerateSkeletonEnabled reports whether the global --generate-cli-skeleton
@@ -41,11 +40,6 @@ func RequestParseError(commandName string, err error) error {
 // JSON when the request did not already provide a conflicting value.
 func MergePositionalIntoRequest(rawRequest, fieldName, positional string) ([]byte, error) {
 	return mergePositionalIntoRequest(rawRequest, fieldName, positional)
-}
-
-// NewCloudClient constructs the configured TencentCloud AGS SDK client.
-func NewCloudClient() (*ags.Client, error) {
-	return newCloudClient()
 }
 
 // NonInteractive reports whether prompts and other interactive flows are
@@ -209,22 +203,6 @@ type DataPlaneOverride interface {
 	Exec(ctx context.Context, instanceID string, argv []string) (stdout, stderr string, exitCode int, remoteErr any, err error)
 	Upload(ctx context.Context, instanceID, localPath, remotePath string, r io.Reader) (path string, size int64, err error)
 	Download(ctx context.Context, instanceID, remotePath string) (io.Reader, int64, error)
-}
-
-// SetCloudStartSandboxInstanceForTest replaces StartSandboxInstance and returns
-// a restore function for tests.
-func SetCloudStartSandboxInstanceForTest(fn func(context.Context, *ags.Client, *ags.StartSandboxInstanceRequest) (*ags.StartSandboxInstanceResponseParams, error)) func() {
-	previous := cloudStartSandboxInstance
-	cloudStartSandboxInstance = fn
-	return func() { cloudStartSandboxInstance = previous }
-}
-
-// SetCloudStopSandboxInstanceForTest replaces StopSandboxInstance and returns a
-// restore function for tests.
-func SetCloudStopSandboxInstanceForTest(fn func(context.Context, *ags.Client, *ags.StopSandboxInstanceRequest) (*ags.StopSandboxInstanceResponseParams, error)) func() {
-	previous := cloudStopSandboxInstance
-	cloudStopSandboxInstance = fn
-	return func() { cloudStopSandboxInstance = previous }
 }
 
 // UnsupportedGeneratedCommand returns a placeholder handler for generated

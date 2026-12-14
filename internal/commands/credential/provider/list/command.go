@@ -59,13 +59,9 @@ Supports filtering by provider IDs, type (via --filter type=AKSK), and tags.`,
 					params["Filters"] = parseFilters(filters.Strings)
 				}
 
-				resp, err := cp.Call(ctx, "DescribeCredentialProviderList", params)
+				data, err := cp.Call(ctx, "DescribeCredentialProviderList", params)
 				if err != nil {
 					return nil, err
-				}
-				data, _ := resp.(map[string]any)
-				if data == nil {
-					data = map[string]any{"raw": resp}
 				}
 				return &command.Result{
 					Data: data,

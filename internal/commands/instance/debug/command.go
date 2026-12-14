@@ -41,7 +41,7 @@ type ControlPlane interface {
 	GetInstance(ctx context.Context, instanceID string) (apivalue.Object, error)
 	DeleteTool(ctx context.Context, toolID string) error
 	DeleteInstance(ctx context.Context, instanceID string) error
-	Call(ctx context.Context, action string, request map[string]any) (any, error)
+	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
 }
 
 // Module returns this package's command module.
@@ -212,7 +212,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 		return nil, err
 	}
 
-	debugToolID := responseToolID(resp)
+	debugToolID := resp.String("ToolId")
 	if strings.TrimSpace(debugToolID) == "" {
 		return nil, fmt.Errorf("no tool id returned from CreateSandboxTool")
 	}
@@ -235,7 +235,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 		cleanupDebugResources(deps, cp, "", debugToolID)
 		return nil, err
 	}
-	instanceID, _ := responseInstance(startResp)
+	instanceID := startResp.Object("Instance").String("InstanceId")
 	if strings.TrimSpace(instanceID) == "" {
 		cleanupDebugResources(deps, cp, "", debugToolID)
 		return nil, fmt.Errorf("no instance id returned from StartSandboxInstance")
@@ -484,8 +484,7 @@ func envdMount() map[string]any {
 
 // resolveToolIDFromList extracts the ToolId of the first tool matching toolName
 // from a DescribeSandboxToolList response.
-func resolveToolIDFromList(value any, toolName string) string {
-	response, _ := apivalue.Decode(value)
+func resolveToolIDFromList(response apivalue.Object, toolName string) string {
 	for _, tool := range response.Objects("SandboxToolSet") {
 		if tool.String("ToolName") == toolName {
 			return tool.String("ToolId")
@@ -519,17 +518,6 @@ func displayToolName(value any, fallbackID string) string {
 		return name
 	}
 	return fallbackID
-}
-
-func responseToolID(value any) string {
-	response, _ := apivalue.Decode(value)
-	return response.String("ToolId")
-}
-
-func responseInstance(value any) (string, apivalue.Object) {
-	response, _ := apivalue.Decode(value)
-	instance := response.Object("Instance")
-	return instance.String("InstanceId"), instance
 }
 
 func jsonRoundTrip(src any, dst any) error {

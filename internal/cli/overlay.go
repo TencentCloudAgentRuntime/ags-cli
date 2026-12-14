@@ -2,12 +2,10 @@ package cli
 
 import (
 	"context"
-	"fmt"
-
-	"github.com/spf13/cobra"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 
 	workflow "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/overlay"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/spf13/cobra"
 )
 
 // CleanupPolicy re-exports the overlay workflow cleanup policy for command
@@ -62,7 +60,7 @@ func ResolveCleanupPolicy(value string) (CleanupPolicy, error) {
 //	               is treated as the existing instance id)
 //	apiCreate    - injection point that creates a sandbox instance and
 //	               returns the new id; tests stub this to a fake. The
-//	               production callers wire it to cloudStartSandboxInstance.
+//	               production callers wire it to overlayCloudCreate.
 //	apiDelete    - injection point that deletes a sandbox instance.
 //
 // The returned ResolvedOverlay is never nil on success.
@@ -76,37 +74,16 @@ func ResolveOverlay(
 	return workflow.ResolveOverlay(ctx, flags, args, apiCreate, apiDelete, stderr)
 }
 
-// overlayCloudCreate is the production wiring used by the overlay.
-// It creates a sandbox instance via the typed SDK request.
 func overlayCloudCreate(ctx context.Context, toolName, toolID string) (string, error) {
-	client, err := newCloudClient()
-	if err != nil {
-		return "", err
-	}
-	req := ags.NewStartSandboxInstanceRequest()
+	request := map[string]any{"ToolName": toolName}
 	if toolID != "" {
-		req.ToolId = &toolID
-	} else {
-		req.ToolName = &toolName
+		request = map[string]any{"ToolId": toolID}
 	}
-	resp, err := cloudStartSandboxInstance(ctx, client, req)
-	if err != nil {
-		return "", err
-	}
-	if resp == nil || resp.Instance == nil || resp.Instance.InstanceId == nil {
-		return "", fmt.Errorf("StartSandboxInstance returned no instance id")
-	}
-	return *resp.Instance.InstanceId, nil
+	return (&controlplane.SDK{}).StartTemporaryInstance(ctx, request)
 }
 
-// overlayCloudDelete is the production wiring used by the overlay.
 func overlayCloudDelete(ctx context.Context, instanceID string) error {
-	client, err := newCloudClient()
-	if err != nil {
-		return err
-	}
-	req := ags.NewStopSandboxInstanceRequest()
-	req.InstanceId = &instanceID
-	_, err = cloudStopSandboxInstance(ctx, client, req)
+	// Temporary instances do not participate in DeleteInstance cache eviction.
+	_, err := (&controlplane.SDK{}).Call(ctx, "StopSandboxInstance", map[string]any{"InstanceId": instanceID})
 	return err
 }

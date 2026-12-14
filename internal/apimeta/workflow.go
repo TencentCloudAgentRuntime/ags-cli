@@ -1,11 +1,19 @@
 package apimeta
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
+
+var workflowSpec = sync.OnceValue(buildWorkflowSpec)
 
 // WorkflowSpec describes the existing identity/credential command wire inputs.
 // These interfaces predate the public API snapshot; keep their authority
 // separate instead of editing the upstream snapshot or allowing unknown Actions.
-func WorkflowSpec() *Spec {
+// The shared result is read-only.
+func WorkflowSpec() *Spec { return workflowSpec() }
+
+func buildWorkflowSpec() *Spec {
 	spec := &Spec{Actions: map[string]Action{}, Objects: map[string]*Object{
 		"WorkflowTag":                      {Members: []Member{{Name: "Key", Type: "string", Member: "string"}, {Name: "Value", Type: "string", Member: "string"}}},
 		"WorkflowFilter":                   {Members: []Member{{Name: "Name", Type: "string", Member: "string"}, {Name: "Values", Type: "list", Member: "string"}}},

@@ -32,12 +32,12 @@ type fakeMixedControlPlane struct {
 	finalInstance *ags.SandboxInstance
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	f.calls++
 	if f.resp != nil {
-		return f.resp, nil
+		return apivalue.Decode(f.resp)
 	}
 	return map[string]any{"ok": true}, nil
 }

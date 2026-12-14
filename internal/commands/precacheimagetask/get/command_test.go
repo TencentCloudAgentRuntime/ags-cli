@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 type fakeMixedControlPlane struct {
@@ -15,10 +15,10 @@ type fakeMixedControlPlane struct {
 	request map[string]any
 }
 
-func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeMixedControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
-	return &ags.DescribePreCacheImageTaskResponseParams{}, nil
+	return apivalue.Object{}, nil
 }
 
 func TestModuleGetsTaskAndRendersOK(t *testing.T) {
