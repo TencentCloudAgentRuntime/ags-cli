@@ -84,7 +84,7 @@ func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli
 			return nil, err
 		}
 		if !wantToken {
-			output.MaskSecret(token.Value)
+			output.MaskSecretContext(ctx, token.Value)
 		}
 	}
 	if wantToken {

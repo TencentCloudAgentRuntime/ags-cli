@@ -30,7 +30,7 @@ func AcquireInstanceToken(ctx context.Context, instanceID string) (string, error
 	tokenCache, err := newTokenCache()
 	if err == nil {
 		if cachedToken, ok := tokenCache.Get(instanceID); ok && strings.TrimSpace(cachedToken) != "" {
-			output.MaskSecret(cachedToken)
+			output.MaskSecretContext(ctx, cachedToken)
 			return cachedToken, nil
 		}
 	}
@@ -55,7 +55,7 @@ func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, er
 	}
 
 	if cachedToken, found := tokenCache.Get(instanceID); found && strings.TrimSpace(cachedToken) != "" {
-		output.MaskSecret(cachedToken)
+		output.MaskSecretContext(ctx, cachedToken)
 		return cachedToken, nil
 	}
 
@@ -76,7 +76,7 @@ func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) 
 	if err != nil {
 		return "", err
 	}
-	output.MaskSecret(accessToken)
+	output.MaskSecretContext(ctx, accessToken)
 	return accessToken, nil
 }
 

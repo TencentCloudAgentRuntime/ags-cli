@@ -135,7 +135,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.Depl
 		if err != nil {
 			return nil, err
 		}
-		output.MaskSecret(token.Value)
+		output.MaskSecretContext(ctx, token.Value)
 		query.Set("token", token.Value)
 		webURL.RawQuery = query.Encode()
 		if !noOpen {

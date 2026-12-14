@@ -157,27 +157,27 @@ type mcpSchemaInput struct {
 	Command string `json:"command"`
 }
 
-func (r *mcpRouter) schema(_ context.Context, _ *mcp.CallToolRequest, in mcpSchemaInput) (*mcp.CallToolResult, any, error) {
+func (r *mcpRouter) schema(ctx context.Context, _ *mcp.CallToolRequest, in mcpSchemaInput) (*mcp.CallToolResult, any, error) {
 	start := time.Now()
 	s, err := r.lookup(in.Command)
 	if err != nil {
-		return mcpFailure("schema", err, start, "")
+		return mcpFailure(ctx, "schema", err, start, "")
 	}
 	result := &CmdResult{Data: s, MetaExtra: map[string]any{"McpRunnable": mcpRunnable(s), "McpReadOnlyAllowed": mcpReadOnlyAllowed(s)}}
-	return mcpRender(buildEnvelope("schema", result, time.Since(start).Milliseconds()), "")
+	return mcpRender(ctx, buildEnvelope("schema", result, time.Since(start).Milliseconds()), "")
 }
 
 type mcpExplainInput struct {
 	Code string `json:"code"`
 }
 
-func mcpExplain(_ context.Context, _ *mcp.CallToolRequest, in mcpExplainInput) (*mcp.CallToolResult, any, error) {
+func mcpExplain(ctx context.Context, _ *mcp.CallToolRequest, in mcpExplainInput) (*mcp.CallToolResult, any, error) {
 	start := time.Now()
 	result, err := explainFn(nil, []string{strings.TrimSpace(in.Code)})
 	if err != nil {
-		return mcpFailure("explain", err, start, "")
+		return mcpFailure(ctx, "explain", err, start, "")
 	}
-	return mcpRender(buildEnvelope("explain", result, time.Since(start).Milliseconds()), "")
+	return mcpRender(ctx, buildEnvelope("explain", result, time.Since(start).Milliseconds()), "")
 }
 
 type mcpRunInput struct {
@@ -199,21 +199,22 @@ func (in *mcpRunInput) UnmarshalJSON(data []byte) error {
 
 func (r *mcpRouter) run(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunInput) (res *mcp.CallToolResult, out any, err error) {
 	start := time.Now()
+	ctx = output.WithSecretScope(ctx)
 	id := normalizeMCPCommand(in.Command)
 	defer func() {
 		if v := recover(); v != nil {
 			if output.FailureCheckForTest != nil {
 				panic(v)
 			}
-			res, out, err = mcpFailure(id, fmt.Errorf("internal error running AGR command"), start, "")
+			res, out, err = mcpFailure(ctx, id, fmt.Errorf("internal error running AGR command"), start, "")
 		}
 	}()
 	if err := output.ValidateJQ(in.JQ); err != nil {
-		return mcpFailure(id, output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), "Check your jq expression before running the command."), start, "")
+		return mcpFailure(ctx, id, output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), "Check your jq expression before running the command."), start, "")
 	}
 	s, err := r.lookup(in.Command)
 	if err != nil {
-		return mcpFailure(id, err, start, in.JQ)
+		return mcpFailure(ctx, id, err, start, in.JQ)
 	}
 	id = s.Name
 	if !mcpRunnable(s) {
@@ -224,23 +225,26 @@ func (r *mcpRouter) run(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunIn
 		case "explain":
 			hint = "Use the agr_explain tool."
 		}
-		return mcpFailure(id, output.NewUsageError("MCP_COMMAND_BLOCKED", id+" cannot run through agr_run", hint), start, in.JQ)
+		return mcpFailure(ctx, id, output.NewUsageError("MCP_COMMAND_BLOCKED", id+" cannot run through agr_run", hint), start, in.JQ)
 	}
 	if r.readOnly && !mcpReadOnlyAllowed(s) {
-		return mcpFailure(id, mcpReadOnlyError(id), start, in.JQ)
+		return mcpFailure(ctx, id, mcpReadOnlyError(id), start, in.JQ)
 	}
 	var stdout bytes.Buffer
 	result, err := r.execute(ctx, s, in, &stdout)
 	if err != nil {
-		return mcpFailure(id, err, start, in.JQ)
+		return mcpFailure(ctx, id, err, start, in.JQ)
 	}
 	if result == nil {
 		result = &CmdResult{}
 	}
 	if result.Handled {
-		return mcpText(stdout.String(), resultStatus(result) == "failed"), nil, nil
+		return mcpText(stdout.String(), resultStatus(result) != "succeeded"), nil, nil
 	}
-	return mcpRender(buildEnvelope(id, result, time.Since(start).Milliseconds()), in.JQ)
+	for i, warning := range result.Warnings {
+		result.Warnings[i] = redactSensitiveContext(ctx, warning)
+	}
+	return mcpRender(ctx, buildEnvelopeContext(ctx, id, result, time.Since(start).Milliseconds()), in.JQ)
 }
 
 func mcpReadOnlyError(input string) error {
@@ -273,10 +277,11 @@ func (r *mcpRouter) execute(ctx context.Context, s CommandSchema, in mcpRunInput
 	streams := &iostreams.IOStreams{In: strings.NewReader(in.Stdin), Out: stdout, ErrOut: &stderr}
 	defer func() {
 		if stderr.Len() > 0 {
-			fmt.Fprint(ios.ErrOut, redactDiagnostic(stderr.String()))
+			fmt.Fprint(ios.ErrOut, redactDiagnosticContext(ctx, stderr.String()))
 		}
 	}()
 	deps := newRuntimeDeps(s.Name, streams, r.globals)
+	deps.ClassifyError = func(err error) *output.CLIError { return classifyCLIErrorContext(ctx, err) }
 	leaf, err := cmdtree.BuildCommand(def, deps)
 	if err != nil {
 		return nil, err
@@ -299,16 +304,17 @@ func (r *mcpRouter) execute(ctx context.Context, s CommandSchema, in mcpRunInput
 	return FromCommandResult(result), err
 }
 
-func mcpFailure(id string, err error, start time.Time, jq string) (*mcp.CallToolResult, any, error) {
-	failure := withIdempotencyHint(id, ClassifyCLIError(err).Failure)
-	return mcpRender(output.NewFailedEnvelope(id, failure, config.GetBackend(), time.Since(start).Milliseconds()), jq)
+func mcpFailure(ctx context.Context, id string, err error, start time.Time, jq string) (*mcp.CallToolResult, any, error) {
+	failure := withIdempotencyHint(id, classifyCLIErrorContext(ctx, err).Failure)
+	return mcpRender(ctx, output.NewFailedEnvelope(id, failure, config.GetBackend(), time.Since(start).Milliseconds()), jq)
 }
 
 func mcpText(text string, failed bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: failed}
 }
 
-func mcpRender(env *output.Envelope, jq string) (*mcp.CallToolResult, any, error) {
+func mcpRender(ctx context.Context, env *output.Envelope, jq string) (*mcp.CallToolResult, any, error) {
+	failed := env.Status != "succeeded"
 	var rendered bytes.Buffer
 	// RenderEnvelope checks the original failure even when jq filters it out.
 	if err := output.RenderEnvelope(&rendered, env, jq); err != nil {
@@ -321,15 +327,15 @@ func mcpRender(env *output.Envelope, jq string) (*mcp.CallToolResult, any, error
 		if env.Status != "failed" {
 			hint = "The command already ran. Inspect Data and Meta.Effects before retrying any mutation."
 		}
-		failure := ClassifyCLIError(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint)).Failure
+		failure := classifyCLIErrorContext(ctx, output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint)).Failure
 		failure.Details = map[string]any{"OriginalStatus": env.Status}
 		if env.Failure != nil {
 			failure.Details["OriginalFailure"] = env.Failure
 		}
 		env.Status, env.Failure = "failed", failure
-		return mcpRender(env, "")
+		return mcpRender(ctx, env, "")
 	}
-	res := mcpText(rendered.String(), env.Status == "failed")
+	res := mcpText(rendered.String(), failed)
 	if jq == "" {
 		// The SDK skips typed output on IsError. Set both representations here
 		// so clients can inspect structured failures as well as successes.

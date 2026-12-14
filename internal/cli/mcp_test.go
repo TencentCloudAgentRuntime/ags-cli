@@ -187,6 +187,9 @@ func TestMCPTools(t *testing.T) {
 		t.Run("metadata", func(t *testing.T) { testMCPMetadata(t, cs) })
 		t.Run("run", func(t *testing.T) { testMCPRun(t, cs) })
 		t.Run("blocked", func(t *testing.T) { testMCPBlocked(t, cs, ro) })
+		t.Run("deletes", func(t *testing.T) { testMCPDeletes(t, cs) })
+		t.Run("array flags", func(t *testing.T) { testMCPArrayFlags(t, cs) })
+		t.Run("secret scope", func(t *testing.T) { testMCPSecretScope(t, cs) })
 		t.Run("wire", func(t *testing.T) { testMCPWire(t, cs) })
 		t.Run("cancellation", func(t *testing.T) { testMCPCancellation(t, catalog) })
 		t.Run("read-only tunnels", func(t *testing.T) { testMCPReadOnlyTunnels(t, ro) })
@@ -423,7 +426,7 @@ func testMCPWire(t *testing.T, cs *mcp.ClientSession) {
 		case "DeleteManagedSecret":
 			fmt.Fprint(w, `{"Response":{}}`)
 		case "DescribeSandboxSnapshotList":
-			fmt.Fprint(w, `{"Response":{"SnapshotSet":[]}}`)
+			fmt.Fprint(w, `{"Response":{"SnapshotSet":[],"TotalCount":9007199254740993}}`)
 		case "StartSandboxInstance":
 			fmt.Fprint(w, `{"Response":{"Instance":{"InstanceId":"ins-jq","AuthMode":"NONE"}}}`)
 		default:
@@ -452,6 +455,10 @@ func testMCPWire(t *testing.T, cs *mcp.ClientSession) {
 				t.Fatalf("calls=%d body=%s", calls.Load(), body.Load())
 			}
 		})
+	}
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "agr_run", Arguments: mcpArgs{"command": "instance.snapshot.list", "jq": ".Data.TotalCount"}})
+	if err != nil || res.IsError || res.Content[0].(*mcp.TextContent).Text != "9007199254740993\n" {
+		t.Errorf("snapshot count: %+v %v", res, err)
 	}
 	const offset = 9007199254740993
 	for _, args := range []mcpArgs{{"flags": mcpArgs{"offset": int64(offset)}}, {"request": mcpArgs{"Offset": int64(offset)}}} {
@@ -625,4 +632,129 @@ func TestMCPIntegerFlags(t *testing.T) {
 			t.Errorf("%s %s: %q %v", tc.kind, tc.value, got, err)
 		}
 	}
+}
+
+func testMCPDeletes(t *testing.T, cs *mcp.ClientSession) {
+	installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ InstanceId, ToolId string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(body.InstanceId+body.ToolId, "bad") {
+			fmt.Fprint(w, `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"denied"}}}`)
+			return
+		}
+		fmt.Fprint(w, `{"Response":{}}`)
+	})
+	for _, cmd := range []string{"instance.delete", "tool.delete"} {
+		for _, tc := range []struct {
+			ids     string
+			deleted int
+			failed  []any
+		}{
+			{"ok ok2", 2, nil}, {"bad", 0, []any{"bad"}}, {"bad bad2", 0, []any{"bad", "bad2"}}, {"ok bad", 1, []any{"bad"}},
+		} {
+			for _, jq := range []string{"", ".Data.Deleted"} {
+				args := mcpArgs{"command": cmd, "args": strings.Fields(tc.ids), "jq": jq}
+				res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "agr_run", Arguments: args})
+				if err != nil || res.IsError != (tc.failed != nil) {
+					t.Errorf("%v: result=%+v error=%v", args, res, err)
+					continue
+				}
+				text := res.Content[0].(*mcp.TextContent).Text
+				if jq != "" {
+					if text != fmt.Sprintln(tc.deleted) || res.StructuredContent != nil {
+						t.Errorf("%v: %q", args, text)
+					}
+					continue
+				}
+				env := res.StructuredContent.(mcpArgs)
+				data := env["Data"].(mcpArgs)
+				if fmt.Sprint(data["Deleted"]) != fmt.Sprint(tc.deleted) || (tc.failed == nil && env["Status"] != "succeeded") ||
+					(tc.failed != nil && (env["Status"] != "partial" || env["Failure"].(mcpArgs)["Code"] != "PARTIAL_DELETE_FAILED" || !reflect.DeepEqual(data["FailedIds"], tc.failed))) {
+					t.Errorf("%v: %s", args, text)
+				}
+			}
+		}
+	}
+}
+
+func testMCPArrayFlags(t *testing.T, cs *mcp.ClientSession) {
+	var calls atomic.Int32
+	installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body mcpArgs
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.Header.Get("X-TC-Action") != "UpdateWorkloadIdentity" || body["Name"] != "rename" || !reflect.DeepEqual(body["AllowedOAuth2ReturnUrls"], []any{"https://example.com/cb"}) || !reflect.DeepEqual(body["Tags"], []any{mcpArgs{"Key": "k", "Value": "v"}}) {
+			t.Errorf("unexpected update: %v", body)
+		}
+		fmt.Fprint(w, `{"Response":{}}`)
+	})
+	flags := mcpArgs{"name": "rename", "allowed-oauth2-return-urls": []string{}, "tags": []string{}}
+	args := mcpArgs{"command": "identity.update", "args": []string{"wi-1"}, "flags": flags}
+	for _, key := range []string{"allowed-oauth2-return-urls", "tags"} {
+		env := callMCP(t, cs, "agr_run", args, "INVALID_USAGE")
+		f := env["Failure"].(mcpArgs)
+		if f["Message"] != "flag --"+key+" cannot be an empty array" || !strings.Contains(fmt.Sprint(f["Hint"]), "via 'request'") || calls.Load() != 0 {
+			t.Fatalf("calls=%d %v", calls.Load(), env)
+		}
+		flags["allowed-oauth2-return-urls"] = []string{"https://example.com/cb"}
+	}
+	flags["tags"] = []string{"k=v"}
+	callMCP(t, cs, "agr_run", args, "")
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d", calls.Load())
+	}
+}
+
+func testMCPSecretScope(t *testing.T, cs *mcp.ClientSession) {
+	args := mcpArgs{"command": "credential.secret.get", "flags": mcpArgs{"credential-provider-id": "agc-1", "workload-identity-token": "limit", "scope": "read"}}
+	check := func(t *testing.T) {
+		t.Helper()
+		env := callMCP(t, cs, "agr_run", mcpArgs{"command": "instance.list", "flags": mcpArgs{"limit": -1}}, "INVALID_PAGINATION")
+		if !strings.Contains(fmt.Sprint(env["Failure"].(mcpArgs)["Message"]), "--limit must be >= 0") {
+			t.Errorf("unrelated request redacted: %v", env)
+		}
+	}
+	t.Run("missing credentials", func(t *testing.T) {
+		cfg := config.Get()
+		original := cfg.Auth
+		t.Cleanup(func() { cfg.Auth = original })
+		cfg.Auth.SecretID, cfg.Auth.SecretKey = "", ""
+		callMCP(t, cs, "agr_run", args, "MISSING_CLOUD_CREDENTIALS")
+		check(t)
+	})
+	started, release := make(chan struct{}), make(chan struct{})
+	installMCPHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"invalid limit"}}}`)
+	})
+	var once sync.Once
+	resume := func() { once.Do(func() { close(release) }) }
+	defer resume()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "agr_run", Arguments: args})
+		if err != nil || !res.IsError || res.StructuredContent.(mcpArgs)["Failure"].(mcpArgs)["Message"] != "invalid [REDACTED]" {
+			t.Errorf("secret response: %+v %v", res, err)
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("secret request did not start")
+	}
+
+	check(t)
+	resume()
+	<-done
+	check(t)
 }

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -373,6 +374,10 @@ func (raw rawArgs) commandToken() string {
 
 // ClassifyCLIError returns the same sanitized failure as the CLI wrapper.
 func ClassifyCLIError(err error) *output.CLIError {
+	return classifyCLIErrorContext(context.Background(), err)
+}
+
+func classifyCLIErrorContext(ctx context.Context, err error) *output.CLIError {
 	cliErr := client.ClassifyError(err)
 	if cliErr == nil {
 		return output.ClassifyError(err)
@@ -381,7 +386,7 @@ func ClassifyCLIError(err error) *output.CLIError {
 		cliErr = output.NewUsageError("INVALID_USAGE", err.Error(), "Run 'agr --help' or 'agr schema -o json' to inspect valid commands and flags.").WithCause(err)
 	}
 	copy := *cliErr
-	copy.Failure = sanitizeFailure(cliErr.Failure)
+	copy.Failure = sanitizeFailureContext(ctx, cliErr.Failure)
 	cliErr = &copy
 	return cliErr
 }

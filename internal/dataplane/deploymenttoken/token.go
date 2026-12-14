@@ -141,6 +141,6 @@ func acquireToken(ctx context.Context, cp TokenGetter, deploymentID string) (api
 	if err != nil {
 		return nil, err
 	}
-	output.MaskSecret(value.String("Token"))
+	output.MaskSecretContext(ctx, value.String("Token"))
 	return value, nil
 }
