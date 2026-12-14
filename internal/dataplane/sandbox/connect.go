@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
@@ -28,7 +29,7 @@ var newTokenCache = func() (instanceTokenCache, error) {
 func AcquireInstanceToken(ctx context.Context, instanceID string) (string, error) {
 	tokenCache, err := newTokenCache()
 	if err == nil {
-		if cachedToken, ok := tokenCache.Get(instanceID); ok && cachedToken != "" {
+		if cachedToken, ok := tokenCache.Get(instanceID); ok && strings.TrimSpace(cachedToken) != "" {
 			output.MaskSecret(cachedToken)
 			return cachedToken, nil
 		}
@@ -53,7 +54,7 @@ func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, er
 		return "", fmt.Errorf("failed to create token cache: %w", err)
 	}
 
-	if cachedToken, found := tokenCache.Get(instanceID); found {
+	if cachedToken, found := tokenCache.Get(instanceID); found && strings.TrimSpace(cachedToken) != "" {
 		output.MaskSecret(cachedToken)
 		return cachedToken, nil
 	}
@@ -71,11 +72,10 @@ func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, er
 // it with the output redactor. It neither reads nor writes the token cache, so
 // each caller decides its own cache policy without a second lookup.
 func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) (string, error) {
-	resp, err := (&controlplane.SDK{}).Call(ctx, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": instanceID})
+	accessToken, err := (&controlplane.SDK{}).AcquireInstanceToken(ctx, instanceID)
 	if err != nil {
 		return "", err
 	}
-	accessToken := resp.String("Token")
 	output.MaskSecret(accessToken)
 	return accessToken, nil
 }

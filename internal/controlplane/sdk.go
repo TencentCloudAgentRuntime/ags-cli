@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -194,15 +195,29 @@ func (s *SDK) cacheResourceToken(ctx context.Context, id string) error {
 	if cache == nil {
 		return nil
 	}
-	response, err := s.Call(ctx, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": id})
+	accessToken, err := s.AcquireInstanceToken(ctx, id)
 	if err != nil {
 		return err
 	}
-	accessToken := response.String("Token")
-	if accessToken == "" {
-		return fmt.Errorf("no access token available")
-	}
 	return cache.Set(id, accessToken)
+}
+
+// AcquireInstanceToken validates the control-plane response before any caller
+// can cache the token or use it to construct a data-plane URL.
+func (s *SDK) AcquireInstanceToken(ctx context.Context, id string) (string, error) {
+	response, err := s.Call(ctx, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": id})
+	if err != nil {
+		return "", err
+	}
+	accessToken, ok := response["Token"].(string)
+	if !ok || strings.TrimSpace(accessToken) == "" {
+		return "", output.NewCLIError(&output.Failure{
+			Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
+			Message: "AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
+			Hint:    "Check the instance authentication mode and control-plane endpoint.",
+		})
+	}
+	return accessToken, nil
 }
 
 func (s *SDK) warnf(format string, args ...any) {

@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func signedServer(t *testing.T, handler http.HandlerFunc) {
@@ -45,6 +46,10 @@ func signedServer(t *testing.T, handler http.HandlerFunc) {
 // Presence constraints are enforced by commands and the backend. Populate the
 // required members here so the test also covers their wire types.
 func TestEveryActionUsesSignedJSON(t *testing.T) {
+	testchannel.Both(t, testEveryActionUsesSignedJSON)
+}
+
+func testEveryActionUsesSignedJSON(t *testing.T) {
 	catalog := apimeta.Get()
 	var calls atomic.Int32
 	signedServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -187,4 +192,24 @@ func TestStableValidationDoesNotAdvertisePreview(t *testing.T) {
 			t.Errorf("%s %v: %v", tc.action, tc.request, err)
 		}
 	}
+}
+
+func TestIntegerOverflowRejectedBeforeDispatch(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		var calls atomic.Int32
+		signedServer(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1) })
+		sdk := &SDK{}
+		check := func(action string, request map[string]any) {
+			t.Helper()
+			_, err := sdk.Call(t.Context(), action, request)
+			var cliErr *output.CLIError
+			if !errors.As(err, &cliErr) || cliErr.Failure.Code != "INVALID_REQUEST_JSON" || calls.Load() != 0 {
+				t.Fatalf("%s %v: error=%v requests=%d", action, request, err, calls.Load())
+			}
+		}
+		for _, value := range []json.Number{"9223372036854775808", "-9223372036854775809", "18446744073709551616"} {
+			check("DescribeDeploymentList", map[string]any{"Offset": value})
+		}
+		check("ModifyDeployment", map[string]any{"DeploymentId": "dpl-test", "ScalingConfiguration": map[string]any{"MinInstanceCount": json.Number("9223372036854775808")}})
+	})
 }

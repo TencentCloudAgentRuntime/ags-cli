@@ -8,7 +8,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 func TestBrowserVNCBuildsBrowserURLs(t *testing.T) {
@@ -80,4 +82,25 @@ func setupVNCConfig(t *testing.T) {
 
 func testIO() *iostreams.IOStreams {
 	return &iostreams.IOStreams{In: &bytes.Buffer{}, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}
+}
+
+func TestBrowserVNCRejectsInvalidToken(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	setupVNCConfig(t)
+	cloudmock.Install(t, func(action string, _ map[string]any) (map[string]any, error) {
+		if action != "AcquireSandboxInstanceToken" {
+			t.Fatalf("unexpected %s", action)
+		}
+		return map[string]any{"Token": map[string]any{}}, nil
+	})
+	rt, err := browserVNCDef().Build(command.Deps{IO: testIO(), AcquireInstanceToken: sandbox.AcquireInstanceToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.Handler.Run(t.Context(), command.Request{Args: []string{"ins-test"}})
+	if result != nil || err == nil || !strings.Contains(err.Error(), "Token") {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
 }

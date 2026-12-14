@@ -172,3 +172,20 @@ func TestCacheInitializationFailureOnlyWarnsOnce(t *testing.T) {
 		t.Fatalf("warnings: %q", warnings.String())
 	}
 }
+
+func TestCacheResourceTokenRejectsMalformedResponses(t *testing.T) {
+	config.SetSecretID("sid")
+	config.SetSecretKey("skey")
+	for _, resp := range []string{`{}`, `{"Token":{}}`, `{"Token":""}`, `{"Token":"   "}`, `{"Token":null}`} {
+		cache := &recordingCache{}
+		sdk := &SDK{tokenCache: cache, RawSender: func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			if action != "AcquireSandboxInstanceToken" {
+				t.Fatalf("unexpected %s", action)
+			}
+			return []byte(`{"Response":` + resp + `}`), nil
+		}}
+		if err := sdk.cacheResourceToken(t.Context(), "ins-bad"); err == nil || cache.writes != 0 {
+			t.Errorf("%s: err=%v writes=%d", resp, err, cache.writes)
+		}
+	}
+}

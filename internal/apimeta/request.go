@@ -108,11 +108,13 @@ func (s objectLookup) validateValue(kind, member string, value any, path string)
 		if !ok {
 			return bad()
 		}
-		r, ok := new(big.Rat).SetString(string(number))
-		if !ok || !r.IsInt() {
-			return bad()
+		// Generated contracts use Type "int" for both wire types.
+		// The member carries the signedness for fields such as Revision.
+		integerKind := kind
+		if member == "uint64" || member == "uint" {
+			integerKind = member
 		}
-		if (kind == "uint" || kind == "uint64") && r.Sign() < 0 {
+		if _, ok := ParseInteger(integerKind, number); !ok {
 			return bad()
 		}
 	case "float", "double":
@@ -123,4 +125,21 @@ func (s objectLookup) validateValue(kind, member string, value any, path string)
 		return fmt.Errorf("%s: unsupported contract type %s", path, kind)
 	}
 	return nil
+}
+
+// ParseInteger accepts exact JSON integers, including decimal and exponent
+// notation, within the signed or unsigned 64-bit contract range.
+func ParseInteger(kind string, number json.Number) (*big.Int, bool) {
+	r, ok := new(big.Rat).SetString(number.String())
+	if !ok || !r.IsInt() {
+		return nil, false
+	}
+	n := r.Num()
+	switch kind {
+	case "uint", "uint64":
+		return n, n.Sign() >= 0 && n.IsUint64()
+	case "int", "int64", "integer":
+		return n, n.IsInt64()
+	}
+	return nil, false
 }

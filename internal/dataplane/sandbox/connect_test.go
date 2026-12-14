@@ -1,8 +1,11 @@
 package sandbox
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
@@ -147,5 +150,43 @@ func TestSandboxHelperReturnsCacheCreationError(t *testing.T) {
 	rpcCalls := stubControlPlane(t, "uncached-token", nil)
 	if got, err := AcquireInstanceToken(t.Context(), "ins-nohome"); err != nil || got != "uncached-token" || *rpcCalls != 1 {
 		t.Fatalf("AcquireInstanceToken with unusable cache: token=%q err=%v RPCs=%d", got, err, *rpcCalls)
+	}
+}
+
+func TestInstanceTokenValidation(t *testing.T) {
+	for _, acquire := range []func(context.Context, string) (string, error){AcquireInstanceToken, GetCachedTokenOrAcquire} {
+		t.Run("invalid response", func(t *testing.T) {
+			home := testHome(t)
+			responses := map[string]map[string]any{"object": {"Token": map[string]any{}}, "empty": {"Token": ""}, "blank": {"Token": "  "}, "missing": {}, "null": {"Token": nil}}
+			cloudmock.Install(t, func(_ string, request map[string]any) (map[string]any, error) {
+				return responses[request["InstanceId"].(string)], nil
+			})
+			for i := range responses {
+				if _, err := acquire(t.Context(), i); err == nil || !strings.Contains(err.Error(), "Token") {
+					t.Errorf("response %s: %v", i, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(home, token.CacheDir, token.CacheFile)); !os.IsNotExist(err) {
+				t.Fatal("invalid token persisted")
+			}
+		})
+		t.Run("empty cache", func(t *testing.T) {
+			testHome(t)
+			cache, err := token.NewCache()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := stubControlPlane(t, "fresh-token", nil)
+			for i, stale := range []string{"", "  "} {
+				if err := cache.Set("ins-cache", stale); err != nil {
+					t.Fatal(err)
+				}
+				got, err := acquire(t.Context(), "ins-cache")
+				saved, ok := cache.Get("ins-cache")
+				if err != nil || got != "fresh-token" || !ok || saved != got || *calls != i+1 {
+					t.Fatalf("empty token not refreshed: err=%v calls=%d", err, *calls)
+				}
+			}
+		})
 	}
 }
