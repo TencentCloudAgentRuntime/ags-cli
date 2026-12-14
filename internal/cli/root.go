@@ -589,6 +589,9 @@ func suppressPreviewWatermark(raw rawArgs) bool {
 	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return true
 	case "completion":
+		// Completion accepts its shell after --. Other command lookups
+		// must still ignore remote arguments past the separator.
+		tokens = slices.Concat(tokens, raw.postDash)
 		if raw.hasEnabledHelpFlag() || raw.parseErr != nil || len(tokens) != 2 {
 			return false
 		}
@@ -606,6 +609,7 @@ type rawArgs struct {
 	target      *cobra.Command
 	flags       []rawFlag
 	positionals []string
+	postDash    []string
 	buildErr    error
 	findErr     error
 	parseErr    error
@@ -671,6 +675,7 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 	}
 	raw.positionals = flags.Args()
 	if dash := flags.ArgsLenAtDash(); dash >= 0 {
+		raw.postDash = raw.positionals[dash:]
 		raw.positionals = raw.positionals[:dash]
 	}
 	return raw

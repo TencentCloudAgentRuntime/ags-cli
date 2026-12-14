@@ -304,7 +304,11 @@ func TestPreviewWatermarks(t *testing.T) {
 			t.Errorf("invalid output %v: exit=%d stdout=%q stderr=%q", tc.args, exit, stdout, stderr)
 		}
 	}
-	for _, args := range [][]string{{"completion", "bash"}, {"__complete", ""}, {"__completeNoDesc", ""}} {
+	for _, args := range [][]string{
+		{"completion", "bash"}, {"__complete", ""}, {"__completeNoDesc", ""},
+		{"completion", "--", "bash"}, {"completion", "--", "zsh"},
+		{"completion", "--", "fish"}, {"completion", "--", "powershell"},
+	} {
 		exit, stdout, stderr := run(args...)
 		if exit != 0 || strings.Contains(stdout+stderr, "[PREVIEW]") || strings.Contains(stdout+stderr, "AGR_UNSTABLE_PREVIEW") {
 			t.Errorf("%v: exit=%d stderr=%q", args, exit, stderr)

@@ -39,7 +39,10 @@ func TestArchivedRunnerUsesCommittedScenarios(t *testing.T) {
 		}
 		write(name, string(data))
 	}
-	write("cmd/agr/main.go", "package main\nfunc main() {}\n")
+	write("cmd/agr/main.go", `package main
+import "fmt"
+func main() { fmt.Print("{\"Meta\":{\"Channel\":\"preview\"}}") }
+`)
 	write("api/ags/v1/api.json", `{"actions":{},"objects":{"Req":{"members":[]}}}`)
 	write("api/ags/v1/api.patch.json", `[{"op":"add","path":"/objects/Req/type","value":"object"}]`)
 	write("api/ags/v1/e2e-coverage.yaml", "version: 1\ncoverage:\n  - entry: /objects/Req/type\n    scenario: fixture\n    assertions: [behavior]\n")

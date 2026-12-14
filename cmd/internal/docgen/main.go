@@ -20,7 +20,8 @@ import (
 
 	"github.com/spf13/cobra/doc"
 
-	cli "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 )
 
@@ -41,12 +42,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "docgen: --dir is required")
 		os.Exit(2)
 	}
+	channel, err := cli.ResolveChannel(os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "docgen: %v\n", err)
+		os.Exit(2)
+	}
+	apimeta.SetActiveChannel(channel)
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "docgen: %v\n", err)
 		os.Exit(1)
 	}
 
-	var err error
 	switch sub {
 	case "markdown", "md":
 		err = renderMarkdown(*dir)

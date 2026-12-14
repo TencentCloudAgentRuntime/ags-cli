@@ -113,9 +113,23 @@ func TestStrictPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, data := range map[string]string{
-		"go.mod":          "module example.com/fixture\n\ngo 1.25.0\n",
-		"cmd/agr/main.go": "package main\nimport (\"fmt\"; \"os\")\nfunc main(){fmt.Print(\"committed-fixture\",os.Getenv(\"AGR_UNSTABLE_PREVIEW\"))}\n",
-		".gitignore":      "cmd/agr/ignored.go\n",
+		"go.mod": "module example.com/fixture\n\ngo 1.25.0\n",
+		"cmd/agr/main.go": `package main
+import ("fmt"; "os"; "strings")
+func main() {
+    if strings.Join(os.Args[1:]," ")=="version -o json" && os.Getenv("AGR_UNSTABLE_PREVIEW")=="1" {
+        switch os.Getenv("AGR_REGION") {
+        case "stable": fmt.Print("{\"Data\":{\"Channel\":\"stable\"}}")
+        case "invalid": fmt.Print("not JSON")
+        case "missing": fmt.Print("{}")
+        case "conflict": fmt.Print("{\"Meta\":{\"Channel\":\"preview\"},\"Data\":{\"Channel\":\"stable\"}}")
+        default: fmt.Print("{\"Meta\":{\"Channel\":\"preview\"}}")
+        }
+        return
+    }
+    fmt.Print("committed-fixture",os.Getenv("AGR_UNSTABLE_PREVIEW"))
+}`,
+		".gitignore": "cmd/agr/ignored.go\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -140,7 +154,14 @@ func TestStrictPreflight(t *testing.T) {
 	t.Setenv("TENCENTCLOUD_SECRET_KEY", "fixture-only")
 	t.Setenv("AGR_REGION", "fixture")
 	r, err = runReport()
-	if err != nil || r.Status != "pass" || r.Passed != 1 || r.Results[0].Cleanup != "pass" {
+	if err != nil || r.Channel != "preview" || r.Status != "pass" || r.Passed != 1 || r.Results[0].Cleanup != "pass" {
 		t.Fatal(r, err)
+	}
+	for _, tc := range []struct{ region, channel string }{{"stable", "stable"}, {"invalid", ""}, {"missing", ""}, {"conflict", ""}} {
+		t.Setenv("AGR_REGION", tc.region)
+		r, err := runReport()
+		if err == nil || r.Status != "fail" || r.Channel != tc.channel || len(r.Results) != 0 || !strings.Contains(r.Reason, "candidate version") {
+			t.Fatalf("invalid candidate reached scenarios: %+v %v", r, err)
+		}
 	}
 }

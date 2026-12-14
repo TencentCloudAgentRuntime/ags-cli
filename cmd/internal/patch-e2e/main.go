@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -70,7 +71,7 @@ func git(ctx context.Context, args ...string) (string, error) {
 }
 
 func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr error) {
-	r := Report{Channel: "preview", Version: entrypointVersion, Started: time.Now().UTC(), Status: "fail"}
+	r := Report{Version: entrypointVersion, Started: time.Now().UTC(), Status: "fail"}
 	f := flag.NewFlagSet("patch-e2e", flag.ContinueOnError)
 	f.StringVar(&r.Repository, "repository", "", "public owner/repository")
 	f.IntVar(&r.PR, "pr", 0, "pull request number")
@@ -227,6 +228,10 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 			env = append(env, key+"="+v)
 		}
 	}
+	r.Channel, err = candidateChannel(ctx, binary, env)
+	if err != nil {
+		return err
+	}
 	r.Results, err = patchtest.Run(ctx, r.Plan, patchscenarios.Registry, binary, env)
 	for _, result := range r.Results {
 		switch result.Status {
@@ -246,6 +251,34 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 	}
 	r.Status = "pass"
 	return nil
+}
+
+// Read the candidate's actual channel under the same environment as the
+// scenarios. Never include arbitrary candidate output in the evidence report.
+func candidateChannel(ctx context.Context, binary string, env []string) (string, error) {
+	cmd := exec.CommandContext(ctx, binary, "version", "-o", "json")
+	cmd.Env = env
+	data, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("candidate version command failed")
+	}
+	var version struct {
+		Meta, Data struct{ Channel string }
+	}
+	if err := json.Unmarshal(data, &version); err != nil {
+		return "", fmt.Errorf("candidate version returned invalid JSON")
+	}
+	channel := cmp.Or(version.Meta.Channel, version.Data.Channel)
+	if version.Data.Channel != "" && version.Data.Channel != channel {
+		return "", fmt.Errorf("candidate version returned conflicting channels")
+	}
+	if channel == "stable" {
+		return channel, fmt.Errorf("candidate version reported stable, expected preview")
+	}
+	if channel != "preview" {
+		return "", fmt.Errorf("candidate version did not confirm the preview channel")
+	}
+	return channel, nil
 }
 
 func extractCommit(ctx context.Context, commit, dir string) error {
