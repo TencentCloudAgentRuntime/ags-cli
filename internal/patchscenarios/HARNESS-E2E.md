@@ -6,18 +6,19 @@ cloud credentials through the existing CLI mechanism, outside source control
 and logs. Optional `AGR_HARNESS_E2E_CONFIG` points to an existing CLI config;
 environment-only credentials avoid copied credential files.
 
-Build the preview CLI and tests from the same reviewed source:
+Build the CLI and tests from the same reviewed source:
 
 ~~~bash
 mkdir -p build/live
-go build -tags preview -o build/live/agr-preview ./cmd/agr
-go test -c -tags preview -o build/live/harness-live.test ./internal/patchscenarios
+go build -o build/live/agr ./cmd/agr
+go test -c -o build/live/harness-live.test ./internal/patchscenarios
 ~~~
 
 Set reviewed inputs in the selected account and region:
 
 ~~~bash
-export AGR_HARNESS_E2E_BINARY="$(pwd)/build/live/agr-preview"
+export AGR_PREVIEW=1
+export AGR_HARNESS_E2E_BINARY="$(pwd)/build/live/agr"
 export AGR_REGION=ap-chongqing
 export AGR_HARNESS_ROLE_ARN='qcs::cam::uin/100000000001:roleName/ReviewedTestRole'
 export AGR_HARNESS_SUBNET_ID=subnet-reviewed

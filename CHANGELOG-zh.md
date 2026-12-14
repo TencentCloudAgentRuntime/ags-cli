@@ -5,6 +5,10 @@
 ## Unreleased
 
 ### 新功能
+- 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。通过 `--preview` 或
+  `AGR_PREVIEW=1` 启用预览命令和字段，显式传入 `--preview=false` 可覆盖环境变量。
+  移除 `-tags=preview` 构建开关。`vX.Y.Z-preview.N` 标签仍发布为 GitHub 预发布版，
+  提供相同的统一二进制文件，默认也使用 stable 模式。
 - 同步上游 AGS `v20250920` 契约中的 `StartSandboxInstanceRequest.ComputerConfiguration`、
   `WAAConfiguration.Resolution` 和 `WAAConfiguration.InitScript`（含 `InitScript` 与
   `Resolution` 对象）。`agr instance create` 新增 `--computer-configuration`（支持内联

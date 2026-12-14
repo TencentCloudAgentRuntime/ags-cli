@@ -142,6 +142,14 @@ The installed command name is `agr`.
 > `make build` or download a pre-built release binary for the full commit
 > hash and build timestamp.
 
+## Enable preview commands and fields
+
+Each platform has one `agr` binary. It starts in `stable` mode, even if you
+installed a GitHub prerelease. Use `agr --preview schema harness.create` for
+one invocation or `export AGR_PREVIEW=1` for the current shell. An explicit
+`--preview=false` overrides the environment. Run `agr version -o json` to
+check `Data.Channel`, and `unset AGR_PREVIEW` to restore the default.
+
 ## Prerequisites
 
 1. A [Tencent Cloud](https://cloud.tencent.com/) account
@@ -235,8 +243,7 @@ The JSON output of these commands includes
 
 ## Sandbox keepalive and log format (preview)
 
-These flags exist only in the preview build (`-tags=preview`). The stable
-channel neither sends nor documents them.
+Use `--preview` to expose these flags. Stable mode omits them from help and requests.
 
 A tool carries the default keepalive configuration; an instance overrides it
 per member. Unset members inherit from the instance value, then the tool's
@@ -247,22 +254,22 @@ being dropped as a zero value.
 
 ```bash
 # Tool defaults: renew while requests are served, for 600 seconds.
-agr tool create -n my-tool -t code-interpreter \
+agr --preview tool create -n my-tool -t code-interpreter \
   --network-configuration '{"NetworkMode":"SANDBOX"}' \
   --keepalive-configuration '{"KeepaliveMode":"REQUEST","KeepaliveTimeout":"600s"}' \
   --auto-pause --auto-resume -o text
 
 # Instance override: only the timeout, plus an explicit false.
-agr instance create --tool-id sdt-xxxx --timeout 30m \
+agr --preview instance create --tool-id sdt-xxxx --timeout 30m \
   --keepalive-configuration '{"KeepaliveTimeout":"5m"}' --auto-pause=false -o json
 
 # Change the tool defaults later; instances that did not override follow them.
-agr tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
-agr instance update ins-xxxx --auto-resume=false -o json
+agr --preview tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
+agr --preview instance update ins-xxxx --auto-resume=false -o json
 
 # Read back the stored values (instance > tool > platform default).
-agr tool get sdt-xxxx -o json
-agr instance list --tool-id sdt-xxxx -o text
+agr --preview tool get sdt-xxxx -o json
+agr --preview instance list --tool-id sdt-xxxx -o text
 ```
 
 `KeepaliveTimeout` is the keepalive renewal window (300s to 1800s, integer
@@ -280,7 +287,7 @@ you want to carry over, or pass `{}` for an empty object.
 `CLSConfig`:
 
 ```bash
-agr tool create -n logs-tool -t custom \
+agr --preview tool create -n logs-tool -t custom \
   --network-configuration '{"NetworkMode":"PUBLIC"}' \
   --custom-configuration '{"Image":"<registry>/<image>:<tag>","ImageRegistryType":"personal","Command":["<entrypoint>"]}' \
   --role-arn '<role-arn>' \
@@ -529,7 +536,7 @@ proxy keeps affinity IDs only in memory and never persists them to disk.
 
 ## Managed Harness (preview)
 
-Preview builds provide `agr model-provider` and `agr harness` for creating an
+Preview mode enables `agr model-provider` and `agr harness` for creating an
 agent, talking over ACP, publishing revisions and rolling back. The
 [Harness walkthrough](HARNESS.md) covers prerequisites, conversation
 recovery, real MCP tools and cleanup. Publishing affects new instances; existing
@@ -838,6 +845,7 @@ See `agr schema -o json --jq '.Data.ExitCodes'` for the full list.
 ## Global Flags
 
 ```text
+--preview         Enable preview commands and fields (overrides AGR_PREVIEW)
 --config          Config file path (default: ~/.agr/config.toml)
 -o, --output      Output format: text, json, or ndjson (`ndjson` only when explicitly passed to supported streaming commands)
 --jq              jq expression (only with -o json)

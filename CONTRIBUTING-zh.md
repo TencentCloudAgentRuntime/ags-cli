@@ -195,8 +195,9 @@ go build -o /tmp/agr ./cmd/agr
 /tmp/agr version
 /tmp/agr --preview version
 go run ./cmd/internal/apigen --channel preview coverage
-go test ./cmd/... ./internal/... ./tests/integ
-go test ./tests/channels               # 非空补丁验收，仅访问本地模拟 HTTP
+go run ./cmd/internal/apipatch coverage
+bash scripts/ci-tests.sh unit
+bash scripts/ci-tests.sh scenarios     # 包含 tests/channels，使用本地模拟 HTTP
 ```
 
 `cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和两个渠道的索引。
@@ -211,8 +212,10 @@ go test ./tests/channels               # 非空补丁验收，仅访问本地模
 生成器不会删除手写文件。工作流接口契约放在 `internal/apimeta/workflow.go`，不写入
 官方基础快照。两个渠道的控制面调用均使用签名 JSON 传输，字段转正后也一样。
 
-正式 tag 使用 `vX.Y.Z`，预览 tag 使用 `vX.Y.Z-preview.N`。
-两个版本均可用 `agr version` 查看当前运行渠道。
+CI 在每个测试系统上各运行一次 unit 和 scenarios。归档的 `patch-e2e` 运行器为
+候选 CLI 设置 `AGR_PREVIEW=1`。正式标签 `vX.Y.Z` 和预览标签 `vX.Y.Z-preview.N`
+使用相同的构建方式，默认均为 stable 模式。预览标签发布为 GitHub 预发布版，跳过
+Homebrew 更新。用 `agr version` 查看当前运行渠道。
 每个正式/预览版本均在 `CHANGELOG.md` 与 `CHANGELOG-zh.md` 中记录对应条目。
 
 ## 编码规范

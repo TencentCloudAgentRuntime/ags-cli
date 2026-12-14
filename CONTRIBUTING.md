@@ -208,8 +208,9 @@ go build -o /tmp/agr ./cmd/agr
 /tmp/agr version
 /tmp/agr --preview version
 go run ./cmd/internal/apigen --channel preview coverage
-go test ./cmd/... ./internal/... ./tests/integ
-go test ./tests/channels               # nonempty overlays, local fake-credential HTTP only
+go run ./cmd/internal/apipatch coverage
+bash scripts/ci-tests.sh unit
+bash scripts/ci-tests.sh scenarios     # includes tests/channels with local HTTP fixtures
 ```
 
 `cobragen` emits shared API metadata and both channel indexes in
@@ -228,8 +229,10 @@ outputs. New workflow-only API contracts belong in `internal/apimeta/workflow.go
 not the official snapshot. Both channels use signed JSON transport for all
 control-plane calls, including after promotion.
 
-Release tags are `vX.Y.Z` for stable and `vX.Y.Z-preview.N` for preview. Run
-`agr version` to check the active runtime channel for either release.
+CI runs each test shard once per OS. The archived `patch-e2e` runner sets
+`AGR_PREVIEW=1` for the candidate CLI. Both `vX.Y.Z` and `vX.Y.Z-preview.N`
+use the same build and default to stable mode. Preview tags produce GitHub
+prereleases and skip Homebrew updates. Check the runtime channel with `agr version`.
 Record each stable/preview version in both `CHANGELOG.md` and `CHANGELOG-zh.md`.
 
 ## Coding Guidelines

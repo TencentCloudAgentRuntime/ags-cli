@@ -15,7 +15,7 @@ The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
   `api.json` was byte-identical to `api/ags/v20250920/api.json` and contains
   none of the members, so this is **not** an upstream sync.
 - `api/ags/v20250920/api.json` stays untouched; the members live only in
-  `api.patch.json` and therefore only in the preview channel.
+  `api.patch.json` and therefore only in preview mode (`--preview` or `AGR_PREVIEW=1`).
 - Both channels use the same signed JSON transport for all actions, including
   `CreateSandboxTool`, `UpdateSandboxTool`, `StartSandboxInstance`,
   `UpdateSandboxInstance`, `DescribeSandboxToolList`,

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
+- Ship one binary per platform, defaulting to `stable`. Enable preview commands
+  and fields with `--preview` or `AGR_PREVIEW=1`. Use `--preview=false` to
+  override the environment. The `-tags=preview` build switch has been removed.
+  GitHub prereleases tagged `vX.Y.Z-preview.N` ship the same unified binary
+  and also default to stable mode.
 - Sync `StartSandboxInstanceRequest.ComputerConfiguration`,
   `WAAConfiguration.Resolution`, and `WAAConfiguration.InitScript` (`InitScript`
   and `Resolution` objects) from upstream AGS `v20250920` contracts. `agr
