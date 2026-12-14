@@ -157,7 +157,11 @@ func init() {
 }
 
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
-	if err := checkPreviewChannel(); err != nil {
+	if cmd.Name() == cobra.ShellCompRequestCmd || cmd.Name() == cobra.ShellCompNoDescRequestCmd {
+		if previewEnvErr != nil {
+			return previewEnvErr
+		}
+	} else if err := checkPreviewChannel(); err != nil {
 		return err
 	}
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {

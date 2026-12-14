@@ -334,6 +334,18 @@ func PreviewDefs() []command.Def {
 			t.Fatalf("completion channel mismatch: %s", completion)
 		}
 	}
+	if completion := run(stable, true, "__complete", "--preview", ""); !bytes.Contains(completion, []byte("workspace")) {
+		t.Fatalf("--preview completion missing preview command: %s", completion)
+	}
+	if completion := run(stable, true, "__complete", "--preview", "harness", "l"); !bytes.Contains(completion, []byte("list")) {
+		t.Fatalf("--preview subcommand completion failed: %s", completion)
+	}
+	if completion := run(stable, true, "__completeNoDesc", "--preview", "instance", "update", "ins-1", "--keep"); !bytes.Contains(completion, []byte("--keepalive-configuration")) {
+		t.Fatalf("--preview flag completion failed: %s", completion)
+	}
+	if completion := run(preview, true, "__complete", "--preview=false", ""); bytes.Contains(completion, []byte("workspace")) {
+		t.Fatalf("--preview=false completion leaked preview command: %s", completion)
+	}
 	for _, tc := range []struct{ env, channel string }{{stable, "stable"}, {preview, "preview"}} {
 		out := run(tc.env, true, "version", "-o", "json")
 		if !bytes.Contains(out, []byte(`"Channel":"`+tc.channel+`"`)) {

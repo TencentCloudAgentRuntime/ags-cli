@@ -147,7 +147,6 @@ func registryRuntimeDeps(commandID string) command.Deps {
 		Debug:                debugFlag,
 		DebugExplicit:        debugFlagExplicit,
 		Preview:              apimeta.ActiveChannel() == apimeta.Preview,
-		PreviewExplicit:      rootCmd.PersistentFlags().Changed("preview"),
 		ConfigFile:           cfgFile,
 		Region:               region,
 		Domain:               domain,
