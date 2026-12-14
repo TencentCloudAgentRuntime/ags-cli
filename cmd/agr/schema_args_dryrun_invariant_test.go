@@ -32,6 +32,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
@@ -39,7 +41,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
 )
 
 // argsInvariantHelperEnv marks the re-executed test binary as the agr CLI, so
@@ -223,8 +224,8 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
-	modules := map[string]command.Module{}
-	for _, mod := range registry.Modules() {
+	modules := map[string]command.Def{}
+	for _, mod := range registry.Defs() {
 		modules[mod.Spec.ID] = mod
 	}
 
@@ -269,19 +270,19 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 
 	t.Run("api request validation", func(t *testing.T) {
 		checked := 0
-		for _, mod := range registry.Modules() {
+		for _, mod := range registry.Defs() {
 			spec := mod.Spec
-			api, isAPI := mod.API.(apicli.APIDescriptor)
-			if spec.Hidden || !isAPI || api.DisableRequestFlag {
+			if spec.Hidden || mod.API == nil || mod.API.DisableRequestFlag {
 				continue
 			}
+			api := *mod.API
 			fields := requiredPositionalFields(api)
 			if len(fields) == 0 {
 				continue
 			}
 			checked++
 			t.Run(spec.ID, func(t *testing.T) {
-				cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+				cmd, err := cmdtree.BuildCommand(mod, command.Deps{})
 				if err != nil {
 					t.Fatalf("build command: %v", err)
 				}
@@ -307,7 +308,7 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 
 // assertPositionalArity predicts the command's Cobra arg validator from the
 // published Args metadata and probes it at the boundaries.
-func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra.Command, mod command.Module) {
+func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra.Command, mod command.Def) {
 	t.Helper()
 	hasAfterDash, requiredCount, variadic, maxPositional := analyzeArgs(schema.Args)
 
@@ -315,7 +316,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 	// Registry modules get a freshly built command: the attached one carries
 	// shared flag state that a probe must not observe or mutate.
 	if mod.Build != nil {
-		fresh, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+		fresh, err := cmdtree.BuildCommand(mod, command.Deps{})
 		if err != nil {
 			t.Fatalf("rebuild registry command: %v", err)
 		}
@@ -390,7 +391,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 // assertAfterDashTail proves the published metadata of the tail argument (the
 // one flagged AfterDash) matches how Cobra really splits arguments at `--` and
 // how the handler treats an empty or multi-word tail.
-func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Module) {
+func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Def) {
 	t.Helper()
 	tail, ok := afterDashArg(schema.Args)
 	if !ok {
@@ -421,7 +422,7 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 	if len(probe.multiTail) > 1 && !tail.Variadic {
 		t.Fatalf("%s: runtime accepts %d tail words after --, so the tail must publish Variadic=true", schema.Name, len(probe.multiTail))
 	}
-	cmdMulti, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	cmdMulti, err := cmdtree.BuildCommand(mod, command.Deps{})
 	if err != nil {
 		t.Fatalf("build %s for BuildRequest probe: %v", schema.Name, err)
 	}
@@ -546,9 +547,9 @@ func (p dashParse) tail() []string {
 
 // parseDash builds a fresh command and parses args through Cobra, mirroring the
 // shipped path (flag parsing, `--` split, then the positional validator).
-func parseDash(t *testing.T, mod command.Module, args []string) dashParse {
+func parseDash(t *testing.T, mod command.Def, args []string) dashParse {
 	t.Helper()
-	cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	cmd, err := cmdtree.BuildCommand(mod, command.Deps{})
 	if err != nil {
 		t.Fatalf("build %s: %v", mod.Spec.ID, err)
 	}
@@ -687,7 +688,7 @@ func assertMissingRequiredArg(t *testing.T, err error, what string) {
 	}
 }
 
-func requiredPositionalFields(api apicli.APIDescriptor) []apicli.FieldSpec {
+func requiredPositionalFields(api command.APIBinding) []apicli.FieldSpec {
 	var out []apicli.FieldSpec
 	for _, field := range api.Fields {
 		if !field.Required {

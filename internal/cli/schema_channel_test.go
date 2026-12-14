@@ -4,14 +4,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func TestRequestSchemaRetainsFieldsWithoutFlags(t *testing.T) {
 	catalog := apimeta.Get()
 	// A fully excluded flag set must not erase the --request contract.
-	api := apicli.APIDescriptor{API: apicli.APISpec{RequestType: "StartSandboxInstanceRequest"}}
+	api := command.APIBinding{RequestType: "StartSandboxInstanceRequest"}
 	schema := CommandSchema{Name: "fixture", Flags: []FlagSchema{{Name: "request", Type: "string"}, {Name: "wait", Type: "bool"}}}
 	applyAPIRequest(&schema, api)
 	if slices.ContainsFunc(schema.Flags, func(flag FlagSchema) bool { return flag.Name == "client-token" }) {

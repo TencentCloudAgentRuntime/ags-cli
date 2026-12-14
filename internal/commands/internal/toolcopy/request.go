@@ -7,7 +7,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/tooltags"
 )
 
 // Request copies all current create-capable fields, including preview additions.
@@ -27,7 +26,7 @@ func Request(tool apivalue.Object) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if tags := tooltags.FilterInheritedTags(sourceTags); len(tags) > 0 {
+	if tags := FilterInheritedTags(sourceTags); len(tags) > 0 {
 		req["Tags"] = tags
 	}
 	if custom, ok := req["CustomConfiguration"].(map[string]any); ok {

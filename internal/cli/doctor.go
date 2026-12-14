@@ -18,7 +18,7 @@ import (
 func init() {
 	doctorCmd.RunE = Wrap("doctor", doctorFn)
 	rootCmd.AddCommand(doctorCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "doctor",
 			Path:         []string{"doctor"},

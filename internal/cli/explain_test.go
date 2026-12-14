@@ -436,9 +436,9 @@ func readExplainData(t *testing.T, code string) cli.ExplainData {
 
 func TestExplainCacheFollowsDescriptorReplacement(t *testing.T) {
 	before := readExplainData(t, "TOOL_NOT_FOUND").AffectedCommands
-	desc := command.Descriptor{Spec: command.Spec{ID: "tool.get", Path: []string{"tool", "get"}, Failures: []string{"INVALID_TOOL"}}}
+	desc := command.Def{Spec: command.Spec{ID: "tool.get", Path: []string{"tool", "get"}, Failures: []string{"INVALID_TOOL"}}}
 	t.Run("replacement", func(t *testing.T) {
-		t.Cleanup(cli.RegisterRegistrySchemaDescriptorsForTest([]command.Descriptor{desc}))
+		t.Cleanup(cli.RegisterRegistrySchemaDefsForTest([]command.Def{desc}))
 		if got := readExplainData(t, "INVALID_TOOL").AffectedCommands; !slices.Equal(got, []string{"tool.get"}) {
 			t.Fatalf("replacement index = %v", got)
 		}

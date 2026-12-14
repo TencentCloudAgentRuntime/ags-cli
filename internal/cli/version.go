@@ -33,7 +33,7 @@ var versionCmd = &cobra.Command{
 func init() {
 	versionCmd.RunE = Wrap("version", versionFn)
 	rootCmd.AddCommand(versionCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "version",
 			Path:         []string{"version"},

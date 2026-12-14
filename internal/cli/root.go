@@ -138,7 +138,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Write bounded diagnostics to stderr and full redacted logs to $HOME/.agr/logs/agr-*.log")
 	rootCmd.PersistentFlags().StringVar(&debugLogFlag, "debug-log", "", "Append full redacted debug logs to this file (enables --debug)")
 	rootCmd.PersistentFlags().BoolVar(&generateSkeleton, "generate-skeleton", false, "print an empty JSON request skeleton for request-based commands")
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "help",
 			Path:         []string{"help"},
@@ -753,7 +753,7 @@ func commandSupportsJSON(commandID string) bool {
 	if schema, ok := registrySchemaSeedsByID[commandID]; ok {
 		return schema.SupportsJson
 	}
-	for _, desc := range builtinSchemaDescriptors {
+	for _, desc := range builtinSchemaDefs {
 		if desc.Spec.ID == commandID {
 			return desc.Spec.SupportsJSON
 		}

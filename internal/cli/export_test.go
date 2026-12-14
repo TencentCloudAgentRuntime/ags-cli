@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
@@ -18,23 +17,23 @@ var (
 	WithIdempotencyHintForTest       = withIdempotencyHint
 )
 
-// RegisterRegistrySchemaDescriptorsForTest replaces the registered command
+// RegisterRegistrySchemaDefsForTest replaces the registered command
 // descriptors for a test and returns a restore function for t.Cleanup.
-func RegisterRegistrySchemaDescriptorsForTest(descriptors []command.Descriptor) func() {
+func RegisterRegistrySchemaDefsForTest(descriptors []command.Def) func() {
 	prevOrder := append([]string(nil), registrySchemaSeedOrder...)
 	prevSeeds := make(map[string]CommandSchema, len(registrySchemaSeedsByID))
 	for id, schema := range registrySchemaSeedsByID {
 		prevSeeds[id] = cloneCommandSchema(schema)
 	}
-	prevAPI := make(map[string]apicli.APIDescriptor, len(registryAPIDescriptors))
-	for id, api := range registryAPIDescriptors {
+	prevAPI := make(map[string]command.APIBinding, len(registryBindings))
+	for id, api := range registryBindings {
 		prevAPI[id] = api
 	}
-	registerRegistrySchemaDescriptors(descriptors)
+	registerRegistrySchemaDefs(descriptors)
 	return func() {
 		registrySchemaSeedOrder = prevOrder
 		registrySchemaSeedsByID = prevSeeds
-		registryAPIDescriptors = prevAPI
+		registryBindings = prevAPI
 		invalidateSchemaCatalog()
 	}
 }

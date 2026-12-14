@@ -17,13 +17,13 @@ type ControlPlane = command.ControlPlane
 // It is intentionally small because request assembly and rendering live in
 // separate layers.
 type Executor struct {
-	desc         APIDescriptor
+	desc         command.APIBinding
 	controlPlane ControlPlane
 }
 
 // NewExecutor creates an executor for desc using controlPlane. A missing control
 // plane is reported at execution time, so descriptors need no credentials.
-func NewExecutor(desc APIDescriptor, controlPlane ControlPlane) *Executor {
+func NewExecutor(desc command.APIBinding, controlPlane ControlPlane) *Executor {
 	return &Executor{desc: desc, controlPlane: controlPlane}
 }
 
@@ -32,33 +32,27 @@ func (e *Executor) Execute(ctx context.Context, request map[string]any) (*comman
 	if e.controlPlane == nil {
 		return nil, fmt.Errorf("apicli executor for %s requires command.Deps.ControlPlane", e.desc.Spec.ID)
 	}
-	response, err := e.controlPlane.Call(ctx, e.desc.API.Action, request)
+	response, err := e.controlPlane.Call(ctx, e.desc.Action, request)
 	if err != nil {
 		return nil, err
 	}
 	return &command.Result{
 		Data: response,
 		MetaExtra: map[string]any{
-			"Action":       e.desc.API.Action,
-			"RequestType":  e.desc.API.RequestType,
-			"ResponseType": e.desc.API.ResponseType,
+			"Action":       e.desc.Action,
+			"RequestType":  e.desc.RequestType,
+			"ResponseType": e.desc.ResponseType,
 		},
 	}, nil
 }
 
-// NewModule converts a generated API descriptor into a command registry module.
-// The module keeps descriptor metadata available for schema/help generation and
-// builds the parser/executor pipeline only when invoked.
-func NewModule(desc APIDescriptor) command.Def {
-	spec := desc.CommandSpec()
-	desc.Spec = spec
+// NewDef binds an API command without constructing runtime clients.
+func NewDef(desc command.APIBinding) command.Def {
 	return command.Def{
-		Descriptor: command.Descriptor{
-			Spec:   spec,
-			Groups: desc.Groups,
-			API:    desc,
-			Source: command.SourceAPICli,
-		},
+		Spec:   desc.CommandSpec(),
+		Groups: desc.Groups,
+		API:    &desc,
+		Source: command.SourceAPICli,
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			builder := NewRequestBuilder(desc)
@@ -87,4 +81,39 @@ func renderJSON(w io.Writer, data any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(data)
+}
+
+// Mixed keeps the generated binding available for validation and schema
+// while allowing a domain to customize its public spec and handler.
+func Mixed(api command.APIBinding, spec command.Spec, build func(command.Deps) (command.Runtime, error)) command.Def {
+	return command.Def{Spec: spec, Groups: api.Groups, API: &api, Source: command.SourceMixedAPI, Build: build}
+}
+
+// Invocation supplies the generated request and execution steps to a domain handler.
+type Invocation struct {
+	Deps     command.Deps
+	Builder  *RequestBuilder
+	Executor *Executor
+}
+
+// Handle binds a mixed command whose handler needs no extra setup at build time.
+func Handle(api command.APIBinding, spec command.Spec, run func(context.Context, command.Request, Invocation) (*command.Result, error)) command.Def {
+	return Mixed(api, spec, func(deps command.Deps) (command.Runtime, error) {
+		call := Invocation{Deps: deps.WithDefaults(), Builder: NewRequestBuilder(api), Executor: NewExecutor(api, deps.ControlPlane)}
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+			return run(ctx, req, call)
+		})}, nil
+	})
+}
+
+// Workflow binds a handwritten control-plane operation without a generated request.
+func Workflow(spec command.Spec, groups []command.GroupSpec, run func(context.Context, command.Request, command.ControlPlane) (*command.Result, error)) command.Def {
+	return command.Def{
+		Spec: spec, Groups: groups, Source: command.SourceWorkflow,
+		Build: func(deps command.Deps) (command.Runtime, error) {
+			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+				return run(ctx, req, deps.ControlPlane)
+			})}, nil
+		},
+	}
 }

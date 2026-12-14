@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -28,9 +29,9 @@ type Options struct {
 	// AllowMissingGroupMetadata lets transitional callers synthesize group
 	// commands when a module path references an undeclared parent.
 	AllowMissingGroupMetadata bool
-	// ModuleCommandBuilder overrides leaf command construction for tests and
-	// migration adapters. Production uses BuildModuleCommand.
-	ModuleCommandBuilder func(command.Module, command.Deps) (*cobra.Command, error)
+	// CommandBuilder overrides leaf command construction for tests and
+	// migration adapters. Production uses BuildCommand.
+	CommandBuilder func(command.Def, command.Deps) (*cobra.Command, error)
 }
 
 // Build creates a root Cobra command and attaches every registered command.
@@ -67,7 +68,7 @@ func AddTo(root *cobra.Command, registry *command.Registry, deps command.Deps, o
 			return err
 		}
 	}
-	for _, module := range registry.Modules() {
+	for _, module := range registry.Defs() {
 		if err := addModule(root, nodes, siblings, module, deps, opts); err != nil {
 			return err
 		}
@@ -102,16 +103,16 @@ func addGroup(root *cobra.Command, nodes map[string]*cobra.Command, siblings map
 	return nil
 }
 
-func addModule(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, module command.Module, deps command.Deps, opts Options) error {
+func addModule(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, module command.Def, deps command.Deps, opts Options) error {
 	spec := module.Spec
 	parentPath := spec.Path[:len(spec.Path)-1]
 	parent, err := ensureParent(root, nodes, siblings, parentPath, module.Groups, opts)
 	if err != nil {
 		return err
 	}
-	builder := opts.ModuleCommandBuilder
+	builder := opts.CommandBuilder
 	if builder == nil {
-		builder = BuildModuleCommand
+		builder = BuildCommand
 	}
 	cmd, err := builder(module, deps)
 	if err != nil {
@@ -193,7 +194,7 @@ func attachChild(parent *cobra.Command, child *cobra.Command, siblings map[strin
 	return nil
 }
 
-func validateDescriptor(desc command.Descriptor) error {
+func validateDef(desc command.Def) error {
 	if err := validateSpec(desc.Spec); err != nil {
 		return err
 	}
@@ -209,13 +210,10 @@ func validateDescriptor(desc command.Descriptor) error {
 	return nil
 }
 
-// BuildModuleCommand builds a standalone Cobra leaf for one command module.
-// Transitional adapters can attach the returned command under an existing
-// hand-built group while still sharing cmdtree's validation, flag wiring,
-// request normalization, rendering, and exit-code propagation.
-func BuildModuleCommand(module command.Module, deps command.Deps) (*cobra.Command, error) {
+// BuildCommand projects a definition into a standalone Cobra leaf.
+func BuildCommand(module command.Def, deps command.Deps) (*cobra.Command, error) {
 	spec := module.Spec
-	if err := validateDescriptor(module.Descriptor); err != nil {
+	if err := validateDef(module); err != nil {
 		return nil, err
 	}
 	use := defaultString(spec.Use, spec.Path[len(spec.Path)-1])
@@ -426,14 +424,14 @@ func validateSpec(spec command.Spec) error {
 	return nil
 }
 
-func validateGeneratedAPIMetadata(desc command.Descriptor) error {
-	if desc.Generated == nil {
-		if desc.Source == command.SourceMixedAPI && desc.API != nil {
-			return fmt.Errorf("mixed API command %q missing generated descriptor snapshot", desc.Spec.ID)
-		}
+func validateGeneratedAPIMetadata(desc command.Def) error {
+	if desc.Source != command.SourceMixedAPI {
 		return nil
 	}
-	generated := desc.Generated.Spec
+	if desc.API == nil {
+		return fmt.Errorf("mixed API command %q missing generated API binding", desc.Spec.ID)
+	}
+	generated := desc.API.Spec
 	final := desc.Spec
 	// Mixed modules are allowed to replace runtime behavior, but should not
 	// silently drift away from the generated API identity they claim to wrap.
@@ -443,15 +441,13 @@ func validateGeneratedAPIMetadata(desc command.Descriptor) error {
 	if len(generated.Path) > 0 && key(final.Path) != key(generated.Path) {
 		return fmt.Errorf("mixed API command %q changed generated path from %q to %q", final.ID, key(generated.Path), key(final.Path))
 	}
-	generatedAction := apiAction(desc.Generated.API)
-	finalAction := apiAction(desc.API)
-	if generatedAction != "" && finalAction != generatedAction {
-		return fmt.Errorf("mixed API command %q changed generated API action from %q to %q", final.ID, generatedAction, finalAction)
+	if action, ok := apimeta.ActionForCommand(generated.ID); ok && action != desc.API.Action {
+		return fmt.Errorf("mixed API command %q changed generated API action from %q to %q", final.ID, action, desc.API.Action)
 	}
 	return nil
 }
 
-func validateMixedOutput(desc command.Descriptor) error {
+func validateMixedOutput(desc command.Def) error {
 	if desc.API == nil {
 		return nil
 	}
@@ -509,27 +505,6 @@ func generatedFlagName(a, b command.FlagSpec) string {
 		return a.Name
 	}
 	return b.Name
-}
-
-func apiAction(api any) string {
-	switch v := api.(type) {
-	case apicli.APIDescriptor:
-		return v.API.Action
-	case *apicli.APIDescriptor:
-		if v == nil {
-			return ""
-		}
-		return v.API.Action
-	case apicli.APISpec:
-		return v.Action
-	case *apicli.APISpec:
-		if v == nil {
-			return ""
-		}
-		return v.Action
-	default:
-		return ""
-	}
 }
 
 func registerFlags(flags *pflag.FlagSet, specs []command.FlagSpec) error {

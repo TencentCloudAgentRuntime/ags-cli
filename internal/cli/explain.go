@@ -37,7 +37,7 @@ var explainCmd = &cobra.Command{
 func init() {
 	explainCmd.RunE = Wrap("explain", explainFn)
 	rootCmd.AddCommand(explainCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "explain",
 			Path:         []string{"explain"},

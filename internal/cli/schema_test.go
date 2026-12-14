@@ -178,7 +178,7 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 		name            string
 		effects         []string
 		source          string
-		api             any
+		api             *command.APIBinding
 		mutation        bool
 		createsResource bool
 		requiresAuth    bool
@@ -222,14 +222,14 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 			// even though they declare no effects.
 			name:         "api metadata without effects",
 			source:       command.SourceAPICli,
-			api:          struct{}{},
+			api:          &command.APIBinding{},
 			requiresAuth: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			schema := schemaFromDescriptor(command.Descriptor{
+			schema := schemaFromDef(command.Def{
 				Source: tt.source,
 				API:    tt.api,
 				Spec: command.Spec{

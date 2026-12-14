@@ -23,7 +23,7 @@ func init() {
 	rootCatalog.root = rootCmd
 	schemaCmd.RunE = Wrap("schema", schemaFn)
 	rootCmd.AddCommand(schemaCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "schema",
 			Path:         []string{"schema"},
@@ -529,25 +529,25 @@ func isPublicCommand(cmd *cobra.Command) bool {
 }
 
 var (
-	registrySchemaSeedOrder  []string
-	registryAPIDescriptors   = map[string]apicli.APIDescriptor{}
-	registrySchemaSeedsByID  = map[string]CommandSchema{}
-	builtinSchemaDescriptors []command.Descriptor
+	registrySchemaSeedOrder []string
+	registryBindings        = map[string]command.APIBinding{}
+	registrySchemaSeedsByID = map[string]CommandSchema{}
+	builtinSchemaDefs       []command.Def
 )
 
-func registerRegistrySchemaDescriptors(descriptors []command.Descriptor) {
+func registerRegistrySchemaDefs(descriptors []command.Def) {
 	defer invalidateSchemaCatalog()
 	registrySchemaSeedOrder = registrySchemaSeedOrder[:0]
 	registrySchemaSeedsByID = map[string]CommandSchema{}
-	registryAPIDescriptors = map[string]apicli.APIDescriptor{}
+	registryBindings = map[string]command.APIBinding{}
 	for _, desc := range descriptors {
 		if desc.Spec.Hidden {
 			continue
 		}
-		if api, ok := desc.API.(apicli.APIDescriptor); ok {
-			registryAPIDescriptors[desc.Spec.ID] = api
+		if api := desc.API; api != nil {
+			registryBindings[desc.Spec.ID] = *api
 		}
-		schema := schemaFromDescriptor(desc)
+		schema := schemaFromDef(desc)
 		registrySchemaSeedOrder = append(registrySchemaSeedOrder, schema.Name)
 		registrySchemaSeedsByID[schema.Name] = schema
 	}
@@ -561,23 +561,23 @@ func registeredSchemaSeeds() []CommandSchema {
 	return out
 }
 
-// registerBuiltinSchemaDescriptor registers schema metadata for a command that
+// registerBuiltinSchemaDef registers schema metadata for a command that
 // internal/cli builds by hand, so built-in commands and registry commands flow
-// through the same schemaFromDescriptor derivation.
-func registerBuiltinSchemaDescriptor(desc command.Descriptor) {
+// through the same schemaFromDef derivation.
+func registerBuiltinSchemaDef(desc command.Def) {
 	defer invalidateSchemaCatalog()
-	builtinSchemaDescriptors = append(builtinSchemaDescriptors, desc)
+	builtinSchemaDefs = append(builtinSchemaDefs, desc)
 }
 
 func builtinSchemaSeeds() []CommandSchema {
-	out := make([]CommandSchema, 0, len(builtinSchemaDescriptors))
-	for _, desc := range builtinSchemaDescriptors {
-		out = append(out, schemaFromDescriptor(desc))
+	out := make([]CommandSchema, 0, len(builtinSchemaDefs))
+	for _, desc := range builtinSchemaDefs {
+		out = append(out, schemaFromDef(desc))
 	}
 	return out
 }
 
-func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
+func schemaFromDef(desc command.Def) CommandSchema {
 	spec := desc.Spec
 	mutation, createsResource, requiresAuth := schemaEffects(spec.Output.Effects)
 	// Workflow and API-backed commands call the authenticated cloud control
@@ -609,8 +609,8 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 
 		aggregatesCloudFailures: spec.AggregatesCloudFailures,
 	}
-	if api, ok := desc.API.(apicli.APIDescriptor); ok {
-		applyAPIRequest(&schema, api)
+	if api := desc.API; api != nil {
+		applyAPIRequest(&schema, *api)
 	}
 	if schema.Idempotency == "" && requestAcceptsClientToken(schema.RequestSchema) {
 		schema.Idempotency = "client_token"
@@ -784,9 +784,9 @@ func cloneRequestSchema(in *RequestSchema) *RequestSchema {
 
 // applyAPIRequest uses the final descriptor for exposed inputs, including
 // wrapper overrides, and the wire contract for request-only properties.
-func applyAPIRequest(schema *CommandSchema, api apicli.APIDescriptor) {
+func applyAPIRequest(schema *CommandSchema, api command.APIBinding) {
 	catalog := apimeta.Get()
-	if !catalog.HasObject(api.API.RequestType) {
+	if !catalog.HasObject(api.RequestType) {
 		return
 	}
 	schema.SupportsRequest = !api.DisableRequestFlag
@@ -804,7 +804,7 @@ func applyAPIRequest(schema *CommandSchema, api apicli.APIDescriptor) {
 	}
 	properties := map[string]PropertySchema{}
 	required := []string{}
-	for member := range catalog.Members(api.API.RequestType) {
+	for member := range catalog.Members(api.RequestType) {
 		field, hasField := fields[member.Name]
 		if api.DisableRequestFlag && !hasField {
 			continue
@@ -936,7 +936,7 @@ func requestBindsPositional(schema CommandSchema) bool {
 	if schema.RequestSchema == nil {
 		return false
 	}
-	if api, ok := registryAPIDescriptors[schema.Name]; ok {
+	if api, ok := registryBindings[schema.Name]; ok {
 		for _, field := range api.Fields {
 			for _, input := range field.Inputs {
 				if input.Positional && hasArgName(schema.Args, commandArgSchemaName(input.Name)) {

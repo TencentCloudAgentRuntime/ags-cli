@@ -18,7 +18,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	instanceexec "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/exec"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -83,7 +82,7 @@ func installExecFailureFixture(t *testing.T, fixture string) func() error {
 	}
 	if backend == "override" {
 		return func() error {
-			module := instanceexec.Module()
+			module := registeredDef(t, "instance.exec")
 			build := module.Build
 			module.Build = func(deps command.Deps) (command.Runtime, error) {
 				deps.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {

@@ -38,7 +38,7 @@ func init() {
 		}
 	})
 	rootCmd.AddCommand(completionCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "completion",
 			Path:         []string{"completion"},

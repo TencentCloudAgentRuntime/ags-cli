@@ -269,7 +269,7 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
-	descriptors := registry.Descriptors()
+	descriptors := registry.Defs()
 
 	r := run(t, "schema", "-o", "json")
 	if r.exitCode != 0 {
@@ -325,8 +325,8 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 				if descriptor.Source != command.SourceWorkflow {
 					t.Errorf("workflow API contract %q belongs to source %q, want %q", descriptor.Spec.ID, descriptor.Source, command.SourceWorkflow)
 				}
-				if api.API.Action != expectedAction {
-					t.Errorf("API-backed workflow %q: action = %q, want %q", descriptor.Spec.ID, api.API.Action, expectedAction)
+				if api.Action != expectedAction {
+					t.Errorf("API-backed workflow %q: action = %q, want %q", descriptor.Spec.ID, api.Action, expectedAction)
 				}
 			}
 			checkAPIFieldCoverageInvariants(t, descriptor, api, apiCatalog)
@@ -435,27 +435,16 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 	}
 }
 
-func apiDescriptorFrom(t *testing.T, descriptor command.Descriptor) (apicli.APIDescriptor, bool) {
+func apiDescriptorFrom(t *testing.T, descriptor command.Def) (command.APIBinding, bool) {
 	t.Helper()
 
-	switch api := descriptor.API.(type) {
-	case apicli.APIDescriptor:
-		return api, true
-	case *apicli.APIDescriptor:
-		if api == nil {
-			t.Errorf("descriptor %q: API metadata is a nil *apicli.APIDescriptor", descriptor.Spec.ID)
-			return apicli.APIDescriptor{}, false
-		}
-		return *api, true
-	default:
-		if descriptor.API != nil {
-			t.Errorf("descriptor %q: unsupported API metadata type %T", descriptor.Spec.ID, descriptor.API)
-		}
-		return apicli.APIDescriptor{}, false
+	if descriptor.API == nil {
+		return command.APIBinding{}, false
 	}
+	return *descriptor.API, true
 }
 
-func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Descriptor, schema schemaCommandSnapshot, api apicli.APIDescriptor, hasAPI bool) (int, int) {
+func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Def, schema schemaCommandSnapshot, api command.APIBinding, hasAPI bool) (int, int) {
 	t.Helper()
 
 	flagsByName := make(map[string]schemaFlagSnapshot, len(schema.Flags))
@@ -511,19 +500,19 @@ func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Descriptor, 
 	return checkedCount, jsonFlagCount
 }
 
-func checkAPIFieldCoverageInvariants(t *testing.T, descriptor command.Descriptor, api apicli.APIDescriptor, catalog *apimeta.Catalog) {
+func checkAPIFieldCoverageInvariants(t *testing.T, descriptor command.Def, api command.APIBinding, catalog *apimeta.Catalog) {
 	t.Helper()
 
-	action, ok := catalog.Action(api.API.Action)
+	action, ok := catalog.Action(api.Action)
 	if !ok {
-		t.Errorf("descriptor %q: API action %q not found in metadata", descriptor.Spec.ID, api.API.Action)
+		t.Errorf("descriptor %q: API action %q not found in metadata", descriptor.Spec.ID, api.Action)
 		return
 	}
-	if api.API.RequestType != action.Request {
-		t.Errorf("descriptor %q: RequestType = %q, want %q from API action %q", descriptor.Spec.ID, api.API.RequestType, action.Request, api.API.Action)
+	if api.RequestType != action.Request {
+		t.Errorf("descriptor %q: RequestType = %q, want %q from API action %q", descriptor.Spec.ID, api.RequestType, action.Request, api.Action)
 	}
-	if api.API.ResponseType != action.Response {
-		t.Errorf("descriptor %q: ResponseType = %q, want %q from API action %q", descriptor.Spec.ID, api.API.ResponseType, action.Response, api.API.Action)
+	if api.ResponseType != action.Response {
+		t.Errorf("descriptor %q: ResponseType = %q, want %q from API action %q", descriptor.Spec.ID, api.ResponseType, action.Response, api.Action)
 	}
 
 	requestObject := slices.Collect(catalog.Members(action.Request))
@@ -539,16 +528,16 @@ func checkAPIFieldCoverageInvariants(t *testing.T, descriptor command.Descriptor
 		}
 	}
 	for _, issue := range apiFieldCoverageIssues(api.Fields, requestObject, exclusions) {
-		t.Errorf("descriptor %q action %q: %s", descriptor.Spec.ID, api.API.Action, issue)
+		t.Errorf("descriptor %q action %q: %s", descriptor.Spec.ID, api.Action, issue)
 	}
 }
 
-func checkAPISchemaInvariants(t *testing.T, descriptor command.Descriptor, api apicli.APIDescriptor, schema schemaCommandSnapshot, catalog *apimeta.Catalog) int {
+func checkAPISchemaInvariants(t *testing.T, descriptor command.Def, api command.APIBinding, schema schemaCommandSnapshot, catalog *apimeta.Catalog) int {
 	t.Helper()
 
-	requestObject := slices.Collect(catalog.Members(api.API.RequestType))
-	if !catalog.HasObject(api.API.RequestType) {
-		t.Errorf("descriptor %q: API request type %q not found in metadata", descriptor.Spec.ID, api.API.RequestType)
+	requestObject := slices.Collect(catalog.Members(api.RequestType))
+	if !catalog.HasObject(api.RequestType) {
+		t.Errorf("descriptor %q: API request type %q not found in metadata", descriptor.Spec.ID, api.RequestType)
 		return 0
 	}
 	membersByName := make(map[string]apimeta.Member, len(requestObject))

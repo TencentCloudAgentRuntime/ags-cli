@@ -13,8 +13,8 @@ func TestRegistrySnapshotsEachInvocation(t *testing.T) {
 	previous := *config.Get()
 	t.Cleanup(func() { *config.Get() = previous })
 	var calls []command.Deps
-	module := command.Module{
-		Descriptor: command.Descriptor{Spec: command.Spec{ID: "probe", Path: []string{"probe"}, SupportsJSON: true, SupportsNDJSON: true}},
+	module := command.Def{
+		Spec: command.Spec{ID: "probe", Path: []string{"probe"}, SupportsJSON: true, SupportsNDJSON: true},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			calls = append(calls, deps)
 			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) { return nil, nil })}, nil

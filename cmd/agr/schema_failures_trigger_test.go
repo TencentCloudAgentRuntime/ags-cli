@@ -18,27 +18,18 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	providerget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/get"
-	deploymentproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/proxy"
-	identityget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/get"
-	coderun "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/code/run"
-	instancecreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/create"
-	instancedebug "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/debug"
-	instancedelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/delete"
-	instanceget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/get"
-	instancelogin "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/login"
-	mobileconnect "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/connect"
-	mobiletunnel "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/tunnel"
-	instancepause "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/pause"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 // Invariant A from issue #158: every failure code a command declares must be
@@ -1571,7 +1562,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		// The deployment resolves but enables no affinity.
 		withFakeCloudCredentials(t)
 		cp := invariantDeploymentControlPlane{deployment: apivalue.Object{"DeploymentId": "dep-invariant"}}
-		return runModuleFailure(t, deploymentproxy.Module(), command.Deps{Deployments: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "deployment.proxy"), command.Deps{Deployments: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
 			"address":     stringFlagValue("address", "127.0.0.1"),
 			"affinity-id": stringFlagValue("affinity-id", "affinity-invariant"),
 		}))
@@ -1580,7 +1571,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) {
 			return nil, sdkerrors.NewTencentCloudSDKError("DuplicatedClientToken", "token reused", "req-invariant")
 		}}
-		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.create"), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
 	}},
@@ -1591,48 +1582,48 @@ var stableFailureTriggers = map[string]failureTrigger{
 			"ToolId":        "sdt-invariant",
 			"StorageMounts": []any{map[string]any{"Name": "invariant-other", "MountPath": "/envd"}},
 		}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
 	"DEBUG_ROLE_ARN_REQUIRED": {command: "instance.debug", run: func(t *testing.T) string {
 		cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "ToolName": "invariant-tool"}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
 	"IDENTITY_NOT_FOUND": {command: "identity.get", run: func(t *testing.T) string {
 		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, identityget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("identity.get", []string{"wi-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "identity.get"), command.Deps{ControlPlane: cp}, moduleCommandRequest("identity.get", []string{"wi-invariant"}, nil))
 	}},
 	"INSTANCE_NOT_FOUND": {command: "instance.get", run: func(t *testing.T) string {
 		cp := invariantInstanceControlPlane{instance: func(context.Context, string) (apivalue.Object, error) {
 			return nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "resource not found: ins-invariant", "List resources to find an available ID.")
 		}}
-		return runModuleFailure(t, instanceget.Module(), command.Deps{Instances: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "instance.get"), command.Deps{Instances: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
 	}},
 	"INTERNAL_ERROR": {command: "instance.create", run: func(t *testing.T) string {
 		// The control plane answers without an Instance object.
 		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.create"), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
 	}},
 	"PARTIAL_DELETE_FAILED": {command: "instance.delete", run: func(t *testing.T) string {
 		cp := invariantDeleteControlPlane{deleteErr: errors.New("delete refused")}
-		return runModuleFailure(t, instancedelete.Module(), command.Deps{InstanceDeletion: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "instance.delete"), command.Deps{InstanceDeletion: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
 	}},
 	"PORT_IN_USE": {command: "instance.mobile.connect", run: func(t *testing.T) string {
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: syscall.EADDRINUSE})
 	}},
 	"PROVIDER_NOT_FOUND": {command: "credential.provider.get", run: func(t *testing.T) string {
 		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, providerget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("credential.provider.get", []string{"p-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "credential.provider.get"), command.Deps{ControlPlane: cp}, moduleCommandRequest("credential.provider.get", []string{"p-invariant"}, nil))
 	}},
 	"TOOL_NOT_FOUND": {command: "instance.debug", run: func(t *testing.T) string {
 		// The name lookup returns no matching tool.
 		cp := invariantDebugControlPlane{toolNameLookup: func() (apivalue.Object, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-missing-tool"),
 		}))
 	}},
@@ -1645,10 +1636,10 @@ var stableFailureTriggers = map[string]failureTrigger{
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: errors.New("tunnel exploded")})
 	}},
 	"WAIT_FAILED": {command: "instance.get", run: func(t *testing.T) string {
-		return runWaitFailure(t, instanceget.Module(), "instance.get", "FAILED")
+		return runWaitFailure(t, registeredDef(t, "instance.get"), "instance.get", "FAILED")
 	}},
 	"WAIT_PREEMPTED": {command: "instance.pause", run: func(t *testing.T) string {
-		return runWaitFailure(t, instancepause.Module(), "instance.pause", "STOPPED")
+		return runWaitFailure(t, registeredDef(t, "instance.pause"), "instance.pause", "STOPPED")
 	}},
 }
 
@@ -1712,10 +1703,10 @@ func (invariantDeploymentControlPlane) GetDeploymentToken(context.Context, strin
 const loginFailureFixtureEnv = "AGR_TEST_LOGIN_CONNECT_FAILURE"
 
 func attachLoginFailureFixture() error {
-	module := instancelogin.ModuleWithRuntime(instancelogin.RuntimeDeps{
+	module := instance.LoginWithRuntime(instance.LoginDeps{
 		RequireTTY:  func() error { return nil },
 		Interactive: func() bool { return true },
-		NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
+		NewSession:  func(string, string) instance.Session { return invariantSession{} },
 	})
 	build := module.Build
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
@@ -1811,10 +1802,10 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 	t.Helper()
 	withFakeCloudCredentials(t)
 
-	tunnelRuntime, err := mobiletunnel.ModuleWithRuntime(mobiletunnel.RuntimeDeps{
+	tunnelRuntime, err := instance.MobileTunnelWithRuntime(instance.MobileTunnelDeps{
 		ValidateConfig: func() error { return nil },
 		AcquireToken:   func(context.Context, string) (string, error) { return "invariant-token", nil },
-		NewTunnel:      func(adbtunnel.TunnelOptions) (mobiletunnel.Tunnel, error) { return tunnel, nil },
+		NewTunnel:      func(adbtunnel.TunnelOptions) (instance.Tunnel, error) { return tunnel, nil },
 		Wait:           func(context.Context) {},
 	}).Build(command.Deps{})
 	if err != nil {
@@ -1825,13 +1816,13 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 		t.Fatal("invariant tunnel unexpectedly succeeded")
 	}
 
-	connectRuntime, err := mobileconnect.ModuleWithRuntime(mobileconnect.RuntimeDeps{
+	connectRuntime, err := instance.MobileConnectWithRuntime(instance.MobileConnectDeps{
 		RequireADB:     func() (string, error) { return "invariant-adb", nil },
 		ValidateConfig: func() error { return nil },
-		NewStore:       func() (mobileconnect.Store, error) { return invariantTunnelStore{}, nil },
+		NewStore:       func() (instance.MobileConnectStore, error) { return invariantTunnelStore{}, nil },
 		DisconnectADB:  func(string, string) error { return nil },
-		StartTunnel: func(context.Context, string, int) (mobileconnect.TunnelReady, error) {
-			return mobileconnect.TunnelReady{}, tunnelErr
+		StartTunnel: func(context.Context, string, int) (instance.TunnelReady, error) {
+			return instance.TunnelReady{}, tunnelErr
 		},
 		ConnectADB: func(string, string, int, io.Writer) error { return nil },
 	}).Build(command.Deps{})
@@ -1860,7 +1851,7 @@ func (invariantTunnelStore) Save(string, tunnelstore.TunnelEntry) error { return
 
 // runWaitFailure runs a --wait command whose first poll already observes a
 // terminal status, so no polling delay is incurred.
-func runWaitFailure(t *testing.T, module command.Module, commandID, status string) string {
+func runWaitFailure(t *testing.T, module command.Def, commandID, status string) string {
 	t.Helper()
 	withFakeCloudCredentials(t)
 	cp := invariantWaitControlPlane{status: status}
@@ -1879,7 +1870,7 @@ func runCodeRunFailure(t *testing.T, args []string, flags map[string]command.Fla
 	t.Helper()
 	withFakeCloudCredentials(t)
 	deps := command.Deps{Stdin: &emptyStdinReader{}}
-	return runModuleFailure(t, coderun.Module(), deps, moduleCommandRequest("instance.code.run", args, flags))
+	return runModuleFailure(t, registeredDef(t, "instance.code.run"), deps, moduleCommandRequest("instance.code.run", args, flags))
 }
 
 // emptyStdinReader reports no pending bytes, so commands that sniff stdin for
@@ -1906,7 +1897,7 @@ func (c invariantWaitControlPlane) GetInstance(context.Context, string) (apivalu
 // runModuleFailure builds a real command module with injected dependencies and
 // returns the Failure.Code the handler produces. Errors are classified with the
 // same helper cli.Wrap uses, so the observed code matches production.
-func runModuleFailure(t *testing.T, module command.Module, deps command.Deps, req command.Request) string {
+func runModuleFailure(t *testing.T, module command.Def, deps command.Deps, req command.Request) string {
 	t.Helper()
 	if deps.IO == nil {
 		deps.IO = &iostreams.IOStreams{In: strings.NewReader(""), Out: io.Discard, ErrOut: io.Discard}
@@ -1982,8 +1973,21 @@ func withFakeCloudCredentials(t *testing.T) {
 // Debug validates JSON after the source tool has been resolved.
 func runDebugInputFailure(t *testing.T, value string) string {
 	cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "RoleArn": "role"}}
-	return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+	return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 		"tool-id":  stringFlagValue("tool-id", "sdt-invariant"),
 		"metadata": stringFlagValue("metadata", value),
 	}))
+}
+
+func registeredDef(t *testing.T, id string) command.Def {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := registry.Lookup(id)
+	if !ok {
+		t.Fatalf("missing command %s", id)
+	}
+	return def
 }

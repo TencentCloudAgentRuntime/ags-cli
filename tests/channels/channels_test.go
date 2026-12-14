@@ -165,11 +165,11 @@ import (
  "context"
  "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
-func Module() command.Module {
- return command.Module{
-  Descriptor:command.Descriptor{Spec:command.Spec{ID:"workspace.local",Path:[]string{"workspace","local"},Use:"local",Short:summary,SupportsJSON:true},Source:command.SourceWorkflow},
+func PreviewDefs() []command.Def {
+ return []command.Def{{
+  Spec:command.Spec{ID:"workspace.local",Path:[]string{"workspace","local"},Use:"local",Short:summary,SupportsJSON:true},Source:command.SourceWorkflow,
   Build:func(deps command.Deps)(command.Runtime,error){return command.Runtime{Handler:command.HandlerFunc(func(ctx context.Context,req command.Request)(*command.Result,error){return &command.Result{Data:map[string]any{"Handwritten":true}},nil})},nil},
- }
+ }}
 }
 `
 	if err := os.WriteFile(filepath.Join(handwritten, "command_preview.go"), []byte(source), 0644); err != nil {
@@ -181,11 +181,11 @@ func Module() command.Module {
 		t.Fatal(err)
 	}
 	sourceBytes = bytes.Replace(sourceBytes, []byte("import ("), []byte("import (\n \"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/workspace\""), 1)
-	marker := []byte("return []command.Def{")
+	marker := []byte("return slices.Concat(")
 	if !bytes.Contains(sourceBytes, marker) {
 		t.Fatal("missing preview registration")
 	}
-	sourceBytes = bytes.Replace(sourceBytes, marker, []byte("return []command.Def{workspace.Module(),"), 1)
+	sourceBytes = bytes.Replace(sourceBytes, marker, []byte("return slices.Concat(workspace.PreviewDefs(), "), 1)
 	if err := os.WriteFile(registry, sourceBytes, 0644); err != nil {
 		t.Fatal(err)
 	}

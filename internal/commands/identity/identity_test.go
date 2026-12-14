@@ -1,4 +1,4 @@
-package identity_test
+package identity
 
 import (
 	"context"
@@ -8,12 +8,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	identitycreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/create"
-	identitydelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/delete"
-	identityget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/get"
-	identitylist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/list"
-	identitytokencreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/token/create"
-	identityupdate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/update"
 )
 
 // fakeCP implements identity.ControlPlane for testing.
@@ -34,7 +28,7 @@ func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) 
 
 func TestIdentityCreate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"WorkloadIdentityId": "wi-abc"}}
-	mod := identitycreate.Module()
+	mod := createDef()
 	rt, err := mod.Build(command.Deps{ControlPlane: fake})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +67,7 @@ func TestIdentityList(t *testing.T) {
 		"WorkloadIdentitySet": []any{item},
 		"TotalCount":          1,
 	}}
-	mod := identitylist.Module()
+	mod := listDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{
 		Flags: map[string]command.FlagValue{
@@ -103,7 +97,7 @@ func TestIdentityGet(t *testing.T) {
 			map[string]any{"WorkloadIdentityId": "wi-x", "Name": "my-id"},
 		},
 	}}
-	mod := identityget.Module()
+	mod := getDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{
 		Args:  []string{"wi-x"},
@@ -121,7 +115,7 @@ func TestIdentityGet(t *testing.T) {
 
 func TestIdentityGetNotFound(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"WorkloadIdentitySet": []any{}}}
-	mod := identityget.Module()
+	mod := getDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{
 		Args:  []string{"wi-notexist"},
@@ -136,7 +130,7 @@ func TestIdentityGetNotFound(t *testing.T) {
 
 func TestIdentityUpdate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	mod := identityupdate.Module()
+	mod := updateDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{
 		Args: []string{"wi-upd"},
@@ -156,7 +150,7 @@ func TestIdentityUpdate(t *testing.T) {
 
 func TestIdentityUpdateNoFields(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	mod := identityupdate.Module()
+	mod := updateDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{
 		Args: []string{"wi-upd"},
@@ -175,7 +169,7 @@ func TestIdentityUpdateNoFields(t *testing.T) {
 
 func TestIdentityDelete(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	mod := identitydelete.Module()
+	mod := deleteDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{
 		Args:  []string{"wi-del"},
@@ -194,7 +188,7 @@ func TestIdentityDelete(t *testing.T) {
 
 func TestIdentityTokenCreate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"WorkloadAccessToken": "eyJ-long-token-here"}}
-	mod := identitytokencreate.Module()
+	mod := tokenCreateDef()
 	rt, _ := mod.Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{
 		Flags: map[string]command.FlagValue{

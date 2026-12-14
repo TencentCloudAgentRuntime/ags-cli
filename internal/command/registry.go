@@ -4,16 +4,17 @@ package command
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
 
-// Registry stores command modules and group metadata keyed by stable command ID.
-// It is deliberately metadata-first: callers can enumerate descriptors to build
+// Registry stores command definitions and group metadata keyed by stable command ID.
+// It is deliberately metadata-first: callers can enumerate definitions to build
 // help, schemas, and diagnostics without constructing runtime clients.
 type Registry struct {
-	modulesByID    map[string]Def
-	moduleOrder    []string
+	byID           map[string]int
+	defs           []Def
 	pathsByKey     map[string]string
 	groupsByPath   map[string]GroupSpec
 	groupPathOrder []string
@@ -22,56 +23,56 @@ type Registry struct {
 // NewRegistry creates an empty command registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		modulesByID:  map[string]Def{},
+		byID:         map[string]int{},
 		pathsByKey:   map[string]string{},
 		groupsByPath: map[string]GroupSpec{},
 	}
 }
 
-// Register adds a command module after validating its ID, path, build hook, and
-// path uniqueness. Group metadata embedded in the module is registered before
-// the module so cmdtree can later attach it deterministically.
-func (r *Registry) Register(module Def) error {
+// Register adds a command after validating its ID, path, build hook, and
+// path uniqueness. Group metadata embedded in the definition is registered before
+// the command so cmdtree can later attach it deterministically.
+func (r *Registry) Register(def Def) error {
 	if r == nil {
 		return fmt.Errorf("command registry is nil")
 	}
-	spec := module.Spec
+	spec := def.Spec
 	if spec.ID == "" {
-		return fmt.Errorf("command module missing spec id")
+		return fmt.Errorf("command missing spec id")
 	}
 	if len(spec.Path) == 0 {
-		return fmt.Errorf("command module %q missing spec path", spec.ID)
+		return fmt.Errorf("command %q missing spec path", spec.ID)
 	}
-	if module.Build == nil {
-		return fmt.Errorf("command module %q missing Build", spec.ID)
+	if def.Build == nil {
+		return fmt.Errorf("command %q missing Build", spec.ID)
 	}
-	if _, exists := r.modulesByID[spec.ID]; exists {
+	if _, exists := r.byID[spec.ID]; exists {
 		return fmt.Errorf("duplicate command id %q", spec.ID)
 	}
 	pathKey := pathKey(spec.Path)
 	if existingID, exists := r.pathsByKey[pathKey]; exists {
 		return fmt.Errorf("duplicate command path %q for %q and %q", pathKey, existingID, spec.ID)
 	}
-	for _, g := range module.Groups {
+	for _, g := range def.Groups {
 		if err := r.RegisterGroup(g); err != nil {
 			return err
 		}
 	}
-	r.modulesByID[spec.ID] = module
-	r.moduleOrder = append(r.moduleOrder, spec.ID)
+	r.byID[spec.ID] = len(r.defs)
+	r.defs = append(r.defs, def)
 	r.pathsByKey[pathKey] = spec.ID
 	return nil
 }
 
-// MustRegister adds a module and panics if the module is invalid.
-func (r *Registry) MustRegister(module Def) {
-	if err := r.Register(module); err != nil {
+// MustRegister adds a definition and panics if it is invalid.
+func (r *Registry) MustRegister(def Def) {
+	if err := r.Register(def); err != nil {
 		panic(err)
 	}
 }
 
 // RegisterGroup adds metadata for an intermediate command group. Re-registering
-// identical group metadata is allowed because many leaf modules declare the same
+// identical group metadata is allowed because many leaf definitions declare the same
 // parent path; conflicting metadata is rejected to avoid unstable help output.
 func (r *Registry) RegisterGroup(group GroupSpec) error {
 	if r == nil {
@@ -92,38 +93,30 @@ func (r *Registry) RegisterGroup(group GroupSpec) error {
 	return nil
 }
 
-// Lookup returns the module registered for id.
+// Lookup returns the definition registered for id.
 func (r *Registry) Lookup(id string) (Def, bool) {
 	if r == nil {
 		return Def{}, false
 	}
-	m, ok := r.modulesByID[id]
-	return m, ok
+	index, ok := r.byID[id]
+	if !ok {
+		return Def{}, false
+	}
+	return r.defs[index], true
 }
 
-// Modules returns registered command modules in registration order.
-func (r *Registry) Modules() []Def {
+// Defs returns definitions in registration order. Like Lookup, it shares
+// read-only metadata with the registry. It never builds runtime clients.
+func (r *Registry) Defs() []Def {
 	if r == nil {
 		return nil
 	}
-	out := make([]Def, 0, len(r.moduleOrder))
-	for _, id := range r.moduleOrder {
-		out = append(out, r.modulesByID[id])
+	defs := slices.Clone(r.defs)
+	// Paths are registry keys. Keep them independent of edits to the returned definitions.
+	for i := range defs {
+		defs[i].Spec.Path = slices.Clone(defs[i].Spec.Path)
 	}
-	return out
-}
-
-// Descriptors returns metadata-only command descriptions in registration order.
-// It does not call Def.Build and does not require runtime dependencies.
-func (r *Registry) Descriptors() []Descriptor {
-	if r == nil {
-		return nil
-	}
-	out := make([]Descriptor, 0, len(r.moduleOrder))
-	for _, id := range r.moduleOrder {
-		out = append(out, cloneDescriptor(r.modulesByID[id].Descriptor))
-	}
-	return out
+	return defs
 }
 
 // Groups returns group metadata sorted from shallow paths to deeper paths. The
@@ -167,65 +160,4 @@ func sameGroup(a, b GroupSpec) bool {
 		a.Short == b.Short &&
 		a.Long == b.Long &&
 		strings.Join(a.Aliases, "\x00") == strings.Join(b.Aliases, "\x00")
-}
-
-func cloneDescriptor(in Descriptor) Descriptor {
-	out := in
-	out.Spec = cloneSpec(in.Spec)
-	out.Groups = cloneGroups(in.Groups)
-	if in.Generated != nil {
-		generated := cloneDescriptor(*in.Generated)
-		out.Generated = &generated
-	}
-	return out
-}
-
-func cloneSpec(in Spec) Spec {
-	out := in
-	out.Path = append([]string(nil), in.Path...)
-	out.Examples = append([]string(nil), in.Examples...)
-	out.Aliases = append([]string(nil), in.Aliases...)
-	out.Args = append([]ArgSpec(nil), in.Args...)
-	out.Flags = make([]FlagSpec, len(in.Flags))
-	for i, flag := range in.Flags {
-		out.Flags[i] = flag
-		out.Flags[i].Aliases = append([]string(nil), flag.Aliases...)
-		out.Flags[i].Fields = append([]string(nil), flag.Fields...)
-		out.Flags[i].Examples = append([]string(nil), flag.Examples...)
-		out.Flags[i].Values = append([]string(nil), flag.Values...)
-		out.Flags[i].IncompatibleWith = append([]string(nil), flag.IncompatibleWith...)
-		out.Flags[i].AllowsOutput = append([]string(nil), flag.AllowsOutput...)
-		if flag.Annotations != nil {
-			out.Flags[i].Annotations = map[string][]string{}
-			for key, values := range flag.Annotations {
-				out.Flags[i].Annotations[key] = append([]string(nil), values...)
-			}
-		}
-	}
-	out.Output.Effects = append([]string(nil), in.Output.Effects...)
-	out.Failures = append([]string(nil), in.Failures...)
-	if in.RequestAnyOf != nil {
-		out.RequestAnyOf = make([][]string, len(in.RequestAnyOf))
-		for i, anyOf := range in.RequestAnyOf {
-			out.RequestAnyOf[i] = append([]string(nil), anyOf...)
-		}
-	}
-	if in.RequestPropertyEnums != nil {
-		out.RequestPropertyEnums = make(map[string][]string, len(in.RequestPropertyEnums))
-		for name, values := range in.RequestPropertyEnums {
-			out.RequestPropertyEnums[name] = append([]string(nil), values...)
-		}
-	}
-	return out
-}
-
-func cloneGroups(in []GroupSpec) []GroupSpec {
-	out := make([]GroupSpec, len(in))
-	for i, group := range in {
-		out[i] = group
-		out[i].Path = append([]string(nil), group.Path...)
-		out[i].Aliases = append([]string(nil), group.Aliases...)
-		out[i].Examples = append([]string(nil), group.Examples...)
-	}
-	return out
 }

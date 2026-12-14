@@ -18,14 +18,14 @@ import (
 // AttachCommandRegistry attaches generated and workflow command modules to the
 // process root command and registers their descriptors for schema lookup.
 func AttachCommandRegistry(registry *command.Registry) error {
-	registerRegistrySchemaDescriptors(registry.Descriptors())
+	registerRegistrySchemaDefs(registry.Defs())
 	return cmdtree.AddTo(rootCmd, registry, command.Deps{}, cmdtree.Options{
-		ModuleCommandBuilder: buildCLIRegistryCommand,
+		CommandBuilder: buildCLIRegistryCommand,
 	})
 }
 
-func buildCLIRegistryCommand(module command.Module, _ command.Deps) (*cobra.Command, error) {
-	cmd, err := cmdtree.BuildModuleCommand(module, command.Deps{})
+func buildCLIRegistryCommand(module command.Def, _ command.Deps) (*cobra.Command, error) {
+	cmd, err := cmdtree.BuildCommand(module, command.Deps{})
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func buildCLIRegistryCommand(module command.Module, _ command.Deps) (*cobra.Comm
 	return cmd, nil
 }
 
-func runRegistryModule(cmd *cobra.Command, module command.Module, spec command.Spec, args []string) (*command.Result, error) {
+func runRegistryModule(cmd *cobra.Command, module command.Def, spec command.Spec, args []string) (*command.Result, error) {
 	deps := registryRuntimeDeps(spec.ID)
 	runtime, err := module.Build(deps)
 	if err != nil {

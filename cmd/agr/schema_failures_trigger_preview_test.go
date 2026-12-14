@@ -17,11 +17,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/endpoint"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/prompt"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/proxy"
-	revisiondiff "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/revision/diff"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/web"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 )
@@ -207,7 +202,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.token = ""
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.endpoint"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"show-token": boolFlagValue("show-token", true),
 				}))
@@ -217,7 +212,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.harness["ResourceInfo"] = apivalue.Object{}
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.endpoint"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, nil))
 		}),
 		"HARNESS_NOT_PUBLISHED": previewWebTrigger(func(plane *previewHarnessPlane) {
@@ -232,7 +227,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			plane := previewLivePlane()
 			plane.revisions = []any{apivalue.Object{"HarnessId": "hns-preview", "Revision": int64(1), "Status": "SUPERSEDED",
 				"Spec": apivalue.Object{"HarnessEngine": "dsh"}}}
-			return previewModuleFailure(t, t.Context(), revisiondiff.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.revision.diff"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.revision.diff", map[string]string{
 					"harness-id": "hns-preview", "from": "live", "to": "draft",
 				}, nil))
@@ -248,7 +243,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			port := occupied.Addr().(*net.TCPAddr).Port
 			withPreviewRegion(t)
 			withFakeCloudCredentials(t)
-			return previewModuleFailure(t, t.Context(), proxy.Module(), previewLiveDeps(),
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.proxy"), previewLiveDeps(),
 				previewRequest("harness.proxy", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"port":    {Name: "port", Type: command.FlagInt, Int: port, Changed: true},
 					"address": stringFlagValue("address", "127.0.0.1"),
@@ -331,7 +326,7 @@ func previewPromptTrigger(behavior *previewACPBehavior, extraFlags map[string]co
 		} else {
 			withPreviewTransport(t, server.Listener.Addr().String(), server.Certificate())
 		}
-		return previewModuleFailure(t, t.Context(), prompt.Module(), previewLiveDeps(),
+		return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.prompt"), previewLiveDeps(),
 			previewRequest("harness.prompt", map[string]string{"harness-id": "hns-preview", "text": "hello"}, extraFlags))
 	}}
 }
@@ -350,7 +345,7 @@ func previewWebFailure(t *testing.T, ctx context.Context, plane previewHarnessPl
 	if flags == nil {
 		flags = map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewReadinessDelay)}
 	}
-	return previewModuleFailure(t, ctx, web.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
+	return previewModuleFailure(t, ctx, registeredDef(t, "harness.web"), command.Deps{ControlPlane: plane, Deployments: plane},
 		previewRequest("harness.web", map[string]string{"harness-id": "hns-preview"}, flags))
 }
 
@@ -374,7 +369,7 @@ func previewReadiness(status int) http.Handler {
 
 // previewModuleFailure is runModuleFailure with a caller-supplied context, so a
 // trigger can prove that a canceled context produces CANCELED.
-func previewModuleFailure(t *testing.T, ctx context.Context, module command.Module, deps command.Deps, req command.Request) string {
+func previewModuleFailure(t *testing.T, ctx context.Context, module command.Def, deps command.Deps, req command.Request) string {
 	t.Helper()
 	if deps.IO == nil {
 		deps.IO = &iostreams.IOStreams{In: strings.NewReader(""), Out: io.Discard, ErrOut: io.Discard}

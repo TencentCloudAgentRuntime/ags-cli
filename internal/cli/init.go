@@ -26,7 +26,7 @@ func init() {
 	initCmd.RunE = Wrap("init", initFn)
 	initCmd.Flags().BoolVar(&initOverwrite, "overwrite", false, "overwrite existing config file")
 	rootCmd.AddCommand(initCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:    "init",
 			Path:  []string{"init"},

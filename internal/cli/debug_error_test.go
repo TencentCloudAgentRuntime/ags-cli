@@ -66,7 +66,7 @@ func TestDebugErrorProcess(t *testing.T) {
 			})
 		} else {
 			var err error
-			cmd, err = buildCLIRegistryCommand(command.Module{Descriptor: command.Descriptor{Spec: spec}, Build: func(command.Deps) (command.Runtime, error) {
+			cmd, err = buildCLIRegistryCommand(command.Def{Spec: spec, Build: func(command.Deps) (command.Runtime, error) {
 				return command.Runtime{Handler: command.HandlerFunc(handler)}, nil
 			}}, command.Deps{})
 			if err != nil {

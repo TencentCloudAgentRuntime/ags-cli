@@ -6,10 +6,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	apikeylist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/apikey/list"
-	deploymentlist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/list"
-	instancelist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/list"
-	toollist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/list"
 )
 
 type listResponseControlPlane struct{ response map[string]any }
@@ -21,14 +17,14 @@ func (f listResponseControlPlane) Call(context.Context, string, map[string]any) 
 func TestListResponseValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name, field string
-		module      command.Module
+		module      command.Def
 		all         bool
 	}{
-		{"instance", "InstanceSet", instancelist.Module(), false},
-		{"instance-all", "InstanceSet", instancelist.Module(), true},
-		{"tool", "SandboxToolSet", toollist.Module(), false},
-		{"apikey", "APIKeySet", apikeylist.Module(), false},
-		{"deployment", "DeploymentSet", deploymentlist.Module(), false},
+		{"instance", "InstanceSet", registeredDef(t, "instance.list"), false},
+		{"instance-all", "InstanceSet", registeredDef(t, "instance.list"), true},
+		{"tool", "SandboxToolSet", registeredDef(t, "tool.list"), false},
+		{"apikey", "APIKeySet", registeredDef(t, "apikey.list"), false},
+		{"deployment", "DeploymentSet", registeredDef(t, "deployment.list"), false},
 	} {
 		for _, value := range []struct {
 			name  string
@@ -61,4 +57,17 @@ func TestListResponseValidation(t *testing.T) {
 			})
 		}
 	}
+}
+
+func registeredDef(t *testing.T, id string) command.Def {
+	t.Helper()
+	registry, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := registry.Lookup(id)
+	if !ok {
+		t.Fatalf("missing command %s", id)
+	}
+	return def
 }

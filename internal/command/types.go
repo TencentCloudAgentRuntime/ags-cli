@@ -5,6 +5,7 @@ package command
 import (
 	"context"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -14,37 +15,14 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
-// Def is the concrete command unit registered by generated and hand-written
-// command packages. Descriptor is metadata-only and can be inspected without
-// credentials or config; Build receives runtime dependencies only when Cobra
-// executes the command.
+// Def describes one command. Cobra and schema use the same public Spec.
+// Only execution calls Build. API is the original binding for API-backed commands.
 type Def struct {
-	Descriptor
-	Build func(Deps) (Runtime, error)
-}
-
-// Module keeps handwritten command factories source-compatible during migration.
-type Module = Def
-
-// Descriptor is safe to read without config, credentials, SDK clients, or
-// dataplane clients. API holds descriptor data owned by packages such as apicli.
-type Descriptor struct {
-	// Spec describes the final public command surface after any hand-written
-	// workflow overrides have been applied.
-	Spec Spec
-	// Generated is an optional metadata snapshot for mixed modules. It records
-	// the generated API command before hand-written workflow code adjusts the
-	// final Spec.
-	Generated *Descriptor
-	// Groups contains metadata for each intermediate command path required to
-	// attach Spec.Path into the Cobra tree.
+	Spec   Spec
 	Groups []GroupSpec
-	// API carries generator-owned metadata such as apicli.APIDescriptor. The
-	// core command package keeps it opaque to avoid importing generator layers.
-	API any
-	// Source identifies the module family ("apicli", "workflow", "mixed-api")
-	// for diagnostics and schema output.
+	API    *APIBinding
 	Source string
+	Build  func(Deps) (Runtime, error)
 }
 
 // Spec describes the public Cobra surface for one leaf command.
@@ -282,4 +260,10 @@ func (d Deps) WithDefaults() Deps {
 		d.Now = time.Now
 	}
 	return d
+}
+
+// HasRequest reports whether the caller supplied a non-empty raw request.
+func (r Request) HasRequest() bool {
+	flag := r.Flags["request"]
+	return flag.Changed && strings.TrimSpace(flag.String) != ""
 }

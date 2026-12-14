@@ -18,14 +18,13 @@ import (
 	"testing"
 	"time"
 
-	mobileconnect "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/connect"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
-
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	tunnelcmd "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/tunnel"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -36,24 +35,24 @@ func TestDaemonParent(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("AGR_TEST_DAEMON_MODE")
-	module := mobileconnect.Module()
+	module := registeredDef(t, "instance.mobile.connect")
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		rt := mobileconnect.RuntimeDeps{
+		rt := instance.MobileConnectDeps{
 			RequireADB:     func() (string, error) { return "unused-adb", nil },
 			ValidateConfig: func() error { return nil },
-			NewStore:       func() (mobileconnect.Store, error) { return tunnelstore.NewStore() },
-			StartTunnel: func(ctx context.Context, id string, port int) (mobileconnect.TunnelReady, error) {
+			NewStore:       func() (instance.MobileConnectStore, error) { return tunnelstore.NewStore() },
+			StartTunnel: func(ctx context.Context, id string, port int) (instance.TunnelReady, error) {
 				if want := os.Getenv("AGR_TEST_EXPECT_ENDPOINT"); want != "" && config.GetCloudEndpoint() != want {
 					t.Fatalf("parent endpoint = %q, want %q", config.GetCloudEndpoint(), want)
 				}
-				cmd := mobileconnect.NewTunnelCommand(os.Args[0], deps, id, port)
+				cmd := instance.NewTunnelCommand(os.Args[0], deps, id, port)
 				cmd.Args = append([]string{cmd.Path, "-test.run=^TestDaemonChild$", "--"}, cmd.Args[1:]...)
 				cmd.Env = append(cmd.Env, "AGR_TEST_DAEMON_CHILD=1")
 				logID := id
 				if mode == "log-failure" {
 					logID = "missing/directory"
 				}
-				logPath, logFile := mobileconnect.OpenTunnelLog(logID)
+				logPath, logFile := instance.OpenTunnelLog(logID)
 				if mode == "start" {
 					cmd.Path = filepath.Join(t.TempDir(), "missing-program")
 				}
@@ -73,7 +72,7 @@ func TestDaemonParent(t *testing.T) {
 					timer := time.AfterFunc(200*time.Millisecond, cancel)
 					defer timer.Stop()
 				}
-				ready, err := mobileconnect.StartTunnelProcess(ctx, deps, cmd, logPath, logFile, timeout)
+				ready, err := instance.StartTunnelProcess(ctx, deps, cmd, logPath, logFile, timeout)
 				if err != nil && cmd.Process != nil && cmd.ProcessState == nil {
 					t.Fatal("child was not reaped")
 				}
@@ -81,7 +80,7 @@ func TestDaemonParent(t *testing.T) {
 			},
 			ConnectADB: func(string, string, int, io.Writer) error { return nil },
 		}
-		return mobileconnect.ModuleWithRuntime(rt).Build(deps)
+		return instance.MobileConnectWithRuntime(rt).Build(deps)
 	}
 	registry := command.NewRegistry()
 	registry.MustRegister(module)
@@ -144,9 +143,9 @@ func TestDaemonChild(t *testing.T) {
 		_, _ = io.WriteString(w, "private-response-body")
 	}))
 	defer server.Close()
-	module := tunnelcmd.Module()
+	module := registeredDef(t, "instance.mobile.tunnel")
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		rt := tunnelcmd.RuntimeDeps{
+		rt := instance.MobileTunnelDeps{
 			ValidateConfig: func() error { return nil },
 			AcquireToken: func(context.Context, string) (string, error) {
 				if want := os.Getenv("AGR_TEST_EXPECT_ENDPOINT"); want != "" && config.GetCloudEndpoint() != want {
@@ -160,7 +159,7 @@ func TestDaemonChild(t *testing.T) {
 				}
 				return "sandbox-token", nil
 			},
-			NewTunnel: func(opts adbtunnel.TunnelOptions) (tunnelcmd.Tunnel, error) {
+			NewTunnel: func(opts adbtunnel.TunnelOptions) (instance.Tunnel, error) {
 				if config.GetSecretID() != "test-secret-id" || config.GetSecretKey() != "test-secret-key" || config.GetToken() != "test-session-token" {
 					t.Fatal("credentials not forwarded")
 				}
@@ -185,7 +184,7 @@ func TestDaemonChild(t *testing.T) {
 				return adbtunnel.New(opts)
 			},
 		}
-		return tunnelcmd.ModuleWithRuntime(rt).Build(deps)
+		return instance.MobileTunnelWithRuntime(rt).Build(deps)
 	}
 	registry := command.NewRegistry()
 	registry.MustRegister(module)
@@ -384,4 +383,17 @@ func TestDaemonEndpointProcess(t *testing.T) {
 			}
 		})
 	}
+}
+
+func registeredDef(t *testing.T, id string) command.Def {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := registry.Lookup(id)
+	if !ok {
+		t.Fatalf("missing command %s", id)
+	}
+	return def
 }
