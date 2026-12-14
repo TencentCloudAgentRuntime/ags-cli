@@ -36,6 +36,14 @@ class ReleaseRoutingTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
+    def test_single_binary_for_all_tags(self):
+        build = step("Build release artifacts")
+        self.assertNotRegex(WORKFLOW, r"-tags[= ]preview|BUILD_TAGS")
+        self.assertNotIn("CHANNEL", build)
+        for flag, channel in [("", "stable"), ("--preview ", "preview")]:
+            command = f'"$work/$bin" {flag}version -o json'
+            self.assertIn(f"""{command} | jq -e '.Data.Channel == "{channel}"'""", build)
+
     def test_workflow_uses_classifier_and_stable_only_homebrew(self):
         self.assertIn('bash scripts/release-channel.sh "$TAG" >> "$GITHUB_OUTPUT"', step("Validate tag and select release channel"))
         for name in ["Create Homebrew Tap app token", "Trigger Homebrew Tap update"]:

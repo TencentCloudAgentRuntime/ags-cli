@@ -102,18 +102,41 @@ class CIRoutingTest(unittest.TestCase):
         axes = job["strategy"]["matrix"]
         profiles = set()
         with tempfile.TemporaryDirectory() as directory:
-            for channel in axes["channel"]:
-                for shard in axes["shard"]:
-                    matrix = dict(channel=channel, shard=shard)
-                    profile = re.sub(r"\$\{\{(.*?)\}\}",
-                                     lambda m: str(evaluate(m[1], context(), matrix=matrix)), job["env"]["CACHE_PROFILE"])
-                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", select_profile["run"]],
-                                            cwd=directory, env=dict(os.environ, CACHE_PROFILE=profile), capture_output=True)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    content = (Path(directory) / "build/.ci-cache-profile").read_text()
-                    self.assertEqual(content, profile + "\n")
-                    profiles.add(content)
-        self.assertEqual(len(profiles), len(axes["channel"]) * len(axes["shard"]))
+            for shard in axes["shard"]:
+                matrix = dict(shard=shard)
+                profile = re.sub(r"\$\{\{(.*?)\}\}",
+                                 lambda m: str(evaluate(m[1], context(), matrix=matrix)), job["env"]["CACHE_PROFILE"])
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", select_profile["run"]],
+                                        cwd=directory, env=dict(os.environ, CACHE_PROFILE=profile), capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                content = (Path(directory) / "build/.ci-cache-profile").read_text()
+                self.assertEqual(content, profile + "\n")
+                profiles.add(content)
+        self.assertEqual(len(profiles), len(axes["shard"]))
+
+    def test_single_binary_jobs(self):
+        jobs = CONFIG["jobs"]
+        self.assertNotRegex(WORKFLOW, r"-tags[= ]preview|matrix\.channel")
+        self.assertEqual(jobs["test"]["strategy"]["matrix"], {"os": ["ubuntu-latest"], "shard": ["unit", "scenarios"]})
+        for name in ("test", "generator-gate", "release-ready"):
+            self.assertNotIn("GOFLAGS", jobs[name].get("env", {}))
+        self.assertNotIn("strategy", jobs["generator-gate"])
+        coverage = next(step for step in jobs["generator-gate"]["steps"] if "apipatch coverage" in step.get("run", ""))
+        self.assertNotIn("if", coverage)
+        for job in ("archive-compatibility", "macos"):
+            runs = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
+            self.assertEqual(runs.count("go test -v -race ./cmd/internal/patch-e2e"), 1)
+        macos_runs = [step.get("run", "").strip() for step in jobs["macos"]["steps"]]
+        for shard in ("unit", "scenarios"):
+            self.assertEqual(macos_runs.count(f"bash scripts/ci-tests.sh {shard}"), 1)
+        release = jobs["release-ready"]
+        self.assertEqual(release["strategy"]["matrix"], {"platform": ["linux", "darwin", "windows"]})
+        smoke = next(step for step in release["steps"] if step.get("name") == "agr version smoke test")
+        self.assertEqual(smoke["if"], "matrix.platform == 'linux'")
+        for flag, channel, schema in [("", "stable", "instance.create"), ("--preview ", "preview", "harness.create")]:
+            binary = "./build/agr-linux-amd64 " + flag
+            self.assertIn(f"""{binary}version -o json | grep -q '"Channel":"{channel}"'""", smoke["run"])
+            self.assertIn(f"""{binary}schema {schema} -o json | grep -q '"Name":"{schema}"'""", smoke["run"])
 
     def test_main_commits_have_independent_non_cancelling_groups(self):
         for ref in ("refs/heads/main", "refs/heads/master"):
@@ -178,29 +201,22 @@ class MacOSRunnerTest(unittest.TestCase):
         continue_after_go = "${{ !cancelled() && steps.setup-go.outcome == 'success' }}"
         continue_after_checkout = "${{ !cancelled() && steps.checkout.outcome == 'success' }}"
         cases = [
-            ("Run macOS preview unit tests", "-tags=preview", "bash scripts/ci-tests.sh unit", continue_after_go),
-            ("Run macOS preview scenario tests", "-tags=preview", "bash scripts/ci-tests.sh scenarios", continue_after_go),
-            ("Run macOS stable unit tests", None, "bash scripts/ci-tests.sh unit", continue_after_go),
-            ("Run macOS stable scenario tests", None, "bash scripts/ci-tests.sh scenarios", continue_after_go),
-            ("Test one-line installer", None, "sh scripts/test-install.sh", continue_after_checkout),
+            ("Run macOS unit tests", "bash scripts/ci-tests.sh unit", continue_after_go),
+            ("Run macOS scenario tests", "bash scripts/ci-tests.sh scenarios", continue_after_go),
+            ("Test one-line installer", "sh scripts/test-install.sh", continue_after_checkout),
         ]
-        for name, goflags, command, expected_if in cases:
+        for name, command, expected_if in cases:
             step = self.step("macos", name)
             self.assertEqual(step.get("if"), expected_if, name)
             self.assertEqual(step["run"].strip(), command, name)
-            if goflags is None:
-                self.assertNotIn("GOFLAGS", step.get("env", {}), name)
-            else:
-                self.assertEqual(step["env"]["GOFLAGS"], goflags, name)
+            self.assertNotIn("GOFLAGS", step.get("env", {}), name)
 
     def test_macos_job_still_runs_the_go_126_archive_check(self):
         steps = self.steps("macos")
         names = [step.get("name") for step in steps]
         setup_idx = names.index("Set up Go 1.26 for archive compatibility")
-        stable_idx = names.index("Test archived runner with Go 1.26 (stable)")
-        preview_idx = names.index("Test archived runner with Go 1.26 (preview)")
-        self.assertLess(setup_idx, stable_idx)
-        self.assertLess(stable_idx, preview_idx)
+        archive_idx = names.index("Test archived runner with Go 1.26")
+        self.assertLess(setup_idx, archive_idx)
 
         setup = steps[setup_idx]
         self.assertEqual(setup.get("id"), "setup-go-126")
@@ -209,15 +225,10 @@ class MacOSRunnerTest(unittest.TestCase):
         self.assertIs(setup["with"]["cache"], False)
 
         continue_after_126 = "${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}"
-        stable = steps[stable_idx]
-        self.assertEqual(stable.get("if"), continue_after_126)
-        self.assertEqual(stable["run"].strip(), "go test -v -race ./cmd/internal/patch-e2e -count=1")
-        self.assertNotIn("GOFLAGS", stable.get("env", {}))
-
-        preview = steps[preview_idx]
-        self.assertEqual(preview.get("if"), continue_after_126)
-        self.assertEqual(preview["env"]["GOFLAGS"], "-tags=preview")
-        self.assertEqual(preview["run"].strip(), "go test -v -race ./cmd/internal/patch-e2e -count=1")
+        archive = steps[archive_idx]
+        self.assertEqual(archive.get("if"), continue_after_126)
+        self.assertEqual(archive["run"].strip(), "go test -v -race ./cmd/internal/patch-e2e -count=1")
+        self.assertNotIn("GOFLAGS", archive.get("env", {}))
 
     def test_macos_suite_runs_in_required_order(self):
         steps = self.steps("macos")
@@ -231,14 +242,11 @@ class MacOSRunnerTest(unittest.TestCase):
             checkout_idx,
             profile_idx,
             setup_go_idx,
-            names.index("Run macOS preview unit tests"),
-            names.index("Run macOS preview scenario tests"),
-            names.index("Run macOS stable unit tests"),
-            names.index("Run macOS stable scenario tests"),
+            names.index("Run macOS unit tests"),
+            names.index("Run macOS scenario tests"),
             names.index("Test one-line installer"),
             names.index("Set up Go 1.26 for archive compatibility"),
-            names.index("Test archived runner with Go 1.26 (stable)"),
-            names.index("Test archived runner with Go 1.26 (preview)"),
+            names.index("Test archived runner with Go 1.26"),
         ]
         self.assertEqual(ordered, sorted(ordered))
         self.assertEqual(len(set(ordered)), len(ordered))
