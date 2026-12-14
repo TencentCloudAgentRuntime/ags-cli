@@ -150,20 +150,24 @@ func TestChannelBinaries(t *testing.T) {
 		return out
 	}
 	// Register a hand-written preview-only workflow alongside a generated module.
-	handwritten := filepath.Join(work, "internal/commands/workspace/local")
+	handwritten := filepath.Join(work, "internal/commands/workspace")
 	if err := os.MkdirAll(handwritten, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// A domain may contain both stable helpers and preview-only workflows.
+	if err := os.WriteFile(filepath.Join(handwritten, "shared.go"), []byte("package workspace\nconst summary = \"Handwritten preview fixture\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	source := `//go:build preview
 
-package local
+package workspace
 import (
  "context"
  "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 func Module() command.Module {
  return command.Module{
-  Descriptor:command.Descriptor{Spec:command.Spec{ID:"workspace.local",Path:[]string{"workspace","local"},Use:"local",Short:"Handwritten preview fixture",SupportsJSON:true},Source:command.SourceWorkflow},
+  Descriptor:command.Descriptor{Spec:command.Spec{ID:"workspace.local",Path:[]string{"workspace","local"},Use:"local",Short:summary,SupportsJSON:true},Source:command.SourceWorkflow},
   Build:func(deps command.Deps)(command.Runtime,error){return command.Runtime{Handler:command.HandlerFunc(func(ctx context.Context,req command.Request)(*command.Result,error){return &command.Result{Data:map[string]any{"Handwritten":true}},nil})},nil},
  }
 }
@@ -171,20 +175,23 @@ func Module() command.Module {
 	if err := os.WriteFile(filepath.Join(handwritten, "command_preview.go"), []byte(source), 0644); err != nil {
 		t.Fatal(err)
 	}
-	generator := filepath.Join(work, "cmd/internal/cobragen/main.go")
-	generatorBase, err := os.ReadFile(generator)
+	registry := filepath.Join(work, "internal/commands/registry_preview.go")
+	sourceBytes, err := os.ReadFile(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	marker := []byte("var previewWorkflowIDs = []string{")
-	if !bytes.Contains(generatorBase, marker) {
-		t.Fatal("previewWorkflowIDs declaration not found")
+	sourceBytes = bytes.Replace(sourceBytes, []byte("import ("), []byte("import (\n \"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/workspace\""), 1)
+	marker := []byte("return []command.Def{")
+	if !bytes.Contains(sourceBytes, marker) {
+		t.Fatal("missing preview registration")
 	}
-	if err := os.WriteFile(generator, bytes.Replace(generatorBase, marker, append(append([]byte(nil), marker...), []byte(`"workspace.local",`)...), 1), 0644); err != nil {
+	sourceBytes = bytes.Replace(sourceBytes, marker, []byte("return []command.Def{workspace.Module(),"), 1)
+	if err := os.WriteFile(registry, sourceBytes, 0644); err != nil {
 		t.Fatal(err)
 	}
 	goRun("run", "./cmd/internal/cobragen")
 	goRun("run", "./cmd/internal/cobragen", "check")
+	goRun("run", "-tags=preview", "./cmd/internal/cobragen", "check")
 	for _, channel := range []string{"stable", "preview"} {
 		report := goRun("run", "./cmd/internal/apigen", "--channel", channel, "list-actions", "--json")
 		if bytes.Contains(report, []byte("PreviewProbe")) != (channel == "preview") {
@@ -440,10 +447,14 @@ func Module() command.Module {
 		}
 		write(name, fixtureOps)
 	}
-	for _, dir := range previewOnlyCommandDirs(t, work) {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Fatal(err)
-		}
+	// Withdraw only preview registrations. Do not remove domain packages or
+	// their shared files when withdrawing the corresponding contract overlays.
+	stableRegistry, err := os.ReadFile(filepath.Join(work, "internal/commands/registry_stable.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, bytes.Replace(stableRegistry, []byte("!preview"), []byte("preview"), 1), 0644); err != nil {
+		t.Fatal(err)
 	}
 	promoted := goRun("run", "./cmd/internal/apipatch", "render")
 	// Promote only field additions; withdraw the fixture-only command.
@@ -460,59 +471,24 @@ func Module() command.Module {
 	for _, name := range []string{"api.patch.json", "mapping.patch.json", "help.patch.json"} {
 		write(name, []any{})
 	}
-	if err := os.WriteFile(generator, generatorBase, 0644); err != nil {
-		t.Fatal(err)
-	}
 	goRun("run", "./cmd/internal/cobragen")
 	goRun("run", "./cmd/internal/cobragen", "check")
+	goRun("run", "-tags=preview", "./cmd/internal/cobragen", "check")
 	if _, err := os.Stat(filepath.Join(work, "internal/apimeta/generated_model_preview.go")); !os.IsNotExist(err) {
 		t.Fatalf("obsolete preview output: %v", err)
 	}
 	goRun("build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-	out = run(stable, true, "instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"promoted"}`, "-o", "json")
-	if !bytes.Contains(out, []byte("preserved")) {
-		t.Fatalf("promoted field lost: %s", out)
+	goRun("build", "-buildvcs=false", "-tags=preview", "-o", preview, "./cmd/agr")
+	for _, binary := range []string{stable, preview} {
+		names := commandNames(binary)
+		if names["workspace.local"] || names["workspace.probe"] || names["harness.web"] || !names["instance.create"] {
+			t.Fatal("withdrawn commands retained or stable command lost")
+		}
+		run(binary, false, "workspace", "probe", "--value", "x")
+		out = run(binary, true, "instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"promoted"}`, "-o", "json")
+		if !bytes.Contains(out, []byte("preserved")) {
+			t.Fatalf("promoted field lost: %s", out)
+		}
 	}
 	t.Log("stable/preview isolation, signed requests, create/get/wait/list/fork and promotion verified")
-}
-
-// previewOnlyCommandDirs finds command packages whose every non-test Go file is
-// preview-only, so withdrawing the checked-in preview overlays also withdraws
-// their handwritten wrappers.
-func previewOnlyCommandDirs(t *testing.T, work string) []string {
-	t.Helper()
-	var dirs []string
-	root := filepath.Join(work, "internal/commands")
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() || path == root {
-			return err
-		}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return err
-		}
-		sources, previewOnly := 0, true
-		for _, file := range entries {
-			name := file.Name()
-			if file.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			sources++
-			data, err := os.ReadFile(filepath.Join(path, name))
-			if err != nil {
-				return err
-			}
-			if !bytes.HasPrefix(data, []byte("//go:build preview\n")) {
-				previewOnly = false
-			}
-		}
-		if sources > 0 && previewOnly && !strings.Contains(path, "workspace") {
-			dirs = append(dirs, path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dirs
 }

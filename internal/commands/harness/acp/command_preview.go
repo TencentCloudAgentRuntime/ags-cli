@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
@@ -38,7 +38,7 @@ func Module() command.Module {
 		Failures: append(harnesscli.DeploymentFailureCodes(), acpclient.FailureCodes()...),
 	}
 	return command.Module{
-		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},
+		Descriptor: command.Descriptor{Spec: spec, Groups: apicli.GroupsFor("harness"), Source: command.SourceWorkflow},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			client, err := harnesscli.NewClient(deps, spec.ID)

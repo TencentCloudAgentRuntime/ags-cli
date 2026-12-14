@@ -15,18 +15,18 @@ import (
 
 func TestModuleAddsWaitWithoutChangingGeneratedAPIDescriptor(t *testing.T) {
 	module := Module()
-	if module.Descriptor.Generated == nil {
+	if module.Generated == nil {
 		t.Fatalf("mixed module missing generated descriptor snapshot")
 	}
-	if module.Descriptor.Generated.Spec.ID != "instance.delete" {
-		t.Fatalf("generated id = %q", module.Descriptor.Generated.Spec.ID)
+	if module.Generated.Spec.ID != "instance.delete" {
+		t.Fatalf("generated id = %q", module.Generated.Spec.ID)
 	}
-	if got := module.Descriptor.Generated.Spec.Path; len(got) != 2 || got[0] != "instance" || got[1] != "delete" {
+	if got := module.Generated.Spec.Path; len(got) != 2 || got[0] != "instance" || got[1] != "delete" {
 		t.Fatalf("generated path = %#v", got)
 	}
-	api, ok := module.Descriptor.API.(apicli.APIDescriptor)
+	api, ok := module.API.(apicli.APIDescriptor)
 	if !ok {
-		t.Fatalf("API descriptor type = %T", module.Descriptor.API)
+		t.Fatalf("API descriptor type = %T", module.API)
 	}
 	if api.API.Action != "StopSandboxInstance" {
 		t.Fatalf("API action = %q, want StopSandboxInstance", api.API.Action)
@@ -37,13 +37,13 @@ func TestModuleAddsWaitWithoutChangingGeneratedAPIDescriptor(t *testing.T) {
 	if api.API.ResponseType != "StopSandboxInstanceResponse" {
 		t.Fatalf("response type = %q", api.API.ResponseType)
 	}
-	if !hasFlag(module.Descriptor.Spec.Flags, "ignore-not-found") {
+	if !hasFlag(module.Spec.Flags, "ignore-not-found") {
 		t.Fatalf("final spec missing --ignore-not-found")
 	}
-	if !hasFlag(module.Descriptor.Spec.Flags, "wait") {
+	if !hasFlag(module.Spec.Flags, "wait") {
 		t.Fatalf("final spec missing --wait")
 	}
-	if hasFlag(module.Descriptor.Generated.Spec.Flags, "wait") {
+	if hasFlag(module.Generated.Spec.Flags, "wait") {
 		t.Fatalf("generated API descriptor must not include workflow --wait")
 	}
 }

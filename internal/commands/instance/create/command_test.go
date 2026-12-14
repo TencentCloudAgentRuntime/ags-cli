@@ -82,7 +82,7 @@ func withChanged(flags map[string]command.FlagValue, name, value string) map[str
 
 func TestModuleBuildsWithoutError(t *testing.T) {
 	module := Module()
-	if module.Descriptor.Spec.ID == "" {
+	if module.Spec.ID == "" {
 		t.Fatalf("expected non-empty spec ID")
 	}
 	if module.Build == nil {

@@ -25,7 +25,7 @@ const allPageLimit = 100
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("instance.list")
 	spec := api.CommandSpec()
 	spec.Output = command.OutputSpec{
 		DataType:    "InstanceList",

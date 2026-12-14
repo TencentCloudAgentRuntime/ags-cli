@@ -14,7 +14,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("pre-cache-image-task.get")
 	spec := api.CommandSpec()
 	spec.RequestPropertyEnums = map[string][]string{"ImageRegistryType": {"enterprise", "personal", "custom"}}
 	spec.Failures = []string{"MISSING_REQUIRED_INPUT", "CONFLICTING_INPUTS"}

@@ -68,19 +68,21 @@ func (s *SDK) StartTemporaryInstance(ctx context.Context, request map[string]any
 }
 
 func (s *SDK) invoke(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
-	spec := s.Contract
-	if spec == nil {
-		catalog, err := apimeta.Get()
-		if err != nil {
-			return nil, err
-		}
-		spec = catalog.Spec
+	var contract interface {
+		ValidateRequest(string, map[string]any) error
 	}
-	_, official := spec.Actions[action]
+	var official bool
+	if s.Contract != nil {
+		_, official = s.Contract.Actions[action]
+		contract = s.Contract
+	} else {
+		_, official = apimeta.Get().Action(action)
+		contract = apimeta.Get()
+	}
 	if !official {
-		spec = apimeta.WorkflowSpec()
+		contract = apimeta.WorkflowSpec()
 	}
-	if err := spec.ValidateRequest(action, request); err != nil {
+	if err := contract.ValidateRequest(action, request); err != nil {
 		return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.BuildChannel, err), "Use agr schema for the installed channel's fields.")
 	}
 	raw, err := json.Marshal(request)

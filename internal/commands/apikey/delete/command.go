@@ -12,7 +12,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("apikey.delete")
 	spec := api.CommandSpec()
 	spec.Output = command.OutputSpec{
 		DataType:    "APIKeyDeleteData",

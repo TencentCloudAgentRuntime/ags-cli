@@ -17,7 +17,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
-	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -130,9 +129,9 @@ func TestModuleCopiesCreateCapableFields(t *testing.T) {
 		t.Fatalf("ToolName = %#v", cp.request["ToolName"])
 	}
 	module := Module()
-	api, ok := module.Descriptor.API.(apicli.APIDescriptor)
+	api, ok := module.API.(apicli.APIDescriptor)
 	if !ok {
-		t.Fatalf("tool.fork descriptor API = %T, want apicli.APIDescriptor", module.Descriptor.API)
+		t.Fatalf("tool.fork descriptor API = %T, want apicli.APIDescriptor", module.API)
 	}
 	contractFields := forkCreateContractFields(t)
 	fixtureFields := map[string]bool{}
@@ -539,10 +538,10 @@ var _ command.ToolGetter = (*fakeControlPlane)(nil)
 // Mutate every existing field, not only a newly added fixture field. This catches
 // wrappers that accidentally freeze any current parser or flag definition.
 func TestForkInheritsCurrentCreateFields(t *testing.T) {
-	base := toolcreate.APIDescriptor()
+	base := apicli.DescriptorFor("tool.create")
 	for index, original := range base.Fields {
 		t.Run(original.Name, func(t *testing.T) {
-			create := toolcreate.APIDescriptor()
+			create := apicli.DescriptorFor("tool.create")
 			field := &create.Fields[index]
 			field.Parser = "common.default_json"
 			field.Required = true
@@ -595,16 +594,12 @@ func TestEmptyStringOverridesFollowCurrentParser(t *testing.T) {
 // the full set.
 func forkCreateContractFields(t *testing.T) []string {
 	t.Helper()
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatalf("load API metadata: %v", err)
-	}
-	object := catalog.Spec.Object("CreateSandboxToolRequest")
-	if object == nil {
+	catalog := apimeta.Get()
+	if !catalog.HasObject("CreateSandboxToolRequest") {
 		t.Fatal("the contract has no CreateSandboxToolRequest")
 	}
 	var fields []string
-	for _, member := range object.Members {
+	for member := range catalog.Members("CreateSandboxToolRequest") {
 		if member.Disabled {
 			continue
 		}

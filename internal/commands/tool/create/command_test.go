@@ -202,7 +202,7 @@ func minRequiredFlags() map[string]command.FlagValue {
 
 func TestModuleBuildsWithoutError(t *testing.T) {
 	module := Module()
-	if module.Descriptor.Spec.ID == "" {
+	if module.Spec.ID == "" {
 		t.Fatalf("expected non-empty spec ID")
 	}
 	if module.Build == nil {
@@ -600,11 +600,11 @@ func TestSpinnerIsNopWhenStderrIsNotTTY(t *testing.T) {
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID != "tool.create" {
 		t.Fatalf("spec ID = %q, want tool.create", spec.ID)
 	}
-	if module.Descriptor.Generated == nil {
+	if module.Generated == nil {
 		t.Fatalf("expected generated descriptor")
 	}
 }

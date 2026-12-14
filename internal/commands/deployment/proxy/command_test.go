@@ -46,7 +46,7 @@ func (f *fakeControlPlane) GetDeploymentToken(ctx context.Context, deploymentID 
 }
 
 func TestModuleIsTextOnlyLocalDebuggingWorkflow(t *testing.T) {
-	spec := Module().Descriptor.Spec
+	spec := Module().Spec
 	if spec.ID != "deployment.proxy" || spec.SupportsJSON || spec.SupportsNDJSON {
 		t.Fatalf("spec = %#v", spec)
 	}

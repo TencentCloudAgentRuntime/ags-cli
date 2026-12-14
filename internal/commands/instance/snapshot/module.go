@@ -19,17 +19,17 @@ import (
 func NewModule(api apicli.APIDescriptor) command.Module {
 	module := apicli.NewModule(api)
 	generated := module.Descriptor
-	module.Descriptor.Generated = &generated
-	module.Descriptor.Source = command.SourceMixedAPI
+	module.Generated = &generated
+	module.Source = command.SourceMixedAPI
 	switch api.Spec.ID {
 	case "instance.snapshot.create":
-		module.Descriptor.Spec.Failures = []string{"INTERNAL_ERROR"}
+		module.Spec.Failures = []string{"INTERNAL_ERROR"}
 	case "instance.snapshot.list":
-		module.Descriptor.Spec.Failures = []string{"INVALID_PAGINATION"}
+		module.Spec.Failures = []string{"INVALID_PAGINATION"}
 	}
 	if api.Spec.ID == "instance.snapshot.delete" {
-		module.Descriptor.Spec.Failures = []string{"MISSING_REQUIRED_ARG"}
-		module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+		module.Spec.Failures = []string{"MISSING_REQUIRED_ARG"}
+		module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 			Name: "yes", Shorthand: "y", Usage: "Skip confirmation prompt",
 			Type: command.FlagBool, Default: false, Workflow: true,
 		})

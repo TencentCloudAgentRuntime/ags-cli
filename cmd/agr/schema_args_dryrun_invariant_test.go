@@ -225,7 +225,7 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 	}
 	modules := map[string]command.Module{}
 	for _, mod := range registry.Modules() {
-		modules[mod.Descriptor.Spec.ID] = mod
+		modules[mod.Spec.ID] = mod
 	}
 
 	leaves := 0
@@ -270,8 +270,8 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 	t.Run("api request validation", func(t *testing.T) {
 		checked := 0
 		for _, mod := range registry.Modules() {
-			spec := mod.Descriptor.Spec
-			api, isAPI := mod.Descriptor.API.(apicli.APIDescriptor)
+			spec := mod.Spec
+			api, isAPI := mod.API.(apicli.APIDescriptor)
 			if spec.Hidden || !isAPI || api.DisableRequestFlag {
 				continue
 			}
@@ -428,7 +428,7 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 	if err := cmdMulti.ParseFlags(cobraMulti); err != nil {
 		t.Fatalf("%s: ParseFlags %v: %v", schema.Name, cobraMulti, err)
 	}
-	req, err := cmdtree.BuildRequest(cmdMulti, mod.Descriptor.Spec, cmdMulti.Flags().Args(), command.Deps{})
+	req, err := cmdtree.BuildRequest(cmdMulti, mod.Spec, cmdMulti.Flags().Args(), command.Deps{})
 	if err != nil {
 		t.Fatalf("%s: BuildRequest %v: %v", schema.Name, cobraMulti, err)
 	}
@@ -550,7 +550,7 @@ func parseDash(t *testing.T, mod command.Module, args []string) dashParse {
 	t.Helper()
 	cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
 	if err != nil {
-		t.Fatalf("build %s: %v", mod.Descriptor.Spec.ID, err)
+		t.Fatalf("build %s: %v", mod.Spec.ID, err)
 	}
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	// RunE is left in place; ParseFlags stops before execution, so the handler

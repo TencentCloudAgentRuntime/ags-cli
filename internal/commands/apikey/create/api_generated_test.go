@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -20,8 +21,8 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 }
 
 func TestGeneratedModuleBuildsCreateAPIKeyRequest(t *testing.T) {
-	module := GeneratedModule()
-	if module.Descriptor.Spec.ID != "apikey.create" || module.Descriptor.Source != "apicli" {
+	module := apicli.NewModule(apicli.DescriptorFor("apikey.create"))
+	if module.Spec.ID != "apikey.create" || module.Source != "apicli" {
 		t.Fatalf("descriptor = %#v", module.Descriptor)
 	}
 	cp := &fakeControlPlane{}

@@ -13,7 +13,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("instance.pause")
 	generatedSpec := api.CommandSpec()
 	spec := generatedSpec
 	spec.Flags = append(spec.Flags, resourcewait.Flag())

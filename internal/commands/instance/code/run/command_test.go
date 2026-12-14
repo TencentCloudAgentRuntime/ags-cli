@@ -20,7 +20,7 @@ import (
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID != "instance.code.run" || !spec.SupportsJSON || !spec.SupportsNDJSON {
 		t.Fatalf("spec = %#v", spec)
 	}

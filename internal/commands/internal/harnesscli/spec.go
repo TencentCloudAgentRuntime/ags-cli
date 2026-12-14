@@ -185,11 +185,8 @@ func mergeInitialization(req command.Request, request map[string]any) error {
 	}
 	// Validate the original value before merging: the final wire validator
 	// cannot see malformed fields that the shortcuts have already replaced.
-	catalog, err := apimeta.Get()
-	if err != nil {
-		return err
-	}
-	if err := catalog.Spec.ValidateRequest("CreateHarness", map[string]any{"InitializeConfiguration": init}); err != nil {
+	catalog := apimeta.Get()
+	if err := catalog.ValidateRequest("CreateHarness", map[string]any{"InitializeConfiguration": init}); err != nil {
 		return output.NewUsageError("INVALID_JSON_FLAG", err.Error(), "Provide --initialize-configuration matching the installed API contract.")
 	}
 	tool := childObject(init, "SandboxTool")

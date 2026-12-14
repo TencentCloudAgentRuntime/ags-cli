@@ -56,15 +56,15 @@ func (f *fakeControlPlane) IsDeploymentNotFound(err error) bool {
 
 func TestModuleUsesSharedOptionalWaitFlag(t *testing.T) {
 	module := Module()
-	waitIndex := slices.IndexFunc(module.Descriptor.Spec.Flags, func(flag command.FlagSpec) bool { return flag.Name == "wait" })
-	timeoutIndex := slices.IndexFunc(module.Descriptor.Spec.Flags, func(flag command.FlagSpec) bool { return flag.Name == "timeout" })
-	if waitIndex < 0 || module.Descriptor.Spec.Flags[waitIndex].Default != nil {
-		t.Fatalf("wait flag = %#v, want opt-in shared flag", module.Descriptor.Spec.Flags)
+	waitIndex := slices.IndexFunc(module.Spec.Flags, func(flag command.FlagSpec) bool { return flag.Name == "wait" })
+	timeoutIndex := slices.IndexFunc(module.Spec.Flags, func(flag command.FlagSpec) bool { return flag.Name == "timeout" })
+	if waitIndex < 0 || module.Spec.Flags[waitIndex].Default != nil {
+		t.Fatalf("wait flag = %#v, want opt-in shared flag", module.Spec.Flags)
 	}
 	if timeoutIndex >= 0 {
-		t.Fatalf("timeout flag = %#v, want shared internal timing", module.Descriptor.Spec.Flags)
+		t.Fatalf("timeout flag = %#v, want shared internal timing", module.Spec.Flags)
 	}
-	if module.Descriptor.Generated == nil || slices.ContainsFunc(module.Descriptor.Generated.Spec.Flags, func(flag command.FlagSpec) bool {
+	if module.Generated == nil || slices.ContainsFunc(module.Generated.Spec.Flags, func(flag command.FlagSpec) bool {
 		return flag.Name == "wait"
 	}) {
 		t.Fatal("workflow flags leaked into generated descriptor")

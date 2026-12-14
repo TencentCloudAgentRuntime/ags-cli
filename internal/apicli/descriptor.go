@@ -3,7 +3,12 @@
 // generated commands and hand-written workflows can share the same registry.
 package apicli
 
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+import (
+	"strings"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+)
 
 // APIDescriptor describes one generated Cloud API backed CLI command.
 type APIDescriptor struct {
@@ -27,38 +32,45 @@ type APISpec struct {
 	ResponseType string
 }
 
-// FieldSpec describes how one API request field is produced from CLI inputs.
-type FieldSpec struct {
-	AllowEmpty  bool
-	Name        string
-	Description string
-	Required    bool
-	// RequiredHint overrides the generic missing-input guidance when provided.
-	RequiredHint string
-	// Parser is the stable parser ID registered in parsers.FieldParsers. Empty
-	// values are resolved from input types by RequestBuilder.
-	Parser string
-	Inputs []InputSpec
+type FieldSpec = apimeta.FieldSpec
+type InputSpec = apimeta.InputSpec
+
+// DescriptorFor returns an independent binding so mixed commands can customize
+// the generated surface without changing the catalog or another invocation.
+func DescriptorFor(id string) APIDescriptor {
+	catalog := apimeta.Get()
+	binding, ok := catalog.Binding(id)
+	if !ok {
+		panic("unknown API command: " + id)
+	}
+	action, _ := catalog.Action(binding.Action)
+	path := strings.Split(id, ".")
+	return APIDescriptor{
+		Spec: command.Spec{
+			ID: id, Path: path, Use: binding.Use, Short: binding.Short, Long: binding.Long,
+			Examples: binding.Examples, Aliases: binding.Aliases, PreserveFlagOrder: binding.PreserveFlagOrder,
+			Args: binding.Args, SupportsJSON: true,
+			Output: command.OutputSpec{DataType: action.Response, Description: binding.Output, Effects: binding.Effects},
+		},
+		Groups:             GroupsFor(path[:len(path)-1]...),
+		API:                APISpec{Action: action.Action, RequestType: action.Request, ResponseType: action.Response},
+		Fields:             binding.Fields,
+		DisableRequestFlag: len(binding.Fields)+len(binding.Excluded) == 0,
+	}
 }
 
-// InputSpec describes one flag or positional argument feeding an API field.
-type InputSpec struct {
-	Name       string
-	Flag       string
-	Shorthand  string
-	Aliases    []string
-	Usage      string
-	Format     string
-	Fields     []string
-	Examples   []string
-	Values     []string
-	Type       command.FlagType
-	Default    any
-	Positional bool
-	// SendDefault asks the request builder to send the Cobra default even when
-	// the user did not explicitly set the flag. This preserves API-visible
-	// defaults that are part of the generated descriptor.
-	SendDefault bool
+// GroupsFor resolves the parent chain shared by API commands and workflows.
+func GroupsFor(path ...string) []command.GroupSpec {
+	groups := make([]command.GroupSpec, len(path))
+	for i := range path {
+		id := strings.Join(path[:i+1], ".")
+		group, ok := apimeta.Get().Group(id)
+		if !ok {
+			panic("unknown API group: " + id)
+		}
+		groups[i] = group
+	}
+	return groups
 }
 
 // CommandSpec returns the command.Spec with generated flags materialized from

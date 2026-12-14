@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -81,7 +82,7 @@ func TestModuleForwardsEverySupportedDeploymentFilter(t *testing.T) {
 
 func TestFilterHelpDocumentsSupportedSemantics(t *testing.T) {
 	var filterInputFound bool
-	for _, field := range APIDescriptor().Fields {
+	for _, field := range apicli.DescriptorFor("deployment.list").Fields {
 		if field.Name != "Filters" || len(field.Inputs) == 0 {
 			continue
 		}

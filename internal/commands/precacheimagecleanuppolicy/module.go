@@ -28,21 +28,21 @@ var idleTTLPattern = regexp.MustCompile(`^[1-9][0-9]*[mhd]$`)
 func NewModule(api apicli.APIDescriptor) command.Module {
 	module := apicli.NewModule(api)
 	generated := module.Descriptor
-	module.Descriptor.Generated = &generated
-	module.Descriptor.Source = command.SourceMixedAPI
+	module.Generated = &generated
+	module.Source = command.SourceMixedAPI
 	switch api.Spec.ID {
 	case "pre-cache-image-cleanup-policy.create":
-		module.Descriptor.Spec.Failures = []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "INTERNAL_ERROR"}
+		module.Spec.Failures = []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "INTERNAL_ERROR"}
 	case "pre-cache-image-cleanup-policy.update":
-		module.Descriptor.Spec.Failures = []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}
+		module.Spec.Failures = []string{"INVALID_IDLE_TTL", "MISSING_REQUIRED_FLAG", "MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}
 	case "pre-cache-image-cleanup-policy.list":
-		module.Descriptor.Spec.Failures = []string{"CONFLICTING_FLAGS", "INTERNAL_ERROR"}
+		module.Spec.Failures = []string{"CONFLICTING_FLAGS", "INTERNAL_ERROR"}
 	case "pre-cache-image-cleanup-policy.delete":
-		module.Descriptor.Spec.Failures = []string{"MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}
+		module.Spec.Failures = []string{"MISSING_REQUIRED_ARG", "INTERNAL_ERROR"}
 	}
 	if api.Spec.ID == "pre-cache-image-cleanup-policy.list" {
-		module.Descriptor.Spec.Flags = slices.Clone(module.Descriptor.Spec.Flags)
-		for i, flag := range module.Descriptor.Spec.Flags {
+		module.Spec.Flags = slices.Clone(module.Spec.Flags)
+		for i, flag := range module.Spec.Flags {
 			if flag.Name != "filters" {
 				continue
 			}
@@ -50,7 +50,7 @@ func NewModule(api apicli.APIDescriptor) command.Module {
 			// and renders one flag and refuses to guess when both are set.
 			flag.HideAliases = true
 			flag.RejectAliasConflicts = true
-			module.Descriptor.Spec.Flags[i] = flag
+			module.Spec.Flags[i] = flag
 		}
 	}
 	module.Build = func(deps command.Deps) (command.Runtime, error) {

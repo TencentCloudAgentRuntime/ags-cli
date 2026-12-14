@@ -14,7 +14,7 @@ import (
 // Module lists image pre-cache resources with a human-readable table while
 // preserving the complete API response for JSON consumers.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("pre-cache-image-task.list")
 	spec := api.CommandSpec()
 	return command.Module{
 		Descriptor: command.Descriptor{

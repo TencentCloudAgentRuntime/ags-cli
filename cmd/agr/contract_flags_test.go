@@ -134,7 +134,7 @@ func loadGeneratedFlags(t *testing.T) []apimeta.FieldFlag {
 		t.Fatal(err)
 	}
 	spec, mapping := contract.Spec, contract.Mapping
-	return apimeta.BuildFlags(spec, mapping).Flags
+	return apimeta.BuildFlags(spec, mapping, contract.Help).Flags
 }
 
 func findCobraCommand(root *cobra.Command, cmdID string) (*cobra.Command, bool) {

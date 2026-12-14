@@ -49,10 +49,10 @@ func (e *Executor) Execute(ctx context.Context, request map[string]any) (*comman
 // NewModule converts a generated API descriptor into a command registry module.
 // The module keeps descriptor metadata available for schema/help generation and
 // builds the parser/executor pipeline only when invoked.
-func NewModule(desc APIDescriptor) command.Module {
+func NewModule(desc APIDescriptor) command.Def {
 	spec := desc.CommandSpec()
 	desc.Spec = spec
-	return command.Module{
+	return command.Def{
 		Descriptor: command.Descriptor{
 			Spec:   spec,
 			Groups: desc.Groups,

@@ -17,19 +17,19 @@ import (
 
 // Module returns the generated lookup contract with variadic IDs and text output.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("instance.lookup")
 	module := apicli.NewModule(api)
 	generated := module.Descriptor
-	module.Descriptor.Generated = &generated
-	module.Descriptor.Source = command.SourceMixedAPI
-	module.Descriptor.Spec.Use = "lookup <instance-id> [instance-id...]"
-	module.Descriptor.Spec.Args = []command.ArgSpec{{
+	module.Generated = &generated
+	module.Source = command.SourceMixedAPI
+	module.Spec.Use = "lookup <instance-id> [instance-id...]"
+	module.Spec.Args = []command.ArgSpec{{
 		Name: "instance-ids", Required: true, Repeatable: true,
 		Description: "Sandbox instance IDs to look up (1 to 100).",
 	}}
 	// INVALID_USAGE and MISSING_REQUIRED_ARG are derived, but they precede the
 	// lookup-specific codes in the published failure list.
-	module.Descriptor.Spec.Failures = []string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "INVALID_REQUEST_INPUT", "INTERNAL_ERROR"}
+	module.Spec.Failures = []string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "INVALID_REQUEST_INPUT", "INTERNAL_ERROR"}
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
 		builder := apicli.NewRequestBuilder(api)
 		executor := apicli.NewExecutor(api, deps.ControlPlane)

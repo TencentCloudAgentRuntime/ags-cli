@@ -4,10 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
-	"slices"
-	"sync"
 )
 
 // Help is the English help text model for generated Cloud API commands.
@@ -65,77 +62,16 @@ func ParseHelp(data []byte) (*Help, error) {
 	return h, nil
 }
 
-// GeneratedHelp returns the embedded generated help metadata.
-func GeneratedHelp() *Help {
-	var h Help
-	if len(generatedHelpJSON) == 0 {
-		return &Help{Commands: map[string]CommandHelp{}}
+// Input resolves the final usage from the selected disk contract. No generated
+// metadata participates in generation, including when a help entry is missing.
+func (h *Help) Input(id string, member Member, flag string) InputHelp {
+	field := h.Commands[id].Fields[member.Name]
+	input := field.Inputs[flag]
+	if input.Usage == "" {
+		input.Usage = field.Description
 	}
-	if err := json.Unmarshal(generatedHelpJSON, &h); err != nil {
-		return &Help{Commands: map[string]CommandHelp{}}
+	if input.Usage == "" {
+		input.Usage = stripTags(member.Document)
 	}
-	if h.Commands == nil {
-		h.Commands = map[string]CommandHelp{}
-	}
-	return &h
-}
-
-// The embedded help is fixed for the lifetime of a binary. Keep this private;
-// public accessors return copies so callers cannot mutate shared metadata.
-var embeddedHelp = sync.OnceValue(GeneratedHelp)
-
-// MigrationHintFor returns guidance for a removed command without registering it.
-func MigrationHintFor(commandID string) string {
-	return embeddedHelp().MigrationHints[commandID]
-}
-
-// CommandHelpFor returns help metadata for a generated command ID.
-func CommandHelpFor(commandID string) CommandHelp {
-	ch := embeddedHelp().Commands[commandID]
-	ch.Examples = slices.Clone(ch.Examples)
-	ch.Fields = maps.Clone(ch.Fields)
-	for name, field := range ch.Fields {
-		field.Inputs = maps.Clone(field.Inputs)
-		for flag, input := range field.Inputs {
-			field.Inputs[flag] = cloneInputHelp(input)
-		}
-		ch.Fields[name] = field
-	}
-	return ch
-}
-
-// FieldDescription returns generated field help or fallback when no help exists.
-func FieldDescription(commandID, fieldName, fallback string) string {
-	ch := embeddedHelp().Commands[commandID]
-	if fh, ok := ch.Fields[fieldName]; ok && fh.Description != "" {
-		return fh.Description
-	}
-	return fallback
-}
-
-// InputHelpFor returns generated input help or fallback when no help exists.
-func InputHelpFor(commandID, fieldName, flagName, fallback string) InputHelp {
-	ch := embeddedHelp().Commands[commandID]
-	if fh, ok := ch.Fields[fieldName]; ok {
-		if ih, ok := fh.Inputs[flagName]; ok {
-			if ih.Usage == "" {
-				ih.Usage = fh.Description
-			}
-			if ih.Usage == "" {
-				ih.Usage = fallback
-			}
-			return cloneInputHelp(ih)
-		}
-		if fh.Description != "" {
-			return InputHelp{Usage: fh.Description}
-		}
-	}
-	return InputHelp{Usage: fallback}
-}
-
-func cloneInputHelp(input InputHelp) InputHelp {
-	input.Fields = slices.Clone(input.Fields)
-	input.Examples = slices.Clone(input.Examples)
-	input.Values = slices.Clone(input.Values)
 	return input
 }

@@ -12,8 +12,8 @@ import (
 func NewModule(api apicli.APIDescriptor) command.Module {
 	module := apicli.NewModule(api)
 	generated := module.Descriptor
-	module.Descriptor.Generated = &generated
-	module.Descriptor.Source = command.SourceMixedAPI
+	module.Generated = &generated
+	module.Source = command.SourceMixedAPI
 	build := module.Build
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
 		runtime, err := build(deps)

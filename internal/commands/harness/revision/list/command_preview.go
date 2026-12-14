@@ -6,13 +6,14 @@ import (
 	"context"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
 
 // Module renders the revision history as a table.
 func Module() command.Module {
-	return harnesscli.Mixed(APIDescriptor(), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
+	return harnesscli.Mixed(apicli.DescriptorFor("harness.revision.list"), nil, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(req)
 		if err != nil {
 			return nil, err

@@ -14,7 +14,7 @@ import (
 
 // Module returns the generated delete operation with its asynchronous wait workflow.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("deployment.delete")
 	generatedSpec := api.CommandSpec()
 	spec := generatedSpec
 	spec.Flags = append(spec.Flags, resourcewait.Flag())

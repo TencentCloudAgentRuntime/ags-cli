@@ -1916,21 +1916,21 @@ func runModuleFailure(t *testing.T, module command.Module, deps command.Deps, re
 	}
 	runtime, err := module.Build(deps)
 	if err != nil {
-		t.Fatalf("%s: build module: %v", module.Descriptor.Spec.ID, err)
+		t.Fatalf("%s: build module: %v", module.Spec.ID, err)
 	}
 	if runtime.Handler == nil {
-		t.Fatalf("%s: module has no handler", module.Descriptor.Spec.ID)
+		t.Fatalf("%s: module has no handler", module.Spec.ID)
 	}
 	result, err := runtime.Handler.Run(context.Background(), req)
 	if err != nil {
 		classified := cli.ClassifyCLIError(err)
 		if classified == nil || classified.Failure == nil {
-			t.Fatalf("%s: error without a failure code: %v", module.Descriptor.Spec.ID, err)
+			t.Fatalf("%s: error without a failure code: %v", module.Spec.ID, err)
 		}
 		return classified.Failure.Code
 	}
 	if result == nil || result.Failure == nil {
-		t.Fatalf("%s: handler reported no failure", module.Descriptor.Spec.ID)
+		t.Fatalf("%s: handler reported no failure", module.Spec.ID)
 	}
 	return result.Failure.Code
 }

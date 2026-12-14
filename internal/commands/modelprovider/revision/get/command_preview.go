@@ -6,13 +6,14 @@ import (
 	"context"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
 
 // Module renders one model provider revision.
 func Module() command.Module {
-	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
+	return harnesscli.Mixed(apicli.DescriptorFor("model-provider.revision.get"), func(spec *command.Spec) {
 		spec.Failures = append(harnesscli.RevisionFailureCodes(), "INVALID_POSITIONAL_ARG")
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 		request, err := env.Builder.Build(req)

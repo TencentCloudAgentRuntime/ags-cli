@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -14,7 +15,7 @@ import (
 
 // Module wraps DeleteModelProvider with confirmation and a reference hint.
 func Module() command.Module {
-	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
+	return harnesscli.Mixed(apicli.DescriptorFor("model-provider.delete"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.YesFlag())
 		spec.Failures = []string{"CONFIRMATION_REQUIRED"}
 	}, func(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {

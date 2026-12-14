@@ -14,12 +14,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-// GroupsOf returns the leading groups of a generated descriptor, so workflows
-// register metadata identical to the generated commands under the same parent.
-func GroupsOf(api apicli.APIDescriptor, depth int) []command.GroupSpec {
-	return append([]command.GroupSpec(nil), api.Groups[:depth]...)
-}
-
 // Handler is a wrapper body with its builder, executor and API client ready.
 type Handler func(ctx context.Context, req command.Request, env Env) (*command.Result, error)
 

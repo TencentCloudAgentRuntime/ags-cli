@@ -15,7 +15,7 @@ import (
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID != "instance.mobile.adb" || !spec.SupportsJSON {
 		t.Fatalf("spec = %#v", spec)
 	}

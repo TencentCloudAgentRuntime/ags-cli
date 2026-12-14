@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -33,7 +33,7 @@ func Module() command.Module {
 		Output:       command.OutputSpec{DataType: "HarnessStatusData", Description: "Harness, live and latest revisions, draft drift and next command.", Effects: []string{"read:harness"}},
 	}
 	return command.Module{
-		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 1), Source: command.SourceWorkflow},
+		Descriptor: command.Descriptor{Spec: spec, Groups: apicli.GroupsFor("harness"), Source: command.SourceWorkflow},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			client, err := harnesscli.NewClient(deps, spec.ID)

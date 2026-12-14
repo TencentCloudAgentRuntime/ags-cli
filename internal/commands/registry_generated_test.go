@@ -77,12 +77,8 @@ func TestRegistryIncludesAllKnownCommandModules(t *testing.T) {
 		}
 	}
 	// The known stable set must remain, while each channel may add commands.
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, action := range catalog.Mapping.MappedActionNames() {
-		id := catalog.Mapping.Actions[action].Command
+	catalog := apimeta.Get()
+	for id := range catalog.CommandIDs() {
 		if _, ok := registry.Lookup(id); !ok {
 			t.Fatalf("registry missing mapped %s", id)
 		}
@@ -136,14 +132,14 @@ func TestDeploymentExamplesCoverOperationalScenarios(t *testing.T) {
 		if !ok {
 			t.Fatalf("registry missing %s", id)
 		}
-		examples := strings.Join(module.Descriptor.Spec.Examples, "\n")
+		examples := strings.Join(module.Spec.Examples, "\n")
 		for _, want := range required {
 			if !strings.Contains(examples, want) {
 				t.Errorf("%s examples missing %q:\n%s", id, want, examples)
 			}
 		}
 		seen := map[string]bool{}
-		for _, example := range module.Descriptor.Spec.Examples {
+		for _, example := range module.Spec.Examples {
 			invocation := primaryAgrInvocation(example)
 			if invocation == "" {
 				t.Errorf("%s example has no agr invocation:\n%s", id, example)
@@ -223,7 +219,7 @@ func TestDeploymentConfigurationHelpDocumentsFieldsAndDefaults(t *testing.T) {
 			t.Fatalf("registry missing %s", commandID)
 		}
 		for flagName, required := range flagWants {
-			flag, ok := findFlag(module.Descriptor.Spec.Flags, flagName)
+			flag, ok := findFlag(module.Spec.Flags, flagName)
 			if !ok {
 				t.Errorf("%s missing --%s", commandID, flagName)
 				continue
@@ -252,7 +248,7 @@ func TestDeploymentConfigurationHelpDocumentsFieldsAndDefaults(t *testing.T) {
 	if !ok {
 		t.Fatal("registry missing deployment.create")
 	}
-	affinity, ok := findFlag(module.Descriptor.Spec.Flags, "affinity-configuration")
+	affinity, ok := findFlag(module.Spec.Flags, "affinity-configuration")
 	if !ok {
 		t.Fatal("deployment.create missing --affinity-configuration")
 	}
@@ -291,11 +287,11 @@ func TestDeploymentConfigurationFlagsPreserveTaskOrder(t *testing.T) {
 		if !ok {
 			t.Fatalf("registry missing %s", commandID)
 		}
-		if !module.Descriptor.Spec.PreserveFlagOrder {
+		if !module.Spec.PreserveFlagOrder {
 			t.Errorf("%s must preserve declared flag order", commandID)
 		}
 		var got []string
-		for _, flag := range module.Descriptor.Spec.Flags {
+		for _, flag := range module.Spec.Flags {
 			got = append(got, flag.Name)
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -342,19 +338,19 @@ func TestWaitFlagScope(t *testing.T) {
 		if !ok {
 			t.Fatalf("registry missing %s", id)
 		}
-		flag, ok := findFlag(module.Descriptor.Spec.Flags, "wait")
+		flag, ok := findFlag(module.Spec.Flags, "wait")
 		if !ok || flag.Type != command.FlagBool || !flag.Workflow {
 			t.Errorf("%s --wait = %#v, present = %v", id, flag, ok)
 		}
-		if module.Descriptor.Generated != nil {
-			if flag, ok := findFlag(module.Descriptor.Generated.Spec.Flags, "wait"); ok {
+		if module.Generated != nil {
+			if flag, ok := findFlag(module.Generated.Spec.Flags, "wait"); ok {
 				t.Errorf("%s generated API snapshot unexpectedly includes workflow --wait: %#v", id, flag)
 			}
 		}
 	}
 	for _, id := range []string{"instance.list", "tool.list"} {
 		module, _ := registry.Lookup(id)
-		if flag, ok := findFlag(module.Descriptor.Spec.Flags, "wait"); ok {
+		if flag, ok := findFlag(module.Spec.Flags, "wait"); ok {
 			t.Errorf("%s unexpectedly exposes --wait: %#v", id, flag)
 		}
 	}

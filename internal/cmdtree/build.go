@@ -103,9 +103,9 @@ func addGroup(root *cobra.Command, nodes map[string]*cobra.Command, siblings map
 }
 
 func addModule(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, module command.Module, deps command.Deps, opts Options) error {
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	parentPath := spec.Path[:len(spec.Path)-1]
-	parent, err := ensureParent(root, nodes, siblings, parentPath, module.Descriptor.Groups, opts)
+	parent, err := ensureParent(root, nodes, siblings, parentPath, module.Groups, opts)
 	if err != nil {
 		return err
 	}
@@ -214,13 +214,13 @@ func validateDescriptor(desc command.Descriptor) error {
 // hand-built group while still sharing cmdtree's validation, flag wiring,
 // request normalization, rendering, and exit-code propagation.
 func BuildModuleCommand(module command.Module, deps command.Deps) (*cobra.Command, error) {
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if err := validateDescriptor(module.Descriptor); err != nil {
 		return nil, err
 	}
 	use := defaultString(spec.Use, spec.Path[len(spec.Path)-1])
 	long, examples := commandHelpText(spec)
-	annotations := map[string]string{"agr.command.id": spec.ID, "agr.command.source": module.Descriptor.Source}
+	annotations := map[string]string{"agr.command.id": spec.ID, "agr.command.source": module.Source}
 	if spec.SupportsNDJSON {
 		annotations[NDJSONAnnotation] = "true"
 	}

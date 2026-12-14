@@ -7,20 +7,24 @@ import (
 	"io"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
-// Module is the concrete command unit registered by generated and hand-written
+// Def is the concrete command unit registered by generated and hand-written
 // command packages. Descriptor is metadata-only and can be inspected without
 // credentials or config; Build receives runtime dependencies only when Cobra
 // executes the command.
-type Module struct {
-	Descriptor Descriptor
-	Build      func(Deps) (Runtime, error)
+type Def struct {
+	Descriptor
+	Build func(Deps) (Runtime, error)
 }
+
+// Module keeps handwritten command factories source-compatible during migration.
+type Module = Def
 
 // Descriptor is safe to read without config, credentials, SDK clients, or
 // dataplane clients. API holds descriptor data owned by packages such as apicli.
@@ -94,30 +98,10 @@ type Spec struct {
 	RequestPropertyEnums map[string][]string
 }
 
-// GroupSpec describes an intermediate command group in the command tree.
-type GroupSpec struct {
-	Path     []string
-	Use      string
-	Short    string
-	Long     string
-	Aliases  []string
-	Examples []string
-}
-
-// ArgSpec describes one positional argument accepted by a command.
-type ArgSpec struct {
-	Name        string
-	Description string
-	Required    bool
-	Repeatable  bool
-	// AfterDash marks a positional forwarded after "--". Cobra's positional
-	// validator only sees pre-dash slots; the command handler validates the
-	// forwarded tail itself and reports a separator-specific failure code.
-	AfterDash bool
-}
-
-// FlagType identifies the supported flag value kinds for generated wiring.
-type FlagType string
+// These value types are shared with the static API bindings.
+type GroupSpec = apimeta.GroupSpec
+type ArgSpec = apimeta.ArgSpec
+type FlagType = apimeta.FlagType
 
 const (
 	// FlagString represents a single string flag.

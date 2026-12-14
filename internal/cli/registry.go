@@ -29,7 +29,7 @@ func buildCLIRegistryCommand(module command.Module, _ command.Deps) (*cobra.Comm
 	if err != nil {
 		return nil, err
 	}
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	baseArgs := cmd.Args
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
 		if generateSkeleton && supportsSkeleton(spec.ID) {

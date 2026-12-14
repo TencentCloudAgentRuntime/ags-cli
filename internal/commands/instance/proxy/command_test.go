@@ -14,7 +14,7 @@ import (
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID != "instance.proxy" || len(spec.Args) != 2 || spec.Flags[0].Name != "address" {
 		t.Fatalf("spec = %#v", spec)
 	}

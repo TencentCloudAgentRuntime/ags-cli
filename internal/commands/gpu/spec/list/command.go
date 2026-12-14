@@ -3,6 +3,7 @@ package list
 import (
 	"cmp"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/gpu"
@@ -11,7 +12,7 @@ import (
 
 // Module lists GPU specifications and the number of machines available for purchase.
 func Module() command.Module {
-	return gpu.ListModule(APIDescriptor(), "GPUResourceSpecSet", "No GPU specifications found",
+	return gpu.ListModule(apicli.DescriptorFor("gpu.spec.list"), "GPUResourceSpecSet", "No GPU specifications found",
 		[]string{"GPU TYPE", "CPU CORES", "HOST MEMORY (GiB)", "GPUS/MACHINE", "TOTAL GPU MEMORY (GiB)", "PURCHASABLE MACHINES"},
 		func(item apivalue.Object) []string {
 			return []string{

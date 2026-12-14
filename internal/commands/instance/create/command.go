@@ -17,7 +17,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("instance.create")
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
 	for i := range spec.Flags {

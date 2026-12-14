@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -20,9 +21,9 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 }
 
 func TestGeneratedModuleBuildsListAPIKeysRequest(t *testing.T) {
-	module := GeneratedModule()
-	if len(module.Descriptor.Spec.Flags) != 0 {
-		t.Fatalf("apikey.list should not expose --request: %#v", module.Descriptor.Spec.Flags)
+	module := apicli.NewModule(apicli.DescriptorFor("apikey.list"))
+	if len(module.Spec.Flags) != 0 {
+		t.Fatalf("apikey.list should not expose --request: %#v", module.Spec.Flags)
 	}
 	cp := &fakeControlPlane{}
 	runtime, err := module.Build(command.Deps{ControlPlane: cp})

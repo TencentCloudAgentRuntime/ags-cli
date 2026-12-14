@@ -24,15 +24,15 @@ type fakeControlPlane struct {
 
 func TestModuleExposesWorkflowWaitWithoutChangingGeneratedDescriptor(t *testing.T) {
 	module := Module()
-	if !slices.ContainsFunc(module.Descriptor.Spec.Flags, func(flag command.FlagSpec) bool {
+	if !slices.ContainsFunc(module.Spec.Flags, func(flag command.FlagSpec) bool {
 		return flag.Name == "wait"
 	}) {
 		t.Fatalf("tool.delete must expose workflow --wait")
 	}
-	if module.Descriptor.Generated == nil {
+	if module.Generated == nil {
 		t.Fatal("mixed module missing generated descriptor")
 	}
-	if slices.ContainsFunc(module.Descriptor.Generated.Spec.Flags, func(flag command.FlagSpec) bool {
+	if slices.ContainsFunc(module.Generated.Spec.Flags, func(flag command.FlagSpec) bool {
 		return flag.Name == "wait"
 	}) {
 		t.Fatalf("generated API descriptor must not include workflow --wait")

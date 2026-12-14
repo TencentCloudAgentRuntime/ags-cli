@@ -16,7 +16,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("tool.update")
 	generatedSpec := api.CommandSpec()
 	spec := generatedSpec
 	waitFlag := resourcewait.Flag()

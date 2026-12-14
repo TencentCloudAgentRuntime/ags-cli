@@ -12,6 +12,12 @@ import (
 // service validators; null remains compatible with SDK pointer fields.
 func (s *Spec) ValidateRequest(action string, payload map[string]any) error {
 	a, ok := s.Actions[action]
+	return validateRequest(s.Object, action, a.Input, ok, payload)
+}
+
+type objectLookup func(string) *Object
+
+func validateRequest(s objectLookup, action, request string, ok bool, payload map[string]any) error {
 	if !ok {
 		return fmt.Errorf("action %s is absent from the current contract", action)
 	}
@@ -25,10 +31,10 @@ func (s *Spec) ValidateRequest(action string, payload map[string]any) error {
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	return s.validateValue("object", a.Input, value, action)
+	return s.validateValue("object", request, value, action)
 }
 
-func (s *Spec) validateValue(kind, member string, value any, path string) error {
+func (s objectLookup) validateValue(kind, member string, value any, path string) error {
 	if value == nil {
 		return nil
 	}
@@ -49,7 +55,7 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 		if !ok {
 			return bad()
 		}
-		schema := s.Object(member)
+		schema := s(member)
 		if schema == nil {
 			return fmt.Errorf("%s: unknown object %s", path, member)
 		}
@@ -74,7 +80,7 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 			return bad()
 		}
 		childKind := member
-		if s.Object(member) != nil {
+		if s(member) != nil {
 			childKind = "object"
 		}
 		for i, v := range values {

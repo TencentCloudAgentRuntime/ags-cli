@@ -23,7 +23,7 @@ import (
 // Module retains generated request metadata and lossless execution, adding
 // query validation and a mode-aware text presentation of the same wire data.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("event.list")
 	spec := api.CommandSpec()
 	return command.Module{
 		Descriptor: command.Descriptor{
@@ -73,11 +73,8 @@ func invalidQuery(field, problem string) error {
 // identical semantics. Only the service clock decides the rolling retention
 // boundary and defaults; omitted members stay omitted on the wire.
 func validateQuery(request map[string]any) error {
-	catalog, err := apimeta.Get()
-	if err != nil {
-		return err
-	}
-	if err := catalog.Spec.ValidateRequest("DescribeEventCenterEvents", request); err != nil {
+	catalog := apimeta.Get()
+	if err := catalog.ValidateRequest("DescribeEventCenterEvents", request); err != nil {
 		return invalidQuery("request", err.Error())
 	}
 	query, err := apivalue.Decode(request)

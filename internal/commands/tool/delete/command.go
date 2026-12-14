@@ -31,7 +31,7 @@ func (s Summary) Data() map[string]any {
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("tool.delete")
 	generatedSpec := api.CommandSpec()
 	spec := generatedSpec
 	spec.Use = "delete <tool-id> [tool-id...]"

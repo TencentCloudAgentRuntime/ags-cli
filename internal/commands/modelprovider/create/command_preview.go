@@ -6,13 +6,14 @@ import (
 	"context"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 )
 
 // Module wraps CreateModelProvider with source and model shortcuts.
 func Module() command.Module {
-	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
+	return harnesscli.Mixed(apicli.DescriptorFor("model-provider.create"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.ProviderFlags(false)...)
 		spec.Flags = append(spec.Flags, harnesscli.DryRunFlag())
 		// The surface codes are listed first so their published order stays

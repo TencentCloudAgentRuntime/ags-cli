@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
@@ -38,20 +39,17 @@ func positionalRequest(ids ...string) command.Request {
 }
 
 func TestLookupUsesPublishedContract(t *testing.T) {
-	api := APIDescriptor()
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	action, ok := catalog.Spec.Actions["DescribeSandboxInstances"]
-	if !ok || api.API.Action != action.Name || api.API.RequestType != action.Input || api.API.ResponseType != action.Output {
+	api := apicli.DescriptorFor("instance.lookup")
+	catalog := apimeta.Get()
+	action, ok := catalog.Action("DescribeSandboxInstances")
+	if !ok || api.API.Action != action.Action || api.API.RequestType != action.Request || api.API.ResponseType != action.Response {
 		t.Fatalf("lookup API identity differs from published contract: %+v", api.API)
 	}
 	fields := map[string]bool{}
 	for _, field := range api.Fields {
 		fields[field.Name] = true
 	}
-	for _, member := range catalog.Spec.Object(action.Input).Members {
+	for member := range catalog.Members(action.Request) {
 		if !member.Disabled && !fields[member.Name] {
 			t.Errorf("lookup omits published field %s", member.Name)
 		}
@@ -61,7 +59,7 @@ func TestLookupUsesPublishedContract(t *testing.T) {
 		t.Errorf("lookup has unknown fields: %v", fields)
 	}
 	module := Module()
-	if module.Descriptor.Generated == nil || module.Descriptor.Source != command.SourceMixedAPI || !module.Descriptor.Spec.Args[0].Repeatable {
+	if module.Generated == nil || module.Source != command.SourceMixedAPI || !module.Spec.Args[0].Repeatable {
 		t.Fatal("lookup lost its generated contract or variadic positional IDs")
 	}
 }

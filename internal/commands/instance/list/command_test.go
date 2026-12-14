@@ -348,7 +348,7 @@ func TestListAllInstancesOrdersConcurrentPagesAndKeepsMetadata(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const total = 550
 		cp := &fakeMixedControlPlane{responsesByOffset: instancePages(total, total)}
-		executor := apicli.NewExecutor(APIDescriptor(), cp)
+		executor := apicli.NewExecutor(apicli.DescriptorFor("instance.list"), cp)
 		withMetadata := instanceListExecutorFunc(func(ctx context.Context, req map[string]any) (*command.Result, error) {
 			result, err := executor.Execute(ctx, req)
 			if err != nil {

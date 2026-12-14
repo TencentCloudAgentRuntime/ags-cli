@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -21,7 +22,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 
 func TestGeneratedModuleBuildsResumeInstanceRequest(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := GeneratedModule().Build(command.Deps{ControlPlane: cp})
+	runtime, err := apicli.NewModule(apicli.DescriptorFor("instance.resume")).Build(command.Deps{ControlPlane: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}

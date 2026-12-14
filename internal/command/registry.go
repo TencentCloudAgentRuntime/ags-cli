@@ -12,7 +12,7 @@ import (
 // It is deliberately metadata-first: callers can enumerate descriptors to build
 // help, schemas, and diagnostics without constructing runtime clients.
 type Registry struct {
-	modulesByID    map[string]Module
+	modulesByID    map[string]Def
 	moduleOrder    []string
 	pathsByKey     map[string]string
 	groupsByPath   map[string]GroupSpec
@@ -22,7 +22,7 @@ type Registry struct {
 // NewRegistry creates an empty command registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		modulesByID:  map[string]Module{},
+		modulesByID:  map[string]Def{},
 		pathsByKey:   map[string]string{},
 		groupsByPath: map[string]GroupSpec{},
 	}
@@ -31,11 +31,11 @@ func NewRegistry() *Registry {
 // Register adds a command module after validating its ID, path, build hook, and
 // path uniqueness. Group metadata embedded in the module is registered before
 // the module so cmdtree can later attach it deterministically.
-func (r *Registry) Register(module Module) error {
+func (r *Registry) Register(module Def) error {
 	if r == nil {
 		return fmt.Errorf("command registry is nil")
 	}
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID == "" {
 		return fmt.Errorf("command module missing spec id")
 	}
@@ -52,7 +52,7 @@ func (r *Registry) Register(module Module) error {
 	if existingID, exists := r.pathsByKey[pathKey]; exists {
 		return fmt.Errorf("duplicate command path %q for %q and %q", pathKey, existingID, spec.ID)
 	}
-	for _, g := range module.Descriptor.Groups {
+	for _, g := range module.Groups {
 		if err := r.RegisterGroup(g); err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func (r *Registry) Register(module Module) error {
 }
 
 // MustRegister adds a module and panics if the module is invalid.
-func (r *Registry) MustRegister(module Module) {
+func (r *Registry) MustRegister(module Def) {
 	if err := r.Register(module); err != nil {
 		panic(err)
 	}
@@ -93,20 +93,20 @@ func (r *Registry) RegisterGroup(group GroupSpec) error {
 }
 
 // Lookup returns the module registered for id.
-func (r *Registry) Lookup(id string) (Module, bool) {
+func (r *Registry) Lookup(id string) (Def, bool) {
 	if r == nil {
-		return Module{}, false
+		return Def{}, false
 	}
 	m, ok := r.modulesByID[id]
 	return m, ok
 }
 
 // Modules returns registered command modules in registration order.
-func (r *Registry) Modules() []Module {
+func (r *Registry) Modules() []Def {
 	if r == nil {
 		return nil
 	}
-	out := make([]Module, 0, len(r.moduleOrder))
+	out := make([]Def, 0, len(r.moduleOrder))
 	for _, id := range r.moduleOrder {
 		out = append(out, r.modulesByID[id])
 	}
@@ -114,7 +114,7 @@ func (r *Registry) Modules() []Module {
 }
 
 // Descriptors returns metadata-only command descriptions in registration order.
-// It does not call Module.Build and does not require runtime dependencies.
+// It does not call Def.Build and does not require runtime dependencies.
 func (r *Registry) Descriptors() []Descriptor {
 	if r == nil {
 		return nil

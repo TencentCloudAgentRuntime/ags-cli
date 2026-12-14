@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -20,7 +21,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 }
 
 func TestGeneratedModuleBuildsDeleteAPIKeyRequest(t *testing.T) {
-	module := GeneratedModule()
+	module := apicli.NewModule(apicli.DescriptorFor("apikey.delete"))
 	cp := &fakeControlPlane{}
 	runtime, err := module.Build(command.Deps{ControlPlane: cp})
 	if err != nil {

@@ -12,11 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	createsnapshot "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/create"
-	deletesnapshot "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/delete"
-	listsnapshots "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/list"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -44,7 +43,7 @@ func stringFlag(value string) command.FlagValue {
 
 func snapshotRuntime(t *testing.T, module command.Module, cp *snapshotControlPlane) command.Runtime {
 	t.Helper()
-	if module.Descriptor.Source != command.SourceMixedAPI || module.Descriptor.Generated == nil || module.Descriptor.API == nil {
+	if module.Source != command.SourceMixedAPI || module.Generated == nil || module.API == nil {
 		t.Fatal("snapshot module lost its generated API identity")
 	}
 	runtime, err := module.Build(command.Deps{ControlPlane: cp})
@@ -82,7 +81,7 @@ func TestCreateSnapshotPreservesInputTransportsAndResponse(t *testing.T) {
 				"Status": "ACTIVE", "FutureField": map[string]any{"Value": "preserved"},
 			}, "RequestId": "req-test"}
 			cp := &snapshotControlPlane{response: response}
-			runtime := snapshotRuntime(t, createsnapshot.GeneratedModule(), cp)
+			runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), cp)
 			result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: tc.flags, Stdin: strings.NewReader(tc.stdin)})
 			if err != nil {
 				t.Fatal(err)
@@ -110,7 +109,7 @@ func TestCreateSnapshotPreservesInputTransportsAndResponse(t *testing.T) {
 
 func TestCreateSnapshotDoesNotInjectMemoryDefault(t *testing.T) {
 	cp := &snapshotControlPlane{response: map[string]any{"Snapshot": map[string]any{"SnapshotId": "snapshot-test"}}}
-	runtime := snapshotRuntime(t, createsnapshot.GeneratedModule(), cp)
+	runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), cp)
 	_, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
 		"instance-id": stringFlag("ssi-source"),
 		"memory":      {Type: command.FlagBool, Bool: false},
@@ -129,8 +128,8 @@ func TestSnapshotJSONFieldsSupportFileAndStdin(t *testing.T) {
 		module                  command.Module
 		response                map[string]any
 	}{
-		{"tags", "Tags", `[{"Key":"env","Value":"test"}]`, createsnapshot.GeneratedModule(), map[string]any{"Snapshot": map[string]any{"SnapshotId": "snapshot-test"}}},
-		{"filters", "Filters", `[{"Name":"status","Values":["ACTIVE"]}]`, listsnapshots.GeneratedModule(), map[string]any{"SnapshotSet": []any{}}},
+		{"tags", "Tags", `[{"Key":"env","Value":"test"}]`, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), map[string]any{"Snapshot": map[string]any{"SnapshotId": "snapshot-test"}}},
+		{"filters", "Filters", `[{"Name":"status","Values":["ACTIVE"]}]`, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.list")), map[string]any{"SnapshotSet": []any{}}},
 	} {
 		file := filepath.Join(t.TempDir(), "field.json")
 		if err := os.WriteFile(file, []byte(field.payload), 0o600); err != nil {
@@ -176,7 +175,7 @@ func TestSnapshotJSONFieldsSupportFileAndStdin(t *testing.T) {
 func TestCreateSnapshotRejectsMissingResponseIdentity(t *testing.T) {
 	for _, response := range []any{nil, map[string]any{}, map[string]any{"Snapshot": nil}, map[string]any{"Snapshot": map[string]any{}}, map[string]any{"Snapshot": "invalid"}} {
 		cp := &snapshotControlPlane{response: response}
-		runtime := snapshotRuntime(t, createsnapshot.GeneratedModule(), cp)
+		runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), cp)
 		result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{"instance-id": stringFlag("ssi-source")}})
 		if err == nil || result != nil {
 			t.Fatalf("malformed response succeeded: response=%#v result=%#v err=%v", response, result, err)
@@ -195,7 +194,7 @@ func TestDeleteSnapshotSupportsPositionalAndRawRequest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			response := map[string]any{"RequestId": "req-delete"}
 			cp := &snapshotControlPlane{response: response}
-			runtime := snapshotRuntime(t, deletesnapshot.GeneratedModule(), cp)
+			runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.delete")), cp)
 			result, err := runtime.Handler.Run(t.Context(), tc.req)
 			if err != nil {
 				t.Fatal(err)
@@ -240,7 +239,7 @@ func TestDeleteSnapshotConfirmation(t *testing.T) {
 				ios.SetStdinTTY(tc.tty)
 				stdin.WriteString(tc.answer)
 				cp := &snapshotControlPlane{response: map[string]any{"RequestId": "req-delete"}}
-				runtime, err := deletesnapshot.GeneratedModule().Build(command.Deps{Globals: command.Globals{NonInteractive: tc.nonInteractive}, ControlPlane: cp, IO: ios})
+				runtime, err := snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.delete")).Build(command.Deps{Globals: command.Globals{NonInteractive: tc.nonInteractive}, ControlPlane: cp, IO: ios})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -294,13 +293,13 @@ func TestSnapshotInvalidInputDoesNotCallAPI(t *testing.T) {
 		module command.Module
 		req    command.Request
 	}{
-		{"delete-missing-id", deletesnapshot.GeneratedModule(), command.Request{}},
-		{"delete-empty-request", deletesnapshot.GeneratedModule(), command.Request{Flags: map[string]command.FlagValue{"request": stringFlag(`{}`)}}},
-		{"delete-conflicting-id", deletesnapshot.GeneratedModule(), command.Request{
+		{"delete-missing-id", snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.delete")), command.Request{}},
+		{"delete-empty-request", snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.delete")), command.Request{Flags: map[string]command.FlagValue{"request": stringFlag(`{}`)}}},
+		{"delete-conflicting-id", snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.delete")), command.Request{
 			ArgValues: map[string]string{"snapshot-id": "snapshot-one"},
 			Flags:     map[string]command.FlagValue{"request": stringFlag(`{"SnapshotId":"snapshot-two"}`)},
 		}},
-		{"create-mixed-request", createsnapshot.GeneratedModule(), command.Request{Flags: map[string]command.FlagValue{
+		{"create-mixed-request", snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), command.Request{Flags: map[string]command.FlagValue{
 			"request": stringFlag(`{"InstanceId":"ssi-source"}`), "memory": {Type: command.FlagBool, Changed: true, Bool: false},
 		}}},
 	} {
@@ -329,7 +328,7 @@ func TestListSnapshotsPreservesPaginationAndResponse(t *testing.T) {
 		"TotalCount":  json.Number("2"), "NextToken": "next-page", "RequestId": "req-list", "FutureField": "preserved",
 	}
 	cp := &snapshotControlPlane{response: response}
-	runtime := snapshotRuntime(t, listsnapshots.GeneratedModule(), cp)
+	runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.list")), cp)
 	result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
 		"next-token": stringFlag("previous-page"), "max-results": {Type: command.FlagInt, Changed: true, Int: 20},
 	}})
@@ -351,7 +350,7 @@ func TestListSnapshotsPreservesPaginationAndResponse(t *testing.T) {
 func TestListSnapshotsRejectsMalformedMembers(t *testing.T) {
 	for _, value := range []any{"invalid", map[string]any{}, []any{"invalid"}, []any{nil}} {
 		cp := &snapshotControlPlane{response: map[string]any{"SnapshotSet": value}}
-		runtime := snapshotRuntime(t, listsnapshots.GeneratedModule(), cp)
+		runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.list")), cp)
 		result, err := runtime.Handler.Run(t.Context(), command.Request{})
 		if err == nil || result != nil {
 			t.Fatalf("malformed SnapshotSet succeeded: value=%#v result=%#v err=%v", value, result, err)
@@ -411,7 +410,7 @@ func TestSnapshotPaginationMatchesServiceModes(t *testing.T) {
 					}
 				}
 				cp := &snapshotControlPlane{response: map[string]any{"SnapshotSet": []any{}, "TotalCount": 0}}
-				runtime := snapshotRuntime(t, listsnapshots.GeneratedModule(), cp)
+				runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.list")), cp)
 				result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: flags})
 				if tc.valid {
 					if err != nil || result == nil || cp.calls != 1 {
@@ -455,7 +454,7 @@ func TestSnapshotPaginationJSONIntegerBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cp := &snapshotControlPlane{response: map[string]any{"SnapshotSet": []any{}}}
-			runtime := snapshotRuntime(t, listsnapshots.GeneratedModule(), cp)
+			runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.list")), cp)
 			result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
 				"request": stringFlag(tc.payload),
 			}})
@@ -480,7 +479,7 @@ func TestSnapshotPaginationJSONIntegerBounds(t *testing.T) {
 func TestSnapshotPreservesAPIErrorsWithoutRetry(t *testing.T) {
 	cause := errors.New("snapshot rejected")
 	cp := &snapshotControlPlane{err: cause}
-	runtime := snapshotRuntime(t, createsnapshot.GeneratedModule(), cp)
+	runtime := snapshotRuntime(t, snapshot.NewModule(apicli.DescriptorFor("instance.snapshot.create")), cp)
 	result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{"instance-id": stringFlag("ssi-source")}})
 	if !errors.Is(err, cause) || result != nil || cp.calls != 1 {
 		t.Fatalf("calls=%d result=%#v err=%v", cp.calls, result, err)

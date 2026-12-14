@@ -26,7 +26,8 @@ func TestWorkflowRequestContracts(t *testing.T) {
 		"AcquireOAuth2AccessToken":           `{"WorkloadIdentityToken":"token","CredentialProviderId":"agc-1","OAuth2Flow":"AUTHORIZATION_CODE","Scopes":["read:user"],"OAuth2ReturnUrl":"https://example.com/callback","CustomState":"state","CustomParameters":[{"Key":"prompt","Value":"consent"}],"ForceAuthentication":true,"SessionUri":"urn:example:session"}`,
 		"CompleteOAuth2AccessTokenAuth":      `{"SessionUri":"urn:example:session","UserId":"user-1"}`,
 	}
-	for action := range spec.Actions {
+	for a := range spec.Actions() {
+		action := a.Action
 		if _, ok := payloads[action]; !ok {
 			t.Errorf("no request fixture for %s", action)
 		}
@@ -40,8 +41,9 @@ func TestWorkflowRequestContracts(t *testing.T) {
 			if err := spec.ValidateRequest(action, payload); err != nil {
 				t.Fatalf("valid request: %v", err)
 			}
-			response := spec.Object(spec.Actions[action].Output)
-			if response == nil || response.Type != "object" || len(response.Members) != 0 {
+			a, _ := spec.Action(action)
+			response := a.Response
+			if response != action+"Response" || spec.HasObject(response) {
 				t.Fatalf("response should remain an open object, got %+v", response)
 			}
 
@@ -72,12 +74,10 @@ func assertWorkflowUnknownField(t *testing.T, err error, path string) {
 }
 
 func TestWorkflowActionsAreDisjointFromOfficialActions(t *testing.T) {
-	catalog, err := Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for action := range WorkflowSpec().Actions {
-		if _, ok := catalog.Spec.Actions[action]; ok {
+	catalog := Get()
+	for a := range WorkflowSpec().Actions() {
+		action := a.Action
+		if _, ok := catalog.Action(action); ok {
 			t.Errorf("%s is now official; remove its workflow-only contract", action)
 		}
 	}

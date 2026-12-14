@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/revision/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -41,7 +41,7 @@ func Module() command.Module {
 		Failures: []string{"INVALID_REVISION_REF", "REVISION_NOT_FOUND"},
 	}
 	return command.Module{
-		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.GroupsOf(get.APIDescriptor(), 2), Source: command.SourceWorkflow},
+		Descriptor: command.Descriptor{Spec: spec, Groups: apicli.GroupsFor("harness", "revision"), Source: command.SourceWorkflow},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			client, err := harnesscli.NewClient(deps, spec.ID)

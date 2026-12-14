@@ -45,10 +45,7 @@ func signedServer(t *testing.T, handler http.HandlerFunc) {
 // Presence constraints are enforced by commands and the backend. Populate the
 // required members here so the test also covers their wire types.
 func TestEveryActionUsesSignedJSON(t *testing.T) {
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := apimeta.Get()
 	var calls atomic.Int32
 	signedServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -66,10 +63,11 @@ func TestEveryActionUsesSignedJSON(t *testing.T) {
 		fmt.Fprintf(w, `{"Response":{"Action":%q,"Sent":%s,"RequestId":"req-test","Instance":{"InstanceId":"ins-test","AuthMode":"NONE"},"Extension":9223372036854775808,"Null":null,"Empty":[]}}`, r.Header.Get("X-TC-Action"), body)
 	})
 	sdk := &SDK{}
-	for _, spec := range []*apimeta.Spec{catalog.Spec, apimeta.WorkflowSpec()} {
-		for action, a := range spec.Actions {
+	for _, spec := range []*apimeta.Catalog{catalog, apimeta.WorkflowSpec()} {
+		for a := range spec.Actions() {
+			action := a.Action
 			t.Run(action, func(t *testing.T) {
-				request := requiredMembers(t, spec, a.Input)
+				request := requiredMembers(t, spec, a.Request)
 				before := calls.Load()
 				var response apivalue.Object
 				response, err := sdk.Call(t.Context(), action, request)
@@ -80,7 +78,7 @@ func TestEveryActionUsesSignedJSON(t *testing.T) {
 					t.Fatalf("calls=%d, response=%v, request=%v", calls.Load()-before, response, request)
 				}
 				_, hasID := response["RequestId"]
-				if hasID != (spec == catalog.Spec) || (hasID && response.String("RequestId") != "req-test") {
+				if hasID != (spec == catalog) || (hasID && response.String("RequestId") != "req-test") {
 					t.Fatalf("wrong request ID policy: %v", response)
 				}
 				if value, ok := response["Null"]; !ok || value != nil || response["Extension"] != json.Number("9223372036854775808") || renderJSON(response["Empty"]) != "[]" {
@@ -91,10 +89,10 @@ func TestEveryActionUsesSignedJSON(t *testing.T) {
 	}
 }
 
-func requiredMembers(t *testing.T, spec *apimeta.Spec, name string) map[string]any {
+func requiredMembers(t *testing.T, spec *apimeta.Catalog, name string) map[string]any {
 	t.Helper()
 	request := map[string]any{}
-	for _, f := range spec.Object(name).Members {
+	for f := range spec.Members(name) {
 		if f.Disabled || !f.Required {
 			continue
 		}

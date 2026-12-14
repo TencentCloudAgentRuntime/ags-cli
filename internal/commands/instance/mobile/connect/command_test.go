@@ -16,8 +16,8 @@ import (
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
-	if spec.ID != "instance.mobile.connect" || len(module.Descriptor.Groups) != 2 || !spec.SupportsJSON {
+	spec := module.Spec
+	if spec.ID != "instance.mobile.connect" || len(module.Groups) != 2 || !spec.SupportsJSON {
 		t.Fatalf("descriptor = %#v", module.Descriptor)
 	}
 }

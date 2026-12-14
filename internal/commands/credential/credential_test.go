@@ -389,7 +389,7 @@ func TestCredentialObjectArrayFlags(t *testing.T) {
 			{"empty strings", fmt.Sprintf(`[{%q:%q,"Value":""},{%q:"","Value":"v"}]`, tc.fieldKey, tc.sample, tc.fieldKey),
 				[]map[string]string{{tc.fieldKey: tc.sample, "Value": ""}, {tc.fieldKey: "", "Value": "v"}}},
 		} {
-			t.Run(tc.module.Descriptor.Spec.ID+"/"+input.name, func(t *testing.T) {
+			t.Run(tc.module.Spec.ID+"/"+input.name, func(t *testing.T) {
 				fake := &fakeCP{}
 				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
 				if err != nil {
@@ -437,7 +437,7 @@ func TestCredentialRejectsExplicitBlankFlagsBeforeCallingAPI(t *testing.T) {
 		{credoauth2complete.Module(), "user-id"},
 	} {
 		for _, input := range []struct{ name, value string }{{"empty", ""}, {"spaces", "   "}} {
-			t.Run(tc.module.Descriptor.Spec.ID+"/"+tc.flag+"/"+input.name, func(t *testing.T) {
+			t.Run(tc.module.Spec.ID+"/"+tc.flag+"/"+input.name, func(t *testing.T) {
 				fake := &fakeCP{}
 				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
 				if err != nil {

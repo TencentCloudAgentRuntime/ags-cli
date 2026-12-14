@@ -158,26 +158,10 @@ func ParseError(commandName string, err error) error {
 
 // Conflict returns a description when --request is combined with generated flags.
 func Conflict(cmd *cobra.Command, commandID string) string {
-	cat, err := apimeta.Get()
-	if err != nil {
-		return ""
-	}
-	flags := apimeta.BuildFlags(cat.Spec, cat.Mapping).Flags
 	conflicting := map[string]bool{}
-	for _, f := range flags {
-		if f.Command != commandID {
-			continue
-		}
-		if f.Positional {
-			continue
-		}
-		if cmd.Flags().Changed(f.Flag) {
-			conflicting["--"+f.Flag] = true
-		}
-		for _, alias := range f.Aliases {
-			if cmd.Flags().Changed(alias) {
-				conflicting["--"+alias] = true
-			}
+	for name := range apimeta.Get().FlagNames(commandID) {
+		if cmd.Flags().Changed(name) {
+			conflicting["--"+name] = true
 		}
 	}
 	if len(conflicting) == 0 {
@@ -200,54 +184,14 @@ func ConflictDetail(cmd *cobra.Command, commandID string) string {
 	return fmt.Sprintf("--request cannot be combined with %s", c)
 }
 
-// SchemaForCommand looks up the mapped API action for a resource command.
-func SchemaForCommand(commandID string) (string, *apimeta.ActionMapping, bool) {
-	cat, err := apimeta.Get()
-	if err != nil {
-		return "", nil, false
-	}
-	for name, a := range cat.Mapping.Actions {
-		if a.Status == apimeta.StatusMapped && a.Command == commandID {
-			return name, a, true
-		}
-	}
-	return "", nil, false
-}
-
 // SupportsGeneratedSkeleton reports whether a mapped command has request fields.
 func SupportsGeneratedSkeleton(commandID string) (bool, bool) {
-	_, action, ok := SchemaForCommand(commandID)
-	if !ok {
-		return false, false
-	}
-	cat, err := apimeta.Get()
-	if err != nil {
-		return false, true
-	}
-	obj := cat.Spec.Object(action.Request)
-	if obj == nil {
-		return false, true
-	}
-	for _, m := range obj.Members {
-		if !m.Disabled {
-			return true, true
-		}
-	}
-	return false, true
+	return apimeta.Get().SupportsSkeleton(commandID)
 }
 
-// GeneratedSkeleton returns the apimeta-derived skeleton for commandID.
+// GeneratedSkeleton builds only the requested command's skeleton.
 func GeneratedSkeleton(commandID string) (map[string]any, bool) {
-	cat, err := apimeta.Get()
-	if err != nil {
-		return nil, false
-	}
-	if _, _, ok := SchemaForCommand(commandID); !ok {
-		return nil, false
-	}
-	rep := apimeta.BuildSkeletons(cat.Spec, cat.Mapping)
-	tmpl, ok := rep.Skeletons[commandID]
-	return tmpl, ok
+	return apimeta.Get().Skeleton(commandID)
 }
 
 // DecodeJSON retains integer precision while requiring exactly one JSON value.

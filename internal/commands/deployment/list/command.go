@@ -13,7 +13,7 @@ import (
 
 // Module returns the generated API command with Deployment table rendering.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("deployment.list")
 	return command.Module{
 		Descriptor: mixedDescriptor(api),
 		Build: func(deps command.Deps) (command.Runtime, error) {

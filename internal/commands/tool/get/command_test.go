@@ -39,7 +39,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 }
 
 func TestModuleDescriptorIncludesWait(t *testing.T) {
-	for _, flag := range Module().Descriptor.Spec.Flags {
+	for _, flag := range Module().Spec.Flags {
 		if flag.Name == "wait" && flag.Type == command.FlagBool && flag.Workflow {
 			return
 		}

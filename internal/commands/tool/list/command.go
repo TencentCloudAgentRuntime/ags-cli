@@ -19,7 +19,7 @@ import (
 
 // Module returns this package's command module.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("tool.list")
 	spec := api.CommandSpec()
 	spec.Output = command.OutputSpec{
 		DataType:    "ToolList",

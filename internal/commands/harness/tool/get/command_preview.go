@@ -8,8 +8,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	harnessget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -39,7 +39,7 @@ func Module() command.Module {
 		Failures: []string{"INVALID_TOOL_REFERENCE"},
 	}
 	return command.Module{
-		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.ToolGroups(harnesscli.GroupsOf(harnessget.APIDescriptor(), 1)), Source: command.SourceWorkflow},
+		Descriptor: command.Descriptor{Spec: spec, Groups: harnesscli.ToolGroups(apicli.GroupsFor("harness")), Source: command.SourceWorkflow},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
 			client, err := harnesscli.NewClient(deps, spec.ID)

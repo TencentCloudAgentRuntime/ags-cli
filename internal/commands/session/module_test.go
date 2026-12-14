@@ -20,7 +20,7 @@ func (f fixtureControlPlane) Call(context.Context, string, map[string]any) (apiv
 func TestSessionModuleOwnsTextWithoutChangingResponse(t *testing.T) {
 	data := map[string]any{"Session": map[string]any{"SessionId": "session-test", "CreateTime": "created", "UpdateTime": "updated"}, "RequestId": "request-test"}
 	module := NewModule(apicli.APIDescriptor{Spec: command.Spec{ID: "session.get", Path: []string{"session", "get"}}, API: apicli.APISpec{Action: "DescribeSession"}})
-	if module.Descriptor.Source != command.SourceMixedAPI || module.Descriptor.Generated == nil {
+	if module.Source != command.SourceMixedAPI || module.Generated == nil {
 		t.Fatal("module lost generated API identity")
 	}
 	runtime, err := module.Build(command.Deps{ControlPlane: fixtureControlPlane{data}})

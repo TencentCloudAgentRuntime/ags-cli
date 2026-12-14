@@ -65,7 +65,7 @@ func TestProbeFailureClassification(t *testing.T) {
 
 func TestModuleDescriptor(t *testing.T) {
 	module := Module()
-	spec := module.Descriptor.Spec
+	spec := module.Spec
 	if spec.ID != "instance.mobile.tunnel" || spec.Output.DataType != "MobileTunnel" {
 		t.Fatalf("spec = %#v", spec)
 	}

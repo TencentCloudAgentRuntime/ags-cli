@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
@@ -17,7 +18,7 @@ const keeps = "Kept: the Sandbox Tool, model providers, session spaces, Registry
 
 // Module wraps DeleteHarness with confirmation, preview and deletion wait.
 func Module() command.Module {
-	return harnesscli.Mixed(APIDescriptor(), func(spec *command.Spec) {
+	return harnesscli.Mixed(apicli.DescriptorFor("harness.delete"), func(spec *command.Spec) {
 		spec.Flags = append(spec.Flags, harnesscli.YesFlag(), harnesscli.DryRunFlag(), resourcewait.Flag())
 		spec.Failures = append([]string{"CONFIRMATION_REQUIRED"}, resourcewait.StatusFailureCodes()...)
 	}, run)

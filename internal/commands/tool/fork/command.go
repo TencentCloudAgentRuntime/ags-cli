@@ -13,7 +13,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
-	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
 	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -99,7 +98,7 @@ func Module() command.Module {
 }
 
 func forkAPIDescriptor() apicli.APIDescriptor {
-	return forkDescriptor(toolcreate.APIDescriptor())
+	return forkDescriptor(apicli.DescriptorFor("tool.create"))
 }
 
 func forkDescriptor(createAPI apicli.APIDescriptor) apicli.APIDescriptor {
@@ -122,6 +121,7 @@ func forkDescriptor(createAPI apicli.APIDescriptor) apicli.APIDescriptor {
 				for _, editorial := range help.Inputs {
 					if editorial.Flag == input.Flag && editorial.Type == input.Type {
 						input.Usage = editorial.Usage
+						input.SchemaUsage = ""
 						if editorial.Format != "" {
 							input.Format = editorial.Format
 						}

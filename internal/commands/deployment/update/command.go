@@ -14,7 +14,7 @@ import (
 
 // Module returns the generated API command with Deployment text rendering.
 func Module() command.Module {
-	api := APIDescriptor()
+	api := apicli.DescriptorFor("deployment.update")
 	return command.Module{
 		Descriptor: mixedDescriptor(api),
 		Build: func(deps command.Deps) (command.Runtime, error) {

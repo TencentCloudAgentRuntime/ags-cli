@@ -217,12 +217,9 @@ func TestOptionalPositionalMapping(t *testing.T) {
 			}
 		})
 	}
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	field := catalog.Mapping.Actions["DescribePreCacheImageTask"].Fields["ImageDigest"]
-	if !field.OptionalPositional || !field.Positional {
+	catalog := apimeta.Get()
+	binding, ok := catalog.Binding("pre-cache-image-task.get")
+	if !ok || len(binding.Args) != 1 || binding.Args[0].Required || binding.Args[0].Name != "image-digest" {
 		t.Fatal("generated catalog lost optional positional mapping")
 	}
 }

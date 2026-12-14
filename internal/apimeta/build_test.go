@@ -1,43 +1,28 @@
 package apimeta_test
 
 import (
-	"encoding/json"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 )
 
-func loadInputs(t *testing.T) (*apimeta.Spec, *apimeta.Mapping) {
+func loadInputs(t *testing.T) *apimetapatch.Contract {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.BuildChannel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, mapping := contract.Spec, contract.Mapping
-	return spec, mapping
-}
-
-func TestBuildCatalog_DeterministicOutputs(t *testing.T) {
-	spec, mapping := loadInputs(t)
-	a, err := json.Marshal(apimeta.BuildCatalog(spec, mapping))
-	if err != nil {
-		t.Fatalf("first marshal: %v", err)
-	}
-	b, err := json.Marshal(apimeta.BuildCatalog(spec, mapping))
-	if err != nil {
-		t.Fatalf("second marshal: %v", err)
-	}
-	if string(a) != string(b) {
-		t.Errorf("generated metadata model differs between runs")
-	}
+	return contract
 }
 
 func TestGenerate_FlagsContainBaseLongFlags(t *testing.T) {
-	spec, mapping := loadInputs(t)
-	flags := apimeta.BuildFlags(spec, mapping)
+	contract := loadInputs(t)
+	flags := apimeta.BuildFlags(contract.Spec, contract.Mapping, contract.Help)
 	have := map[string]bool{}
 	for _, f := range flags.Flags {
 		have[f.Action+"|"+f.Field+"|"+f.Flag] = true
@@ -61,7 +46,7 @@ func TestGenerate_FlagsContainBaseLongFlags(t *testing.T) {
 }
 
 func TestSpecIncludesLatestStorageContract(t *testing.T) {
-	spec, _ := loadInputs(t)
+	spec := loadInputs(t).Spec
 	tests := []struct {
 		object string
 		field  string
@@ -95,7 +80,8 @@ func TestSpecIncludesLatestStorageContract(t *testing.T) {
 }
 
 func TestGenerate_CoverageMatchesMappingStats(t *testing.T) {
-	spec, mapping := loadInputs(t)
+	contract := loadInputs(t)
+	spec, mapping := contract.Spec, contract.Mapping
 	rep := apimeta.BuildCoverage(spec, mapping)
 	if rep.TotalActions != len(spec.Actions) {
 		t.Errorf("TotalActions=%d", rep.TotalActions)
@@ -108,28 +94,65 @@ func TestGenerate_CoverageMatchesMappingStats(t *testing.T) {
 	}
 }
 
-func TestBuildCatalog_IncludesRawOnlyReason(t *testing.T) {
-	spec, mapping := loadInputs(t)
-	data, err := json.Marshal(apimeta.BuildCatalog(spec, mapping))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	var cat map[string]any
-	if err := json.Unmarshal(data, &cat); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	actions, _ := cat["Actions"].([]any)
+func TestCatalogIncludesRawOnlyReason(t *testing.T) {
 	foundRaw := false
-	for _, a := range actions {
-		m := a.(map[string]any)
-		if m["Status"] == "raw_only" {
+	for a := range apimeta.Get().Actions() {
+		if a.Status == apimeta.StatusRawOnly {
 			foundRaw = true
-			if r, _ := m["Reason"].(string); r == "" {
-				t.Errorf("raw_only action missing Reason: %v", m)
+			if a.Reason == "" {
+				t.Errorf("raw-only action missing reason: %v", a)
 			}
 		}
 	}
 	if !foundRaw {
-		t.Fatalf("expected at least one raw_only action")
+		t.Fatal("expected at least one raw-only action")
+	}
+}
+
+// Start from the disk contract, so a missing action, nested member, or entire
+// request type cannot disappear from both the binding and its validation.
+func TestCatalogMatchesDiskRequests(t *testing.T) {
+	contract := loadInputs(t)
+	c := apimeta.Get()
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		obj := contract.Spec.Object(name)
+		if obj == nil || seen[name] {
+			return
+		}
+		seen[name] = true
+		var want []apimeta.Member
+		for _, m := range obj.Members {
+			if m.Disabled {
+				continue
+			}
+			m.Document, m.Example = "", ""
+			want = append(want, m)
+			visit(m.Member)
+		}
+		if !c.HasObject(name) || !slices.Equal(slices.Collect(c.Members(name)), want) {
+			t.Errorf("request members differ for %s", name)
+		}
+	}
+	for name, action := range contract.Spec.Actions {
+		got, ok := c.Action(name)
+		if !ok || got.Request != action.Input || got.Response != action.Output {
+			t.Errorf("action %s differs from disk: %+v", name, got)
+		}
+		visit(action.Input)
+	}
+	if len(slices.Collect(c.Actions())) != len(contract.Spec.Actions) {
+		t.Fatal("unexpected runtime actions")
+	}
+	for id, want := range apimeta.BuildSkeletons(contract.Spec, contract.Mapping).Skeletons {
+		if got, ok := c.Skeleton(id); !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("skeleton differs for %s", id)
+		}
+	}
+	for id, hint := range contract.Help.MigrationHints {
+		if apimeta.MigrationHintFor(id) != hint {
+			t.Errorf("missing migration hint for %s", id)
+		}
 	}
 }

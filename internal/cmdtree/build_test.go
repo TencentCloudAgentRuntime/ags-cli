@@ -11,7 +11,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	toollist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/list"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -31,7 +30,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 
 func TestBuildExecutesGeneratedAPIModule(t *testing.T) {
 	registry := command.NewRegistry()
-	if err := registry.Register(toollist.GeneratedModule()); err != nil {
+	if err := registry.Register(apicli.NewModule(apicli.DescriptorFor("tool.list"))); err != nil {
 		t.Fatalf("register module: %v", err)
 	}
 	ios, _, stdout, _ := iostreams.Test()
@@ -77,7 +76,7 @@ func TestBuildRejectsDuplicateSiblingAlias(t *testing.T) {
 		t.Fatalf("register first: %v", err)
 	}
 	second := simpleModule("x.two", []string{"x", "two"}, []command.GroupSpec{group})
-	second.Descriptor.Spec.Aliases = []string{"one"}
+	second.Spec.Aliases = []string{"one"}
 	if err := registry.Register(second); err != nil {
 		t.Fatalf("register second: %v", err)
 	}
@@ -90,7 +89,7 @@ func TestBuildRejectsDuplicateSiblingAlias(t *testing.T) {
 func TestBuildRejectsDuplicateShorthand(t *testing.T) {
 	registry := command.NewRegistry()
 	module := simpleModule("x", []string{"x"}, nil)
-	module.Descriptor.Spec.Flags = []command.FlagSpec{
+	module.Spec.Flags = []command.FlagSpec{
 		{Name: "first", Shorthand: "f", Type: command.FlagString},
 		{Name: "force", Shorthand: "f", Type: command.FlagBool},
 	}
@@ -106,7 +105,7 @@ func TestBuildRejectsDuplicateShorthand(t *testing.T) {
 func TestBuildRejectsWorkflowGeneratedFlagConflict(t *testing.T) {
 	registry := command.NewRegistry()
 	module := simpleModule("x", []string{"x"}, nil)
-	module.Descriptor.Spec.Flags = []command.FlagSpec{
+	module.Spec.Flags = []command.FlagSpec{
 		{Name: "request", Type: command.FlagString, Generated: true},
 		{Name: "request", Type: command.FlagBool, Workflow: true},
 	}
@@ -121,7 +120,7 @@ func TestBuildRejectsWorkflowGeneratedFlagConflict(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedID(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.ID = "instance.remove"
+	module.Spec.ID = "instance.remove"
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated command id") {
 		t.Fatalf("expected changed id error, got %v", err)
@@ -130,7 +129,7 @@ func TestBuildRejectsMixedModuleChangedID(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedPath(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Path = []string{"instance", "remove"}
+	module.Spec.Path = []string{"instance", "remove"}
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated path") {
 		t.Fatalf("expected changed path error, got %v", err)
@@ -139,9 +138,9 @@ func TestBuildRejectsMixedModuleChangedPath(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedAPIAction(t *testing.T) {
 	module := mixedAPIModule()
-	api := module.Descriptor.API.(apicli.APIDescriptor)
+	api := module.API.(apicli.APIDescriptor)
 	api.API.Action = "DeleteSandboxInstance"
-	module.Descriptor.API = api
+	module.API = api
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated API action") {
 		t.Fatalf("expected changed API action error, got %v", err)
@@ -150,7 +149,7 @@ func TestBuildRejectsMixedModuleChangedAPIAction(t *testing.T) {
 
 func TestBuildRejectsMixedModuleMissingGeneratedSnapshot(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Generated = nil
+	module.Generated = nil
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "missing generated descriptor snapshot") {
 		t.Fatalf("expected missing generated snapshot error, got %v", err)
@@ -159,7 +158,7 @@ func TestBuildRejectsMixedModuleMissingGeneratedSnapshot(t *testing.T) {
 
 func TestBuildRejectsMixedWorkflowFlagGeneratedAliasConflict(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:     "workflow-id",
 		Aliases:  []string{"id"},
 		Type:     command.FlagString,
@@ -173,13 +172,13 @@ func TestBuildRejectsMixedWorkflowFlagGeneratedAliasConflict(t *testing.T) {
 
 func TestBuildRejectsMixedWorkflowFlagGeneratedShorthandConflict(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:      "generated-short",
 		Shorthand: "x",
 		Type:      command.FlagString,
 		Generated: true,
 	})
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:      "workflow-short",
 		Shorthand: "x",
 		Type:      command.FlagString,
@@ -193,7 +192,7 @@ func TestBuildRejectsMixedWorkflowFlagGeneratedShorthandConflict(t *testing.T) {
 
 func TestBuildRejectsMixedModuleMissingOutputDataType(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Output.DataType = ""
+	module.Spec.Output.DataType = ""
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "must declare output data type") {
 		t.Fatalf("expected output data type error, got %v", err)
@@ -202,8 +201,8 @@ func TestBuildRejectsMixedModuleMissingOutputDataType(t *testing.T) {
 
 func TestBuildRejectsNonDefaultAPIModuleMissingOutputDataType(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Source = command.SourceWorkflow
-	module.Descriptor.Spec.Output.DataType = ""
+	module.Source = command.SourceWorkflow
+	module.Spec.Output.DataType = ""
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "must declare output data type") {
 		t.Fatalf("expected output data type error, got %v", err)

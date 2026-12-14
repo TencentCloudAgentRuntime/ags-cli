@@ -13,10 +13,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy/create"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy/delete"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy/list"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/precacheimagecleanuppolicy/update"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -35,16 +31,24 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 	return f.response, f.err
 }
 
-func createDescriptor() apicli.APIDescriptor { return create.APIDescriptor() }
-func updateDescriptor() apicli.APIDescriptor { return update.APIDescriptor() }
-func listDescriptor() apicli.APIDescriptor   { return list.APIDescriptor() }
-func deleteDescriptor() apicli.APIDescriptor { return delete.APIDescriptor() }
+func createDescriptor() apicli.APIDescriptor {
+	return apicli.DescriptorFor("pre-cache-image-cleanup-policy.create")
+}
+func updateDescriptor() apicli.APIDescriptor {
+	return apicli.DescriptorFor("pre-cache-image-cleanup-policy.update")
+}
+func listDescriptor() apicli.APIDescriptor {
+	return apicli.DescriptorFor("pre-cache-image-cleanup-policy.list")
+}
+func deleteDescriptor() apicli.APIDescriptor {
+	return apicli.DescriptorFor("pre-cache-image-cleanup-policy.delete")
+}
 
 func TestListModuleDocumentsOneFilterFlag(t *testing.T) {
 	descriptor := listDescriptor()
 	module := precacheimagecleanuppolicy.NewModule(descriptor)
 	var filters int
-	for _, flag := range module.Descriptor.Spec.Flags {
+	for _, flag := range module.Spec.Flags {
 		if flag.Name != "filters" {
 			continue
 		}
