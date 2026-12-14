@@ -332,8 +332,8 @@ jobs:
           ./build/agr-linux-amd64 version
           ./build/agr-linux-amd64 version -o json | grep -q '"Version":"v0.0.0-ci"'
           ./build/agr-linux-amd64 version -o json | grep -q '"Channel":"stable"'
-          ./build/agr-linux-amd64 --preview version -o json | grep -q '"Channel":"preview"'
-          ./build/agr-linux-amd64 --preview schema harness.create -o json | grep -q '"Name":"harness.create"'
+          AGR_UNSTABLE_PREVIEW=1 ./build/agr-linux-amd64 version -o json | grep -q '"Channel":"preview"'
+          AGR_UNSTABLE_PREVIEW=1 ./build/agr-linux-amd64 schema harness.create -o json | grep -q '"Name":"harness.create"'
           ./build/agr-linux-amd64 schema instance.create -o json | grep -q '"Name":"instance.create"'
 
   # Keep this display name stable: the default-branch ruleset requires it.

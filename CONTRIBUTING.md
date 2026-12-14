@@ -206,7 +206,7 @@ go run ./cmd/internal/cobragen          # generates both projections; removes st
 go run ./cmd/internal/cobragen check
 go build -o /tmp/agr ./cmd/agr
 /tmp/agr version
-/tmp/agr --preview version
+AGR_UNSTABLE_PREVIEW=1 /tmp/agr version
 go run ./cmd/internal/apigen --channel preview coverage
 go run ./cmd/internal/apipatch coverage
 bash scripts/ci-tests.sh unit
@@ -214,8 +214,11 @@ bash scripts/ci-tests.sh scenarios     # includes tests/channels with local HTTP
 ```
 
 `cobragen` emits shared API metadata and both channel indexes in
-`internal/apimeta`. Use `--preview` or `AGR_PREVIEW=1` to enable preview commands
-and fields. An explicit `--preview=false` overrides the environment. Register
+`internal/apimeta`. Enable experimental features only via
+`AGR_UNSTABLE_PREVIEW=1`. Stable help, schema, completions and errors must never
+advertise them. Preview has no stability SLA. Verify the single text notice
+on stderr (except completion), JSON `Meta.Channel` and `Warnings`, and the
+`(preview)` suffix on the control-plane User-Agent. Register
 preview-only workflows as `command.Def` values through the domain's `Defs()`
 and `previewCommands()` in `internal/commands/registry.go`.
 Preview must retain all stable command paths. A handwritten definition overrides
@@ -230,7 +233,7 @@ not the official snapshot. Both channels use signed JSON transport for all
 control-plane calls, including after promotion.
 
 CI runs each test shard once per OS. The archived `patch-e2e` runner sets
-`AGR_PREVIEW=1` for the candidate CLI. Both `vX.Y.Z` and `vX.Y.Z-preview.N`
+`AGR_UNSTABLE_PREVIEW=1` for the candidate CLI. Both `vX.Y.Z` and `vX.Y.Z-preview.N`
 use the same build and default to stable mode. Preview tags produce GitHub
 prereleases and skip Homebrew updates. Check the runtime channel with `agr version`.
 Record each stable/preview version in both `CHANGELOG.md` and `CHANGELOG-zh.md`.

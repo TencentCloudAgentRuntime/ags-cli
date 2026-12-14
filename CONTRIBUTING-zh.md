@@ -193,7 +193,7 @@ go run ./cmd/internal/cobragen          # 同时生成两种渠道，清理过�
 go run ./cmd/internal/cobragen check
 go build -o /tmp/agr ./cmd/agr
 /tmp/agr version
-/tmp/agr --preview version
+AGR_UNSTABLE_PREVIEW=1 /tmp/agr version
 go run ./cmd/internal/apigen --channel preview coverage
 go run ./cmd/internal/apipatch coverage
 bash scripts/ci-tests.sh unit
@@ -201,8 +201,10 @@ bash scripts/ci-tests.sh scenarios     # 包含 tests/channels，使用本地模
 ```
 
 `cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和两个渠道的索引。
-使用 `--preview` 或 `AGR_PREVIEW=1` 启用预览命令和字段，显式传入
-`--preview=false` 可覆盖环境变量。仅 preview 提供的工作流通过业务域的
+仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用实验性功能。稳定模式的帮助、schema、
+补全和错误均不得提示这些功能。预览功能不提供稳定性 SLA。请验证文本模式的
+stderr 提示仅出现一次（补全除外）、JSON 的 `Meta.Channel` 和 `Warnings` 以及
+控制面 User-Agent 的 `(preview)` 后缀。仅 preview 提供的工作流通过业务域的
 `Defs()` 和 `internal/commands/registry.go` 中的 `previewCommands()` 注册为
 `command.Def`。preview 必须保留所有 stable 命令路径。手写定义会覆盖同 ID 的
 映射 API 命令。
@@ -213,7 +215,7 @@ bash scripts/ci-tests.sh scenarios     # 包含 tests/channels，使用本地模
 官方基础快照。两个渠道的控制面调用均使用签名 JSON 传输，字段转正后也一样。
 
 CI 在每个测试系统上各运行一次 unit 和 scenarios。归档的 `patch-e2e` 运行器为
-候选 CLI 设置 `AGR_PREVIEW=1`。正式标签 `vX.Y.Z` 和预览标签 `vX.Y.Z-preview.N`
+候选 CLI 设置 `AGR_UNSTABLE_PREVIEW=1`。正式标签 `vX.Y.Z` 和预览标签 `vX.Y.Z-preview.N`
 使用相同的构建方式，默认均为 stable 模式。预览标签发布为 GitHub 预发布版，跳过
 Homebrew 更新。用 `agr version` 查看当前运行渠道。
 每个正式/预览版本均在 `CHANGELOG.md` 与 `CHANGELOG-zh.md` 中记录对应条目。

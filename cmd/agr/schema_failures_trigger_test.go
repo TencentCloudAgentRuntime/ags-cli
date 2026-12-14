@@ -103,7 +103,7 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 		installRemoteCodeFailureFixture(t)
 	}
 	// Custom transports bypass main, but still need the selected catalog.
-	if os.Getenv("AGR_PREVIEW") == "1" {
+	if os.Getenv("AGR_UNSTABLE_PREVIEW") == "1" {
 		apimeta.UseChannel(t, apimeta.Preview)
 	}
 	attach := attachCommands

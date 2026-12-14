@@ -133,8 +133,8 @@ class CIRoutingTest(unittest.TestCase):
         self.assertEqual(release["strategy"]["matrix"], {"platform": ["linux", "darwin", "windows"]})
         smoke = next(step for step in release["steps"] if step.get("name") == "agr version smoke test")
         self.assertEqual(smoke["if"], "matrix.platform == 'linux'")
-        for flag, channel, schema in [("", "stable", "instance.create"), ("--preview ", "preview", "harness.create")]:
-            binary = "./build/agr-linux-amd64 " + flag
+        for prefix, channel, schema in [("", "stable", "instance.create"), ("AGR_UNSTABLE_PREVIEW=1 ", "preview", "harness.create")]:
+            binary = prefix + "./build/agr-linux-amd64 "
             self.assertIn(f"""{binary}version -o json | grep -q '"Channel":"{channel}"'""", smoke["run"])
             self.assertIn(f"""{binary}schema {schema} -o json | grep -q '"Name":"{schema}"'""", smoke["run"])
 

@@ -24,7 +24,7 @@ var (
 
 func attachCommands() error {
 	attachOnce.Do(func() {
-		ch, err := cli.ResolveChannel(os.Args[1:], os.Getenv)
+		ch, err := cli.ResolveChannel(os.Getenv)
 		cli.SetPreviewError(err)
 		apimeta.SetActiveChannel(ch)
 		registry, err := commands.Registry()

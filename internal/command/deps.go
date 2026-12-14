@@ -23,7 +23,6 @@ type Globals struct {
 	IsJSON, IsNDJSON           bool
 	NonInteractive, NoColor    bool
 	Debug, DebugExplicit       bool
-	Preview                    bool
 	ConfigFile, Region, Domain string
 	CloudEndpoint              string
 	CloudEndpointChanged       bool

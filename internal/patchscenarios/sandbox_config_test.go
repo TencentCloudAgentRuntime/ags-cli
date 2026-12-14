@@ -62,7 +62,7 @@ func sandboxEnv(t *testing.T, serverURL string) []string {
 		"TENCENTCLOUD_SECRET_ID=fake",
 		"TENCENTCLOUD_SECRET_KEY=fake",
 		"TENCENTCLOUD_TOKEN=fake-session",
-		"AGR_PREVIEW=1", "AGR_REGION=ap-guangzhou",
+		"AGR_UNSTABLE_PREVIEW=1", "AGR_REGION=ap-guangzhou",
 		"AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(serverURL, "https://"),
 		// The fixture certificate is in no trust store, so it is accepted only
 		// through the loopback override the raw pass-through honours. Installing

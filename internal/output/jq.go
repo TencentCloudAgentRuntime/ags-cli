@@ -13,6 +13,7 @@ import (
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
+	env.markPreview()
 	CheckFailure(env.Command, env.Failure)
 	encoder := json.NewEncoder(w)
 

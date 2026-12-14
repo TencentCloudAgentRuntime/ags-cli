@@ -67,7 +67,7 @@ AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='
 ## Sandbox keepalive and log format (preview)
 
 The preview-only `sandbox.keepalive` and `sandbox.log-format` scenarios run as
-part of this suite. The runner sets `AGR_PREVIEW=1` for these scenarios.
+part of this suite. The runner sets `AGR_UNSTABLE_PREVIEW=1` for these scenarios.
 
 ```sh
 AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Sandbox keepalive and log format'

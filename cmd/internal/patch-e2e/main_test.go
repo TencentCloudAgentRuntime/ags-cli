@@ -114,7 +114,7 @@ func TestStrictPreflight(t *testing.T) {
 	}
 	for name, data := range map[string]string{
 		"go.mod":          "module example.com/fixture\n\ngo 1.25.0\n",
-		"cmd/agr/main.go": "package main\nimport (\"fmt\"; \"os\")\nfunc main(){fmt.Print(\"committed-fixture\",os.Getenv(\"AGR_PREVIEW\"))}\n",
+		"cmd/agr/main.go": "package main\nimport (\"fmt\"; \"os\")\nfunc main(){fmt.Print(\"committed-fixture\",os.Getenv(\"AGR_UNSTABLE_PREVIEW\"))}\n",
 		".gitignore":      "cmd/agr/ignored.go\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {

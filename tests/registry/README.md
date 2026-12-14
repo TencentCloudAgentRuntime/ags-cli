@@ -12,7 +12,7 @@ confirm deletion with a fresh cleanup context; do not point them at production
 resources.
 
 Build the candidate with `go build -o /tmp/agr-registry ./cmd/agr`.
-To verify preview mode, set `AGR_PREVIEW=1` when running the test below.
+To verify preview mode, set `AGR_UNSTABLE_PREVIEW=1` when running the test below.
 Set `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, optional
 `TENCENTCLOUD_TOKEN`, and `AGR_REGION` using your credential provider. Then run:
 

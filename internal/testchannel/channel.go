@@ -13,9 +13,9 @@ import (
 // Env pins CLI subprocesses even when the outer shell has an override.
 func Env() string {
 	if apimeta.ActiveChannel() == apimeta.Preview {
-		return "AGR_PREVIEW=1"
+		return "AGR_UNSTABLE_PREVIEW=1"
 	}
-	return "AGR_PREVIEW=0"
+	return "AGR_UNSTABLE_PREVIEW=0"
 }
 
 // Both is for tests that inspect catalogs or construct fresh definitions.
@@ -35,7 +35,7 @@ func Isolated(t *testing.T, test func(*testing.T), channels ...apimeta.Channel) 
 	t.Helper()
 	const child = "AGR_TEST_CHANNEL_PROCESS"
 	if os.Getenv(child) == t.Name() {
-		if os.Getenv("AGR_PREVIEW") == "1" {
+		if os.Getenv("AGR_UNSTABLE_PREVIEW") == "1" {
 			apimeta.UseChannel(t, apimeta.Preview)
 		}
 		test(t)

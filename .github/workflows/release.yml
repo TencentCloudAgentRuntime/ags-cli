@@ -91,7 +91,7 @@ jobs:
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags "$LDFLAGS" -o "$work/$bin" ./cmd/agr
             if [ "$GOOS/$GOARCH" = "linux/amd64" ]; then
               "$work/$bin" version -o json | jq -e '.Data.Channel == "stable"'
-              "$work/$bin" --preview version -o json | jq -e '.Data.Channel == "preview"'
+              AGR_UNSTABLE_PREVIEW=1 "$work/$bin" version -o json | jq -e '.Data.Channel == "preview"'
             fi
             if [ "$GOOS" = "windows" ]; then
               (cd "$work" && zip -q "../agr-${VERSION}-${GOOS}-${GOARCH}${ext}" "$bin")

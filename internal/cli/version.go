@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cloudapi"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -73,6 +74,8 @@ func SetVersionInfo(version, commit, buildTime string) {
 	if buildTime != "" {
 		BuildTime = buildTime
 	}
+	resolved, _, _ := resolvedVersionInfo()
+	cloudapi.SetVersion(resolved)
 }
 
 func resolvedVersionInfo() (string, string, string) {

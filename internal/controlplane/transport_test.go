@@ -166,7 +166,7 @@ func TestSDKMissingCredentialsBeforeDispatch(t *testing.T) {
 	}
 }
 
-func TestStableValidationPreviewHints(t *testing.T) {
+func TestStableValidationDoesNotAdvertisePreview(t *testing.T) {
 	apimeta.UseChannel(t, apimeta.Stable)
 	sdk := &SDK{RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
 		t.Fatal("invalid requests must not reach the transport")
@@ -175,16 +175,15 @@ func TestStableValidationPreviewHints(t *testing.T) {
 	for _, tc := range []struct {
 		action  string
 		request map[string]any
-		preview bool
 	}{
-		{"CreateHarness", nil, true},
-		{"UnknownAction", nil, false},
-		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"ContentFormat": "auto"}}, true},
-		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"NoSuchField": "auto"}}, false},
+		{"CreateHarness", nil},
+		{"UnknownAction", nil},
+		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"ContentFormat": "auto"}}},
+		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"NoSuchField": "auto"}}},
 	} {
 		_, err := sdk.Call(t.Context(), tc.action, tc.request)
 		var cliErr *output.CLIError
-		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "INVALID_REQUEST_JSON" || strings.Contains(cliErr.Failure.Hint, "--preview") != tc.preview {
+		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "INVALID_REQUEST_JSON" || strings.Contains(strings.ToLower(cliErr.Failure.Message+cliErr.Failure.Hint), "preview") {
 			t.Errorf("%s %v: %v", tc.action, tc.request, err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
@@ -194,34 +195,126 @@ func TestFailureLedgerRejectsMisattribution(t *testing.T) {
 	}
 }
 
-func TestRuntimeChannelFailures(t *testing.T) {
+func TestStableChannelIsolation(t *testing.T) {
 	for _, tc := range []struct {
-		env  string
-		args []string
-		code string
-		hint bool
+		args    []string
+		message string
 	}{
-		{"0", []string{"harness", "list"}, "INVALID_USAGE", true},
-		{"0", []string{"volume", "list"}, "INVALID_USAGE", true},
-		{"1", []string{"--preview=false", "model-provider", "list"}, "INVALID_USAGE", true},
-		{"0", []string{"help", "harness", "web"}, "INVALID_USAGE", true},
-		{"0", []string{"schema", "volume.list"}, "INVALID_USAGE", true},
-		{"0", []string{"instance", "update", "ins-1", "--keepalive-configuration", "{}"}, "INVALID_USAGE", true},
-		{"0", []string{"instance", "update", "ins-1", "--request", `{"AutoPause":false}`}, "INVALID_REQUEST_JSON", true},
-		{"0", []string{"instance", "update", "ins-1", "--request", `{"FutureTypo":false}`}, "INVALID_REQUEST_JSON", false},
-		{"0", []string{"tool", "fork", "sdt-1", "--auto-pause"}, "INVALID_USAGE", true},
-		{"0", []string{"instance", "update", "ins-1", "--typo"}, "INVALID_USAGE", false},
-		{"0", []string{"instance", "code", "run", "x", "-c", "--preview"}, "INVALID_USAGE", false},
-		{"bogus", []string{"version"}, "INVALID_CONFIG", true},
-		{"bogus", []string{"schema"}, "INVALID_CONFIG", true},
-		{"bogus", []string{"--help"}, "INVALID_CONFIG", true},
-		{"0", []string{"version", "--preview=bogus"}, "INVALID_USAGE", false},
+		{[]string{"harness", "list"}, "unknown command"},
+		{[]string{"volume", "list"}, "unknown command"},
+		{[]string{"volume-template", "list"}, "unknown command"},
+		{[]string{"model-provider", "list"}, "unknown command"},
+		{[]string{"help", "harness", "web"}, "unknown help topic"},
+		{[]string{"schema", "volume.list"}, "unknown command"},
+		{[]string{"instance", "update", "ins-1", "--keepalive-configuration", "{}"}, "unknown flag"},
+		{[]string{"instance", "update", "ins-1", "--request", `{"AutoPause":false}`}, "unknown field"},
+		{[]string{"instance", "update", "ins-1", "--request", `{"FutureTypo":false}`}, "unknown field"},
+		{[]string{"tool", "fork", "sdt-1", "--auto-pause"}, "unknown flag"},
+		{[]string{"instance", "update", "ins-1", "--typo"}, "unknown flag"},
 	} {
-		inv := cliInvocation{args: append(tc.args, "-o", "json"), env: []string{"AGR_PREVIEW=" + tc.env}}
+		for _, format := range []string{"text", "json"} {
+			inv := cliInvocation{args: append(tc.args, "-o", format), env: []string{"AGR_UNSTABLE_PREVIEW=0"}}
+			code, exit, stdout, stderr := runObservedFailureCapture(t, inv)
+			want := "INVALID_USAGE"
+			if tc.message == "unknown field" {
+				want = "INVALID_REQUEST_JSON"
+			}
+			combined := strings.ToLower(stdout + stderr)
+			if exit != 2 || code != want || !strings.Contains(combined, tc.message) || strings.Contains(combined, "preview") ||
+				(format == "json" && stderr != "") || (format == "text" && stdout != "") {
+				t.Errorf("%v: exit=%d stdout=%s stderr=%s", inv.args, exit, stdout, stderr)
+			}
+		}
+	}
+}
+
+func TestInvalidPreviewEnvironment(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"schema"}, {"--help"}, {"harness", "list"}, {"__complete", ""}} {
+		inv := cliInvocation{args: append(args, "-o", "json"), env: []string{"AGR_UNSTABLE_PREVIEW=bogus"}}
 		code, exit, stdout, stderr := runObservedFailureCapture(t, inv)
-		var envelope struct{ Failure struct{ Hint string } }
-		if err := json.Unmarshal([]byte(stdout), &envelope); err != nil || exit != 2 || code != tc.code || stderr != "" || strings.Contains(envelope.Failure.Hint, "AGR_PREVIEW=1") != tc.hint {
+		if exit != 2 || code != "INVALID_CONFIG" || stderr != "" || !strings.Contains(stdout, "AGR_UNSTABLE_PREVIEW") || strings.Contains(stdout, `"Channel":"preview"`) {
 			t.Errorf("%v: exit=%d stdout=%s stderr=%s", inv.args, exit, stdout, stderr)
 		}
+		if args[0] == "__complete" && !strings.Contains(stdout, `"Command":"__complete"`) {
+			t.Errorf("__complete command ID drifted: %s", stdout)
+		}
+	}
+	inv := cliInvocation{args: []string{"version", "--debug", "-o", "json"}, env: []string{"AGR_UNSTABLE_PREVIEW=bogus"}}
+	code, exit, stdout, stderr := runObservedFailureCapture(t, inv)
+	if exit != 2 || code != "INVALID_CONFIG" || stderr == "" || strings.Contains(stderr, "[PREVIEW]") || !strings.Contains(stdout, "AGR_UNSTABLE_PREVIEW") {
+		t.Errorf("debug invalid env: exit=%d stdout=%s stderr=%q", exit, stdout, stderr)
+	}
+}
+
+func TestPreviewFlagRejected(t *testing.T) {
+	inv := cliInvocation{args: []string{"--preview", "version", "-o", "json"}}
+	code, exit, stdout, stderr := runObservedFailureCapture(t, inv)
+	if exit != 2 || code != "INVALID_USAGE" || stderr != "" || !strings.Contains(stdout, "unknown flag: --preview") {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
+	}
+}
+
+func TestPreviewWatermarks(t *testing.T) {
+	const line = "[PREVIEW] " + output.PreviewNotice + "\n"
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		return runObservedCLICapture(t, cliInvocation{args: args, env: []string{"AGR_UNSTABLE_PREVIEW=1"}})
+	}
+	for _, tc := range []struct {
+		args []string
+		exit int
+	}{
+		{[]string{"version"}, 0},
+		{[]string{"--help"}, 0},
+		{[]string{"help", "harness"}, 0},
+		{[]string{"schema", "harness.create"}, 0},
+		{[]string{"explain", "INVALID_USAGE"}, 0},
+		{[]string{"completion", "--help"}, 0},
+		{[]string{"completion"}, 2},
+		{[]string{"completion", "bogus"}, 2},
+		{[]string{"missing-command"}, 2},
+		{[]string{"version", "--missing-flag"}, 2},
+		{[]string{"help", "missing-topic"}, 2},
+		{[]string{"schema", "missing.command"}, 2},
+	} {
+		exit, stdout, stderr := run(tc.args...)
+		if exit != tc.exit || strings.Count(stderr, line) != 1 || strings.Contains(stdout, line) {
+			t.Errorf("%v: exit=%d stderr=%q", tc.args, exit, stderr)
+		}
+		exit, stdout, stderr = run(append(tc.args, "-o", "json")...)
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(stdout), &env); err != nil || exit != tc.exit || stderr != "" || env.Meta == nil || env.Meta.Channel != "preview" || !slices.Equal(env.Warnings, []string{output.PreviewNotice}) {
+			t.Errorf("%v: exit=%d stderr=%q JSON error=%v meta=%v warnings=%v", tc.args, exit, stderr, err, env.Meta, env.Warnings)
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		env  []string
+		exit int
+	}{
+		{[]string{"version", "-o", "bogus"}, []string{"AGR_UNSTABLE_PREVIEW=1"}, 0},
+		{[]string{"explain", "INVALID_USAGE", "-o", "yaml"}, []string{"AGR_UNSTABLE_PREVIEW=1"}, 0},
+		{[]string{"version"}, []string{"AGR_UNSTABLE_PREVIEW=1", "AGR_OUTPUT=bogus"}, 0},
+		{[]string{"instance", "list", "-o", "bogus"}, []string{"AGR_UNSTABLE_PREVIEW=1"}, 2},
+	} {
+		exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: tc.args, env: tc.env})
+		if exit != tc.exit || strings.Count(stderr, line) != 1 || strings.Contains(stdout, line) {
+			t.Errorf("invalid output %v: exit=%d stdout=%q stderr=%q", tc.args, exit, stdout, stderr)
+		}
+	}
+	for _, args := range [][]string{{"completion", "bash"}, {"__complete", ""}, {"__completeNoDesc", ""}} {
+		exit, stdout, stderr := run(args...)
+		if exit != 0 || strings.Contains(stdout+stderr, "[PREVIEW]") || strings.Contains(stdout+stderr, "AGR_UNSTABLE_PREVIEW") {
+			t.Errorf("%v: exit=%d stderr=%q", args, exit, stderr)
+		}
+	}
+	if exit, stdout, stderr := run("version", "-o", "ndjson"); exit != 2 || strings.Contains(stdout+stderr, "[PREVIEW]") {
+		t.Errorf("ndjson: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+	}
+	if exit, stdout, stderr := run("version", "-o", "json", "--jq", ".Meta.Channel"); exit != 0 || stdout != "preview\n" || stderr != "" {
+		t.Errorf("jq: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+	}
+	if exit, stdout, stderr := run("version", "--debug", "-o", "json", "--jq", ".Meta.Channel"); exit != 0 || stdout != "preview\n" || stderr == "" || strings.Contains(stderr, "[PREVIEW]") {
+		t.Errorf("debug json: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
 	}
 }

@@ -145,9 +145,19 @@ agr version
 ## 启用预览命令和字段
 
 每个平台只需安装一个 `agr`，包括 GitHub 预发布版在内，默认均为 `stable` 模式。
-单次调用可用 `agr --preview schema harness.create`，当前终端可用
-`export AGR_PREVIEW=1`。显式传入 `--preview=false` 可覆盖环境变量。
-运行 `agr version -o json` 查看 `Data.Channel`，用 `unset AGR_PREVIEW` 恢复默认值。
+稳定模式的帮助、schema 和补全均不展示实验性命令和字段。使用它们会收到普通的
+未知命令、参数或字段错误，不会提示如何启用。
+
+只能通过环境变量启用预览。单次调用可用
+`AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json`。执行
+`export AGR_UNSTABLE_PREVIEW=1` 会对当前终端及其子进程生效。运行
+`agr version -o json` 查看 `Data.Channel`，执行 `unset AGR_UNSTABLE_PREVIEW`
+或将变量设为 `0` 恢复稳定模式。
+
+预览功能不提供稳定性 SLA。启用后，即使调用稳定命令，文本模式也会向 stderr
+输出一次 `[PREVIEW]` 提示，Shell 补全除外。JSON 输出会在 `--jq` 过滤前将
+`Meta.Channel` 设为 `preview`，并在 `Warnings` 中附加提示。JSON 和 NDJSON 模式
+均不输出文本提示。控制面请求使用 `User-Agent: agr-cli/<version> (preview)`。
 
 ## 前置条件
 
@@ -225,7 +235,7 @@ agr instance exec \
 
 ## 沙箱保活与日志格式（preview）
 
-用 `--preview` 启用这些参数。stable 模式下帮助不会展示它们，请求也不会发送它们。
+用 `AGR_UNSTABLE_PREVIEW=1` 启用这些参数。stable 模式下帮助不会展示它们，请求也不会发送它们。
 
 Tool 提供默认保活配置，实例按成员覆盖。未显式覆盖的成员依次继承实例值、Tool 当前值、
 平台默认值（`REQUEST` / `10m`）。CLI 不施加任何默认：省略 flag 即不发送，显式 `{}` 表示
@@ -233,22 +243,22 @@ Tool 提供默认保活配置，实例按成员覆盖。未显式覆盖的成员
 
 ```bash
 # Tool 默认值：请求期间续期，600 秒。
-agr --preview tool create -n my-tool -t code-interpreter \
+AGR_UNSTABLE_PREVIEW=1 agr tool create -n my-tool -t code-interpreter \
   --network-configuration '{"NetworkMode":"SANDBOX"}' \
   --keepalive-configuration '{"KeepaliveMode":"REQUEST","KeepaliveTimeout":"600s"}' \
   --auto-pause --auto-resume -o text
 
 # 实例覆盖：只改时长，并显式关闭自动暂停。
-agr --preview instance create --tool-id sdt-xxxx --timeout 30m \
+AGR_UNSTABLE_PREVIEW=1 agr instance create --tool-id sdt-xxxx --timeout 30m \
   --keepalive-configuration '{"KeepaliveTimeout":"5m"}' --auto-pause=false -o json
 
 # 之后修改 Tool 默认值；未覆盖该成员的实例会跟随新值。
-agr --preview tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
-agr --preview instance update ins-xxxx --auto-resume=false -o json
+AGR_UNSTABLE_PREVIEW=1 agr tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
+AGR_UNSTABLE_PREVIEW=1 agr instance update ins-xxxx --auto-resume=false -o json
 
 # 读回已保存的值（实例 > Tool > 平台默认）。
-agr --preview tool get sdt-xxxx -o json
-agr --preview instance list --tool-id sdt-xxxx -o text
+AGR_UNSTABLE_PREVIEW=1 agr tool get sdt-xxxx -o json
+AGR_UNSTABLE_PREVIEW=1 agr instance list --tool-id sdt-xxxx -o text
 ```
 
 `KeepaliveTimeout` 是保活续期窗口（300～1800 秒，带单位的整秒时长，服务端按你发送的
@@ -262,7 +272,7 @@ agr --preview instance list --tool-id sdt-xxxx -o text
 `tool create --log-configuration` 可在 `CLSConfig` 之外接受 `ContentFormat` 成员：
 
 ```bash
-agr --preview tool create -n logs-tool -t custom \
+AGR_UNSTABLE_PREVIEW=1 agr tool create -n logs-tool -t custom \
   --network-configuration '{"NetworkMode":"PUBLIC"}' \
   --custom-configuration '{"Image":"<registry>/<image>:<tag>","ImageRegistryType":"personal","Command":["<entrypoint>"]}' \
   --role-arn '<role-arn>' \
@@ -767,7 +777,6 @@ agr instance exec "$id" --stream -o ndjson -- tail -f app.log
 ## 全局 flag
 
 ```text
---preview         启用预览命令和字段（覆盖 AGR_PREVIEW）
 --config          配置文件路径（默认：~/.agr/config.toml）
 -o, --output      输出格式：text、json、ndjson（`ndjson` 仅在显式传给受支持的流式命令时可用）
 --jq              jq 表达式（仅 `-o json` 时生效）
@@ -784,7 +793,7 @@ agr instance exec "$id" --stream -o ndjson -- tail -f app.log
 
 环境变量：`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`、
 `AGR_OUTPUT`、`AGR_REGION`、`AGR_CLOUD_ENDPOINT`、`AGR_DOMAIN`、
-`AGR_NON_INTERACTIVE`、`AGR_DEBUG`、`NO_COLOR`。
+`AGR_NON_INTERACTIVE`、`AGR_DEBUG`、`AGR_UNSTABLE_PREVIEW`、`NO_COLOR`。
 
 `AGR_OUTPUT` 适合作为 `text` 或 `json` 的默认输出配置。若要获取流式事件，请在
 `agr instance code run --stream` 或 `agr instance exec --stream` 上显式传

@@ -5,9 +5,13 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
-- Ship one binary per platform, defaulting to `stable`. Enable preview commands
-  and fields with `--preview` or `AGR_PREVIEW=1`. Use `--preview=false` to
-  override the environment. The `-tags=preview` build switch has been removed.
+- Ship one binary per platform, defaulting to `stable`. Stable mode treats
+  experimental commands and fields as unknown without suggesting activation.
+  Enable them only with `AGR_UNSTABLE_PREVIEW=1`. Preview has no stability SLA.
+  Text output adds a notice on stderr except during completion. JSON envelopes
+  include `Meta.Channel` and a warning without adding a stderr notice.
+  Control-plane requests identify as `agr-cli/<version>` and append `(preview)`
+  when preview is enabled. The `-tags=preview` build switch has been removed.
   GitHub prereleases tagged `vX.Y.Z-preview.N` ship the same unified binary
   and also default to stable mode.
 - Sync `StartSandboxInstanceRequest.ComputerConfiguration`,

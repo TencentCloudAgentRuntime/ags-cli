@@ -221,7 +221,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 	if os.Mkdir(home, 0700) != nil {
 		return fmt.Errorf("create isolated CLI home failed")
 	}
-	env := []string{"AGR_PREVIEW=1", "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH")}
+	env := []string{"AGR_UNSTABLE_PREVIEW=1", "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH")}
 	for _, key := range []string{"TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY", "TENCENTCLOUD_TOKEN", "AGR_REGION", "AGR_CLOUD_ENDPOINT", "AGR_DOMAIN"} {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, key+"="+v)

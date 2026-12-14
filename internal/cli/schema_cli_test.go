@@ -41,7 +41,7 @@ func TestSchemaCLIHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
-	ch, err := cli.ResolveChannel(os.Args[1:], os.Getenv)
+	ch, err := cli.ResolveChannel(os.Getenv)
 	cli.SetPreviewError(err)
 	apimeta.SetActiveChannel(ch)
 	registry, err := commands.Registry()

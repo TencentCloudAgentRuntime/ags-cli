@@ -13589,12 +13589,6 @@
         "Type": "string"
       },
       {
-        "Default": "false",
-        "Description": "Enable preview commands and fields (or set AGR_PREVIEW=1)",
-        "Name": "preview",
-        "Type": "bool"
-      },
-      {
         "Description": "Region for API access (default: ap-guangzhou)",
         "Name": "region",
         "Type": "string"
@@ -13626,9 +13620,12 @@
   "Failure": null,
   "Meta": {
     "Backend": "cloud",
+    "Channel": "preview",
     "DurationMs": 0
   },
   "SchemaVersion": "agr.v1",
   "Status": "succeeded",
-  "Warnings": []
+  "Warnings": [
+    "Experimental preview surface enabled (AGR_UNSTABLE_PREVIEW=1); no stability SLA."
+  ]
 }

@@ -17,7 +17,7 @@ go test -c -o build/live/harness-live.test ./internal/patchscenarios
 Set reviewed inputs in the selected account and region:
 
 ~~~bash
-export AGR_PREVIEW=1
+export AGR_UNSTABLE_PREVIEW=1
 export AGR_HARNESS_E2E_BINARY="$(pwd)/build/live/agr"
 export AGR_REGION=ap-chongqing
 export AGR_HARNESS_ROLE_ARN='qcs::cam::uin/100000000001:roleName/ReviewedTestRole'

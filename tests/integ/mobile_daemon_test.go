@@ -36,10 +36,11 @@ func TestDaemonParent(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("AGR_TEST_DAEMON_MODE")
-	preview := os.Getenv("AGR_TEST_DAEMON_PREVIEW")
-	if preview == "true" {
-		apimeta.UseChannel(t, apimeta.Preview)
+	ch, err := cli.ResolveChannel(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
 	}
+	apimeta.UseChannel(t, ch)
 	module := registeredDef(t, "instance.mobile.connect")
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
 		rt := instance.MobileConnectDeps{
@@ -93,9 +94,6 @@ func TestDaemonParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Args = []string{os.Args[0], "instance", "mobile", "connect", "ins-test", "-o", os.Getenv("AGR_TEST_DAEMON_OUTPUT"), "--secret-id", "test-secret-id", "--secret-key", "test-secret-key", "--token", "test-session-token"}
-	if preview != "" {
-		os.Args = append(os.Args, "--preview="+preview)
-	}
 	if endpoint := os.Getenv("AGR_TEST_ENDPOINT_FLAG"); endpoint != "" || os.Getenv("AGR_TEST_ENDPOINT_FLAG_SET") == "1" {
 		os.Args = append(os.Args, "--cloud-endpoint="+endpoint)
 	}
@@ -142,12 +140,12 @@ func TestDaemonChild(t *testing.T) {
 		t.Fatal("missing child arguments")
 	}
 	args := append([]string{os.Args[0]}, os.Args[separator+1:]...)
-	if want := os.Getenv("AGR_TEST_DAEMON_PREVIEW"); want != "" && !slices.Contains(args, "--preview="+want) {
-		t.Fatalf("preview override missing in %q", args)
-	}
-	ch, err := cli.ResolveChannel(args[1:], os.Getenv)
+	ch, err := cli.ResolveChannel(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if want := os.Getenv("AGR_TEST_DAEMON_CHANNEL"); want != "" && string(ch) != want {
+		t.Fatalf("child channel = %s, want %s", ch, want)
 	}
 	apimeta.UseChannel(t, ch)
 	if want := fmt.Sprintf("--debug=%t", os.Getenv("AGR_TEST_DAEMON_DEBUG") == "1"); !slices.Contains(args, want) {
@@ -239,9 +237,9 @@ func TestDaemonFailureProcess(t *testing.T) {
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonParent$")
 				cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "AGR_TEST_DAEMON_PARENT=1", "AGR_TEST_DAEMON_MODE="+tc.mode, "AGR_TEST_DAEMON_DEBUG="+debugValue, "AGR_TEST_DAEMON_OUTPUT=json", "AGR_DEBUG=")
 				if debugValue == "env-off" {
-					cmd.Env = append(cmd.Env, "AGR_DEBUG=1", "AGR_PREVIEW=1", "AGR_TEST_DAEMON_PREVIEW=false")
+					cmd.Env = append(cmd.Env, "AGR_DEBUG=1", "AGR_UNSTABLE_PREVIEW=1", "AGR_TEST_DAEMON_CHANNEL=preview")
 				} else {
-					cmd.Env = append(cmd.Env, "AGR_PREVIEW=0", fmt.Sprintf("AGR_TEST_DAEMON_PREVIEW=%t", debug))
+					cmd.Env = append(cmd.Env, "AGR_UNSTABLE_PREVIEW=0", "AGR_TEST_DAEMON_CHANNEL=stable")
 				}
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -252,6 +250,9 @@ func TestDaemonFailureProcess(t *testing.T) {
 				var envelope output.Envelope
 				if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
 					t.Fatalf("invalid envelope: %s (%v)", stdout.String(), err)
+				}
+				if (envelope.Meta.Channel == "preview") != (debugValue == "env-off") {
+					t.Fatalf("unexpected parent channel %q", envelope.Meta.Channel)
 				}
 				if envelope.Failure.Code != tc.code || (tc.stage != "" && envelope.Failure.Details["Stage"] != tc.stage) {
 					t.Fatalf("failure=%#v", envelope.Failure)

@@ -130,7 +130,7 @@ func TestRuntimeChannels(t *testing.T) {
 	)
 
 	extend("api.patch.json", patch)
-	extend("mapping.patch.json", []any{map[string]any{"op": "test", "path": "/actions/CreateSandboxTool/fields/Description/inputs/0/type", "value": "string"}, map[string]any{"op": "replace", "path": "/actions/CreateSandboxTool/fields/Description/inputs/0/type", "value": "json"}, add("/actions/StartSandboxInstance/fields/ClientToken", map[string]any{"excluded": true}), add("/actions/PreviewProbe", map[string]any{"command": "workspace.probe", "request": "PreviewProbeRequest", "response": "PreviewProbeResponse", "status": "mapped"}), add("/actions/StartSandboxInstance/fields/PreviewProbe", map[string]any{"flag": "preview-probe-alias"})})
+	extend("mapping.patch.json", []any{map[string]any{"op": "test", "path": "/actions/CreateSandboxTool/fields/Description/inputs/0/type", "value": "string"}, map[string]any{"op": "replace", "path": "/actions/CreateSandboxTool/fields/Description/inputs/0/type", "value": "json"}, add("/actions/StartSandboxInstance/fields/ClientToken", map[string]any{"excluded": true}), add("/actions/PreviewProbe", map[string]any{"command": "workspace.probe", "request": "PreviewProbeRequest", "response": "PreviewProbeResponse", "status": "mapped"}), add("/actions/StartSandboxInstance/fields/PreviewProbe", map[string]any{"flag": "probe-alias"})})
 	extend("help.patch.json", []any{map[string]any{"op": "test", "path": "/commands/instance.create/fields/ClientToken/inputs", "value": map[string]any{"client-token": map[string]any{"usage": "Client token for duplicate creation protection"}}}, map[string]any{"op": "remove", "path": "/commands/instance.create/fields/ClientToken/inputs"}, add("/commands/workspace.probe", map[string]any{"short": "Preview module fixture"}), add("/commands/instance.create/fields/PreviewProbe", map[string]any{"description": "Preview input fixture"})})
 	goRun := func(args ...string) []byte {
 		t.Helper()
@@ -249,7 +249,7 @@ func PreviewDefs() []command.Def {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), executable, args...)
 		cmd.Dir = work
-		cmd.Env = []string{"AGR_PREVIEW=" + channel, "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=test-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+		cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + channel, "HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=test-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != wantOK {
 			t.Fatalf("%s %v: err=%v\n%s", channel, args, err, out)
@@ -334,17 +334,11 @@ func PreviewDefs() []command.Def {
 			t.Fatalf("completion channel mismatch: %s", completion)
 		}
 	}
-	if completion := run(stable, true, "__complete", "--preview", ""); !bytes.Contains(completion, []byte("workspace")) {
-		t.Fatalf("--preview completion missing preview command: %s", completion)
+	if completion := run(preview, true, "__complete", "harness", "l"); !bytes.Contains(completion, []byte("list")) {
+		t.Fatalf("preview subcommand completion failed: %s", completion)
 	}
-	if completion := run(stable, true, "__complete", "--preview", "harness", "l"); !bytes.Contains(completion, []byte("list")) {
-		t.Fatalf("--preview subcommand completion failed: %s", completion)
-	}
-	if completion := run(stable, true, "__completeNoDesc", "--preview", "instance", "update", "ins-1", "--keep"); !bytes.Contains(completion, []byte("--keepalive-configuration")) {
-		t.Fatalf("--preview flag completion failed: %s", completion)
-	}
-	if completion := run(preview, true, "__complete", "--preview=false", ""); bytes.Contains(completion, []byte("workspace")) {
-		t.Fatalf("--preview=false completion leaked preview command: %s", completion)
+	if completion := run(preview, true, "__completeNoDesc", "instance", "update", "ins-1", "--keep"); !bytes.Contains(completion, []byte("--keepalive-configuration")) {
+		t.Fatalf("preview flag completion failed: %s", completion)
 	}
 	for _, tc := range []struct{ env, channel string }{{stable, "stable"}, {preview, "preview"}} {
 		out := run(tc.env, true, "version", "-o", "json")
@@ -353,7 +347,7 @@ func PreviewDefs() []command.Def {
 		}
 		for _, args := range [][]string{{"instance", "create", "--help"}, {"schema", "instance.create", "-o", "json"}} {
 			out := run(tc.env, true, args...)
-			if bytes.Contains(out, []byte("PreviewProbe")) || bytes.Contains(out, []byte("preview-probe-alias")) {
+			if bytes.Contains(out, []byte("PreviewProbe")) || bytes.Contains(out, []byte("probe-alias")) {
 				if tc.channel == "stable" {
 					t.Fatalf("preview leaked: %s", out)
 				}
@@ -362,21 +356,12 @@ func PreviewDefs() []command.Def {
 			}
 		}
 	}
-	for _, tc := range []struct{ env, flag, want string }{
-		{"0", "--preview", "preview"}, {"1", "--preview=false", "stable"}, {"bogus", "--preview=true", "preview"}, {"bogus", "--preview=false", "stable"},
-	} {
-		if out := run(tc.env, true, tc.flag, "version", "-o", "json"); !bytes.Contains(out, []byte(`"Channel":"`+tc.want+`"`)) {
-			t.Fatalf("override: %s", out)
-		}
-	}
-	run(stable, true, "--preview", "workspace", "local", "-o", "json")
-	run(preview, false, "--preview=false", "workspace", "local", "-o", "json")
 	if out := run("bogus", false, "version", "-o", "json"); !bytes.Contains(out, []byte(`"Code":"INVALID_CONFIG"`)) {
 		t.Fatalf("invalid env: %s", out)
 	}
 	for _, args := range [][]string{
 		{"workspace", "local"}, {"workspace", "probe"}, {"volume", "list"}, {"harness", "list"},
-		{"instance", "create", "--preview-probe-alias", "x"},
+		{"instance", "create", "--probe-alias", "x"},
 		{"instance", "update", "ins-1", "--keepalive-configuration", "{}"},
 		{"instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"x"}`},
 		{"tool", "create", "--request", `{"ToolName":"x","ToolType":"custom","NetworkConfiguration":{},"CustomConfiguration":{"PreviewNested":"x"}}`},
@@ -384,8 +369,8 @@ func PreviewDefs() []command.Def {
 	} {
 		out := run(stable, false, append(args, "-o", "json")...)
 		var env struct{ Failure struct{ Hint string } }
-		if err := json.Unmarshal(out, &env); err != nil || !strings.Contains(env.Failure.Hint, "--preview") {
-			t.Fatalf("missing preview hint for %v: %s", args, out)
+		if err := json.Unmarshal(out, &env); err != nil || strings.Contains(strings.ToLower(env.Failure.Hint), "preview") {
+			t.Fatalf("unexpected stable failure for %v: %s", args, out)
 		}
 	}
 	run(preview, true, "workspace", "local", "-o", "json")
@@ -410,7 +395,7 @@ func PreviewDefs() []command.Def {
 	}
 	for _, args := range [][]string{
 		{"instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"x","PreviewNumber":9007199254740993,"ClientToken":"unchanged"}`, "-o", "json"},
-		{"instance", "create", "--tool-id", "sdt-source", "--preview-probe-alias", "x", "--wait", "-o", "json"},
+		{"instance", "create", "--tool-id", "sdt-source", "--probe-alias", "x", "--wait", "-o", "json"},
 		{"instance", "get", "ssi-test", "--wait", "-o", "json"},
 		{"instance", "list", "-o", "json"},
 	} {
@@ -508,7 +493,7 @@ func PreviewDefs() []command.Def {
 		if names["workspace.local"] || names["workspace.probe"] || names["harness.web"] || !names["instance.create"] {
 			t.Fatal("withdrawn commands retained or stable command lost")
 		}
-		if out := run(channel, false, "workspace", "probe", "--value", "x"); bytes.Contains(out, []byte("AGR_PREVIEW=1")) {
+		if out := run(channel, false, "workspace", "probe", "--value", "x"); channel == stable && bytes.Contains(bytes.ToLower(out), []byte("preview")) {
 			t.Fatalf("withdrawn command still hinted: %s", out)
 		}
 		out = run(channel, true, "instance", "create", "--request", `{"ToolId":"sdt-source","PreviewProbe":"promoted"}`, "-o", "json")

@@ -2,11 +2,13 @@
 
 [中文](HARNESS-zh.md)
 
-The same `agr` binary defaults to stable mode. Run `export AGR_PREVIEW=1`
-before following this guide to enable preview commands and fields. For a
-single call, use `agr --preview harness engine list`. Use `--preview=false`
-to override the environment or `unset AGR_PREVIEW` when finished. Configure
-credentials, region and data-plane domain as described in the main README.
+Stable mode treats Harness commands as unknown. Preview has no stability SLA.
+Run `export AGR_UNSTABLE_PREVIEW=1` before following this guide and
+`unset AGR_UNSTABLE_PREVIEW` when finished. For a single call, use
+`AGR_UNSTABLE_PREVIEW=1 agr harness engine list`. See the
+[README](README.md#enable-preview-commands-and-fields) for preview notices
+and request headers. Configure credentials, region and data-plane
+domain as described in the main README.
 
 A ModelProvider registers models and their credential source. A Harness has an
 editable draft and immutable revisions, published to a managed Tool and

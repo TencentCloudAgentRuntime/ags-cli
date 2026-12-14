@@ -49,8 +49,8 @@ and describe the new nested fields.
 
 Run the full suite once. Then run `apipatch check-all`,
 `apipatch rebase --upstream <downloaded-api.json>`, `apipatch coverage` and
-`cobragen check`. Unset `AGR_PREVIEW` and check the affected help and schema
-with and without `--preview` on the same binary.
+`cobragen check`. Unset `AGR_UNSTABLE_PREVIEW` and check the affected help and schema
+again with `AGR_UNSTABLE_PREVIEW=1` on the same binary.
 
 Dated results and exact source/candidate identities are recorded in the
 [PR #157 verification report](https://github.com/TencentCloudAgentRuntime/ags-cli/pull/157#user-content-verification-report).
@@ -78,7 +78,7 @@ For a private NFS endpoint, supply its reachable test network as a JSON object i
 ```bash
 # Credentials and fixture variables come from the reviewed test environment.
 AGR_REGION="<region>" \
-AGR_PREVIEW=1 AGR_VOLUME_MOUNT_E2E_BINARY=/absolute/path/to/agr \
+AGR_UNSTABLE_PREVIEW=1 AGR_VOLUME_MOUNT_E2E_BINARY=/absolute/path/to/agr \
 go test ./internal/patchscenarios -run '^TestVolumeMountLive$' -count=1 -v -timeout=30m
 ```
 
@@ -86,8 +86,8 @@ This explicit entry point runs all 12 required mount assertions: Volume
 name/ID and template readback, real data read/write, read-only enforcement,
 template reuse/isolation, fork, invalid references, Delete/Retain reclaim
 policies and cleanup. Fixture management requires preview mode.
-For stable acceptance, prepare references with `--preview`, then use
-`--preview=false` for tool create/fork and instance create/readback/exec
+For stable acceptance, prepare references with `AGR_UNSTABLE_PREVIEW=1`, then use
+`AGR_UNSTABLE_PREVIEW=0` for tool create/fork and instance create/readback/exec
 against those references. Record each mode's results.
 
 In both modes, verify `SecurityContext` through tool create/update/readback,

@@ -1,5 +1,27 @@
 package output
 
+import (
+	"slices"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+)
+
+// PreviewNotice is shared by the text diagnostic and JSON envelopes.
+const PreviewNotice = "Experimental preview surface enabled (AGR_UNSTABLE_PREVIEW=1); no stability SLA."
+
+func (env *Envelope) markPreview() {
+	if apimeta.ActiveChannel() != apimeta.Preview {
+		return
+	}
+	if env.Meta == nil {
+		env.Meta = &Meta{}
+	}
+	env.Meta.Channel = string(apimeta.Preview)
+	if !slices.Contains(env.Warnings, PreviewNotice) {
+		env.Warnings = append(env.Warnings, PreviewNotice)
+	}
+}
+
 // FailureCheckForTest is installed once at test startup, before any writes.
 var FailureCheckForTest func(commandID, code string)
 
@@ -44,6 +66,7 @@ func (f *Failure) RecordSDKCode(original string) {
 
 // Meta holds envelope metadata.
 type Meta struct {
+	Channel    string         `json:"Channel,omitempty"`
 	Backend    string         `json:"Backend"`
 	DurationMs int64          `json:"DurationMs"`
 	Effects    []Effect       `json:"Effects,omitempty"`

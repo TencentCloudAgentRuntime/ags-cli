@@ -2,9 +2,10 @@
 
 [English](HARNESS.md)
 
-同一个 `agr` 默认使用 stable 模式。运行下文示例前，请先执行 `export AGR_PREVIEW=1`
-启用预览命令和字段。单次调用可用 `agr --preview harness engine list`。
-显式传入 `--preview=false` 可覆盖环境变量，结束后用 `unset AGR_PREVIEW` 恢复默认值。
+稳定模式将 Harness 命令视为未知命令。预览功能不提供稳定性 SLA。
+运行下文示例前，请先执行 `export AGR_UNSTABLE_PREVIEW=1`，结束后执行
+`unset AGR_UNSTABLE_PREVIEW`。单次调用可用 `AGR_UNSTABLE_PREVIEW=1 agr harness engine list`。
+预览提示和请求头见 [README](README-zh.md#启用预览命令和字段)。
 凭证、地域和数据面域名配置见主 README。
 
 ModelProvider 注册模型和凭证来源。Harness 包含可编辑草稿和不可变修订，发布后

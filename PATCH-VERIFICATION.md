@@ -39,8 +39,11 @@ Include the exact command (without credentials), current head/base
 SHAs, source tree, patch/plan digests, environment alias, timestamps, executed
 scenarios/assertions, pass/fail/skip counts and confirmed cleanup results.
 The archived worker and candidate CLI use ordinary Go builds. The runner sets
-`AGR_PREVIEW=1` for the candidate. Reports record `channel` as `preview` and
-include `candidate_sha256` when a candidate is executed.
+`AGR_UNSTABLE_PREVIEW=1` for the candidate. Reports record `channel` as `preview` and
+include `candidate_sha256` when a candidate is executed. Expect a preview
+warning and `Meta.Channel: "preview"` in JSON envelopes, one stderr notice
+in text mode (except completion), and `(preview)` in the control-plane
+User-Agent. Preview features have no stability SLA.
 Mapping/help-only overlays and handwritten preview commands are covered by
 channel tests; an empty API patch report is not evidence for those surfaces.
 Mocks, coverage mappings and checked boxes are not substitutes for this report.

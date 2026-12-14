@@ -5,8 +5,11 @@
 ## Unreleased
 
 ### 新功能
-- 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。通过 `--preview` 或
-  `AGR_PREVIEW=1` 启用预览命令和字段，显式传入 `--preview=false` 可覆盖环境变量。
+- 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。稳定模式将实验性命令和字段
+  视为未知项，不提示启用方式。仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用预览，
+  不提供稳定性 SLA。文本模式向 stderr 输出一次提示（补全除外），JSON 输出包含
+  `Meta.Channel` 和警告且不额外打印文本提示，控制面 User-Agent 统一标识为
+  `agr-cli/<version>` 并在预览模式下追加 `(preview)` 后缀。
   移除 `-tags=preview` 构建开关。`vX.Y.Z-preview.N` 标签仍发布为 GitHub 预发布版，
   提供相同的统一二进制文件，默认也使用 stable 模式。
 - 同步上游 AGS `v20250920` 契约中的 `StartSandboxInstanceRequest.ComputerConfiguration`、

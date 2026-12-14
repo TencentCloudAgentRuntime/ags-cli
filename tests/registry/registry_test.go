@@ -83,7 +83,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 	run := func(channel, input string, want bool, args ...string) map[string]any {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), bin, args...)
-		cmd.Env = append(env, "AGR_PREVIEW="+strconv.FormatBool(channel == "preview"))
+		cmd.Env = append(env, "AGR_UNSTABLE_PREVIEW="+strconv.FormatBool(channel == "preview"))
 		cmd.Stdin = strings.NewReader(input)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

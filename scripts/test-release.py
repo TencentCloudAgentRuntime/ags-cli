@@ -40,8 +40,8 @@ class ReleaseRoutingTest(unittest.TestCase):
         build = step("Build release artifacts")
         self.assertNotRegex(WORKFLOW, r"-tags[= ]preview|BUILD_TAGS")
         self.assertNotIn("CHANNEL", build)
-        for flag, channel in [("", "stable"), ("--preview ", "preview")]:
-            command = f'"$work/$bin" {flag}version -o json'
+        for prefix, channel in [("", "stable"), ("AGR_UNSTABLE_PREVIEW=1 ", "preview")]:
+            command = f'{prefix}"$work/$bin" version -o json'
             self.assertIn(f"""{command} | jq -e '.Data.Channel == "{channel}"'""", build)
 
     def test_workflow_uses_classifier_and_stable_only_homebrew(self):

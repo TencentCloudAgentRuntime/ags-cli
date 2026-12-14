@@ -145,10 +145,21 @@ The installed command name is `agr`.
 ## Enable preview commands and fields
 
 Each platform has one `agr` binary. It starts in `stable` mode, even if you
-installed a GitHub prerelease. Use `agr --preview schema harness.create` for
-one invocation or `export AGR_PREVIEW=1` for the current shell. An explicit
-`--preview=false` overrides the environment. Run `agr version -o json` to
-check `Data.Channel`, and `unset AGR_PREVIEW` to restore the default.
+installed a GitHub prerelease. Stable mode omits experimental commands and
+fields from help, schema and completions. It rejects them as unknown without
+suggesting how to enable them.
+
+To try a feature for one invocation, run
+`AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json`. Only the environment
+variable enables preview. To enable it for the current shell and its child
+processes, use `export AGR_UNSTABLE_PREVIEW=1`. Run `agr version -o json` to check
+`Data.Channel`. Unset the variable or set it to `0` to return to stable mode.
+
+Preview features have no stability SLA. While enabled, even stable commands
+print one `[PREVIEW]` notice to stderr in text mode, except for shell
+completion. JSON envelopes include `Meta.Channel` set to `preview` and a notice
+in `Warnings` before any `--jq` filtering. JSON and NDJSON receive no text
+notice. Control-plane requests use `User-Agent: agr-cli/<version> (preview)`.
 
 ## Prerequisites
 
@@ -243,7 +254,7 @@ The JSON output of these commands includes
 
 ## Sandbox keepalive and log format (preview)
 
-Use `--preview` to expose these flags. Stable mode omits them from help and requests.
+Use `AGR_UNSTABLE_PREVIEW=1` to expose these flags. Stable mode omits them from help and requests.
 
 A tool carries the default keepalive configuration; an instance overrides it
 per member. Unset members inherit from the instance value, then the tool's
@@ -254,22 +265,22 @@ being dropped as a zero value.
 
 ```bash
 # Tool defaults: renew while requests are served, for 600 seconds.
-agr --preview tool create -n my-tool -t code-interpreter \
+AGR_UNSTABLE_PREVIEW=1 agr tool create -n my-tool -t code-interpreter \
   --network-configuration '{"NetworkMode":"SANDBOX"}' \
   --keepalive-configuration '{"KeepaliveMode":"REQUEST","KeepaliveTimeout":"600s"}' \
   --auto-pause --auto-resume -o text
 
 # Instance override: only the timeout, plus an explicit false.
-agr --preview instance create --tool-id sdt-xxxx --timeout 30m \
+AGR_UNSTABLE_PREVIEW=1 agr instance create --tool-id sdt-xxxx --timeout 30m \
   --keepalive-configuration '{"KeepaliveTimeout":"5m"}' --auto-pause=false -o json
 
 # Change the tool defaults later; instances that did not override follow them.
-agr --preview tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
-agr --preview instance update ins-xxxx --auto-resume=false -o json
+AGR_UNSTABLE_PREVIEW=1 agr tool update sdt-xxxx --keepalive-configuration '{"KeepaliveMode":"MIXED","KeepaliveTimeout":"900s"}'
+AGR_UNSTABLE_PREVIEW=1 agr instance update ins-xxxx --auto-resume=false -o json
 
 # Read back the stored values (instance > tool > platform default).
-agr --preview tool get sdt-xxxx -o json
-agr --preview instance list --tool-id sdt-xxxx -o text
+AGR_UNSTABLE_PREVIEW=1 agr tool get sdt-xxxx -o json
+AGR_UNSTABLE_PREVIEW=1 agr instance list --tool-id sdt-xxxx -o text
 ```
 
 `KeepaliveTimeout` is the keepalive renewal window (300s to 1800s, integer
@@ -287,7 +298,7 @@ you want to carry over, or pass `{}` for an empty object.
 `CLSConfig`:
 
 ```bash
-agr --preview tool create -n logs-tool -t custom \
+AGR_UNSTABLE_PREVIEW=1 agr tool create -n logs-tool -t custom \
   --network-configuration '{"NetworkMode":"PUBLIC"}' \
   --custom-configuration '{"Image":"<registry>/<image>:<tag>","ImageRegistryType":"personal","Command":["<entrypoint>"]}' \
   --role-arn '<role-arn>' \
@@ -845,7 +856,6 @@ See `agr schema -o json --jq '.Data.ExitCodes'` for the full list.
 ## Global Flags
 
 ```text
---preview         Enable preview commands and fields (overrides AGR_PREVIEW)
 --config          Config file path (default: ~/.agr/config.toml)
 -o, --output      Output format: text, json, or ndjson (`ndjson` only when explicitly passed to supported streaming commands)
 --jq              jq expression (only with -o json)
@@ -861,7 +871,7 @@ See `agr schema -o json --jq '.Data.ExitCodes'` for the full list.
 --debug-log       Append debug logs to a specified file (enables --debug)
 ```
 
-Environment variables: `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, `TENCENTCLOUD_TOKEN`, `AGR_OUTPUT`, `AGR_REGION`, `AGR_CLOUD_ENDPOINT`, `AGR_DOMAIN`, `AGR_NON_INTERACTIVE`, `AGR_DEBUG`, `NO_COLOR`.
+Environment variables: `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, `TENCENTCLOUD_TOKEN`, `AGR_OUTPUT`, `AGR_REGION`, `AGR_CLOUD_ENDPOINT`, `AGR_DOMAIN`, `AGR_NON_INTERACTIVE`, `AGR_DEBUG`, `AGR_UNSTABLE_PREVIEW`, `NO_COLOR`.
 
 `AGR_OUTPUT` is intended for default `text` or `json` output. For streaming, pass `-o ndjson` explicitly with `agr instance code run --stream` or `agr instance exec --stream`.
 
@@ -870,7 +880,7 @@ Configuration priority: `--flag` > environment variable > `~/.agr/config.toml` >
 ## Troubleshooting
 
 Use `--debug` to write a bounded, redacted error chain to stderr. JSON stdout
-remains one envelope; NDJSON streams retain their single terminal event. Unknown
+remains one envelope. NDJSON streams retain their single terminal event. Unknown
 errors still show `INTERNAL_ERROR` in normal output. No stack dump or upload is
 performed.
 

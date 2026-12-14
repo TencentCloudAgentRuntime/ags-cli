@@ -3,7 +3,6 @@ package commands
 import (
 	"cmp"
 	"slices"
-	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -62,32 +61,4 @@ func Registry() (*command.Registry, error) {
 
 func previewCommands() []command.Def {
 	return slices.Concat(harness.Defs(), modelprovider.Defs())
-}
-
-// PreviewOnly reports whether an otherwise unknown path identifies a preview
-// command or group. Consult handwritten workflows only on the error path.
-func PreviewOnly(id string) bool {
-	if id == "" || apimeta.ActiveChannel() != apimeta.Stable {
-		return false
-	}
-	stable := apimeta.Get()
-	if _, ok := stable.Group(id); ok {
-		return false
-	}
-	if _, ok := stable.Binding(id); ok {
-		return false
-	}
-	preview := apimeta.ForChannel(apimeta.Preview)
-	if _, ok := preview.Group(id); ok {
-		return true
-	}
-	if _, ok := preview.Binding(id); ok {
-		return true
-	}
-	for _, def := range previewCommands() {
-		if def.Spec.ID == id || strings.HasPrefix(def.Spec.ID, id+".") {
-			return true
-		}
-	}
-	return false
 }
