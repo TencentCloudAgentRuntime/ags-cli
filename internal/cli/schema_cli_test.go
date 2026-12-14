@@ -157,11 +157,12 @@ type failureEnvelope struct {
 	Command       string `json:"Command"`
 	Status        string `json:"Status"`
 	Failure       *struct {
-		Code      string `json:"Code"`
-		Kind      string `json:"Kind"`
-		Message   string `json:"Message"`
-		Hint      string `json:"Hint"`
-		Retryable bool   `json:"Retryable"`
+		Code      string         `json:"Code"`
+		Kind      string         `json:"Kind"`
+		Message   string         `json:"Message"`
+		Hint      string         `json:"Hint"`
+		Retryable bool           `json:"Retryable"`
+		Details   map[string]any `json:"Details"`
 	} `json:"Failure"`
 }
 
@@ -330,5 +331,13 @@ func TestOfflineSkipRedactsSecretsInSubprocess(t *testing.T) {
 				t.Fatalf("expected redacted error, exit=%d stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
 			}
 		})
+	}
+}
+
+func TestInstanceListMissingCredentialsHasNoHTTPDiagnostics(t *testing.T) {
+	result := runSchemaCLI(t, "instance", "list", "-o", "json")
+	failure := decodeFailure(t, result).Failure
+	if result.exitCode != 4 || failure.Code != "MISSING_CLOUD_CREDENTIALS" || len(failure.Details) != 0 {
+		t.Fatalf("exit=%d stdout=%s", result.exitCode, result.stdout)
 	}
 }

@@ -92,6 +92,10 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	diagnose := client.CloudCallContext(ctx, action)
 	body, err := sendSignedJSON(ctx, action, raw, s.RawSender)
 	if err != nil {
+		var initErr *InitializationError
+		if errors.As(err, &initErr) {
+			return nil, err
+		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		} else {

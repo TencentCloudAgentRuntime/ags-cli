@@ -16,9 +16,9 @@
   或使用 `-` 从标准输入读取。 (#99)
 
 ### Bug 修复
-- 修复服务端返回 `InstanceStatus=PAUSED` 时 `agr instance pause` 的文本输出，
-  正确显示实例已暂停。stable 和 preview 的所有控制面调用统一使用签名 JSON 传输，
-  移除对 `tencentcloud/ags` 和 `ags-go-sdk/sandbox/{core,code}` 的依赖。 (#193)
+- stable 和 preview 的所有控制面调用统一使用签名 JSON 传输，移除对
+  `tencentcloud/ags` 和 `ags-go-sdk/sandbox/{core,code}` 的依赖。迁移后，服务端返回
+  `InstanceStatus=PAUSED` 时，`agr instance pause` 仍输出 `Instance paused: <id>`。 (#193)
 - **JSON 兼容性提示（stable 和 preview）**：原先使用 SDK 类型的 Action 在 stable
   有 15 个，在 preview 有 14 个（仅 stable 的 `UpdateSandboxInstance` 受此次变更影响）。
   `-o json` 按字母顺序输出响应对象的键，保留服务端返回的 `null`、空数组、扩展字段及

@@ -19,6 +19,10 @@ func TestMain(m *testing.M) {
 func TestStrictFailureRejectsUndeclaredCode(t *testing.T) {
 	for _, tc := range []struct{ code, reason string }{
 		{"PORT_IN_USE", "undeclared"},
+		{"UNIMPLEMENTED_COMMAND", "undeclared"},
+		{"COMMAND_FAILED", "undeclared"},
+		{"JQ_REQUIRES_JSON", "undeclared"},
+		{"SKELETON_UNSUPPORTED", "undeclared"},
 		{"CONFIG_INIT_FAILED", "undeclared"},
 		{"FAKE_UNDECLARED_CODE", "unregistered"},
 	} {

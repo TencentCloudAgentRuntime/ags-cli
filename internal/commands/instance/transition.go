@@ -35,16 +35,19 @@ func transitionDef(op resourcewait.Operation) command.Def {
 			return nil, err
 		}
 		instanceID := instanceID(req, apiReq)
-		result.Text = func(w io.Writer) {
-			switch op {
-			case resourcewait.OperationPause:
-				fmt.Fprintln(w, pauseResultText(result.Data, instanceID))
-			case resourcewait.OperationResume:
-				fmt.Fprintf(w, "Instance resumed: %s\n", instanceID)
-			case resourcewait.OperationUpdate:
-				fmt.Fprintf(w, "Instance updated: %s\n", instanceID)
+		var text string
+		switch op {
+		case resourcewait.OperationPause:
+			text, err = pauseResultText(result.Data, instanceID)
+			if err != nil {
+				return nil, err
 			}
+		case resourcewait.OperationResume:
+			text = fmt.Sprintf("Instance resumed: %s", instanceID)
+		case resourcewait.OperationUpdate:
+			text = fmt.Sprintf("Instance updated: %s", instanceID)
 		}
+		result.Text = func(w io.Writer) { fmt.Fprintln(w, text) }
 		if resourcewait.Requested(req) {
 			getter := deps.Instances
 			if getter == nil {

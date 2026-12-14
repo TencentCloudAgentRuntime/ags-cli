@@ -16,12 +16,13 @@ The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
   none of the members, so this is **not** an upstream sync.
 - `api/ags/v20250920/api.json` stays untouched; the members live only in
   `api.patch.json` and therefore only in the preview channel.
-- Transport strategy: no SDK upgrade and no handwritten SDK structs. The
-  existing `needsDynamic` compatibility check routes the seven affected actions
-  (`CreateSandboxTool`, `UpdateSandboxTool`, `StartSandboxInstance`,
+- Both channels use the same signed JSON transport for all actions, including
+  `CreateSandboxTool`, `UpdateSandboxTool`, `StartSandboxInstance`,
   `UpdateSandboxInstance`, `DescribeSandboxToolList`,
-  `DescribeSandboxInstanceList`, `DescribeSandboxInstances`) through the signed
-  raw request path, and `apivalue.Extend` keeps unknown response members.
+  `DescribeSandboxInstanceList` and `DescribeSandboxInstances`.
+  `controlplane.SDK` validates requests against the active channel's contract,
+  sends them through `cloudapi` and decodes the response into an
+  `apivalue.Object` that retains unknown members.
 - No client-side defaults: `KeepaliveConfiguration` may be absent entirely and
   the CLI never fills `{}`, a mode, a duration or `false`. `KeepaliveTimeout`
   keeps the spelling the caller sent (for example `600s`, `5m`, `30m`).

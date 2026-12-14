@@ -109,8 +109,8 @@ func emitLocalVariable() {
 const a = "WRONG_PACKAGE"
 `,
 		})
-		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || len(counts) != 2 {
-			t.Fatalf("emissions = %v, want one each for AUTH_FAILED and OTHER", counts)
+		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || counts["RUNTIME_CODE"] != 1 || len(counts) != 3 {
+			t.Fatalf("emissions = %v, want one each for AUTH_FAILED, OTHER and RUNTIME_CODE", counts)
 		}
 	})
 }

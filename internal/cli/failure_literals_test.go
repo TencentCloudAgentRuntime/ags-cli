@@ -71,51 +71,45 @@ func loadProductionSources(t *testing.T) map[string]string {
 func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
 	t.Helper()
 	type packageInfo struct {
-		helpers   map[string]int
-		constants map[string]*ast.ValueSpec
+		bindings emissionBindings
 	}
 	packages := map[string]*packageInfo{}
 	files := make(map[string]*ast.File, len(sources))
 
-	consts := map[*ast.ValueSpec][]ast.Expr{}
 	for path, content := range sources {
 		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
 		files[path] = file
-		collectEmissionConstValues(file, consts)
 		dir := filepath.Dir(path)
 		if packages[dir] == nil {
-			packages[dir] = &packageInfo{map[string]int{}, map[string]*ast.ValueSpec{}}
+			packages[dir] = &packageInfo{
+				bindings: emissionBindings{
+					values:    map[emissionSymbol][]ast.Expr{},
+					constants: map[string]emissionSymbol{},
+					funcs:     map[string]*ast.FuncDecl{},
+					visiting:  map[emissionSymbol]bool{},
+				},
+			}
 		}
 		pkg := packages[dir]
+		pkg.bindings.collect(file)
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 {
+			if !ok || fn.Recv != nil {
 				continue
 			}
-			// Ignore consumers such as affectedCommands(code) in explain.
-			last := fn.Type.Results.List[len(fn.Type.Results.List)-1].Type
-			if _, pointer := last.(*ast.StarExpr); !pointer && fmt.Sprint(last) != "error" {
-				continue
-			}
-			pos := 0
-			for _, field := range fn.Type.Params.List {
-				typ, _ := field.Type.(*ast.Ident)
-				for _, id := range field.Names {
-					if typ != nil && typ.Name == "string" && (id.Name == "code" || id.Name == "failureCode") {
-						pkg.helpers[fn.Name.Name] = pos
-					}
-					pos++
-				}
-			}
+			pkg.bindings.funcs[fn.Name.Name] = fn
 		}
 		for name, object := range file.Scope.Objects {
 			if object.Kind == ast.Con {
-				pkg.constants[name] = object.Decl.(*ast.ValueSpec)
+				pkg.bindings.constants[name] = emissionSymbol{object.Decl.(*ast.ValueSpec), name}
 			}
 		}
+	}
+	for _, pkg := range packages {
+		pkg.bindings.bindCalls()
 	}
 
 	counts := map[string]int{}
@@ -134,21 +128,19 @@ func countEmissionSites(t *testing.T, sources map[string]string) map[string]int 
 		}
 		unqualifiedOutput := strings.HasSuffix(filepath.ToSlash(dir), "internal/output") || outputName == "."
 		count := func(expr ast.Expr) {
-			if code := resolveEmissionCode(expr, consts, pkg.constants); code != "" {
+			for _, code := range pkg.bindings.codes(expr) {
 				counts[code]++
 			}
 		}
 		for n := range ast.Preorder(file) {
 			switch node := n.(type) {
 			case *ast.CallExpr:
-				name := emissionOutputMember(node.Fun, outputName, unqualifiedOutput)
-				if strings.HasPrefix(name, "New") && strings.HasSuffix(name, "Error") && len(node.Args) > 0 {
-					count(node.Args[0])
-				} else if id, ok := ast.Unparen(node.Fun).(*ast.Ident); ok {
-					if pos, ok := pkg.helpers[id.Name]; ok && pos < len(node.Args) {
-						count(node.Args[pos])
+				pkg.bindings.each(node.Fun, func(fun ast.Expr) {
+					name := emissionOutputMember(fun, outputName, unqualifiedOutput)
+					if strings.HasPrefix(name, "New") && strings.HasSuffix(name, "Error") && len(node.Args) > 0 {
+						count(node.Args[0])
 					}
-				}
+				})
 			case *ast.CompositeLit:
 				if emissionOutputMember(node.Type, outputName, unqualifiedOutput) != "Failure" {
 					break
@@ -167,12 +159,6 @@ func countEmissionSites(t *testing.T, sources map[string]string) map[string]int 
 					break
 				}
 				for i, lhs := range node.Lhs {
-					// Some classifiers select the code in a local variable.
-					if id, ok := lhs.(*ast.Ident); ok && (id.Name == "code" || id.Name == "failureCode") {
-						if code := resolveEmissionCode(node.Rhs[i], consts, pkg.constants); code != "" && strings.ToUpper(code) == code {
-							counts[code]++
-						}
-					}
 					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Code" {
 						count(node.Rhs[i])
 					}
@@ -199,62 +185,193 @@ func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) st
 	return ""
 }
 
-// collectEmissionConstValues records explicit and inherited initializers for each
-// const spec. Identifier references are resolved to the declaring spec, so a
-// later local shadow cannot change an earlier alias's value.
-func collectEmissionConstValues(file *ast.File, values map[*ast.ValueSpec][]ast.Expr) {
+// A single declaration can introduce several names. Its node also distinguishes
+// shadowed locals and files parsed with independent token positions.
+type emissionSymbol struct {
+	decl ast.Node
+	name string
+}
+
+func (b *emissionBindings) symbol(id *ast.Ident) emissionSymbol {
+	if id.Obj == nil {
+		return b.constants[id.Name]
+	}
+	decl, _ := id.Obj.Decl.(ast.Node)
+	return emissionSymbol{decl, id.Name}
+}
+
+// Follow every possible assignment to a declaration, including conditional
+// writes. Only values that reach a failure code position are checked.
+type emissionBindings struct {
+	values    map[emissionSymbol][]ast.Expr
+	constants map[string]emissionSymbol
+	funcs     map[string]*ast.FuncDecl
+	calls     []*ast.CallExpr
+	visiting  map[emissionSymbol]bool
+}
+
+func (b *emissionBindings) bind(id *ast.Ident, value ast.Expr) {
+	if id != nil && id.Obj != nil {
+		symbol := b.symbol(id)
+		b.values[symbol] = append(b.values[symbol], value)
+	}
+}
+
+func (b *emissionBindings) collect(file *ast.File) {
 	for node := range ast.Preorder(file) {
-		decl, ok := node.(*ast.GenDecl)
-		if !ok || decl.Tok != token.CONST {
-			continue
-		}
-		var initializers []ast.Expr
-		for _, spec := range decl.Specs {
-			value := spec.(*ast.ValueSpec)
-			if len(value.Values) > 0 {
-				initializers = value.Values
+		switch n := node.(type) {
+		case *ast.GenDecl:
+			if n.Tok != token.CONST && n.Tok != token.VAR {
+				continue
 			}
-			values[value] = initializers
+			var values []ast.Expr
+			for _, spec := range n.Specs {
+				v := spec.(*ast.ValueSpec)
+				// Grouped constants can inherit the preceding initializer.
+				if n.Tok != token.CONST || len(v.Values) > 0 {
+					values = v.Values
+				}
+				if len(v.Names) == len(values) {
+					for i, id := range v.Names {
+						b.bind(id, values[i])
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, lhs := range n.Lhs {
+					id, _ := ast.Unparen(lhs).(*ast.Ident)
+					b.bind(id, n.Rhs[i])
+				}
+			}
+		case *ast.CallExpr:
+			b.calls = append(b.calls, n)
 		}
 	}
 }
 
-func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr, packageConsts map[string]*ast.ValueSpec) string {
-	seen := map[*ast.Ident]bool{}
-	for {
-		switch value := ast.Unparen(expr).(type) {
-		case *ast.BinaryExpr:
-			if value.Op == token.ADD {
-				a, b := resolveEmissionCode(value.X, consts, packageConsts), resolveEmissionCode(value.Y, consts, packageConsts)
-				if a != "" && b != "" {
-					return a + b
-				}
-			}
-		case *ast.BasicLit:
-			if value.Kind == token.STRING {
-				code, _ := strconv.Unquote(value.Value)
-				return code
-			}
-		case *ast.Ident:
-			if seen[value] {
-				return ""
-			}
-			seen[value] = true
-			var spec *ast.ValueSpec
-			if value.Obj == nil {
-				spec = packageConsts[value.Name]
-			} else {
-				spec, _ = value.Obj.Decl.(*ast.ValueSpec)
-			}
-			expr = nil
-			for i, initializer := range consts[spec] {
-				if i < len(spec.Names) && spec.Names[i].Name == value.Name {
-					expr = initializer
-					break
-				}
-			}
-			continue
+// bindCalls resolves arguments passed to closures and same-package named
+// helpers after every file in the package has been collected. Parameter names
+// do not matter: only values that actually reach a failure-code position are
+// counted later.
+func (b *emissionBindings) bindCalls() {
+	bindParams := func(params *ast.FieldList, args []ast.Expr) {
+		if params == nil {
+			return
 		}
-		return ""
+		pos := 0
+		for _, field := range params.List {
+			if len(field.Names) == 0 {
+				pos++
+				continue
+			}
+			for _, id := range field.Names {
+				if pos < len(args) {
+					b.bind(id, args[pos])
+				}
+				pos++
+			}
+		}
 	}
+	for _, call := range b.calls {
+		b.each(call.Fun, func(fun ast.Expr) {
+			switch target := fun.(type) {
+			case *ast.FuncLit:
+				bindParams(target.Type.Params, call.Args)
+			case *ast.Ident:
+				if fn := b.funcs[target.Name]; fn != nil {
+					bindParams(fn.Type.Params, call.Args)
+				}
+			}
+		})
+	}
+}
+
+func (b *emissionBindings) each(expr ast.Expr, visit func(ast.Expr)) {
+	expr = ast.Unparen(expr)
+	if id, ok := expr.(*ast.Ident); ok {
+		obj := b.symbol(id)
+		if b.visiting[obj] {
+			return
+		}
+		if values := b.values[obj]; len(values) > 0 {
+			b.visiting[obj] = true
+			for _, value := range values {
+				b.each(value, visit)
+			}
+			delete(b.visiting, obj)
+			return
+		}
+	}
+	visit(expr)
+}
+
+func (b *emissionBindings) codes(expr ast.Expr) []string {
+	var codes []string
+	b.each(expr, func(value ast.Expr) {
+		switch v := value.(type) {
+		case *ast.BasicLit:
+			if v.Kind == token.STRING {
+				code, _ := strconv.Unquote(v.Value)
+				codes = append(codes, code)
+			}
+		case *ast.BinaryExpr:
+			if v.Op == token.ADD {
+				left, right := b.codes(v.X), b.codes(v.Y)
+				for _, prefix := range left {
+					for _, suffix := range right {
+						codes = append(codes, prefix+suffix)
+					}
+				}
+			}
+		}
+	})
+	return codes
+}
+
+func TestFailureLiteralGuardRejectsIndirectCodes(t *testing.T) {
+	const source = `package sample
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+func emit(bad bool) { %s }`
+	for _, tc := range []struct{ code, body string }{
+		{"VARIABLE_PORT", `errCode := "VARIABLE_PORT"; _ = output.NewUsageError(errCode, "", "")`},
+		{"DECLARED_PORT", `var errCode = "DECLARED_PORT"; _ = output.Failure{Code: errCode}`},
+		{"ASSIGNED_PORT", `errCode := "INVALID_USAGE"; if bad { errCode = "ASSIGNED_PORT" }; _ = output.Failure{Code: errCode}`},
+		{"ALIAS_PORT", `fail := output.NewUsageError; _ = fail("ALIAS_PORT", "", "")`},
+		{"CLOSURE_PORT", `fail := func(code string) error { return output.NewUsageError(code, "", "") }; _ = fail("CLOSURE_PORT")`},
+		{"FORWARDED_PORT", `fail := func(msg, reason string) error { return output.NewUsageError(reason, msg, "") }; _ = fail("message", "FORWARDED_PORT")`},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
+			if counts[tc.code] == 0 || checkFailureLiteral(tc.code) == nil {
+				t.Fatalf("guard missed unregistered %s: %v", tc.code, counts)
+			}
+			if counts["message"] != 0 {
+				t.Fatalf("counted a message as a code: %v", counts)
+			}
+		})
+	}
+	t.Run("NAMED_HELPER_ARBITRARY_PARAM", func(t *testing.T) {
+		counts := countEmissionSites(t, map[string]string{
+			"dir/helper.go": `package sample
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+func validateIDs(ids []string, errCode, msg string) error {
+	return output.NewUsageError(errCode, msg, "")
+}`,
+			"dir/caller.go": `package sample
+func emit() {
+	_ = validateIDs(nil, "EMPTY_INSTANCE_IN_BATCH", "message")
+	alias := validateIDs
+	_ = alias(nil, "ALIASED_HELPER_CODE", "message")
+}`,
+		})
+		for _, code := range []string{"EMPTY_INSTANCE_IN_BATCH", "ALIASED_HELPER_CODE"} {
+			if counts[code] == 0 || checkFailureLiteral(code) == nil {
+				t.Fatalf("guard missed unregistered %s: %v", code, counts)
+			}
+		}
+		if counts["message"] != 0 {
+			t.Fatalf("counted a message as a code: %v", counts)
+		}
+	})
 }

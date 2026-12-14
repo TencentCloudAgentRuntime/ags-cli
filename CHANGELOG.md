@@ -23,10 +23,10 @@ All notable changes to this project will be documented in this file.
   or `-` for stdin. (#99)
 
 ### Bug Fixes
-- Fix `agr instance pause` text output to show a completed pause when the
-  server returns `InstanceStatus=PAUSED`. Stable and preview now use one signed
-  JSON transport for all control-plane calls and no longer depend on
-  `tencentcloud/ags` or `ags-go-sdk/sandbox/{core,code}`. (#193)
+- Stable and preview now use one signed JSON transport for all control-plane
+  calls and no longer depend on `tencentcloud/ags` or `ags-go-sdk/sandbox/{core,code}`.
+  After the migration, `agr instance pause` still prints `Instance paused: <id>`
+  when the server returns `InstanceStatus=PAUSED`. (#193)
 - **JSON compatibility (stable and preview)** — For the 15 formerly SDK-typed
   actions in stable and 14 in preview (`UpdateSandboxInstance` changed only
   in stable), `-o json` sorts response object keys alphabetically and preserves

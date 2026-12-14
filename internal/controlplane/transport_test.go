@@ -129,6 +129,10 @@ func TestSignedErrorsAndCancellation(t *testing.T) {
 	sdk := &SDK{}
 	_, err := sdk.Call(t.Context(), "DescribeDeployment", map[string]any{"DeploymentId": "dpl-unit"})
 	var failure *output.CLIError
+	var initErr *InitializationError
+	if errors.As(err, &initErr) {
+		t.Fatalf("API probe mistaken for initialization failure: %v", err)
+	}
 	if !errors.As(err, &failure) || failure.Failure.Code != "AuthFailure.InvalidToken" ||
 		failure.Failure.Details["RequestId"] != "req-denied" || failure.Failure.Details["Operation"] != "DescribeDeployment" || failure.Failure.Kind != output.KindAuthOrPermission {
 		t.Fatalf("lost service error: %#v", failure)
@@ -137,5 +141,27 @@ func TestSignedErrorsAndCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !errors.As(err, &failure) || failure.Failure.Code != "CANCELED" ||
 		failure.Failure.Details["Stage"] != "http_request" || failure.Failure.Details["Operation"] != "PauseSandboxInstance" {
 		t.Fatalf("lost cancellation: %v (%#v)", err, failure)
+	}
+}
+
+func TestSDKMissingCredentialsBeforeDispatch(t *testing.T) {
+	cfg := config.Get()
+	auth := cfg.Auth
+	t.Cleanup(func() { cfg.Auth = auth })
+	cfg.Auth.SecretID, cfg.Auth.SecretKey = "", ""
+	sdk := &SDK{RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
+		t.Fatal("sent request without credentials")
+		return nil, nil
+	}}
+	_, err := sdk.Call(t.Context(), "DescribeSandboxInstanceList", map[string]any{"Limit": 1})
+	var initErr *InitializationError
+	var cliErr *output.CLIError
+	if !errors.As(err, &initErr) || !errors.As(err, &cliErr) || cliErr.Failure.Code != "MISSING_CLOUD_CREDENTIALS" {
+		t.Fatalf("expected credential initialization error, got %T: %v", err, err)
+	}
+	for _, key := range []string{"Stage", "Operation", "Endpoint"} {
+		if _, ok := cliErr.Failure.Details[key]; ok {
+			t.Errorf("preflight failure includes %s: %v", key, cliErr.Failure.Details)
+		}
 	}
 }

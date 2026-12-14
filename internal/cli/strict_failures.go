@@ -15,13 +15,13 @@ func EnableStrictFailureCodeCheck() {
 		if !registered || def.ExplainOnly {
 			panic(fmt.Sprintf("%s emitted unregistered failure %q", commandID, code))
 		}
-		// Classifier and global preflight failures can precede any handler.
-		if def.Scope == allCommands || def.Framework {
+		if def.Scope == allCommands {
 			return
 		}
-		// Config failures can also come from a command handler. Exempt only
-		// preflight errors present for this invocation.
-		if (code == "CONFIG_INIT_FAILED" && configInitErr != nil) ||
+		// Exempt only the preflight failures active for this invocation.
+		if (code == "JQ_REQUIRES_JSON" && jqExpr != "" && !hasExplicitJSONOutput(rootCmd)) ||
+			(code == "SKELETON_UNSUPPORTED" && generateSkeleton && !supportsSkeleton(commandID)) ||
+			(code == "CONFIG_INIT_FAILED" && configInitErr != nil) ||
 			(code == "INVALID_CONFIG" && (configBasicsErr != nil || configCommandErr != nil)) {
 			return
 		}

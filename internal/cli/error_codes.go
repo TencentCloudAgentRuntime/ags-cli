@@ -27,7 +27,6 @@ type errorDefinition struct {
 	Fix            []string
 	Related        []string
 	Scope          commandScope
-	Framework      bool // Global validation can fail before a command runs.
 }
 
 var errorDefinitions = map[string]errorDefinition{
@@ -110,8 +109,7 @@ var errorDefinitions = map[string]errorDefinition{
 		Fix:     []string{"Use a new --client-token for a new resource, or recover the original resource from your local record."},
 	},
 	"COMMAND_FAILED": {
-		Framework: true,
-		Kind:      output.KindGenericError, ExitCode: output.ExitGenericError, ExitCodeVaries: true, Scope: declaredArray,
+		Kind: output.KindGenericError, ExitCode: output.ExitGenericError, ExitCodeVaries: true, Scope: declaredArray,
 		Meaning: "The standalone command-tree builder received a nonzero handler exit with no classified failure and preserved the original exit code. ExitCode 1 is the default for kind=error.",
 		Fix: []string{
 			"Inspect the command's stderr and actual exit status.",
@@ -541,8 +539,7 @@ var errorDefinitions = map[string]errorDefinition{
 		},
 	},
 	"JQ_REQUIRES_JSON": {
-		Framework: true,
-		Kind:      output.KindUsage, ExitCode: output.ExitUsage,
+		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "--jq was used without an explicit -o json output mode.",
 		Fix:     []string{"Add -o json, for example: agr status -o json --jq '.Data'."},
 	},
@@ -753,8 +750,7 @@ var errorDefinitions = map[string]errorDefinition{
 		},
 	},
 	"SKELETON_UNSUPPORTED": {
-		Framework: true,
-		Kind:      output.KindUsage, ExitCode: output.ExitUsage,
+		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "--generate-skeleton was used on a command that does not accept request bodies.",
 		Fix: []string{
 			"Use --generate-skeleton only on request-based commands.",
@@ -847,8 +843,7 @@ var errorDefinitions = map[string]errorDefinition{
 		},
 	},
 	"UNIMPLEMENTED_COMMAND": {
-		Framework: true,
-		Kind:      output.KindUsage, ExitCode: output.ExitUsage,
+		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "A generated command exists in the command tree but does not have an implementation hook.",
 		Fix:     []string{"Update the CLI implementation so the generated command has a runtime hook."},
 	},
