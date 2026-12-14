@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 )
 
 // Module returns the "credential provider list" command module.
@@ -46,7 +45,7 @@ Supports filtering by provider IDs, type (via --filter type=AKSK), and tags.`,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				params := map[string]any{
 					"Limit":  req.Flags["limit"].Int,

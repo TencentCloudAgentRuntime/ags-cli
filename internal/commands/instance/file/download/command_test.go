@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
@@ -19,11 +21,10 @@ import (
 func TestModuleDownloadsWithTestDataPlane(t *testing.T) {
 	setupConfig(t)
 	dp := &fakeFileDataPlane{downloadBody: "hello"}
-	defer cli.SetTestDataPlaneForTest(dp)()
 
 	localPath := filepath.Join(t.TempDir(), "data.txt")
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{IO: ios})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -61,9 +62,9 @@ func TestModuleDownloadsWithTestDataPlane(t *testing.T) {
 func TestModuleDownloadsToStdout(t *testing.T) {
 	setupConfig(t)
 	dp := &fakeFileDataPlane{downloadBody: "stdout"}
-	defer cli.SetTestDataPlaneForTest(dp)()
+
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{IO: ios})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -91,42 +92,29 @@ func TestWriteDownloadResultRejectsBadLocalPath(t *testing.T) {
 }
 
 type fakeFileDataPlane struct {
+	sandbox.Files
 	downloadInstanceID string
 	downloadPath       string
 	downloadBody       string
 }
 
-func (f *fakeFileDataPlane) RunCode(context.Context, string, string, string) (string, string, any, any, int, error) {
-	return "", "", nil, nil, 0, nil
+func (f *fakeFileDataPlane) connect(_ context.Context, id string) (*sandbox.Clients, error) {
+	f.downloadInstanceID = id
+	return &sandbox.Clients{Files: f}, nil
 }
-
-func (f *fakeFileDataPlane) Exec(context.Context, string, []string) (string, string, int, any, error) {
-	return "", "", 0, nil, nil
-}
-
-func (f *fakeFileDataPlane) Upload(context.Context, string, string, string, io.Reader) (string, int64, error) {
-	return "", 0, nil
-}
-
-func (f *fakeFileDataPlane) Download(_ context.Context, instanceID, remotePath string) (io.Reader, int64, error) {
-	f.downloadInstanceID = instanceID
+func (f *fakeFileDataPlane) Read(_ context.Context, remotePath string, _ *filesystem.ReadConfig) (io.Reader, error) {
 	f.downloadPath = remotePath
-	return bytes.NewBufferString(f.downloadBody), int64(len(f.downloadBody)), nil
+	return bytes.NewBufferString(f.downloadBody), nil
 }
 
 func setupConfig(t *testing.T) {
 	t.Helper()
-	cli.SetIOStreams(testIO())
 	if err := config.Init(); err != nil {
 		t.Fatalf("config.Init: %v", err)
 	}
 	config.SetSecretID("AKIDfake")
 	config.SetSecretKey("fakeSecretKey")
 	config.SetRegion("ap-guangzhou")
-}
-
-func testIO() *iostreams.IOStreams {
-	return &iostreams.IOStreams{In: &bytes.Buffer{}, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}}
 }
 
 type failedDownloadReader struct{}

@@ -7,15 +7,11 @@ import (
 	"io"
 	"strings"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
-
-type rawCaller interface {
-	RawCall(ctx context.Context, action string, request []byte) (*controlplane.RawCallResult, error)
-}
 
 // RawCallResult re-exports the control-plane raw response shape used by this
 // command's JSON output.
@@ -56,7 +52,7 @@ func Module() command.Module {
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			caller, _ := deps.ControlPlane.(rawCaller)
+			caller := deps.RawAPI
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					action := req.ArgValues["Action"]

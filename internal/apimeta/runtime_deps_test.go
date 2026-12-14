@@ -160,3 +160,28 @@ func TestCLIBinaryStaysLean(t *testing.T) {
 		}
 	}
 }
+
+// Include test variants so a fixture cannot reintroduce the CLI through a helper.
+func TestCommandsDoNotDependOnCLI(t *testing.T) {
+	const base = "github.com/TencentCloudAgentRuntime/ags-cli/internal/"
+	for _, tags := range []string{"", "preview"} {
+		cmd := exec.Command("go", "list", "-deps", "-test", "-tags", tags, "../commands/...")
+		cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -tags=%q: %v\n%s", tags, err, out)
+		}
+		seenRoot := false
+		for _, dep := range strings.Fields(string(out)) {
+			if matchesForbidden(dep, base+"cli") {
+				t.Errorf("commands depend on %s (tags=%q)", dep, tags)
+			}
+			if dep == base+"commands" {
+				seenRoot = true
+			}
+		}
+		if !seenRoot {
+			t.Fatalf("go list did not include the commands package (tags=%q)", tags)
+		}
+	}
+}

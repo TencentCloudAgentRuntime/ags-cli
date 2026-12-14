@@ -1,4 +1,4 @@
-package connect
+package integ_test
 
 import (
 	"bytes"
@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	mobileconnect "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/connect"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	tunnelcmd "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/tunnel"
@@ -33,25 +36,24 @@ func TestDaemonParent(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("AGR_TEST_DAEMON_MODE")
-	module := Module()
-	build := module.Build
+	module := mobileconnect.Module()
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		deps.DataPlane = RuntimeDeps{
+		rt := mobileconnect.RuntimeDeps{
 			RequireADB:     func() (string, error) { return "unused-adb", nil },
 			ValidateConfig: func() error { return nil },
-			NewStore:       func() (Store, error) { return &fakeStore{}, nil },
-			StartTunnel: func(ctx context.Context, id string, port int) (TunnelReady, error) {
+			NewStore:       func() (mobileconnect.Store, error) { return tunnelstore.NewStore() },
+			StartTunnel: func(ctx context.Context, id string, port int) (mobileconnect.TunnelReady, error) {
 				if want := os.Getenv("AGR_TEST_EXPECT_ENDPOINT"); want != "" && config.GetCloudEndpoint() != want {
 					t.Fatalf("parent endpoint = %q, want %q", config.GetCloudEndpoint(), want)
 				}
-				args := append([]string{"-test.run=^TestDaemonChild$", "--"}, tunnelArguments(id, port)...)
-				cmd := exec.Command(os.Args[0], args...)
-				cmd.Env = append(tunnelEnv(), "AGR_TEST_DAEMON_CHILD=1")
+				cmd := mobileconnect.NewTunnelCommand(os.Args[0], deps, id, port)
+				cmd.Args = append([]string{cmd.Path, "-test.run=^TestDaemonChild$", "--"}, cmd.Args[1:]...)
+				cmd.Env = append(cmd.Env, "AGR_TEST_DAEMON_CHILD=1")
 				logID := id
 				if mode == "log-failure" {
 					logID = "missing/directory"
 				}
-				logPath, logFile := openTunnelLog(logID)
+				logPath, logFile := mobileconnect.OpenTunnelLog(logID)
 				if mode == "start" {
 					cmd.Path = filepath.Join(t.TempDir(), "missing-program")
 				}
@@ -71,7 +73,7 @@ func TestDaemonParent(t *testing.T) {
 					timer := time.AfterFunc(200*time.Millisecond, cancel)
 					defer timer.Stop()
 				}
-				ready, err := startTunnelProcess(ctx, cmd, logPath, logFile, timeout)
+				ready, err := mobileconnect.StartTunnelProcess(ctx, deps, cmd, logPath, logFile, timeout)
 				if err != nil && cmd.Process != nil && cmd.ProcessState == nil {
 					t.Fatal("child was not reaped")
 				}
@@ -79,7 +81,7 @@ func TestDaemonParent(t *testing.T) {
 			},
 			ConnectADB: func(string, string, int, io.Writer) error { return nil },
 		}
-		return build(deps)
+		return mobileconnect.ModuleWithRuntime(rt).Build(deps)
 	}
 	registry := command.NewRegistry()
 	registry.MustRegister(module)
@@ -143,9 +145,8 @@ func TestDaemonChild(t *testing.T) {
 	}))
 	defer server.Close()
 	module := tunnelcmd.Module()
-	build := module.Build
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		deps.DataPlane = tunnelcmd.RuntimeDeps{
+		rt := tunnelcmd.RuntimeDeps{
 			ValidateConfig: func() error { return nil },
 			AcquireToken: func(context.Context, string) (string, error) {
 				if want := os.Getenv("AGR_TEST_EXPECT_ENDPOINT"); want != "" && config.GetCloudEndpoint() != want {
@@ -184,7 +185,7 @@ func TestDaemonChild(t *testing.T) {
 				return adbtunnel.New(opts)
 			},
 		}
-		return build(deps)
+		return tunnelcmd.ModuleWithRuntime(rt).Build(deps)
 	}
 	registry := command.NewRegistry()
 	registry.MustRegister(module)

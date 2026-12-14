@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/internal/credentialinput"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -51,7 +50,7 @@ A provider must be DISABLED before deletion.`,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				pid := req.Args[0]
 				params := map[string]any{

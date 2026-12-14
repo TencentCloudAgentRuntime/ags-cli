@@ -140,9 +140,7 @@ func TestModuleUsesSharedPollingErrorSemantics(t *testing.T) {
 
 func buildRuntime(t *testing.T, cp *fakeControlPlane) command.Runtime {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 100 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, DeploymentWait: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}

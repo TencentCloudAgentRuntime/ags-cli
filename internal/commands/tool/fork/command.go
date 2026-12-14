@@ -18,12 +18,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-// ControlPlane supplies the source lookup and create call used by tool fork.
-type ControlPlane interface {
-	GetTool(ctx context.Context, toolID string) (apivalue.Object, error)
-	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
-}
-
 // Module returns this package's command module.
 func Module() command.Module {
 	api := forkAPIDescriptor()
@@ -45,9 +39,9 @@ func Module() command.Module {
 			Source: command.SourceWorkflow,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("tool.fork requires command.Deps.ControlPlane implementing tool/fork.ControlPlane")
+			cp := deps.Tools
+			if cp == nil || deps.ControlPlane == nil {
+				return command.Runtime{}, fmt.Errorf("tool.fork requires command.Deps.Tools")
 			}
 			builder := apicli.NewRequestBuilder(api)
 			return command.Runtime{
@@ -75,7 +69,7 @@ func Module() command.Module {
 					for key, value := range overrides {
 						createReq[key] = value
 					}
-					result, err := cp.Call(ctx, "CreateSandboxTool", createReq)
+					result, err := deps.ControlPlane.Call(ctx, "CreateSandboxTool", createReq)
 					if err != nil {
 						return nil, err
 					}

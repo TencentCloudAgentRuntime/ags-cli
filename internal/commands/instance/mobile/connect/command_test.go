@@ -67,11 +67,10 @@ func TestRunConnectTreatsADBConnectFailureAsWarning(t *testing.T) {
 }
 
 func TestRunConnectRequiresADB(t *testing.T) {
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireADB: func() (string, error) { return "", errors.New("missing adb") },
+	}).Build(command.Deps{
 		IO: testIO(&bytes.Buffer{}),
-		DataPlane: RuntimeDeps{
-			RequireADB: func() (string, error) { return "", errors.New("missing adb") },
-		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -84,24 +83,23 @@ func TestRunConnectRequiresADB(t *testing.T) {
 
 func buildRuntime(t *testing.T, store *fakeStore, stderr *bytes.Buffer, adbConnectErr error) command.Runtime {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireADB:     func() (string, error) { return "/adb", nil },
+		ValidateConfig: func() error { return nil },
+		NewStore:       func() (Store, error) { return store, nil },
+		DisconnectADB: func(_ string, addr string) error {
+			store.disconnected = addr
+			return nil
+		},
+		StartTunnel: func(_ context.Context, _ string, _ int) (TunnelReady, error) {
+			return TunnelReady{Port: 5555, PID: 123, ExePath: "/agr", LogPath: "/tmp/tunnel.log"}, nil
+		},
+		ConnectADB: func(_ string, _ string, _ int, _ io.Writer) error {
+			return adbConnectErr
+		},
+	}).Build(command.Deps{
 		IO:  testIO(stderr),
 		Now: func() time.Time { return time.Unix(100, 0) },
-		DataPlane: RuntimeDeps{
-			RequireADB:     func() (string, error) { return "/adb", nil },
-			ValidateConfig: func() error { return nil },
-			NewStore:       func() (Store, error) { return store, nil },
-			DisconnectADB: func(_ string, addr string) error {
-				store.disconnected = addr
-				return nil
-			},
-			StartTunnel: func(_ context.Context, _ string, _ int) (TunnelReady, error) {
-				return TunnelReady{Port: 5555, PID: 123, ExePath: "/agr", LogPath: "/tmp/tunnel.log"}, nil
-			},
-			ConnectADB: func(_ string, _ string, _ int, _ io.Writer) error {
-				return adbConnectErr
-			},
-		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

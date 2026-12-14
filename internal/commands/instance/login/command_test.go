@@ -19,17 +19,16 @@ func TestModuleLogsIntoRunningInstance(t *testing.T) {
 	authMode := "TOKEN"
 	cp := &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}}
 	session := &fakeSession{}
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			GetToken:    func(context.Context, string) (string, error) { return "token", nil },
-			NewSession: func(accessToken, domain string) Session {
-				session.token, session.domain = accessToken, domain
-				return session
-			},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		GetToken:    func(context.Context, string) (string, error) { return "token", nil },
+		NewSession: func(accessToken, domain string) Session {
+			session.token, session.domain = accessToken, domain
+			return session
 		},
+	}).Build(command.Deps{
+		Instances: cp,
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -52,17 +51,16 @@ func TestModuleSkipsTokenForAuthNone(t *testing.T) {
 	status := "RUNNING"
 	authMode := "NONE"
 	tokenCalls := 0
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			GetToken: func(context.Context, string) (string, error) {
-				tokenCalls++
-				return "token", nil
-			},
-			NewSession: func(string, string) Session { return &fakeSession{} },
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		GetToken: func(context.Context, string) (string, error) {
+			tokenCalls++
+			return "token", nil
 		},
+		NewSession: func(string, string) Session { return &fakeSession{} },
+	}).Build(command.Deps{
+		Instances: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -79,13 +77,12 @@ func TestModuleSkipsTokenForAuthNone(t *testing.T) {
 func TestModuleRejectsStoppedInstance(t *testing.T) {
 	setupConfig(t)
 	status := "STOPPED"
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status}},
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			NewSession:  func(string, string) Session { return &fakeSession{} },
-		},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		NewSession:  func(string, string) Session { return &fakeSession{} },
+	}).Build(command.Deps{
+		Instances: &fakeControlPlane{instance: apivalue.Object{"Status": status}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -100,16 +97,15 @@ func TestModuleClassifiesDataPlaneConnectError(t *testing.T) {
 	setupConfig(t)
 	status := "RUNNING"
 	authMode := "TOKEN"
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			GetToken:    func(context.Context, string) (string, error) { return "token", nil },
-			NewSession: func(string, string) Session {
-				return &fakeSession{err: connect.NewError(connect.CodeInternal, errors.New("envd closed PTY stream"))}
-			},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		GetToken:    func(context.Context, string) (string, error) { return "token", nil },
+		NewSession: func(string, string) Session {
+			return &fakeSession{err: connect.NewError(connect.CodeInternal, errors.New("envd closed PTY stream"))}
 		},
+	}).Build(command.Deps{
+		Instances: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -130,16 +126,15 @@ func TestModuleClassifiesNonZeroPTYExit(t *testing.T) {
 	setupConfig(t)
 	status := "RUNNING"
 	authMode := "TOKEN"
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			GetToken:    func(context.Context, string) (string, error) { return "token", nil },
-			NewSession: func(string, string) Session {
-				return &fakeSession{exitCode: 130}
-			},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		GetToken:    func(context.Context, string) (string, error) { return "token", nil },
+		NewSession: func(string, string) Session {
+			return &fakeSession{exitCode: 130}
 		},
+	}).Build(command.Deps{
+		Instances: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -157,14 +152,13 @@ func TestModulePropagatesCleanExit(t *testing.T) {
 	setupConfig(t)
 	status := "RUNNING"
 	authMode := "TOKEN"
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
-		DataPlane: RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			GetToken:    func(context.Context, string) (string, error) { return "token", nil },
-			NewSession:  func(string, string) Session { return &fakeSession{} },
-		},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		GetToken:    func(context.Context, string) (string, error) { return "token", nil },
+		NewSession:  func(string, string) Session { return &fakeSession{} },
+	}).Build(command.Deps{
+		Instances: &fakeControlPlane{instance: apivalue.Object{"Status": status, "AuthMode": authMode}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -180,15 +174,14 @@ func TestModulePropagatesCleanExit(t *testing.T) {
 
 func TestModuleRequiresControlPlane(t *testing.T) {
 	_, err := Module().Build(command.Deps{})
-	if err == nil || !strings.Contains(err.Error(), "ControlPlane") {
+	if err == nil || !strings.Contains(err.Error(), "command.Deps.Instances") {
 		t.Fatalf("error=%v, want missing control plane", err)
 	}
 }
 
 func TestLoginNonInteractiveIsUsage(t *testing.T) {
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{},
-		DataPlane:    RuntimeDeps{RequireTTY: func() error { return nil }, Interactive: func() bool { return false }},
+	runtime, err := ModuleWithRuntime(RuntimeDeps{RequireTTY: func() error { return nil }, Interactive: func() bool { return false }}).Build(command.Deps{
+		Instances: &fakeControlPlane{},
 	})
 	if err != nil {
 		t.Fatal(err)

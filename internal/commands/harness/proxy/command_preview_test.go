@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	deploymentproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/proxy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -67,20 +66,13 @@ func TestProxyOutputFormats(t *testing.T) {
 	cfg.Auth.SecretID, cfg.Auth.SecretKey = "fake-id", "fake-key"
 	for _, mode := range []string{"json", "text", "ndjson"} {
 		t.Run(mode, func(t *testing.T) {
-			flags := cli.RootCmd().PersistentFlags()
-			flag := flags.Lookup("output")
-			previous, changed := flag.Value.String(), flag.Changed
-			if err := flags.Set("output", mode); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = flags.Set("output", previous); flag.Changed = changed })
 			plane, proxy := &fakePlane{}, &fakeProxy{}
 			created := false
 			ios, _, stdout, stderr := iostreams.Test()
-			runtime, err := Module().Build(command.Deps{IO: ios, ControlPlane: plane, DataPlane: Runtime{
+			runtime, err := moduleWithRuntime(Runtime{
 				NewProxy: func(dataplaneproxy.Options) (deploymentproxy.Proxy, error) { created = true; return proxy, nil },
 				Wait:     func(context.Context) {},
-			}})
+			}).Build(command.Deps{IO: ios, Globals: command.Globals{Output: mode, IsJSON: mode == "json", IsNDJSON: mode == "ndjson"}, ControlPlane: plane, Deployments: plane})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,17 +123,11 @@ func TestProxyNDJSONKeepsReadinessFirstAndCompletionLast(t *testing.T) {
 	t.Cleanup(func() { *cfg = previousConfig })
 	cfg.Region, cfg.Domain = "ap-guangzhou", "tencentags.com"
 	cfg.Auth.SecretID, cfg.Auth.SecretKey = "fake-id", "fake-key"
-	flags := cli.RootCmd().PersistentFlags()
-	flag := flags.Lookup("output")
-	previousOutput, changed := flag.Value.String(), flag.Changed
-	if err := flags.Set("output", "ndjson"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = flags.Set("output", previousOutput); flag.Changed = changed })
 
 	ios, _, stdout, _ := iostreams.Test()
 	var onIDChange func(string)
-	runtime, err := Module().Build(command.Deps{IO: ios, ControlPlane: &fakePlane{affinity: true}, DataPlane: Runtime{
+	plane := &fakePlane{affinity: true}
+	runtime, err := moduleWithRuntime(Runtime{
 		NewProxy: func(opts dataplaneproxy.Options) (deploymentproxy.Proxy, error) {
 			onIDChange = opts.Affinity.OnIDChange
 			return &fakeProxy{onStart: func() { onIDChange("before-ready") }}, nil
@@ -153,7 +139,7 @@ func TestProxyNDJSONKeepsReadinessFirstAndCompletionLast(t *testing.T) {
 			}
 			callbacks.Wait()
 		},
-	}})
+	}).Build(command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}, ControlPlane: plane, Deployments: plane})
 	if err != nil {
 		t.Fatal(err)
 	}

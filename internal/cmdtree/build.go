@@ -59,7 +59,6 @@ func AddTo(root *cobra.Command, registry *command.Registry, deps command.Deps, o
 	if registry == nil {
 		return fmt.Errorf("cmdtree registry is nil")
 	}
-	deps = deps.WithDefaults()
 	nodes := map[string]*cobra.Command{"": root}
 	siblings := map[string]map[string]string{}
 
@@ -235,6 +234,7 @@ func BuildModuleCommand(module command.Module, deps command.Deps) (*cobra.Comman
 		Args:        argsValidator(spec),
 		Annotations: annotations,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			deps := deps.WithDefaults()
 			runtime, err := module.Build(deps)
 			if err != nil {
 				return err

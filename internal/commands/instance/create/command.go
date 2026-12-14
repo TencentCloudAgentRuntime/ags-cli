@@ -112,8 +112,8 @@ func Module() command.Module {
 				if !resourcewait.Requested(req) {
 					return mutationResult, nil
 				}
-				getter, ok := deps.ControlPlane.(resourcewait.InstanceGetter)
-				if !ok {
+				getter := deps.Instances
+				if getter == nil {
 					return nil, fmt.Errorf("instance.create --wait requires GetInstance support")
 				}
 				instanceID := response.Object("Instance").String("InstanceId")

@@ -16,7 +16,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
@@ -65,8 +64,8 @@ func Module() command.Module {
 			if err != nil {
 				return command.Runtime{}, err
 			}
-			plane, ok := deps.ControlPlane.(harnesscli.DeploymentPlane)
-			if !ok {
+			plane := deps.Deployments
+			if plane == nil {
 				return command.Runtime{}, fmt.Errorf("%s requires Deployment control-plane support", spec.ID)
 			}
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
@@ -140,7 +139,7 @@ func run(ctx context.Context, client harnesscli.Client, plane harnesscli.Deploym
 		if err != nil {
 			return nil, err
 		}
-		cli.MaskSecret(token.Value)
+		output.MaskSecret(token.Value)
 		query.Set("token", token.Value)
 		webURL.RawQuery = query.Encode()
 		if !noOpen {

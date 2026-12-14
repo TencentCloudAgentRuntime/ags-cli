@@ -10,7 +10,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
@@ -54,7 +53,7 @@ func NewModule(api apicli.APIDescriptor) command.Module {
 					return nil, err
 				}
 			}
-			if api.Spec.ID == "instance.snapshot.delete" && !req.Flags["yes"].Bool && !cli.NonInteractive() && deps.IO.IsStdinTTY() {
+			if api.Spec.ID == "instance.snapshot.delete" && !req.Flags["yes"].Bool && !deps.Globals.NonInteractive && deps.IO.IsStdinTTY() {
 				fmt.Fprintf(deps.IO.ErrOut, "The following snapshot will be deleted:\n  - %s\n\nProceed? [y/N] ", request["SnapshotId"])
 				var answer string
 				if _, err := fmt.Fscanln(deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {

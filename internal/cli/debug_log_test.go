@@ -16,8 +16,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/spf13/cobra"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestDebugLogProcess(t *testing.T) {
@@ -279,18 +281,11 @@ func TestDebugFlagAfterResolvingLeaf(t *testing.T) {
 func useTestSecrets(t *testing.T) {
 	t.Helper()
 	oldID, oldKey, oldToken := secretID, secretKey, tokenFlag
-	runtimeSecrets.Lock()
-	oldRuntime := runtimeSecrets.values
-	runtimeSecrets.values = nil
-	runtimeSecrets.Unlock()
 	t.Cleanup(func() {
 		secretID, secretKey, tokenFlag = oldID, oldKey, oldToken
-		runtimeSecrets.Lock()
-		runtimeSecrets.values = oldRuntime
-		runtimeSecrets.Unlock()
 	})
 	secretID, secretKey, tokenFlag = "test-access-id", "active-private/key", "test-session-token"
-	MaskSecret("runtime-access-token-value")
+	output.MaskSecret("runtime-access-token-value")
 }
 
 var testSecrets = []string{"test-access-id", "active-private/key", url.QueryEscape("active-private/key"), "test-session-token", "runtime-access-token-value"}
@@ -330,7 +325,7 @@ func TestDebugLogChunkingEquivalence(t *testing.T) {
 	selfOverlap, left, right := "ABCD1234567890ABCD", "cross-left-XYZW", "XYZW-cross-right"
 	secrets := []string{selfOverlap, left, right}
 	for _, secret := range secrets {
-		MaskSecret(secret)
+		output.MaskSecret(secret)
 	}
 	for _, tc := range []struct{ raw, want string }{
 		{selfOverlap + "\n", "[REDACTED]\n"},

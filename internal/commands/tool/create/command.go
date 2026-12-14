@@ -77,8 +77,8 @@ func Module() command.Module {
 						if decodeErr != nil || response.String("ToolId") == "" {
 							return nil, missingToolIDError()
 						}
-						getter, ok := deps.ControlPlane.(resourcewait.ToolGetter)
-						if !ok {
+						getter := deps.Tools
+						if getter == nil {
 							return nil, fmt.Errorf("tool.create --wait requires GetTool support")
 						}
 						tool, err := resourcewait.WaitForToolWithPolicy(

@@ -1,7 +1,27 @@
 version: "2"
 
 linters:
+  enable:
+    - depguard
   settings:
+    depguard:
+      rules:
+        command-boundary:
+          files:
+            - "**/internal/commands/*.go"
+            - "**/internal/commands/**/*.go"
+          deny:
+            # Match the exact package and children without blocking internal/client.
+            - pkg: github.com/TencentCloudAgentRuntime/ags-cli/internal/cli$
+              desc: Inject runtime dependencies through command.Deps.
+            - pkg: github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/
+              desc: Move shared helpers below the CLI composition layer.
+        control-plane:
+          files:
+            - "$all"
+          deny:
+            - pkg: github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags
+              desc: Use the signed JSON control plane.
     errcheck:
       exclude-functions:
         - fmt.Fprint

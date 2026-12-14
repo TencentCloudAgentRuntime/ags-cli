@@ -15,11 +15,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-// ControlPlane supplies the tool lookup used by the get workflow.
-type ControlPlane interface {
-	GetTool(ctx context.Context, toolID string) (apivalue.Object, error)
-}
-
 // Module returns this package's command module.
 func Module() command.Module {
 	spec := command.Spec{
@@ -54,9 +49,9 @@ func Module() command.Module {
 			Source: command.SourceWorkflow,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("tool.get requires command.Deps.ControlPlane implementing tool/get.ControlPlane")
+			cp := deps.Tools
+			if cp == nil {
+				return command.Runtime{}, fmt.Errorf("tool.get requires command.Deps.Tools")
 			}
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {

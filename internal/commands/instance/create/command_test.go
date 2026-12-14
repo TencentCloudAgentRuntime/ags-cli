@@ -189,9 +189,7 @@ func TestModuleWaitsAfterCreatingExactlyOnce(t *testing.T) {
 		resp:          apivalue.Object{"Instance": apivalue.Object{"InstanceId": id, "Status": starting}},
 		finalInstance: apivalue.Object{"InstanceId": id, "Status": running},
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -221,9 +219,7 @@ func TestModuleWaitDoesNotTreatStoppedInstanceAsCreated(t *testing.T) {
 		resp:          apivalue.Object{"Instance": apivalue.Object{"InstanceId": id, "Status": starting}},
 		finalInstance: apivalue.Object{"InstanceId": id, "Status": stopped},
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

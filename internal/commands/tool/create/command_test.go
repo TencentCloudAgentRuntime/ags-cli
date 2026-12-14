@@ -349,9 +349,7 @@ func TestModuleWaitsAfterCreatingExactlyOnce(t *testing.T) {
 		resp:      apivalue.Object{"ToolId": toolID},
 		finalTool: apivalue.Object{"ToolId": toolID, "Status": active},
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -376,9 +374,7 @@ func TestModuleWaitReportsNewToolIsolatedAsUnavailable(t *testing.T) {
 		resp:      apivalue.Object{"ToolId": toolID},
 		finalTool: apivalue.Object{"ToolId": toolID, "Status": isolated},
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

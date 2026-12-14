@@ -64,8 +64,8 @@ func Module() command.Module {
 					toolID, _ := apiReq["ToolId"].(string)
 					applyUpdateResultText(result, toolID)
 					if resourcewait.Requested(req) {
-						getter, ok := deps.ControlPlane.(resourcewait.ToolGetter)
-						if !ok {
+						getter := deps.Tools
+						if getter == nil {
 							return nil, fmt.Errorf("tool.update --wait requires GetTool support")
 						}
 						tool, err := resourcewait.WaitForToolWithPolicy(

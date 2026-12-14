@@ -147,18 +147,17 @@ func TestRunTunnelDaemonWritesProbeError(t *testing.T) {
 
 func buildRuntime(t *testing.T, out *bytes.Buffer, tunnel *fakeTunnel, newErr error) command.Runtime {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{
-		IO: &iostreams.IOStreams{In: &bytes.Buffer{}, Out: out, ErrOut: &bytes.Buffer{}},
-		DataPlane: RuntimeDeps{
-			AcquireToken:   func(context.Context, string) (string, error) { return "token", nil },
-			ValidateConfig: func() error { return nil },
-			NewTunnel: func(opts adbtunnel.TunnelOptions) (Tunnel, error) {
-				tunnel.opts = opts
-				return tunnel, newErr
-			},
-			Wait:        func(context.Context) {},
-			StopTimeout: time.Millisecond,
+	runtime, err := ModuleWithRuntime(RuntimeDeps{
+		AcquireToken:   func(context.Context, string) (string, error) { return "token", nil },
+		ValidateConfig: func() error { return nil },
+		NewTunnel: func(opts adbtunnel.TunnelOptions) (Tunnel, error) {
+			tunnel.opts = opts
+			return tunnel, newErr
 		},
+		Wait:        func(context.Context) {},
+		StopTimeout: time.Millisecond,
+	}).Build(command.Deps{
+		IO: &iostreams.IOStreams{In: &bytes.Buffer{}, Out: out, ErrOut: &bytes.Buffer{}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -248,7 +247,7 @@ func TestTunnelOccupiedPort(t *testing.T) {
 		}
 	})
 	port := listener.Addr().(*net.TCPAddr).Port
-	rt := runtimeDeps(RuntimeDeps{ValidateConfig: func() error { return nil }})
+	rt := runtimeDeps(RuntimeDeps{ValidateConfig: func() error { return nil }}, command.Deps{})
 	_, err = runTunnel(t.Context(), request(false, port), command.Deps{IO: &iostreams.IOStreams{Out: &bytes.Buffer{}}}, rt)
 	got := client.ClassifyError(err)
 	if got.Failure.Code != "PORT_IN_USE" || got.ExitCode != 2 {
@@ -263,7 +262,7 @@ func (w failingReadyWriter) Write([]byte) (int, error) { return 0, w.err }
 func TestTunnelReadyWriteFailure(t *testing.T) {
 	cause := errors.New("output closed")
 	fake := &fakeTunnel{}
-	rt := runtimeDeps(RuntimeDeps{ValidateConfig: func() error { return nil }, NewTunnel: func(adbtunnel.TunnelOptions) (Tunnel, error) { return fake, nil }})
+	rt := runtimeDeps(RuntimeDeps{ValidateConfig: func() error { return nil }, NewTunnel: func(adbtunnel.TunnelOptions) (Tunnel, error) { return fake, nil }}, command.Deps{})
 	_, err := runTunnel(t.Context(), request(true, 0), command.Deps{IO: &iostreams.IOStreams{Out: failingReadyWriter{cause}}}, rt)
 	got := client.ClassifyError(err)
 	if got.Failure.Code != "TUNNEL_ERROR" || !strings.Contains(got.Failure.Message, "failed to write ready message: output closed") || !errors.Is(err, cause) || !fake.stopped {

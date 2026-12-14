@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	instanceview "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/internal/instanceview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 const (
@@ -34,15 +34,6 @@ const (
 	debugPollInterval = 5 * time.Second
 	debugCleanupWait  = 30 * time.Second
 )
-
-// ControlPlane supplies the resource operations used by the debug workflow.
-type ControlPlane interface {
-	GetTool(ctx context.Context, toolID string) (apivalue.Object, error)
-	GetInstance(ctx context.Context, instanceID string) (apivalue.Object, error)
-	DeleteTool(ctx context.Context, toolID string) error
-	DeleteInstance(ctx context.Context, instanceID string) error
-	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
-}
 
 // Module returns this package's command module.
 func Module() command.Module {
@@ -106,21 +97,20 @@ func Module() command.Module {
 			Source: command.SourceWorkflow,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("instance.debug requires command.Deps.ControlPlane implementing instance/debug.ControlPlane")
+			if deps.ControlPlane == nil || deps.Tools == nil || deps.Instances == nil || deps.InstanceDeletion == nil || deps.ToolDeletion == nil {
+				return command.Runtime{}, fmt.Errorf("instance.debug requires control-plane calls, instance and tool lookups, and cleanup support")
 			}
 			deps = deps.WithDefaults()
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-					return runDebug(ctx, req, deps, cp)
+					return runDebug(ctx, req, deps)
 				}),
 			}, nil
 		},
 	}
 }
 
-func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp ControlPlane) (*command.Result, error) {
+func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
 	toolID := stringFlag(req, "tool-id")
 	toolName := stringFlag(req, "tool-name")
 
@@ -134,7 +124,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	// Resolve tool-name to tool-id via DescribeSandboxToolList.
 	sourceToolID := toolID
 	if toolName != "" {
-		resp, err := cp.Call(ctx, "DescribeSandboxToolList", map[string]any{
+		resp, err := deps.ControlPlane.Call(ctx, "DescribeSandboxToolList", map[string]any{
 			"Filters": []map[string]any{
 				{"Name": "ToolName", "Values": []string{toolName}},
 			},
@@ -149,7 +139,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 		sourceToolID = id
 	}
 
-	sourceTool, err := cp.GetTool(ctx, sourceToolID)
+	sourceTool, err := deps.Tools.GetTool(ctx, sourceToolID)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +197,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	if err != nil {
 		return nil, err
 	}
-	resp, err := cp.Call(ctx, "CreateSandboxTool", createReq)
+	resp, err := deps.ControlPlane.Call(ctx, "CreateSandboxTool", createReq)
 	if err != nil {
 		return nil, err
 	}
@@ -216,12 +206,12 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	if strings.TrimSpace(debugToolID) == "" {
 		return nil, fmt.Errorf("no tool id returned from CreateSandboxTool")
 	}
-	if _, err := waitForToolReady(ctx, cp, debugToolID); err != nil {
-		cleanupDebugResources(deps, cp, "", debugToolID)
+	if _, err := waitForToolReady(ctx, deps.Tools, debugToolID); err != nil {
+		cleanupDebugResources(deps, "", debugToolID)
 		return nil, err
 	}
 
-	startResp, err := cp.Call(ctx, "StartSandboxInstance", func() map[string]any {
+	startResp, err := deps.ControlPlane.Call(ctx, "StartSandboxInstance", func() map[string]any {
 		r := map[string]any{
 			"ToolId":  debugToolID,
 			"Timeout": instanceTimeout,
@@ -232,17 +222,17 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 		return r
 	}())
 	if err != nil {
-		cleanupDebugResources(deps, cp, "", debugToolID)
+		cleanupDebugResources(deps, "", debugToolID)
 		return nil, err
 	}
 	instanceID := startResp.Object("Instance").String("InstanceId")
 	if strings.TrimSpace(instanceID) == "" {
-		cleanupDebugResources(deps, cp, "", debugToolID)
+		cleanupDebugResources(deps, "", debugToolID)
 		return nil, fmt.Errorf("no instance id returned from StartSandboxInstance")
 	}
-	instance, err := waitForInstanceRunning(ctx, cp, instanceID, resourcewait.OptionsFromDeps(deps))
+	instance, err := waitForInstanceRunning(ctx, deps.Instances, instanceID, resourcewait.OptionsFromDeps(deps))
 	if err != nil {
-		cleanupDebugResources(deps, cp, instanceID, debugToolID)
+		cleanupDebugResources(deps, instanceID, debugToolID)
 		cliErr := output.ClassifyError(err)
 		if cliErr != nil && cliErr.Failure != nil && strings.HasPrefix(cliErr.Failure.Code, "WAIT_") {
 			cliErr.Failure.Hint = "Cleanup was attempted for the temporary debug resources. Re-run the same 'agr instance debug' command to retry."
@@ -288,7 +278,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	}, nil
 }
 
-func waitForToolReady(ctx context.Context, cp ControlPlane, toolID string) (apivalue.Object, error) {
+func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string) (apivalue.Object, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, debugReadyTimeout)
 	defer cancel()
 	for {
@@ -309,7 +299,7 @@ func waitForToolReady(ctx context.Context, cp ControlPlane, toolID string) (apiv
 	}
 }
 
-func waitForInstanceRunning(ctx context.Context, cp ControlPlane, instanceID string, options resourcewait.Options) (apivalue.Object, error) {
+func waitForInstanceRunning(ctx context.Context, cp command.InstanceGetter, instanceID string, options resourcewait.Options) (apivalue.Object, error) {
 	return resourcewait.WaitForInstanceWithPolicy(
 		ctx,
 		instanceID,
@@ -330,16 +320,16 @@ func waitBeforeRetry(ctx context.Context) error {
 	}
 }
 
-func cleanupDebugResources(deps command.Deps, cp ControlPlane, instanceID, toolID string) {
+func cleanupDebugResources(deps command.Deps, instanceID, toolID string) {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), debugCleanupWait)
 	defer cancel()
 	if strings.TrimSpace(instanceID) != "" {
-		if err := cp.DeleteInstance(cleanupCtx, instanceID); err != nil {
+		if err := deps.InstanceDeletion.DeleteInstance(cleanupCtx, instanceID); err != nil {
 			fmt.Fprintf(deps.IO.ErrOut, "Warning: failed to cleanup debug instance %s: %v\n", instanceID, err)
 		}
 	}
 	if strings.TrimSpace(toolID) != "" {
-		if err := cp.DeleteTool(cleanupCtx, toolID); err != nil {
+		if err := deps.ToolDeletion.DeleteTool(cleanupCtx, toolID); err != nil {
 			fmt.Fprintf(deps.IO.ErrOut, "Warning: failed to cleanup debug tool %s: %v\n", toolID, err)
 		}
 	}

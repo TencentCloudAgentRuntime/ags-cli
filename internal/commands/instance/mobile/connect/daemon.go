@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -28,42 +28,46 @@ type startupError struct {
 func (e *startupError) Unwrap() error             { return e.error }
 func (e *startupError) DiagnosticLogPath() string { return e.logPath }
 
-func startTunnelDaemon(ctx context.Context, instanceID string, port int) (TunnelReady, error) {
+func startTunnelDaemon(ctx context.Context, deps command.Deps, instanceID string, port int) (TunnelReady, error) {
 	selfPath, err := os.Executable()
 	if err != nil {
 		return TunnelReady{}, daemonFailure("TUNNEL_START_FAILED", "start", "failed to locate tunnel executable", err)
 	}
-	cmd := exec.Command(selfPath, tunnelArguments(instanceID, port)...)
-	cmd.Env = tunnelEnv()
-	logPath, logFile := openTunnelLog(instanceID)
-	return startTunnelProcess(ctx, cmd, logPath, logFile, readinessTimeout)
+	cmd := NewTunnelCommand(selfPath, deps, instanceID, port)
+	logPath, logFile := OpenTunnelLog(instanceID)
+	return StartTunnelProcess(ctx, deps, cmd, logPath, logFile, readinessTimeout)
 }
 
-func tunnelArguments(instanceID string, port int) []string {
+// NewTunnelCommand forwards the parent invocation to the background tunnel.
+func NewTunnelCommand(path string, deps command.Deps, instanceID string, port int) *exec.Cmd {
+	g := deps.Globals
 	// An explicit value, including false, keeps an inherited AGR_DEBUG from
 	// overriding the parent's effective setting.
-	args := []string{"instance", "mobile", "tunnel", instanceID, "--daemon", fmt.Sprintf("--port=%d", port), fmt.Sprintf("--debug=%t", cli.DebugEnabled())}
+	args := []string{"instance", "mobile", "tunnel", instanceID, "--daemon", fmt.Sprintf("--port=%d", port), fmt.Sprintf("--debug=%t", g.Debug)}
 	for _, flag := range []struct{ name, value string }{
-		{"--config", cli.CfgFile()}, {"--region", cli.RegionFlag()}, {"--domain", cli.DomainFlag()},
+		{"--config", g.ConfigFile}, {"--region", g.Region}, {"--domain", g.Domain},
 	} {
 		if flag.value != "" {
 			args = append(args, flag.name, flag.value)
 		}
 	}
-	if cli.CloudEndpointFlagChanged() {
-		args = append(args, "--cloud-endpoint", cli.CloudEndpointFlag())
+	if g.CloudEndpointChanged {
+		args = append(args, "--cloud-endpoint", g.CloudEndpoint)
 	}
-	return args
+	cmd := exec.Command(path, args...)
+	cmd.Env = tunnelEnv(deps)
+	return cmd
 }
 
+// StartTunnelProcess waits for readiness and reaps the child on failure.
 // The pipe is owned here rather than by Cmd.Wait: a fast child must not lose
 // its final readiness message when Wait closes Cmd.StdoutPipe.
-func startTunnelProcess(ctx context.Context, cmd *exec.Cmd, logPath string, logFile *os.File, timeout time.Duration) (ready TunnelReady, resultErr error) {
+func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, logPath string, logFile *os.File, timeout time.Duration) (ready TunnelReady, resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			return
 		}
-		classified := cli.ClassifyCLIError(output.WithContext(resultErr, map[string]any{"Program": cmd.Path}))
+		classified := deps.Classify(output.WithContext(resultErr, map[string]any{"Program": cmd.Path}))
 		if logFile != nil {
 			failure := *classified.Failure
 			failure.Details = maps.Clone(failure.Details)

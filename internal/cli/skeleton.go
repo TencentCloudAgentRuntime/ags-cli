@@ -5,21 +5,11 @@ import (
 	"fmt"
 	"io"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 var generateSkeleton bool
-
-func argsExactUnlessSkeleton(n int) func(cmd *cobra.Command, args []string) error {
-	return func(cmd *cobra.Command, args []string) error {
-		if generateSkeleton {
-			return nil
-		}
-		return cobra.ExactArgs(n)(cmd, args)
-	}
-}
 
 func supportsSkeleton(commandName string) bool {
 	// A mapped command supports `--generate-skeleton` only when its

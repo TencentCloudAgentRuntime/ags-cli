@@ -13,7 +13,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	deploymentproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/proxy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
@@ -30,7 +29,9 @@ type Runtime struct {
 }
 
 // Module returns the harness local proxy workflow.
-func Module() command.Module {
+func Module() command.Module { return moduleWithRuntime(Runtime{}) }
+
+func moduleWithRuntime(injected Runtime) command.Module {
 	spec := command.Spec{
 		ID:    "harness.proxy",
 		Path:  []string{"harness", "proxy"},
@@ -65,11 +66,11 @@ func Module() command.Module {
 			if err != nil {
 				return command.Runtime{}, err
 			}
-			plane, ok := deps.ControlPlane.(deploymentproxy.ControlPlane)
-			if !ok {
+			plane := deps.Deployments
+			if plane == nil {
 				return command.Runtime{}, fmt.Errorf("%s requires Deployment control-plane support", spec.ID)
 			}
-			runtime := runtimeOf(deps.DataPlane)
+			runtime := runtimeOf(injected)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				return run(ctx, req, deps, client, plane, runtime)
 			})}, nil
@@ -77,8 +78,7 @@ func Module() command.Module {
 	}
 }
 
-func runtimeOf(injected any) Runtime {
-	runtime, _ := injected.(Runtime)
+func runtimeOf(runtime Runtime) Runtime {
 	if runtime.NewProxy == nil {
 		runtime.NewProxy = func(options dataplaneproxy.Options) (deploymentproxy.Proxy, error) {
 			return dataplaneproxy.New(options)
@@ -95,7 +95,7 @@ func runtimeOf(injected any) Runtime {
 }
 
 func run(ctx context.Context, req command.Request, deps command.Deps, client harnesscli.Client, plane deploymentproxy.ControlPlane, runtime Runtime) (*command.Result, error) {
-	if cli.IsJSON() {
+	if deps.Globals.IsJSON {
 		return nil, output.NewUsageError("UNSUPPORTED_OUTPUT", "harness proxy does not support -o json",
 			"Use -o ndjson for streaming ready/affinity/completed events, or -o text for local testing.")
 	}
@@ -110,7 +110,7 @@ func run(ctx context.Context, req command.Request, deps command.Deps, client har
 	if address == "" {
 		address = "127.0.0.1"
 	}
-	if err := cli.ValidateListenAddress(address); err != nil {
+	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
 	if err := config.Validate(); err != nil {
@@ -129,7 +129,7 @@ func run(ctx context.Context, req command.Request, deps command.Deps, client har
 	}
 	lifecycle, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ndjson := cli.IsNDJSON()
+	ndjson := deps.Globals.IsNDJSON
 	events := output.NewNDJSONWriter(deps.IO.Out, "harness.proxy")
 	var eventsMu sync.Mutex
 	var readyWritten, completed bool
@@ -155,7 +155,7 @@ func run(ctx context.Context, req command.Request, deps command.Deps, client har
 		}}
 	}
 	proxy, err := runtime.NewProxy(dataplaneproxy.Options{
-		Logger:          log.New(cli.DiagnosticWriter(deps.IO.ErrOut), "", log.LstdFlags),
+		Logger:          log.New(deps.Diagnostics(), "", log.LstdFlags),
 		InstanceID:      target.DeploymentID,
 		Domain:          target.Domain,
 		RemotePort:      harnesscli.ACPPort,

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/mobileadb"
@@ -44,8 +43,11 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
-	return mobileModule(command.Spec{
+func Module() command.Module { return ModuleWithRuntime(RuntimeDeps{}) }
+
+// ModuleWithRuntime overrides process-specific services for this module.
+func ModuleWithRuntime(injected RuntimeDeps) command.Module {
+	return mobileModule(injected, command.Spec{
 		ID:           "instance.mobile.connect",
 		Path:         []string{"instance", "mobile", "connect"},
 		Use:          "connect <instance-id>",
@@ -61,7 +63,7 @@ func Module() command.Module {
 	})
 }
 
-func mobileModule(spec command.Spec) command.Module {
+func mobileModule(injected RuntimeDeps, spec command.Spec) command.Module {
 	return command.Module{
 		Descriptor: command.Descriptor{
 			Spec: spec,
@@ -90,7 +92,7 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected, deps)
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					return runConnect(ctx, req, deps, rt)
@@ -100,8 +102,7 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps, deps command.Deps) RuntimeDeps {
 	if rt.RequireADB == nil {
 		rt.RequireADB = mobileadb.Require
 	}
@@ -117,7 +118,9 @@ func runtimeDeps(injected any) RuntimeDeps {
 		}
 	}
 	if rt.StartTunnel == nil {
-		rt.StartTunnel = startTunnelDaemon
+		rt.StartTunnel = func(ctx context.Context, id string, port int) (TunnelReady, error) {
+			return startTunnelDaemon(ctx, deps, id, port)
+		}
 	}
 	if rt.ConnectADB == nil {
 		rt.ConnectADB = mobileadb.ConnectWithRetry
@@ -197,7 +200,8 @@ func runConnect(ctx context.Context, req command.Request, deps command.Deps, rt 
 	}}, nil
 }
 
-func openTunnelLog(instanceID string) (string, *os.File) {
+// OpenTunnelLog opens the private child log, falling back to no log on error.
+func OpenTunnelLog(instanceID string) (string, *os.File) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return "", nil
@@ -214,20 +218,20 @@ func openTunnelLog(instanceID string) (string, *os.File) {
 	return logPath, logFile
 }
 
-func tunnelEnv() []string {
+func tunnelEnv(deps command.Deps) []string {
 	env := os.Environ()
-	cfg := config.Get()
-	if cli.SecretIDFlag() != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_ID="+cli.SecretIDFlag())
+	cfg := deps.Config
+	if deps.Globals.SecretID != "" {
+		env = append(env, "TENCENTCLOUD_SECRET_ID="+deps.Globals.SecretID)
 	} else if cfg.Auth.SecretID != "" {
 		env = append(env, "TENCENTCLOUD_SECRET_ID="+cfg.Auth.SecretID)
 	}
-	if cli.SecretKeyFlag() != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_KEY="+cli.SecretKeyFlag())
+	if deps.Globals.SecretKey != "" {
+		env = append(env, "TENCENTCLOUD_SECRET_KEY="+deps.Globals.SecretKey)
 	} else if cfg.Auth.SecretKey != "" {
 		env = append(env, "TENCENTCLOUD_SECRET_KEY="+cfg.Auth.SecretKey)
 	}
-	if token := config.GetToken(); token != "" {
+	if token := deps.Globals.Token; token != "" {
 		env = append(env, "TENCENTCLOUD_TOKEN="+token)
 	}
 	return env

@@ -14,11 +14,10 @@ import (
 func TestModuleBuildsBrowserURLs(t *testing.T) {
 	setupConfig(t)
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		AcquireToken: func(context.Context, string) (string, error) { return "token", nil },
+	}).Build(command.Deps{
 		IO: ios,
-		DataPlane: RuntimeDeps{
-			AcquireToken: func(context.Context, string) (string, error) { return "token", nil },
-		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

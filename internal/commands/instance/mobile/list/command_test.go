@@ -16,11 +16,10 @@ import (
 func TestModuleListsConnections(t *testing.T) {
 	created := time.Date(2026, 5, 21, 10, 0, 0, 0, time.UTC)
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{NewStore: func() (Store, error) {
+		return fakeStore{entries: map[string]tunnelstore.TunnelEntry{"ins-1": {PID: 123, Port: 5555, CreatedAt: created}}}, nil
+	}}).Build(command.Deps{
 		IO: ios,
-		DataPlane: RuntimeDeps{NewStore: func() (Store, error) {
-			return fakeStore{entries: map[string]tunnelstore.TunnelEntry{"ins-1": {PID: 123, Port: 5555, CreatedAt: created}}}, nil
-		}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -41,11 +40,10 @@ func TestModuleListsConnections(t *testing.T) {
 
 func TestModuleRendersEmptyConnections(t *testing.T) {
 	ios, _, _, stderr := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{NewStore: func() (Store, error) {
+		return fakeStore{entries: map[string]tunnelstore.TunnelEntry{}}, nil
+	}}).Build(command.Deps{
 		IO: ios,
-		DataPlane: RuntimeDeps{NewStore: func() (Store, error) {
-			return fakeStore{entries: map[string]tunnelstore.TunnelEntry{}}, nil
-		}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -63,11 +61,10 @@ func TestModuleRendersEmptyConnections(t *testing.T) {
 func TestModuleHandlesCorruptStoreRecovery(t *testing.T) {
 	ios, _, _, stderr := iostreams.Test()
 	recovered := &tunnelstore.CorruptStoreRecoveredError{Path: "bad", BackupPath: "backup"}
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{NewStore: func() (Store, error) {
+		return fakeStore{err: recovered}, nil
+	}}).Build(command.Deps{
 		IO: ios,
-		DataPlane: RuntimeDeps{NewStore: func() (Store, error) {
-			return fakeStore{err: recovered}, nil
-		}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -86,11 +83,10 @@ func TestModuleHandlesCorruptStoreRecovery(t *testing.T) {
 }
 
 func TestModuleReturnsListError(t *testing.T) {
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{NewStore: func() (Store, error) {
+		return fakeStore{err: errors.New("boom")}, nil
+	}}).Build(command.Deps{
 		IO: testIO(),
-		DataPlane: RuntimeDeps{NewStore: func() (Store, error) {
-			return fakeStore{err: errors.New("boom")}, nil
-		}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

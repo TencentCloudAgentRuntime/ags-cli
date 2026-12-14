@@ -7,23 +7,10 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
-
-// ControlPlane is the minimal instance deletion dependency required by the
-// workflow. It keeps multi-delete behavior testable without a full SDK client.
-type ControlPlane interface {
-	DeleteInstance(ctx context.Context, instanceID string) error
-}
-
-// NotFoundClassifier lets the workflow apply --ignore-not-found without
-// depending on the concrete control-plane error type.
-type NotFoundClassifier interface {
-	IsNotFound(err error) bool
-}
 
 // Summary aggregates per-instance delete outcomes for text and JSON rendering.
 type Summary struct {
@@ -101,9 +88,9 @@ func Module() command.Module {
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("instance.delete requires command.Deps.ControlPlane implementing instance/delete.ControlPlane")
+			cp := deps.InstanceDeletion
+			if cp == nil {
+				return command.Runtime{}, fmt.Errorf("instance.delete requires command.Deps.InstanceDeletion")
 			}
 			builder := apicli.NewRequestBuilder(api)
 			return command.Runtime{
@@ -136,7 +123,7 @@ func Module() command.Module {
 					}
 
 					// Confirmation prompt (unless --yes, --non-interactive, or non-TTY stdin).
-					if !skipConfirm && !cli.NonInteractive() && deps.IO != nil && deps.IO.IsStdinTTY() {
+					if !skipConfirm && !deps.Globals.NonInteractive && deps.IO != nil && deps.IO.IsStdinTTY() {
 						fmt.Fprintf(deps.IO.ErrOut, "The following instances will be deleted:\n")
 						for _, id := range ids {
 							fmt.Fprintf(deps.IO.ErrOut, "  - %s\n", id)
@@ -155,18 +142,13 @@ func Module() command.Module {
 					summary := Summary{}
 					var warnings []string
 					waitRequested := resourcewait.Requested(req)
-					var getter resourcewait.InstanceGetter
-					if waitRequested {
-						var ok bool
-						getter, ok = deps.ControlPlane.(resourcewait.InstanceGetter)
-						if !ok {
-							return nil, fmt.Errorf("instance.delete --wait requires GetInstance support")
-						}
+					if waitRequested && deps.Instances == nil {
+						return nil, fmt.Errorf("instance.delete --wait requires GetInstance support")
 					}
 
 					acceptedIDs := make([]string, 0, len(ids))
 					for _, instanceID := range ids {
-						item, itemWarnings, err := deleteOne(ctx, cp, deps.ControlPlane, instanceID, ignoreNotFound(req))
+						item, itemWarnings, err := deleteOne(ctx, cp, deps.NotFound, instanceID, ignoreNotFound(req))
 						warnings = append(warnings, itemWarnings...)
 						if err != nil {
 							summary.Failed++
@@ -189,7 +171,7 @@ func Module() command.Module {
 							_, err := resourcewait.WaitForInstanceWithPolicy(
 								ctx,
 								instanceID,
-								getter.GetInstance,
+								deps.Instances.GetInstance,
 								resourcewait.InstancePolicy(resourcewait.OperationDelete),
 								options,
 							)
@@ -210,7 +192,7 @@ func Module() command.Module {
 	}
 }
 
-func deleteOne(ctx context.Context, cp ControlPlane, classifier any, instanceID string, ignoreMissing bool) (Summary, []string, error) {
+func deleteOne(ctx context.Context, cp command.InstanceDeleter, classifier command.NotFoundClassifier, instanceID string, ignoreMissing bool) (Summary, []string, error) {
 	if err := cp.DeleteInstance(ctx, instanceID); err != nil {
 		if ignoreMissing && isNotFound(classifier, err) {
 			return Summary{AlreadyAbsent: []string{instanceID}}, []string{fmt.Sprintf("Instance %s: AlreadyAbsent", instanceID)}, nil
@@ -284,9 +266,6 @@ func dryRunResult(ids []string, errOut io.Writer) *command.Result {
 	}
 }
 
-func isNotFound(classifier any, err error) bool {
-	if c, ok := classifier.(NotFoundClassifier); ok {
-		return c.IsNotFound(err)
-	}
-	return false
+func isNotFound(classifier command.NotFoundClassifier, err error) bool {
+	return classifier != nil && classifier.IsNotFound(err)
 }

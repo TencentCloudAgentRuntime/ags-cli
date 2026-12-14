@@ -9,23 +9,25 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // Client issues the read calls shared by wrappers. It reuses the generated
 // commands' control plane so requests follow the same transport and errors.
 type Client struct {
-	cp apicli.ControlPlane
+	cp command.ControlPlane
+	// Endpoint optionally supplies an already resolved ACP endpoint.
+	Endpoint func(string) (acpclient.Endpoint, Target)
 }
 
-// NewClient asserts the generic control-plane capability.
+// NewClient binds the generic control-plane capability.
 func NewClient(deps command.Deps, commandID string) (Client, error) {
-	cp, ok := deps.ControlPlane.(apicli.ControlPlane)
-	if !ok {
-		return Client{}, fmt.Errorf("%s requires command.Deps.ControlPlane implementing apicli.ControlPlane", commandID)
+	cp := deps.ControlPlane
+	if cp == nil {
+		return Client{}, fmt.Errorf("%s requires command.Deps.ControlPlane", commandID)
 	}
 	return Client{cp: cp}, nil
 }

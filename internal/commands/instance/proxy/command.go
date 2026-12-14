@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
@@ -32,7 +31,9 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
+func Module() command.Module { return moduleWithRuntime(RuntimeDeps{}) }
+
+func moduleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:    "instance.proxy",
 		Path:  []string{"instance", "proxy"},
@@ -74,7 +75,7 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected, deps)
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					return runProxy(ctx, req, deps, rt)
@@ -84,10 +85,9 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps, deps command.Deps) RuntimeDeps {
 	if rt.AcquireToken == nil {
-		rt.AcquireToken = cli.AcquireInstanceToken
+		rt.AcquireToken = deps.AcquireInstanceToken
 	}
 	if rt.NewProxy == nil {
 		rt.NewProxy = func(opts dataplaneproxy.Options) (Proxy, error) {
@@ -118,7 +118,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt Ru
 	if address == "" {
 		address = "127.0.0.1"
 	}
-	if err := cli.ValidateListenAddress(address); err != nil {
+	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
 	if err := config.Validate(); err != nil {
@@ -136,7 +136,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt Ru
 	listenAddr := net.JoinHostPort(address, strconv.Itoa(localPort))
 
 	proxy, err := rt.NewProxy(dataplaneproxy.Options{
-		Logger:        log.New(cli.DiagnosticWriter(deps.IO.ErrOut), "", log.LstdFlags),
+		Logger:        log.New(deps.Diagnostics(), "", log.LstdFlags),
 		InstanceID:    instanceID,
 		Domain:        domain,
 		RemotePort:    remotePort,

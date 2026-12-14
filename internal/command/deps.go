@@ -1,0 +1,146 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
+)
+
+// Globals snapshots one invocation after configuration and flag resolution.
+// Keep the original region/domain flags and endpoint presence for child processes.
+type Globals struct {
+	Output                     string
+	IsJSON, IsNDJSON           bool
+	NonInteractive, NoColor    bool
+	Debug, DebugExplicit       bool
+	ConfigFile, Region, Domain string
+	CloudEndpoint              string
+	CloudEndpointChanged       bool
+	SecretID, SecretKey, Token string
+	GenerateSkeleton           bool
+}
+
+// ValidateStream checks the output modes shared by exec and code run.
+func (g Globals) ValidateStream(stream bool) error {
+	if g.IsNDJSON && !stream {
+		return output.NewUsageError("NDJSON_REQUIRES_STREAM", "-o ndjson can only be used with --stream", "Add --stream, or use -o json for a single envelope.")
+	}
+	if g.IsJSON && stream {
+		return output.NewUsageError("STREAM_JSON_CONFLICT", "--stream cannot be used with -o json", "Use -o ndjson for machine-readable stream events, or remove --stream to get a JSON envelope.")
+	}
+	return nil
+}
+
+// ControlPlane executes mapped and workflow actions.
+type ControlPlane interface {
+	Call(context.Context, string, map[string]any) (apivalue.Object, error)
+}
+
+// RawCaller preserves the input JSON and raw API response metadata.
+type RawCaller interface {
+	RawCall(context.Context, string, []byte) (*controlplane.RawCallResult, error)
+}
+
+// InstanceGetter is the control-plane capability needed by Instance waiters.
+type InstanceGetter interface {
+	GetInstance(context.Context, string) (apivalue.Object, error)
+}
+
+// ToolGetter is the control-plane capability needed by Tool waiters.
+type ToolGetter interface {
+	GetTool(context.Context, string) (apivalue.Object, error)
+}
+
+type InstanceDeleter interface {
+	DeleteInstance(context.Context, string) error
+}
+
+type ToolDeleter interface {
+	DeleteTool(context.Context, string) error
+}
+
+type NotFoundClassifier interface{ IsNotFound(error) bool }
+
+type DeploymentPlane interface {
+	GetDeployment(context.Context, string) (apivalue.Object, error)
+	GetDeploymentToken(context.Context, string) (apivalue.Object, error)
+}
+
+type DeploymentWaiter interface {
+	GetDeployment(context.Context, string) (apivalue.Object, error)
+	IsDeploymentNotFound(error) bool
+}
+
+// WaitOptions controls one wait operation.
+type WaitOptions struct {
+	// InitialInterval is the first polling delay; backoff doubles it up to
+	// Interval. Zero selects DefaultInitialInterval in production defaults and
+	// Interval when only Interval is set.
+	InitialInterval time.Duration
+	Interval        time.Duration
+	Timeout         time.Duration
+	IsNotFound      func(error) bool
+	// JitterFraction is the maximum relative variation in each polling delay.
+	JitterFraction float64
+	// NewSpinner builds the progress spinner; nil keeps waiting silent.
+	NewSpinner func() *progress.Spinner
+}
+
+// Deps contains execution-time services. Process-specific hooks such as ADB,
+// PTY and proxy constructors stay with the modules that use them.
+type Deps struct {
+	Globals    Globals
+	Config     *config.Config
+	IO         *iostreams.IOStreams
+	Stdin      io.Reader
+	Now        func() time.Time
+	NewSpinner func() *progress.Spinner
+	Wait       *WaitOptions
+
+	ControlPlane     ControlPlane
+	RawAPI           RawCaller
+	Instances        InstanceGetter
+	Tools            ToolGetter
+	InstanceDeletion InstanceDeleter
+	ToolDeletion     ToolDeleter
+	NotFound         NotFoundClassifier
+	Deployments      DeploymentPlane
+	DeploymentWait   DeploymentWaiter
+
+	Sandbox                 func(context.Context, string) (*sandbox.Clients, error)
+	AcquireInstanceToken    func(context.Context, string) (string, error)
+	GetCachedTokenOrAcquire func(context.Context, string) (string, error)
+	OverlayCreate           func(context.Context, string, string) (string, error)
+	OverlayDelete           func(context.Context, string) error
+
+	ClassifyError    func(error) *output.CLIError
+	DiagnosticWriter func(io.Writer) io.Writer
+}
+
+// Classify applies the CLI's redaction policy when running under the root.
+func (d Deps) Classify(err error) *output.CLIError {
+	if d.ClassifyError != nil {
+		return d.ClassifyError(err)
+	}
+	return client.ClassifyError(err)
+}
+
+func (d Deps) Diagnostics() io.Writer {
+	if d.DiagnosticWriter != nil {
+		return d.DiagnosticWriter(d.IO.ErrOut)
+	}
+	return io.Discard
+}
+
+// Stderr prints workflow progress to the invocation's error stream.
+func (d Deps) Stderr(format string, args ...any) { fmt.Fprintf(d.IO.ErrOut, format, args...) }

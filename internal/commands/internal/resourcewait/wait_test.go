@@ -168,7 +168,7 @@ func TestWaitForBacksOffExponentiallyUpToInterval(t *testing.T) {
 }
 
 func depsWithOptions(options Options) command.Deps {
-	return command.Deps{Values: map[string]any{OptionsKey: options}}
+	return command.Deps{Wait: &options}
 }
 
 func TestWaitFlagAndRequested(t *testing.T) {
@@ -818,7 +818,7 @@ func TestOptionsFromDepsForwardsSpinner(t *testing.T) {
 		configured := progress.New(&syncBuffer{})
 		deps := command.Deps{
 			NewSpinner: func() *progress.Spinner { return progress.New(&syncBuffer{}) },
-			Values:     map[string]any{OptionsKey: Options{NewSpinner: func() *progress.Spinner { return configured }}},
+			Wait:       &Options{NewSpinner: func() *progress.Spinner { return configured }},
 		}
 		options := OptionsFromDeps(deps)
 		if options.NewSpinner == nil || options.NewSpinner() != configured {

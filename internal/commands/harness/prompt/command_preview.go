@@ -16,7 +16,6 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/get"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
@@ -130,9 +129,9 @@ func run(ctx context.Context, req command.Request, deps command.Deps, client har
 	}
 	mode := renderText
 	switch {
-	case cli.IsNDJSON():
+	case deps.Globals.IsNDJSON:
 		mode = renderNDJSON
-	case cli.IsJSONOutput():
+	case deps.Globals.IsJSON:
 		mode = renderNone
 	}
 	sink := &updates{mode: mode, out: deps.IO.Out, errOut: deps.IO.ErrOut, events: output.NewNDJSONWriter(deps.IO.Out, "harness.prompt")}

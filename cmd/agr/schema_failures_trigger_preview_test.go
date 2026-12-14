@@ -207,7 +207,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.token = ""
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"show-token": boolFlagValue("show-token", true),
 				}))
@@ -217,7 +217,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.harness["ResourceInfo"] = apivalue.Object{}
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, nil))
 		}),
 		"HARNESS_NOT_PUBLISHED": previewWebTrigger(func(plane *previewHarnessPlane) {
@@ -232,7 +232,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			plane := previewLivePlane()
 			plane.revisions = []any{apivalue.Object{"HarnessId": "hns-preview", "Revision": int64(1), "Status": "SUPERSEDED",
 				"Spec": apivalue.Object{"HarnessEngine": "dsh"}}}
-			return previewModuleFailure(t, t.Context(), revisiondiff.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), revisiondiff.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.revision.diff", map[string]string{
 					"harness-id": "hns-preview", "from": "live", "to": "draft",
 				}, nil))
@@ -248,7 +248,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			port := occupied.Addr().(*net.TCPAddr).Port
 			withPreviewRegion(t)
 			withFakeCloudCredentials(t)
-			return previewModuleFailure(t, t.Context(), proxy.Module(), command.Deps{ControlPlane: previewLivePlane()},
+			return previewModuleFailure(t, t.Context(), proxy.Module(), previewLiveDeps(),
 				previewRequest("harness.proxy", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"port":    {Name: "port", Type: command.FlagInt, Int: port, Changed: true},
 					"address": stringFlagValue("address", "127.0.0.1"),
@@ -331,7 +331,7 @@ func previewPromptTrigger(behavior *previewACPBehavior, extraFlags map[string]co
 		} else {
 			withPreviewTransport(t, server.Listener.Addr().String(), server.Certificate())
 		}
-		return previewModuleFailure(t, t.Context(), prompt.Module(), command.Deps{ControlPlane: previewLivePlane()},
+		return previewModuleFailure(t, t.Context(), prompt.Module(), previewLiveDeps(),
 			previewRequest("harness.prompt", map[string]string{"harness-id": "hns-preview", "text": "hello"}, extraFlags))
 	}}
 }
@@ -350,7 +350,7 @@ func previewWebFailure(t *testing.T, ctx context.Context, plane previewHarnessPl
 	if flags == nil {
 		flags = map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewReadinessDelay)}
 	}
-	return previewModuleFailure(t, ctx, web.Module(), command.Deps{ControlPlane: plane},
+	return previewModuleFailure(t, ctx, web.Module(), command.Deps{ControlPlane: plane, Deployments: plane},
 		previewRequest("harness.web", map[string]string{"harness-id": "hns-preview"}, flags))
 }
 
@@ -615,4 +615,9 @@ func init() {
 	} {
 		extraFailureArgs[pair] = args
 	}
+}
+
+func previewLiveDeps() command.Deps {
+	plane := previewLivePlane()
+	return command.Deps{ControlPlane: plane, Deployments: plane}
 }

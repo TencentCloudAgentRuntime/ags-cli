@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // SingleStdin rejects more than one flag reading "-" from stdin; the second

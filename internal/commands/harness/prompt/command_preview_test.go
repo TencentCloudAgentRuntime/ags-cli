@@ -20,7 +20,6 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
@@ -34,13 +33,13 @@ func TestPromptRejectsOversizedStdinBeforeEndpointPreparation(t *testing.T) {
 		ArgValues: map[string]string{"harness-id": "hns-test", "text": "-"},
 		Stdin:     strings.NewReader(strings.Repeat("a", limit) + "tail"),
 	}
-	deps := command.Deps{Values: map[string]any{
-		harnesscli.DataPlaneKey: func(string) (acpclient.Endpoint, harnesscli.Target) {
-			t.Fatal("oversized stdin reached endpoint preparation")
-			return acpclient.Endpoint{}, harnesscli.Target{}
-		},
-	}}
-	_, err := run(t.Context(), req, deps, harnesscli.Client{})
+	deps := command.Deps{}
+	client := harnesscli.Client{Endpoint: func(string) (acpclient.Endpoint, harnesscli.Target) {
+		t.Fatal("oversized stdin reached endpoint preparation")
+		return acpclient.Endpoint{}, harnesscli.Target{}
+	},
+	}
+	_, err := run(t.Context(), req, deps, client)
 	var cliErr *output.CLIError
 	if !errors.As(err, &cliErr) || cliErr.Failure.Code != "INVALID_PROMPT_INPUT" {
 		t.Fatalf("expected INVALID_PROMPT_INPUT, got %v", err)
@@ -53,10 +52,6 @@ func TestPromptRejectsOversizedStdinBeforeEndpointPreparation(t *testing.T) {
 }
 
 func TestPromptDeadlineInterruptsStalledPOST(t *testing.T) {
-	flags := cli.RootCmd().PersistentFlags()
-	flag := flags.Lookup("output")
-	previous, changed := flag.Value.String(), flag.Changed
-	t.Cleanup(func() { _ = flags.Set("output", previous); flag.Changed = changed })
 	for _, tc := range []struct {
 		format, cancel string
 	}{
@@ -64,9 +59,7 @@ func TestPromptDeadlineInterruptsStalledPOST(t *testing.T) {
 		{"json", "rejected"}, {"ndjson", "stalled"},
 	} {
 		t.Run(tc.format+"/cancel-"+tc.cancel, func(t *testing.T) {
-			if err := flags.Set("output", tc.format); err != nil {
-				t.Fatal(err)
-			}
+
 			release := make(chan struct{})
 			releasePOST := sync.OnceFunc(func() { close(release) })
 			defer releasePOST()
@@ -157,16 +150,16 @@ func TestPromptDeadlineInterruptsStalledPOST(t *testing.T) {
 			// Release blocked handlers before Server.Close even on failure.
 			defer releasePOST()
 			ios, _, stdout, _ := iostreams.Test()
-			deps := command.Deps{IO: ios, Values: map[string]any{
-				harnesscli.DataPlaneKey: func(string) (acpclient.Endpoint, harnesscli.Target) {
-					return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
-				},
-			}}
+			deps := command.Deps{IO: ios, Globals: command.Globals{Output: tc.format, IsJSON: tc.format == "json", IsNDJSON: tc.format == "ndjson"}}
+			client := harnesscli.Client{Endpoint: func(string) (acpclient.Endpoint, harnesscli.Target) {
+				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
+			},
+			}
 			req := command.Request{ArgValues: map[string]string{"harness-id": "hns-test", "text": "hello"}, Flags: map[string]command.FlagValue{"timeout": {Changed: true, String: "300ms"}}}
 			var result *command.Result
 			var runErr error
 			done := make(chan struct{})
-			go func() { result, runErr = run(t.Context(), req, deps, harnesscli.Client{}); close(done) }()
+			go func() { result, runErr = run(t.Context(), req, deps, client); close(done) }()
 			select {
 			case <-arrived:
 			case <-time.After(2 * time.Second):
@@ -254,13 +247,6 @@ func TestPromptNDJSONIgnoresUpdatesAfterCompletion(t *testing.T) {
 }
 
 func TestPromptNDJSONTerminalEvent(t *testing.T) {
-	flags := cli.RootCmd().PersistentFlags()
-	flag := flags.Lookup("output")
-	previous, changed := flag.Value.String(), flag.Changed
-	if err := flags.Set("output", "ndjson"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = flags.Set("output", previous); flag.Changed = changed })
 	for _, tc := range []struct {
 		name, code, kind string
 	}{
@@ -332,16 +318,16 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 			}))
 			defer server.Close()
 			ios, _, stdout, stderr := iostreams.Test()
-			deps := command.Deps{IO: ios, Values: map[string]any{
-				harnesscli.DataPlaneKey: func(string) (acpclient.Endpoint, harnesscli.Target) {
-					return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
-				},
-			}}
+			deps := command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}}
+			client := harnesscli.Client{Endpoint: func(string) (acpclient.Endpoint, harnesscli.Target) {
+				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
+			},
+			}
 			req := command.Request{ArgValues: map[string]string{"harness-id": "hns-test", "text": "hello"}}
 			if tc.name == "timeout" {
 				req.Flags = map[string]command.FlagValue{"timeout": {Changed: true, String: "300ms"}}
 			}
-			result, err := run(ctx, req, deps, harnesscli.Client{})
+			result, err := run(ctx, req, deps, client)
 			var events []output.NDJSONEvent
 			lines := bufio.NewScanner(stdout)
 			for lines.Scan() {

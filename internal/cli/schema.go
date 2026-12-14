@@ -9,8 +9,8 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )

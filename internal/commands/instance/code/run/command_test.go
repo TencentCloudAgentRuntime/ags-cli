@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
+	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
@@ -44,10 +46,9 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	calls := cloudmock.Overlay(t, "ins-temp-1")
 
 	dp := &fakeCodeDataPlane{}
-	defer cli.SetTestDataPlaneForTest(dp)()
 
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{IO: ios})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -55,7 +56,7 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 			"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 			"code":                 {Name: "code", Type: command.FlagString, String: "print('hi')", Changed: true},
 			"language":             {Name: "language", Type: command.FlagString, String: "python"},
 		},
@@ -73,7 +74,7 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	if !ok {
 		t.Fatalf("data type=%T", result.Data)
 	}
-	ec, ok := data.ExecutionContext.(*cli.ExecutionContext)
+	ec, ok := data.ExecutionContext.(*overlay.ExecutionContext)
 	if !ok || !ec.TemporarySandboxInstance || ec.Cleanup == nil || ec.Cleanup.Status != "deleted" {
 		t.Fatalf("execution context=%#v", data.ExecutionContext)
 	}
@@ -90,16 +91,16 @@ func TestRunCodeWithTestDataPlaneAndTempOverlay(t *testing.T) {
 func TestRunCodeCleanupNever(t *testing.T) {
 	setupConfig(t)
 	calls := cloudmock.Overlay(t, "ins-temp-keep")
-	defer cli.SetTestDataPlaneForTest(&fakeCodeDataPlane{})()
+	dp := &fakeCodeDataPlane{}
 
-	runtime, err := Module().Build(command.Deps{IO: testIO()})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: testIO(), OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	_, err = runtime.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 		"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-		"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupNever)},
+		"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupNever)},
 		"code":                 {Name: "code", Type: command.FlagString, String: "print('hi')", Changed: true},
 		"language":             {Name: "language", Type: command.FlagString, String: "python"},
 	}})
@@ -115,14 +116,14 @@ func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	setupConfig(t)
 	calls := cloudmock.Overlay(t, "ins-tmp-bad")
 
-	runtime, err := Module().Build(command.Deps{IO: testIO()})
+	runtime, err := Module().Build(command.Deps{IO: testIO(), OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	request := command.Request{Flags: map[string]command.FlagValue{
 		"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 		"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-		"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupSuccess)},
+		"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupSuccess)},
 		"language":             {Name: "language", Type: command.FlagString, String: "python"},
 	}}
 	if _, err := runtime.Handler.Run(context.Background(), request); err == nil {
@@ -131,7 +132,7 @@ func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	if calls.Starts != 0 || calls.Stops != 0 {
 		t.Fatalf("--cleanup success: create=%d delete=%d", calls.Starts, calls.Stops)
 	}
-	request.Flags["cleanup"] = command.FlagValue{Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)}
+	request.Flags["cleanup"] = command.FlagValue{Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)}
 	if _, err := runtime.Handler.Run(context.Background(), request); err == nil {
 		t.Fatalf("expected pre-execution failure")
 	}
@@ -150,7 +151,7 @@ func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 
 func TestRunCodeRejectsConflictingInputs(t *testing.T) {
 	setupConfig(t)
-	runtime, err := Module().Build(command.Deps{IO: testIO()})
+	runtime, err := Module().Build(command.Deps{IO: testIO(), OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -160,7 +161,7 @@ func TestRunCodeRejectsConflictingInputs(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"code":     {Name: "code", Type: command.FlagString, String: "print('flag')", Changed: true},
 			"language": {Name: "language", Type: command.FlagString, String: "python"},
-			"cleanup":  {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":  {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "provide exactly one code source") {
@@ -170,15 +171,9 @@ func TestRunCodeRejectsConflictingInputs(t *testing.T) {
 
 func TestRunCodeRemoteFailureWithTestDataPlane(t *testing.T) {
 	setupConfig(t)
-	previousOutput, previousSource := config.GetOutput(), config.GetSource("output")
-	config.SetOutput("json")
-	t.Cleanup(func() {
-		config.SetOutput(previousOutput)
-		config.SetSource("output", previousSource)
-	})
-	defer cli.SetTestDataPlaneForTest(&fakeCodeDataPlane{remoteErr: "fixture exception"})()
+	dp := &fakeCodeDataPlane{remoteErr: "fixture exception"}
 
-	runtime, err := Module().Build(command.Deps{IO: testIO()})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: testIO(), OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,13 +182,13 @@ func TestRunCodeRemoteFailureWithTestDataPlane(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"code":     {Name: "code", Type: command.FlagString, String: "raise ValueError()", Changed: true},
 			"language": {Name: "language", Type: command.FlagString, String: "python"},
-			"cleanup":  {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":  {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 		},
 	})
 	if err != nil || result == nil || result.ExitCode != output.ExitRemoteExecFailed || result.Failure == nil || result.Failure.Code != "REMOTE_CODE_FAILED" {
 		t.Fatalf("result = %#v, err = %v", result, err)
 	}
-	if data := result.Data.(*output.CodeRunData); data.Error != "fixture exception" {
+	if data := result.Data.(*output.CodeRunData); data.Error.(map[string]any)["Value"] != "fixture exception" {
 		t.Fatalf("remote exception missing: %#v", data)
 	}
 }
@@ -202,31 +197,25 @@ type fakeCodeDataPlane struct {
 	gotInstanceID string
 	gotCode       string
 	gotLanguage   string
-	remoteErr     any
+	remoteErr     string
 }
 
-func (f *fakeCodeDataPlane) RunCode(_ context.Context, instanceID, code, language string) (string, string, any, any, int, error) {
-	f.gotInstanceID = instanceID
+func (f *fakeCodeDataPlane) connect(_ context.Context, id string) (*sandbox.Clients, error) {
+	f.gotInstanceID = id
+	return &sandbox.Clients{Code: f}, nil
+}
+func (f *fakeCodeDataPlane) RunCode(_ context.Context, code string, cfg *toolcode.RunCodeConfig, _ *toolcode.OnOutputConfig) (*toolcode.Execution, error) {
 	f.gotCode = code
-	f.gotLanguage = language
-	return "ok\n", "", nil, f.remoteErr, 1, nil
-}
-
-func (f *fakeCodeDataPlane) Exec(context.Context, string, []string) (string, string, int, any, error) {
-	return "", "", 0, nil, nil
-}
-
-func (f *fakeCodeDataPlane) Upload(context.Context, string, string, string, io.Reader) (string, int64, error) {
-	return "", 0, nil
-}
-
-func (f *fakeCodeDataPlane) Download(context.Context, string, string) (io.Reader, int64, error) {
-	return nil, 0, nil
+	f.gotLanguage = cfg.Language
+	result := &toolcode.Execution{Logs: toolcode.Logs{Stdout: []string{"ok\n"}}}
+	if f.remoteErr != "" {
+		result.Error = &toolcode.ExecutionError{Value: f.remoteErr}
+	}
+	return result, nil
 }
 
 func setupConfig(t *testing.T) {
 	t.Helper()
-	cli.SetIOStreams(testIO())
 	if err := config.Init(); err != nil {
 		t.Fatalf("config.Init: %v", err)
 	}

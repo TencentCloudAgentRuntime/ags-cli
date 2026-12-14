@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/internal/credentialinput"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // Cloud API Action: AcquireOAuth2AccessToken
@@ -58,10 +57,10 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				token := req.Flags["workload-identity-token"].String
-				cli.MaskSecret(token)
+				output.MaskSecret(token)
 				params := map[string]any{
 					"WorkloadIdentityToken": token,
 					"CredentialProviderId":  req.Flags["credential-provider-id"].String,

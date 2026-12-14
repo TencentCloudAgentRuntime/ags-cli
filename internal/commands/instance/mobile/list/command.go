@@ -29,7 +29,9 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
+func Module() command.Module { return moduleWithRuntime(RuntimeDeps{}) }
+
+func moduleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:           "instance.mobile.list",
 		Path:         []string{"instance", "mobile", "list"},
@@ -57,7 +59,7 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				prune := false
 				if flag, ok := req.Flags["prune"]; ok {
@@ -69,8 +71,7 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps) RuntimeDeps {
 	if rt.NewStore == nil {
 		rt.NewStore = func() (Store, error) { return tunnelstore.NewStore() }
 	}

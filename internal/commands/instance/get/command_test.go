@@ -62,7 +62,7 @@ func TestModuleGetsInstance(t *testing.T) {
 			"ReadOnly":  readOnly,
 		}},
 	}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Instances: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -92,13 +92,13 @@ func TestModuleGetsInstance(t *testing.T) {
 
 func TestModuleRequiresControlPlane(t *testing.T) {
 	_, err := Module().Build(command.Deps{})
-	if err == nil || !strings.Contains(err.Error(), "ControlPlane") {
+	if err == nil || !strings.Contains(err.Error(), "command.Deps.Instances") {
 		t.Fatalf("error = %v, want missing control plane", err)
 	}
 }
 
 func TestModuleRejectsMissingInstanceID(t *testing.T) {
-	runtime, err := Module().Build(command.Deps{ControlPlane: &fakeControlPlane{}})
+	runtime, err := Module().Build(command.Deps{Instances: &fakeControlPlane{}})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -136,11 +136,11 @@ func TestModuleWaitsForInstanceTerminalState(t *testing.T) {
 		{"Status": running},
 	}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		Instances: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

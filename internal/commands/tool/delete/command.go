@@ -7,23 +7,10 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
-
-// ControlPlane is the minimal tool deletion dependency required by the
-// workflow. It keeps multi-delete behavior testable without a full SDK client.
-type ControlPlane interface {
-	DeleteTool(ctx context.Context, toolID string) error
-}
-
-// NotFoundClassifier lets the delete waiter distinguish deletion completion
-// from other GetTool failures.
-type NotFoundClassifier interface {
-	IsNotFound(error) bool
-}
 
 // Summary aggregates per-tool delete outcomes for text and JSON rendering.
 type Summary struct {
@@ -89,9 +76,9 @@ func Module() command.Module {
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("tool.delete requires command.Deps.ControlPlane implementing tool/delete.ControlPlane")
+			cp := deps.ToolDeletion
+			if cp == nil {
+				return command.Runtime{}, fmt.Errorf("tool.delete requires command.Deps.ToolDeletion")
 			}
 			builder := apicli.NewRequestBuilder(api)
 			return command.Runtime{
@@ -124,7 +111,7 @@ func Module() command.Module {
 					}
 
 					// Confirmation prompt (unless --yes, --non-interactive, or non-TTY stdin).
-					if !skipConfirm && !cli.NonInteractive() && deps.IO != nil && deps.IO.IsStdinTTY() {
+					if !skipConfirm && !deps.Globals.NonInteractive && deps.IO != nil && deps.IO.IsStdinTTY() {
 						fmt.Fprintf(deps.IO.ErrOut, "The following tools will be deleted:\n")
 						for _, id := range ids {
 							fmt.Fprintf(deps.IO.ErrOut, "  - %s\n", id)
@@ -143,16 +130,11 @@ func Module() command.Module {
 					summary := Summary{}
 					var warnings []string
 					waitRequested := resourcewait.Requested(req)
-					var getter resourcewait.ToolGetter
-					var classifier NotFoundClassifier
 					if waitRequested {
-						var ok bool
-						getter, ok = deps.ControlPlane.(resourcewait.ToolGetter)
-						if !ok {
+						if deps.Tools == nil {
 							return nil, fmt.Errorf("tool.delete --wait requires GetTool support")
 						}
-						classifier, ok = deps.ControlPlane.(NotFoundClassifier)
-						if !ok {
+						if deps.NotFound == nil {
 							return nil, fmt.Errorf("tool.delete --wait requires not-found classification support")
 						}
 					}
@@ -178,12 +160,12 @@ func Module() command.Module {
 
 					if waitRequested {
 						options := resourcewait.OptionsFromDeps(deps)
-						options.IsNotFound = classifier.IsNotFound
+						options.IsNotFound = deps.NotFound.IsNotFound
 						for _, toolID := range acceptedIDs {
 							_, err := resourcewait.WaitForToolWithPolicy(
 								ctx,
 								toolID,
-								getter.GetTool,
+								deps.Tools.GetTool,
 								resourcewait.ToolPolicy(resourcewait.OperationDelete),
 								options,
 							)

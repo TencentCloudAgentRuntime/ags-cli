@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -46,7 +45,7 @@ If omitted, all secrets for the user are deleted.`,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				params := map[string]any{
 					"CredentialProviderId": req.Flags["credential-provider-id"].String,

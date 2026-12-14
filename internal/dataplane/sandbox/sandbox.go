@@ -2,7 +2,9 @@
 package sandbox
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/connection"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/constant"
@@ -16,11 +18,37 @@ func Host(instanceID, domain string, port int) string {
 	return fmt.Sprintf("%d-%s.%s", port, instanceID, domain)
 }
 
+type Files interface {
+	Read(context.Context, string, *filesystem.ReadConfig) (io.Reader, error)
+	Write(context.Context, string, io.Reader, *filesystem.WriteConfig) (*filesystem.WriteInfo, error)
+}
+
+type Commands interface {
+	Start(context.Context, string, *command.ProcessConfig, *command.OnOutputConfig) (*command.Handle, error)
+	Run(context.Context, string, *command.ProcessConfig, *command.OnOutputConfig) (*command.Result, error)
+}
+
+type Code interface {
+	RunCode(context.Context, string, *code.RunCodeConfig, *code.OnOutputConfig) (*code.Execution, error)
+}
+
+// ResolveUser returns the effective sandbox user.
+// Priority: flag value > config default_user > "user".
+func ResolveUser(flagValue, defaultUser string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if defaultUser != "" {
+		return defaultUser
+	}
+	return "user"
+}
+
 // Clients groups the services available through one instance token.
 type Clients struct {
-	Files    *filesystem.Client
-	Commands *command.Client
-	Code     *code.Client
+	Files    Files
+	Commands Commands
+	Code     Code
 }
 
 // New prepares data-plane clients without contacting the control plane.

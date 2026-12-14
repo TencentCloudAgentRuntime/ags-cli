@@ -13,11 +13,13 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
 )
 
 // Exercise the real process exit with an unregistered handler: diagnostic
@@ -49,7 +51,7 @@ func TestDebugErrorProcess(t *testing.T) {
 			if mode == "ndjson" {
 				nw := output.NewNDJSONWriter(ios.Out, spec.ID)
 				_ = nw.WriteStarted(nil)
-				classified := classifyCLIError(cause)
+				classified := ClassifyCLIError(cause)
 				_ = nw.WriteFailed(nil, classified.Failure)
 				return &command.Result{StreamDone: true, ExitCode: classified.ExitCode, Cause: cause}, nil
 			}
@@ -250,7 +252,7 @@ func TestDataPlaneTokensAreMasked(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		acquire func(context.Context, string) (string, error)
-	}{{"cached", GetCachedTokenOrAcquire}, {"acquire", acquireInstanceToken}} {
+	}{{"cached", sandbox.GetCachedTokenOrAcquire}, {"acquire", sandbox.AcquireInstanceToken}} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := "data-plane-token-" + tc.name
 			if err := cache.Set("ins-"+tc.name, value); err != nil {

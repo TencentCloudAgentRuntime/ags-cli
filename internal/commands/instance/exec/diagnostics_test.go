@@ -9,7 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
+	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -25,7 +29,7 @@ func TestNDJSONConnectionFailureRetainsCause(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	ios, _, stdout, _ := iostreams.Test()
-	result, err := runExecStreamNDJSON(t.Context(), command.Deps{IO: ios}, execOptions{}, &cli.ResolvedOverlay{}, "ins-test", "true", nil)
+	result, err := runExecStreamNDJSON(t.Context(), command.Deps{IO: ios, Sandbox: sandbox.ConnectWithCache}, execOptions{}, &overlay.ResolvedOverlay{}, "ins-test", "true", nil)
 	if err != nil || result == nil || !result.StreamDone || result.ExitCode != 1 {
 		t.Fatalf("result=%#v err=%v", result, err)
 	}
@@ -37,7 +41,7 @@ func TestNDJSONConnectionFailureRetainsCause(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("stream=%s", stdout)
 	}
-	got := cli.ClassifyCLIError(result.Cause)
+	got := client.ClassifyError(result.Cause)
 	if got.Failure.Details["Stage"] != "remote_connect" || got.Failure.Details["InstanceId"] != "ins-test" {
 		t.Fatalf("missing connection context: %#v", got.Failure)
 	}
@@ -54,22 +58,22 @@ type failingExecDataPlane struct {
 	cause error
 }
 
-func (f *failingExecDataPlane) Exec(context.Context, string, []string) (string, string, int, any, error) {
-	return "remote stdout", "remote stderr", 17, nil, f.cause
+func (f *failingExecDataPlane) Run(context.Context, string, *sdkcommand.ProcessConfig, *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return &sdkcommand.Result{Stdout: []byte("remote stdout"), Stderr: []byte("remote stderr"), ExitCode: 17}, f.cause
 }
 func TestExecutionErrorVersusRemoteExit(t *testing.T) {
 	setupConfig(t)
 	for _, cause := range []error{context.DeadlineExceeded, nil} {
 		dp := &failingExecDataPlane{cause: cause}
-		restore := cli.SetTestDataPlaneForTest(dp)
-		runtime, err := Module().Build(command.Deps{})
+
+		runtime, err := Module().Build(command.Deps{Sandbox: func(context.Context, string) (*sandbox.Clients, error) { return &sandbox.Clients{Commands: dp}, nil }})
 		if err != nil {
 			t.Fatal(err)
 		}
 		result, err := runtime.Handler.Run(t.Context(), command.Request{Args: []string{"ins-test", "true"}, DashPos: 1})
-		restore()
+
 		if cause != nil {
-			got := cli.ClassifyCLIError(err)
+			got := client.ClassifyError(err)
 			if got == nil || !errors.Is(got, cause) || got.Failure.Code != "TIMEOUT" || got.Failure.Details["Stage"] != "remote_execute" || got.Failure.Details["Operation"] != "exec" {
 				t.Fatalf("execution context lost: %#v, %v", got, err)
 			}

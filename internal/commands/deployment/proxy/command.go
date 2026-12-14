@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
@@ -20,10 +19,7 @@ import (
 )
 
 // ControlPlane supplies Deployment configuration and short-lived data-plane credentials.
-type ControlPlane interface {
-	GetDeployment(context.Context, string) (apivalue.Object, error)
-	GetDeploymentToken(context.Context, string) (apivalue.Object, error)
-}
+type ControlPlane = command.DeploymentPlane
 
 // Proxy is the local L7 proxy lifecycle managed by the command.
 type Proxy interface {
@@ -39,7 +35,9 @@ type RuntimeDeps struct {
 }
 
 // Module returns the Deployment local-debugging proxy command.
-func Module() command.Module {
+func Module() command.Module { return moduleWithRuntime(RuntimeDeps{}) }
+
+func moduleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:    "deployment.proxy",
 		Path:  []string{"deployment", "proxy"},
@@ -81,11 +79,11 @@ Port syntax:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
+			cp := deps.Deployments
+			if cp == nil {
 				return command.Runtime{}, fmt.Errorf("deployment.proxy requires Deployment control-plane support")
 			}
-			runtime := runtimeDeps(deps.DataPlane)
+			runtime := runtimeDeps(injected)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				return runProxy(ctx, req, deps, cp, runtime)
 			})}, nil
@@ -93,8 +91,7 @@ Port syntax:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	runtime, _ := injected.(RuntimeDeps)
+func runtimeDeps(runtime RuntimeDeps) RuntimeDeps {
 	if runtime.NewProxy == nil {
 		runtime.NewProxy = func(options dataplaneproxy.Options) (Proxy, error) { return dataplaneproxy.New(options) }
 	}
@@ -118,7 +115,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp Co
 	if address == "" {
 		address = "127.0.0.1"
 	}
-	if err := cli.ValidateListenAddress(address); err != nil {
+	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
 	if err := config.Validate(); err != nil {
@@ -158,7 +155,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp Co
 		}
 	}
 	proxy, err := runtime.NewProxy(dataplaneproxy.Options{
-		Logger:          log.New(cli.DiagnosticWriter(deps.IO.ErrOut), "", log.LstdFlags),
+		Logger:          log.New(deps.Diagnostics(), "", log.LstdFlags),
 		InstanceID:      deploymentID,
 		Domain:          domain,
 		RemotePort:      remotePort,
@@ -198,7 +195,7 @@ func acquireToken(ctx context.Context, cp ControlPlane, deploymentID string) (ap
 	if err != nil {
 		return nil, err
 	}
-	cli.MaskSecret(value.String("Token"))
+	output.MaskSecret(value.String("Token"))
 	return value, nil
 }
 

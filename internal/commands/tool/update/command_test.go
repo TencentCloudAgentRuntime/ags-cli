@@ -43,9 +43,7 @@ func (f *fakeControlPlane) GetTool(_ context.Context, toolID string) (apivalue.O
 
 func TestModuleWaitsAfterUpdatingExactlyOnce(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: 50 * time.Millisecond, Timeout: 10 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp, Wait: &resourcewait.Options{Interval: 50 * time.Millisecond, Timeout: 10 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

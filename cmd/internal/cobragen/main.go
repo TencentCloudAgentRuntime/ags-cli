@@ -30,8 +30,6 @@ type commandModel struct {
 	Parts    []string
 	Use      string
 	Aliases  []string
-	Args     string
-	Hook     string
 	Short    string
 	Long     string
 	Examples []string
@@ -245,8 +243,6 @@ func buildCommands(spec *apimeta.Spec, mapping *apimeta.Mapping, help *apimeta.H
 			Parts:    parts,
 			Use:      useForCommand(a.Command),
 			Aliases:  aliasesForCommand(a.Command),
-			Args:     argsForCommand(a.Command),
-			Hook:     hookForCommand(a.Command),
 			Short:    commandShortFromHelp(help, a.Command),
 			Long:     commandLongFromHelp(help, a.Command),
 			Examples: commandExamplesFromHelp(help, a.Command),

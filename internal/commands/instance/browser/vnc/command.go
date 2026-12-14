@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -18,7 +17,9 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
+func Module() command.Module { return moduleWithRuntime(RuntimeDeps{}) }
+
+func moduleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:    "instance.browser.vnc",
 		Path:  []string{"instance", "browser", "vnc"},
@@ -56,7 +57,7 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected, deps)
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					return runVNC(ctx, req, deps, rt)
@@ -66,10 +67,9 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps, deps command.Deps) RuntimeDeps {
 	if rt.AcquireToken == nil {
-		rt.AcquireToken = cli.AcquireInstanceToken
+		rt.AcquireToken = deps.AcquireInstanceToken
 	}
 	return rt
 }

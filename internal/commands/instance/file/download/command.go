@@ -8,9 +8,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -87,25 +87,16 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	if localPath == "-" && cli.IsJSON() {
+	if localPath == "-" && deps.Globals.IsJSON {
 		return nil, output.NewUsageError("STDOUT_CONFLICT",
 			"cannot use -o json with stdout download (-)",
 			"Use a file path instead of - when using -o json.")
 	}
-	if testDP := cli.TestDataPlane(); testDP != nil {
-		reader, size, err := testDP.Download(ctx, instanceID, remotePath)
-		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.download", "InstanceId": instanceID})
-		if err != nil {
-			return nil, err
-		}
-		return writeDownloadResult(reader, size, remotePath, localPath, deps.IO.Out)
-	}
-
-	sandbox, err := cli.ConnectSandboxWithCache(ctx, instanceID)
+	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
-	reader, err := sandbox.Files.Read(ctx, remotePath, &filesystem.ReadConfig{User: cli.ResolveUser(stringFlag(req, "user"))})
+	reader, err := clients.Files.Read(ctx, remotePath, &filesystem.ReadConfig{User: sandbox.ResolveUser(stringFlag(req, "user"), deps.Config.Sandbox.DefaultUser)})
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.download", "InstanceId": instanceID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to read remote file: %w", err)

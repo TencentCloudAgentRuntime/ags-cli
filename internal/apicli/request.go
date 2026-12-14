@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // ParserDispatcher resolves and invokes field parsers by parser ID. Tests use

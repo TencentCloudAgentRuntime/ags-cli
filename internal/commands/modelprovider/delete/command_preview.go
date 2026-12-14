@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -25,7 +24,7 @@ func Module() command.Module {
 		}
 		providerID, _ := request["ModelProviderId"].(string)
 		if !harnesscli.Bool(req, "yes") {
-			if cli.NonInteractive() || !env.Deps.IO.IsStdinTTY() {
+			if env.Deps.Globals.NonInteractive || !env.Deps.IO.IsStdinTTY() {
 				return nil, output.NewUsageError("CONFIRMATION_REQUIRED",
 					fmt.Sprintf("deleting model provider %s requires confirmation", providerID),
 					fmt.Sprintf("Re-run with --yes: agr model-provider delete %s --yes", providerID))

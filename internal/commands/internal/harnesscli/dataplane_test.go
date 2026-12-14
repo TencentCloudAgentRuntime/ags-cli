@@ -85,7 +85,7 @@ func TestPrepareEndpointOverlapsReadsAndReusesToken(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
-	deps := command.Deps{ControlPlane: plane}
+	deps := command.Deps{ControlPlane: plane, Deployments: plane}
 	client, err := NewClient(deps, "harness.prompt")
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestPrepareEndpointFailureAndCancellationJoinPeer(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}}
-			deps := command.Deps{ControlPlane: plane}
+			deps := command.Deps{ControlPlane: plane, Deployments: plane}
 			client, err := NewClient(deps, "harness.prompt")
 			if err != nil {
 				t.Fatal(err)
@@ -200,7 +200,7 @@ func TestPrepareEndpointFailureAndCancellationJoinPeer(t *testing.T) {
 func TestStdioEndpointKeepsLazyToken(t *testing.T) {
 	prepareConfig(t)
 	plane := &preparePlane{}
-	deps := command.Deps{ControlPlane: plane}
+	deps := command.Deps{ControlPlane: plane, Deployments: plane}
 	client, err := NewClient(deps, "harness.acp")
 	if err != nil {
 		t.Fatal(err)

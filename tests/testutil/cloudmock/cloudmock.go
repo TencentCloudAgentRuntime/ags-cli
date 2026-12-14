@@ -32,7 +32,7 @@ func Install(t *testing.T, respond func(string, map[string]any) (map[string]any,
 	config.SetSecretID("fake")
 	config.SetSecretKey("fake")
 	http.DefaultTransport = transport(func(req *http.Request) (*http.Response, error) {
-		defer req.Body.Close()
+		defer func() { _ = req.Body.Close() }()
 		var request map[string]any
 		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
 			return nil, err

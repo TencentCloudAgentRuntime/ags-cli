@@ -1,13 +1,14 @@
 package exec
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
+	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
@@ -34,10 +35,9 @@ func TestRunExecWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	calls := cloudmock.Overlay(t, "ins-temp-exec")
 
 	dp := &fakeExecDataPlane{}
-	defer cli.SetTestDataPlaneForTest(dp)()
 
 	ios, _, stdout, stderr := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{IO: ios})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestRunExecWithTestDataPlaneAndTempOverlay(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 			"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 		},
 	})
 	if err != nil {
@@ -63,26 +63,26 @@ func TestRunExecWithTestDataPlaneAndTempOverlay(t *testing.T) {
 	if !ok {
 		t.Fatalf("data type=%T", result.Data)
 	}
-	ec, ok := data.ExecutionContext.(*cli.ExecutionContext)
+	ec, ok := data.ExecutionContext.(*overlay.ExecutionContext)
 	if !ok || !ec.TemporarySandboxInstance || ec.Cleanup == nil || ec.Cleanup.Status != "deleted" {
 		t.Fatalf("execution context=%#v", data.ExecutionContext)
 	}
 	result.Text(stdout)
-	if stdout.String() != "ok\n" || stderr.String() != "" {
+	if stdout.String() != "ok\n" || stderr.String() != "Temporary sandbox ins-temp-exec deleted (--cleanup always)\n" {
 		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }
 
 func TestRunExecRejectsMissingSeparator(t *testing.T) {
 	setupConfig(t)
-	runtime, err := Module().Build(command.Deps{})
+	runtime, err := Module().Build(command.Deps{OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	_, err = runtime.Handler.Run(context.Background(), command.Request{
 		Args:    []string{"ins-1", "ls"},
 		DashPos: -1,
-		Flags:   map[string]command.FlagValue{"cleanup": {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)}},
+		Flags:   map[string]command.FlagValue{"cleanup": {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "usage: agr instance exec") {
 		t.Fatalf("error = %v, want separator usage error", err)
@@ -92,7 +92,7 @@ func TestRunExecRejectsMissingSeparator(t *testing.T) {
 func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	setupConfig(t)
 	calls := cloudmock.Overlay(t, "ins-temp-exec")
-	runtime, err := Module().Build(command.Deps{})
+	runtime, err := Module().Build(command.Deps{OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 			"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "usage: agr instance exec") {
@@ -116,7 +116,7 @@ func TestRunExecLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"create-temp-instance": {Name: "create-temp-instance", Type: command.FlagBool, Bool: true, Changed: true},
 			"tool-name":            {Name: "tool-name", Type: command.FlagString, String: "code-interpreter-v1", Changed: true},
-			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(cli.CleanupAlways)},
+			"cleanup":              {Name: "cleanup", Type: command.FlagString, String: string(overlay.CleanupAlways)},
 			"env":                  {Name: "env", Type: command.FlagStringArray, Strings: []string{"=bad"}, Changed: true},
 		},
 	})
@@ -151,29 +151,20 @@ func TestParseExecEnv(t *testing.T) {
 }
 
 type fakeExecDataPlane struct {
+	sandbox.Commands
 	gotInstanceID string
 }
 
-func (f *fakeExecDataPlane) RunCode(context.Context, string, string, string) (string, string, any, any, int, error) {
-	return "", "", nil, nil, 0, nil
+func (f *fakeExecDataPlane) connect(_ context.Context, id string) (*sandbox.Clients, error) {
+	f.gotInstanceID = id
+	return &sandbox.Clients{Commands: f}, nil
 }
-
-func (f *fakeExecDataPlane) Exec(_ context.Context, instanceID string, _ []string) (string, string, int, any, error) {
-	f.gotInstanceID = instanceID
-	return "ok\n", "", 0, nil, nil
-}
-
-func (f *fakeExecDataPlane) Upload(context.Context, string, string, string, io.Reader) (string, int64, error) {
-	return "", 0, nil
-}
-
-func (f *fakeExecDataPlane) Download(context.Context, string, string) (io.Reader, int64, error) {
-	return nil, 0, nil
+func (f *fakeExecDataPlane) Run(context.Context, string, *sdkcommand.ProcessConfig, *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return &sdkcommand.Result{Stdout: []byte("ok\n")}, nil
 }
 
 func setupConfig(t *testing.T) {
 	t.Helper()
-	cli.SetIOStreams(&iostreams.IOStreams{Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}})
 	if err := config.Init(); err != nil {
 		t.Fatalf("config.Init: %v", err)
 	}

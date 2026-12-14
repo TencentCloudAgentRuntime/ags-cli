@@ -9,12 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	createsnapshot "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/create"
 	deletesnapshot "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/snapshot/delete"
@@ -238,21 +236,11 @@ func TestDeleteSnapshotConfirmation(t *testing.T) {
 			{name: "non-tty-skips", answer: "n\n", wantDelete: true},
 		} {
 			t.Run(fmt.Sprintf("raw=%t/%s", rawRequest, tc.name), func(t *testing.T) {
-				flag := cli.RootCmd().PersistentFlags().Lookup("non-interactive")
-				previous := flag.Value.String()
-				if err := flag.Value.Set(strconv.FormatBool(tc.nonInteractive)); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() {
-					if err := flag.Value.Set(previous); err != nil {
-						t.Error(err)
-					}
-				})
 				ios, stdin, stdout, stderr := iostreams.Test()
 				ios.SetStdinTTY(tc.tty)
 				stdin.WriteString(tc.answer)
 				cp := &snapshotControlPlane{response: map[string]any{"RequestId": "req-delete"}}
-				runtime, err := deletesnapshot.GeneratedModule().Build(command.Deps{ControlPlane: cp, IO: ios})
+				runtime, err := deletesnapshot.GeneratedModule().Build(command.Deps{Globals: command.Globals{NonInteractive: tc.nonInteractive}, ControlPlane: cp, IO: ios})
 				if err != nil {
 					t.Fatal(err)
 				}

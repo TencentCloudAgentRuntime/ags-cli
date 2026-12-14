@@ -67,7 +67,7 @@ func (f *fakeControlPlane) IsNotFound(err error) bool {
 
 func TestModuleDeletesMultipleTools(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestModuleDeletesMultipleTools(t *testing.T) {
 
 func TestModuleReturnsPartialSummary(t *testing.T) {
 	cp := &fakeControlPlane{fail: map[string]error{"sdt-b": errors.New("boom")}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestModuleReturnsPartialSummary(t *testing.T) {
 
 func TestModuleRequestDeletesSingleTool(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestModuleRequiresControlPlane(t *testing.T) {
 
 func TestModuleRequestDeleteReturnsControlPlaneError(t *testing.T) {
 	cp := &fakeControlPlane{fail: map[string]error{"sdt-a": errors.New("boom")}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestModuleRequestDeleteReturnsControlPlaneError(t *testing.T) {
 
 func TestModuleRejectsRequestWithMultipleTools(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestResultFromSummaryWritesSuccessToStdoutAndWarningsToStderr(t *testing.T)
 
 func TestModuleDryRunDoesNotDelete(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestModuleDryRunDoesNotDelete(t *testing.T) {
 
 func TestModuleYesSkipsConfirmation(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -282,11 +282,11 @@ func TestModuleWaitSubmitsAllDeletesBeforePollingForNotFound(t *testing.T) {
 		"sdt-b": true,
 	}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		ToolDeletion: cp, Tools: cp, NotFound: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -316,11 +316,11 @@ func TestModuleWaitSubmitsAllDeletesBeforePollingForNotFound(t *testing.T) {
 func TestModuleWaitDoesNotTreatOtherGetErrorsAsDeleted(t *testing.T) {
 	cp := &fakeControlPlane{getErr: map[string]error{"sdt-a": errors.New("network down")}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		ToolDeletion: cp, Tools: cp, NotFound: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)

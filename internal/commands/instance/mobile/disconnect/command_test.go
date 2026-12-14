@@ -75,13 +75,12 @@ func buildRuntime(t *testing.T, store *fakeStore) command.Runtime {
 
 func buildRuntimeWithIO(t *testing.T, store *fakeStore, ios *iostreams.IOStreams) command.Runtime {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewStore:   func() (Store, error) { return store, nil },
+		RequireADB: func() (string, error) { return "", nil },
+		RunADB:     func(string, ...string) error { return nil },
+	}).Build(command.Deps{
 		IO: ios,
-		DataPlane: RuntimeDeps{
-			NewStore:   func() (Store, error) { return store, nil },
-			RequireADB: func() (string, error) { return "", nil },
-			RunADB:     func(string, ...string) error { return nil },
-		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

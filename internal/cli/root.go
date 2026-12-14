@@ -311,7 +311,8 @@ func (raw rawArgs) commandToken() string {
 	return ""
 }
 
-func classifyCLIError(err error) *output.CLIError {
+// ClassifyCLIError returns the same sanitized failure as the CLI wrapper.
+func ClassifyCLIError(err error) *output.CLIError {
 	cliErr := client.ClassifyError(err)
 	if cliErr == nil {
 		return output.ClassifyError(err)
@@ -359,7 +360,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		printUpdateNotice(updateCh)
 		exitWithDebugLog(envDone.code)
 	}
-	cliErr := classifyCLIError(err)
+	cliErr := ClassifyCLIError(err)
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
 		if hint := commandSpecificUsageHint(cmd, err); hint != "" {
 			cliErr.Failure.Hint = hint
@@ -463,7 +464,7 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 	dm := time.Since(start).Milliseconds()
 
 	if err != nil {
-		cliErr := classifyCLIError(err)
+		cliErr := ClassifyCLIError(err)
 		if jqErr := writeEnvelope(ios.Out, commandID, "failed", nil, cliErr.Failure, nil, nil, dm, nil); jqErr != nil {
 			return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 		}

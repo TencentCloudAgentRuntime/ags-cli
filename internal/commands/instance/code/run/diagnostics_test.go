@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
 
 func TestNDJSONConnectionFailureRetainsCause(t *testing.T) {
@@ -24,7 +26,7 @@ func TestNDJSONConnectionFailureRetainsCause(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	ios, _, stdout, _ := iostreams.Test()
-	result, err := runCodeStreamNDJSON(t.Context(), command.Deps{IO: ios}, codeOptions{}, &cli.ResolvedOverlay{}, "ins-test", "print(1)")
+	result, err := runCodeStreamNDJSON(t.Context(), command.Deps{IO: ios, Sandbox: sandbox.ConnectWithCache}, codeOptions{}, &overlay.ResolvedOverlay{}, "ins-test", "print(1)")
 	if err != nil || result == nil || !result.StreamDone || result.ExitCode != 1 {
 		t.Fatalf("result=%#v err=%v", result, err)
 	}
@@ -36,7 +38,7 @@ func TestNDJSONConnectionFailureRetainsCause(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("stream=%s", stdout)
 	}
-	got := cli.ClassifyCLIError(result.Cause)
+	got := client.ClassifyError(result.Cause)
 	if got.Failure.Details["Stage"] != "remote_connect" || got.Failure.Details["InstanceId"] != "ins-test" {
 		t.Fatalf("missing connection context: %#v", got.Failure)
 	}

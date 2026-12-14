@@ -6,9 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -52,14 +50,14 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				scope := req.Flags["scope"].String
 				if strings.TrimSpace(scope) == "" {
 					return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope used to store the secret.")
 				}
 				token := req.Flags["workload-identity-token"].String
-				cli.MaskSecret(token)
+				output.MaskSecret(token)
 				params := map[string]any{
 					"CredentialProviderId":  req.Flags["credential-provider-id"].String,
 					"WorkloadIdentityToken": token,

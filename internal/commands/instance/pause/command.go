@@ -51,8 +51,8 @@ func Module() command.Module {
 					fmt.Fprintln(w, pauseResultText(result.Data, instanceID))
 				}
 				if resourcewait.Requested(req) {
-					getter, ok := deps.ControlPlane.(resourcewait.InstanceGetter)
-					if !ok {
+					getter := deps.Instances
+					if getter == nil {
 						return nil, fmt.Errorf("instance.pause --wait requires GetInstance support")
 					}
 					instance, err := resourcewait.WaitForInstanceWithPolicy(

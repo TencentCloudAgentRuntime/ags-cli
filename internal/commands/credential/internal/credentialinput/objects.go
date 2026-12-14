@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // ParseObjectArrayFlag parses a JSON array of objects with keyName and Value fields.

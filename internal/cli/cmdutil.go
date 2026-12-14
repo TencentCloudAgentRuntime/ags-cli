@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -150,7 +149,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		dm := time.Since(start).Milliseconds()
 
 		if err != nil {
-			cliErr := classifyCLIError(err)
+			cliErr := ClassifyCLIError(err)
 			if isJSON() {
 				if jqErr := writeEnvelope(ios.Out, commandID, "failed", nil, cliErr.Failure, nil, nil, dm, nil); jqErr != nil {
 					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
@@ -314,18 +313,6 @@ func withIdempotencyHint(commandID string, failure *output.Failure) *output.Fail
 func isJSON() bool   { return effectiveOutput() == "json" }
 func isNDJSON() bool { return effectiveOutput() == "ndjson" }
 
-func remoteCodeFailure() *output.Failure {
-	return &output.Failure{Code: "REMOTE_CODE_FAILED", Kind: output.KindRemoteExecFailed, Message: "remote code execution failed", Hint: "Inspect Data.Error in -o json output.", Retryable: false}
-}
-
-func remoteCommandFailure() *output.Failure {
-	return &output.Failure{Code: "REMOTE_COMMAND_FAILED", Kind: output.KindRemoteExecFailed, Message: "remote command failed", Hint: "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in -o json output.", Retryable: false}
-}
-
-func stderr(format string, args ...any) {
-	fmt.Fprintf(ios.ErrOut, format, args...)
-}
-
 func debugf(format string, args ...any) {
 	if !debugFlag {
 		return
@@ -346,27 +333,6 @@ func debugCommand(commandID string) {
 	)
 }
 
-func requireTTY() error {
-	if !ios.IsStdinTTY() {
-		return output.NewUsageError("TTY_REQUIRED", "this command requires a TTY", "Run the command from an interactive terminal.")
-	}
-	return nil
-}
-
-func validateNDJSONOnlyForStream(hasStream bool) error {
-	if isNDJSON() && !hasStream {
-		return output.NewUsageError("NDJSON_REQUIRES_STREAM", "-o ndjson can only be used with --stream", "Add --stream, or use -o json for a single envelope.")
-	}
-	return nil
-}
-
-func validateStreamNotJSON() error {
-	if isJSON() {
-		return output.NewUsageError("STREAM_JSON_CONFLICT", "--stream cannot be used with -o json", "Use -o ndjson for machine-readable stream events, or remove --stream to get a JSON envelope.")
-	}
-	return nil
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Text rendering helpers — receive io.Writer from Wrap
 // ═══════════════════════════════════════════════════════════════════════════
@@ -377,46 +343,4 @@ func printKV(w io.Writer, pairs []KeyValue) {
 		rows[i] = textview.KeyValue(pair)
 	}
 	textview.PrintKV(w, rows)
-}
-
-func printTable(w io.Writer, headers []string, rows [][]string) {
-	textview.PrintTable(w, headers, rows)
-}
-
-func printTableWithPagination(w io.Writer, headers []string, rows [][]string, shown, total int) {
-	textview.PrintTableWithPagination(w, headers, rows, shown, total)
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PascalCase converters
-// ═══════════════════════════════════════════════════════════════════════════
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-func derefInt64(i *int64) int {
-	if i == nil {
-		return 0
-	}
-	return int(*i)
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// --request flag parser
-// ═══════════════════════════════════════════════════════════════════════════
-
-func readRequestFlag(value string) ([]byte, error) {
-	return requestio.ReadFlag(value)
-}
-
-func parseRequestFlag(value string) (map[string]any, error) {
-	return requestio.ParseFlag(value)
-}
-
-func parseJSONFlagValue(flagName, value string, target any) error {
-	return requestio.ParseJSONFlagValue(flagName, value, target)
 }

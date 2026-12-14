@@ -110,8 +110,9 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	if os.Getenv(remoteCodeFailureFixtureEnv) == "1" {
 		installRemoteCodeFailureFixture(t)
 	}
+	attach := attachCommands
 	if fixture := os.Getenv(execFailureFixtureEnv); fixture != "" {
-		installExecFailureFixture(t, fixture)
+		attach = installExecFailureFixture(t, fixture)
 	}
 	separator := slices.Index(os.Args, "--")
 	if separator < 0 {
@@ -119,7 +120,6 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
-	attach := attachCommands
 	if os.Getenv(loginFailureFixtureEnv) == "1" {
 		attach = attachLoginFailureFixture
 	}
@@ -1571,7 +1571,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		// The deployment resolves but enables no affinity.
 		withFakeCloudCredentials(t)
 		cp := invariantDeploymentControlPlane{deployment: apivalue.Object{"DeploymentId": "dep-invariant"}}
-		return runModuleFailure(t, deploymentproxy.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
+		return runModuleFailure(t, deploymentproxy.Module(), command.Deps{Deployments: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
 			"address":     stringFlagValue("address", "127.0.0.1"),
 			"affinity-id": stringFlagValue("affinity-id", "affinity-invariant"),
 		}))
@@ -1591,13 +1591,13 @@ var stableFailureTriggers = map[string]failureTrigger{
 			"ToolId":        "sdt-invariant",
 			"StorageMounts": []any{map[string]any{"Name": "invariant-other", "MountPath": "/envd"}},
 		}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
 	"DEBUG_ROLE_ARN_REQUIRED": {command: "instance.debug", run: func(t *testing.T) string {
 		cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "ToolName": "invariant-tool"}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
@@ -1609,7 +1609,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 		cp := invariantInstanceControlPlane{instance: func(context.Context, string) (apivalue.Object, error) {
 			return nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "resource not found: ins-invariant", "List resources to find an available ID.")
 		}}
-		return runModuleFailure(t, instanceget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, instanceget.Module(), command.Deps{Instances: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
 	}},
 	"INTERNAL_ERROR": {command: "instance.create", run: func(t *testing.T) string {
 		// The control plane answers without an Instance object.
@@ -1620,7 +1620,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 	}},
 	"PARTIAL_DELETE_FAILED": {command: "instance.delete", run: func(t *testing.T) string {
 		cp := invariantDeleteControlPlane{deleteErr: errors.New("delete refused")}
-		return runModuleFailure(t, instancedelete.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, instancedelete.Module(), command.Deps{InstanceDeletion: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
 	}},
 	"PORT_IN_USE": {command: "instance.mobile.connect", run: func(t *testing.T) string {
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: syscall.EADDRINUSE})
@@ -1632,7 +1632,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 	"TOOL_NOT_FOUND": {command: "instance.debug", run: func(t *testing.T) string {
 		// The name lookup returns no matching tool.
 		cp := invariantDebugControlPlane{toolNameLookup: func() (apivalue.Object, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-missing-tool"),
 		}))
 	}},
@@ -1712,15 +1712,14 @@ func (invariantDeploymentControlPlane) GetDeploymentToken(context.Context, strin
 const loginFailureFixtureEnv = "AGR_TEST_LOGIN_CONNECT_FAILURE"
 
 func attachLoginFailureFixture() error {
-	module := instancelogin.Module()
+	module := instancelogin.ModuleWithRuntime(instancelogin.RuntimeDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
+	})
 	build := module.Build
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		deps.ControlPlane = invariantLoginControlPlane{}
-		deps.DataPlane = instancelogin.RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
-		}
+		deps.Instances = invariantLoginControlPlane{}
 		return build(deps)
 	}
 	registry := command.NewRegistry()
@@ -1812,12 +1811,12 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 	t.Helper()
 	withFakeCloudCredentials(t)
 
-	tunnelRuntime, err := mobiletunnel.Module().Build(command.Deps{DataPlane: mobiletunnel.RuntimeDeps{
+	tunnelRuntime, err := mobiletunnel.ModuleWithRuntime(mobiletunnel.RuntimeDeps{
 		ValidateConfig: func() error { return nil },
 		AcquireToken:   func(context.Context, string) (string, error) { return "invariant-token", nil },
 		NewTunnel:      func(adbtunnel.TunnelOptions) (mobiletunnel.Tunnel, error) { return tunnel, nil },
 		Wait:           func(context.Context) {},
-	}})
+	}).Build(command.Deps{})
 	if err != nil {
 		t.Fatalf("build tunnel module: %v", err)
 	}
@@ -1826,7 +1825,7 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 		t.Fatal("invariant tunnel unexpectedly succeeded")
 	}
 
-	connectRuntime, err := mobileconnect.Module().Build(command.Deps{DataPlane: mobileconnect.RuntimeDeps{
+	connectRuntime, err := mobileconnect.ModuleWithRuntime(mobileconnect.RuntimeDeps{
 		RequireADB:     func() (string, error) { return "invariant-adb", nil },
 		ValidateConfig: func() error { return nil },
 		NewStore:       func() (mobileconnect.Store, error) { return invariantTunnelStore{}, nil },
@@ -1835,7 +1834,7 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 			return mobileconnect.TunnelReady{}, tunnelErr
 		},
 		ConnectADB: func(string, string, int, io.Writer) error { return nil },
-	}})
+	}).Build(command.Deps{})
 	if err != nil {
 		t.Fatalf("build connect module: %v", err)
 	}
@@ -1870,7 +1869,7 @@ func runWaitFailure(t *testing.T, module command.Module, commandID, status strin
 	})
 	// Generated API commands read the positional from ArgValues, not Args.
 	req.ArgValues["instance-id"] = "ins-invariant"
-	return runModuleFailure(t, module, command.Deps{ControlPlane: cp}, req)
+	return runModuleFailure(t, module, command.Deps{ControlPlane: cp, Instances: cp}, req)
 }
 
 // runCodeRunFailure runs instance.code.run's real handler with the given flags
@@ -1983,7 +1982,7 @@ func withFakeCloudCredentials(t *testing.T) {
 // Debug validates JSON after the source tool has been resolved.
 func runDebugInputFailure(t *testing.T, value string) string {
 	cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "RoleArn": "role"}}
-	return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+	return runModuleFailure(t, instancedebug.Module(), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 		"tool-id":  stringFlagValue("tool-id", "sdt-invariant"),
 		"metadata": stringFlagValue("metadata", value),
 	}))

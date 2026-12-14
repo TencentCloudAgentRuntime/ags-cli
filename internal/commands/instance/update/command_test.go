@@ -60,9 +60,7 @@ func TestModuleUpdatesInstanceAndRendersText(t *testing.T) {
 
 func TestModuleWaitsAfterUpdatingExactlyOnce(t *testing.T) {
 	cp := &fakeMixedControlPlane{status: "RUNNING"}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: 50 * time.Millisecond, Timeout: 10 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: 50 * time.Millisecond, Timeout: 10 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

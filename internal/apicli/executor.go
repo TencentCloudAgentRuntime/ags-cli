@@ -6,15 +6,12 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
 // ControlPlane is the minimal dependency required to execute a generated API
 // command. Responses retain all fields returned by the service.
-type ControlPlane interface {
-	Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error)
-}
+type ControlPlane = command.ControlPlane
 
 // Executor sends generated API requests through the configured control plane.
 // It is intentionally small because request assembly and rendering live in
@@ -24,18 +21,16 @@ type Executor struct {
 	controlPlane ControlPlane
 }
 
-// NewExecutor creates an executor for desc using controlPlane when it implements
-// ControlPlane. A nil control plane is reported at execution time so modules can
-// still be described without runtime dependencies.
-func NewExecutor(desc APIDescriptor, controlPlane any) *Executor {
-	cp, _ := controlPlane.(ControlPlane)
-	return &Executor{desc: desc, controlPlane: cp}
+// NewExecutor creates an executor for desc using controlPlane. A missing control
+// plane is reported at execution time, so descriptors need no credentials.
+func NewExecutor(desc APIDescriptor, controlPlane ControlPlane) *Executor {
+	return &Executor{desc: desc, controlPlane: controlPlane}
 }
 
 // Execute sends request to the descriptor's API action and wraps the response.
 func (e *Executor) Execute(ctx context.Context, request map[string]any) (*command.Result, error) {
 	if e.controlPlane == nil {
-		return nil, fmt.Errorf("apicli executor for %s requires command.Deps.ControlPlane implementing apicli.ControlPlane", e.desc.Spec.ID)
+		return nil, fmt.Errorf("apicli executor for %s requires command.Deps.ControlPlane", e.desc.Spec.ID)
 	}
 	response, err := e.controlPlane.Call(ctx, e.desc.API.Action, request)
 	if err != nil {

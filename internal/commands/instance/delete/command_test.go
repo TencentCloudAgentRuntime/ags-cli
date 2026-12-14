@@ -50,7 +50,7 @@ func TestModuleAddsWaitWithoutChangingGeneratedAPIDescriptor(t *testing.T) {
 
 func TestModuleSupportsMultiDeleteWorkflow(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestModuleSupportsMultiDeleteWorkflow(t *testing.T) {
 
 func TestModuleIgnoreNotFoundTreatsMissingAsAlreadyAbsent(t *testing.T) {
 	cp := &fakeControlPlane{notFound: map[string]bool{"ins-missing": true}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestModuleIgnoreNotFoundTreatsMissingAsAlreadyAbsent(t *testing.T) {
 
 func TestModulePartialFailure(t *testing.T) {
 	cp := &fakeControlPlane{fail: map[string]error{"ins-b": errors.New("boom")}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestModuleRequiresControlPlane(t *testing.T) {
 
 func TestModuleRequestDeletesSingleInstance(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestModuleRequestDeletesSingleInstance(t *testing.T) {
 
 func TestModuleRejectsRequestWithMultipleInstances(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestModuleRejectsRequestWithMultipleInstances(t *testing.T) {
 }
 
 func TestIsNotFoundWithoutClassifier(t *testing.T) {
-	if isNotFound(struct{}{}, output.NewNotFoundError("INSTANCE_NOT_FOUND", "missing", "hint")) {
+	if isNotFound(nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "missing", "hint")) {
 		t.Fatalf("isNotFound should require a classifier")
 	}
 }
@@ -258,11 +258,11 @@ func TestModuleWaitSubmitsAllDeletesBeforePolling(t *testing.T) {
 		"ins-b": {"STOPPED"},
 	}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		InstanceDeletion: cp, Instances: cp, NotFound: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -299,11 +299,11 @@ func TestModuleWaitReportsStopFailureAsPartialFailure(t *testing.T) {
 		"ins-a": {"STOPPING_FAILED"},
 	}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		InstanceDeletion: cp, Instances: cp, NotFound: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -331,7 +331,7 @@ func TestModuleWaitReportsStopFailureAsPartialFailure(t *testing.T) {
 
 func TestModuleDryRunDoesNotDelete(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestModuleDryRunDoesNotDelete(t *testing.T) {
 
 func TestModuleYesSkipsConfirmation(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

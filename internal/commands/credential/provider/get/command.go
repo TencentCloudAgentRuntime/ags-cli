@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -33,7 +32,7 @@ func Module() command.Module {
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.ControlPlane.(credential.ControlPlane)
+			cp := deps.ControlPlane
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				providerID := req.Args[0]
 				// Use DescribeCredentialProviderList with single ID to get details.

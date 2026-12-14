@@ -8,10 +8,11 @@ import (
 
 	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	cmdcore "github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
 
 // Module returns this package's command module.
@@ -85,13 +86,8 @@ Examples:
 func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdcore.Result, error) {
 	opts := execOptionsFromRequest(req)
 
-	if err := cli.ValidateNDJSONOnlyForStream(opts.Stream); err != nil {
+	if err := deps.Globals.ValidateStream(opts.Stream); err != nil {
 		return nil, err
-	}
-	if opts.Stream {
-		if err := cli.ValidateStreamNotJSON(); err != nil {
-			return nil, err
-		}
 	}
 
 	instanceArgs, remoteArgs := splitExecArgs(req.Args, req.DashPos)
@@ -110,47 +106,24 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	resolved, err := cli.ResolveOverlay(ctx, opts.Overlay, instanceArgs, cli.OverlayCloudCreate, cli.OverlayCloudDelete)
+	resolved, err := overlay.ResolveOverlay(ctx, opts.Overlay, instanceArgs, deps.OverlayCreate, deps.OverlayDelete, deps.Stderr)
 	if err != nil {
 		return nil, err
 	}
 	instanceID := resolved.InstanceID
 
-	if opts.Stream && cli.IsNDJSON() {
+	if opts.Stream && deps.Globals.IsNDJSON {
 		return runExecStreamNDJSON(ctx, deps, opts, resolved, instanceID, cmdStr, envs)
 	}
 
-	if testDP := cli.TestDataPlane(); testDP != nil && !opts.Stream {
-		stdout, stderrText, exitCode, remoteErr, err := testDP.Exec(ctx, instanceID, remoteArgs)
-		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
-		if err != nil {
-			resolved.CleanupForPreExecutionFailure()
-			return nil, err
-		}
-		data := &output.ExecData{Stdout: stdout, Stderr: stderrText, ExitCode: exitCode, Error: remoteErr, ExecutionContext: resolved.ExecContext}
-		resolved.Cleanup(exitCode == 0)
-		result := &cmdcore.Result{
-			Data:     data,
-			ExitCode: exitCode,
-			Text: func(w io.Writer) {
-				fmt.Fprint(w, stdout)
-				fmt.Fprint(deps.IO.ErrOut, stderrText)
-			},
-		}
-		if exitCode != 0 {
-			result.Failure = cli.RemoteCommandFailure()
-		}
-		return result, nil
-	}
-
-	sandbox, err := cli.ConnectSandboxWithCache(ctx, instanceID)
+	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		resolved.CleanupForPreExecutionFailure()
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
 
 	procConfig := &sdkcommand.ProcessConfig{
-		User: cli.ResolveUser(opts.User),
+		User: sandbox.ResolveUser(opts.User, deps.Config.Sandbox.DefaultUser),
 		Envs: envs,
 	}
 	if opts.Cwd != "" {
@@ -162,7 +135,7 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 			OnStdout: func(data []byte) { fmt.Fprint(deps.IO.Out, string(data)) },
 			OnStderr: func(data []byte) { fmt.Fprint(deps.IO.ErrOut, string(data)) },
 		}
-		result, err := sandbox.Commands.Run(ctx, cmdStr, procConfig, callbacks)
+		result, err := clients.Commands.Run(ctx, cmdStr, procConfig, callbacks)
 		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 		if err != nil {
 			resolved.Cleanup(false)
@@ -172,7 +145,7 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		return &cmdcore.Result{StreamDone: true, ExitCode: int(result.ExitCode)}, nil
 	}
 
-	result, err := sandbox.Commands.Run(ctx, cmdStr, procConfig, nil)
+	result, err := clients.Commands.Run(ctx, cmdStr, procConfig, nil)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
 		resolved.Cleanup(false)
@@ -194,7 +167,7 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 		return &cmdcore.Result{
 			Data:     data,
 			ExitCode: int(result.ExitCode),
-			Failure:  cli.RemoteCommandFailure(),
+			Failure:  output.RemoteCommandFailure(),
 			Text: func(w io.Writer) {
 				if len(result.Stdout) > 0 {
 					fmt.Fprint(w, string(result.Stdout))
@@ -225,17 +198,17 @@ func runExec(ctx context.Context, req cmdcore.Request, deps cmdcore.Deps) (*cmdc
 	}, nil
 }
 
-func runExecStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts execOptions, resolved *cli.ResolvedOverlay, instanceID, cmdStr string, envs map[string]string) (*cmdcore.Result, error) {
+func runExecStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts execOptions, resolved *overlay.ResolvedOverlay, instanceID, cmdStr string, envs map[string]string) (*cmdcore.Result, error) {
 	nw := output.NewNDJSONWriter(deps.IO.Out, "instance.exec")
 	_ = nw.WriteStarted(map[string]any{"InstanceId": instanceID, "ExecutionContext": resolved.ExecContext})
-	sandbox, err := cli.ConnectSandboxWithCache(ctx, instanceID)
+	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
-		cliErr := cli.ClassifyCLIError(err)
+		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
 		return &cmdcore.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
 	}
-	procConfig := &sdkcommand.ProcessConfig{User: cli.ResolveUser(opts.User), Envs: envs}
+	procConfig := &sdkcommand.ProcessConfig{User: sandbox.ResolveUser(opts.User, deps.Config.Sandbox.DefaultUser), Envs: envs}
 	if opts.Cwd != "" {
 		procConfig.Cwd = &opts.Cwd
 	}
@@ -243,10 +216,10 @@ func runExecStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts execOption
 		OnStdout: func(data []byte) { _ = nw.WriteStdout(string(data)) },
 		OnStderr: func(data []byte) { _ = nw.WriteStderr(string(data)) },
 	}
-	result, err := sandbox.Commands.Run(ctx, cmdStr, procConfig, callbacks)
+	result, err := clients.Commands.Run(ctx, cmdStr, procConfig, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
-		cliErr := cli.ClassifyCLIError(err)
+		cliErr := deps.Classify(err)
 		resolved.Cleanup(false)
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
 		return &cmdcore.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
@@ -255,7 +228,7 @@ func runExecStreamNDJSON(ctx context.Context, deps cmdcore.Deps, opts execOption
 		resolved.Cleanup(false)
 		_ = nw.WriteFailed(
 			map[string]any{"ExitCode": int(result.ExitCode), "ExecutionContext": resolved.ExecContext},
-			cli.RemoteCommandFailure(),
+			output.RemoteCommandFailure(),
 		)
 		return &cmdcore.Result{StreamDone: true, ExitCode: int(result.ExitCode)}, nil
 	}
@@ -269,7 +242,7 @@ type execOptions struct {
 	Cwd     string
 	Env     []string
 	User    string
-	Overlay cli.OverlayFlags
+	Overlay overlay.OverlayFlags
 }
 
 func execOptionsFromRequest(req cmdcore.Request) execOptions {
@@ -278,7 +251,7 @@ func execOptionsFromRequest(req cmdcore.Request) execOptions {
 		Cwd:    stringFlag(req, "cwd"),
 		Env:    stringsFlag(req, "env"),
 		User:   stringFlag(req, "user"),
-		Overlay: cli.OverlayFlags{
+		Overlay: overlay.OverlayFlags{
 			CreateTempInstance: boolFlag(req, "create-temp-instance"),
 			Cleanup:            stringFlag(req, "cleanup"),
 			ToolName:           stringFlag(req, "tool-name"),

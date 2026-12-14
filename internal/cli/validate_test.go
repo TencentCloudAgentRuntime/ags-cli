@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,10 +20,10 @@ var _ = Describe("validation helpers", func() {
 	}
 
 	It("validates listen address values", func() {
-		Expect(validateListenAddress("localhost")).To(Succeed())
-		Expect(validateListenAddress("127.0.0.1")).To(Succeed())
-		Expect(validateListenAddress("::1")).To(Succeed())
-		Expect(errorCode(validateListenAddress("not a host"))).To(Equal("INVALID_ADDRESS"))
+		Expect(proxy.ValidateListenAddress("localhost")).To(Succeed())
+		Expect(proxy.ValidateListenAddress("127.0.0.1")).To(Succeed())
+		Expect(proxy.ValidateListenAddress("::1")).To(Succeed())
+		Expect(errorCode(proxy.ValidateListenAddress("not a host"))).To(Equal("INVALID_ADDRESS"))
 	})
 
 	It("sorts map keys and detects not found errors", func() {

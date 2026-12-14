@@ -1,4 +1,4 @@
-package cli
+package sandbox
 
 import (
 	"context"
@@ -6,28 +6,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
-
-// resolveUser returns the effective sandbox user.
-// Priority: flag value > config default_user > "user".
-func resolveUser(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if cfgUser := config.GetSandboxUser(); cfgUser != "" {
-		return cfgUser
-	}
-	return "user"
-}
-
-// ConnectWithToken connects to an existing sandbox instance using an access token.
-// Only data-plane clients (Files, Commands, Code) are initialized.
-func ConnectWithToken(ctx context.Context, instanceID string, accessToken string) (*sandbox.Clients, error) {
-	return sandbox.New(instanceID, config.Get().DataPlaneRegionDomain(), accessToken)
-}
 
 type instanceTokenCache interface {
 	Get(instanceID string) (string, bool)
@@ -42,13 +23,13 @@ var newTokenCache = func() (instanceTokenCache, error) {
 	return cache, nil
 }
 
-// acquireInstanceToken acquires an access token for the given instance
+// AcquireInstanceToken acquires an access token for the given instance
 // by checking cache first, then calling the control plane API.
-func acquireInstanceToken(ctx context.Context, instanceID string) (string, error) {
+func AcquireInstanceToken(ctx context.Context, instanceID string) (string, error) {
 	tokenCache, err := newTokenCache()
 	if err == nil {
 		if cachedToken, ok := tokenCache.Get(instanceID); ok && cachedToken != "" {
-			MaskSecret(cachedToken)
+			output.MaskSecret(cachedToken)
 			return cachedToken, nil
 		}
 	}
@@ -73,7 +54,7 @@ func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, er
 	}
 
 	if cachedToken, found := tokenCache.Get(instanceID); found {
-		MaskSecret(cachedToken)
+		output.MaskSecret(cachedToken)
 		return cachedToken, nil
 	}
 
@@ -95,24 +76,20 @@ func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) 
 		return "", err
 	}
 	accessToken := resp.String("Token")
-	MaskSecret(accessToken)
+	output.MaskSecret(accessToken)
 	return accessToken, nil
 }
 
-// connectSandbox is the injectable factory for data-plane sandbox connections.
-// Tests can override this to inject fakes.
-var connectSandbox = connectSandboxDefault
-
-func connectSandboxDefault(ctx context.Context, instanceID string) (*sandbox.Clients, error) {
+func connectSandboxDefault(ctx context.Context, instanceID string) (*Clients, error) {
 	accessToken, err := GetCachedTokenOrAcquire(ctx, instanceID)
 	if err != nil {
 		return nil, err
 	}
-	return ConnectWithToken(ctx, instanceID, accessToken)
+	return New(instanceID, config.Get().DataPlaneRegionDomain(), accessToken)
 }
 
-// ConnectSandboxWithCache connects to an existing sandbox using cached token.
-func ConnectSandboxWithCache(ctx context.Context, instanceID string) (*sandbox.Clients, error) {
-	sandbox, err := connectSandbox(ctx, instanceID)
+// ConnectWithCache connects to an existing sandbox using cached token.
+func ConnectWithCache(ctx context.Context, instanceID string) (*Clients, error) {
+	sandbox, err := connectSandboxDefault(ctx, instanceID)
 	return sandbox, output.WithContext(err, map[string]any{"Stage": "remote_connect", "InstanceId": instanceID})
 }

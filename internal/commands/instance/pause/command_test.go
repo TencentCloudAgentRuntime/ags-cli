@@ -68,9 +68,7 @@ func TestModulePausesInstanceAndRendersText(t *testing.T) {
 
 func TestModuleWaitsThroughStaleRunningAfterPausingExactlyOnce(t *testing.T) {
 	cp := &fakeMixedControlPlane{statuses: []string{"RUNNING", "PAUSING", "PAUSED"}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -92,9 +90,7 @@ func TestModuleWaitsThroughStaleRunningAfterPausingExactlyOnce(t *testing.T) {
 
 func TestModuleWaitReportsBackendRollbackToRunning(t *testing.T) {
 	cp := &fakeMixedControlPlane{statuses: []string{"PAUSING", "RUNNING"}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

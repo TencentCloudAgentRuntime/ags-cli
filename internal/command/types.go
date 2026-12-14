@@ -273,25 +273,6 @@ type Runtime struct {
 	Renderer Renderer
 }
 
-// Deps is the runtime injection point. ControlPlane and DataPlane are explicit
-// dependency slots; command modules decide which small interfaces they require.
-type Deps struct {
-	Config *config.Config
-	IO     *iostreams.IOStreams
-	// ControlPlane is intentionally untyped; command modules assert the small
-	// interface they need so tests can inject focused fakes.
-	ControlPlane any
-	// DataPlane is the equivalent dependency slot for tunnels, adb, proxy, file
-	// transfer, and remote execution workflows.
-	DataPlane  any
-	Stdin      io.Reader
-	Now        func() time.Time
-	NewSpinner func() *progress.Spinner
-	// Values is a small escape hatch for feature-specific dependencies that do
-	// not justify a shared field on Deps.
-	Values map[string]any
-}
-
 // Spinner returns a spinner from the runtime factory, or a no-op spinner.
 func (d Deps) Spinner() *progress.Spinner {
 	if d.NewSpinner != nil {

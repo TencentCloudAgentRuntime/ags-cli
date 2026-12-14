@@ -126,7 +126,7 @@ func TestSignedErrorsAndCancellation(t *testing.T) {
 			cancel()
 			return
 		}
-		io.WriteString(w, `{"Response":{"Error":{"Code":"AuthFailure.InvalidToken","Message":"expired"},"RequestId":"req-denied"}}`)
+		_, _ = io.WriteString(w, `{"Response":{"Error":{"Code":"AuthFailure.InvalidToken","Message":"expired"},"RequestId":"req-denied"}}`)
 	})
 	sdk := &SDK{}
 	_, err := sdk.Call(t.Context(), "DescribeDeployment", map[string]any{"DeploymentId": "dpl-unit"})

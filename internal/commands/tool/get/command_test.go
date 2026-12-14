@@ -55,11 +55,11 @@ func TestModuleWaitsForToolTerminalState(t *testing.T) {
 		apivalue.Object{"Status": active},
 	}}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		Tools: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -83,7 +83,7 @@ func TestModuleWaitsForToolTerminalState(t *testing.T) {
 
 func TestModuleExecutesToolGetter(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestModuleRequiresControlPlane(t *testing.T) {
 
 func TestModuleFallsBackToPositionalArgs(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestModuleFallsBackToPositionalArgs(t *testing.T) {
 
 func TestModuleReturnsControlPlaneError(t *testing.T) {
 	cp := &fakeControlPlane{err: errors.New("boom")}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestModuleReturnsControlPlaneError(t *testing.T) {
 
 func TestModuleRejectsMissingToolID(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestModulePreservesWAAComputerConfigurationNestedFields(t *testing.T) {
 			},
 		},
 	}}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestModulePreservesWAAComputerConfigurationEmptyInitScriptContent(t *testin
 			},
 		},
 	}}}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{Tools: cp})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

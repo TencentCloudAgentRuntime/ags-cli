@@ -3,12 +3,16 @@ package cli
 import (
 	"fmt"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	"github.com/spf13/cobra"
 )
 
 // AttachCommandRegistry attaches generated and workflow command modules to the
@@ -92,20 +96,56 @@ func runRegistryModule(cmd *cobra.Command, module command.Module, spec command.S
 }
 
 func registryRuntimeDeps(commandID string) command.Deps {
-	deps := command.Deps{IO: IO()}
-	if commandID == "api.call" {
-		deps.ControlPlane = controlplane.RawAPIClient{}
-	} else {
-		deps.ControlPlane = &controlplane.SDK{Warnf: Stderr}
+	format := effectiveOutput()
+	globals := command.Globals{
+		Output:               format,
+		IsJSON:               format == "json",
+		IsNDJSON:             format == "ndjson",
+		NonInteractive:       nonInteractive,
+		NoColor:              noColor,
+		Debug:                debugFlag,
+		DebugExplicit:        debugFlagExplicit,
+		ConfigFile:           cfgFile,
+		Region:               region,
+		Domain:               domain,
+		CloudEndpoint:        cloudEndpoint,
+		CloudEndpointChanged: rootCmd.PersistentFlags().Changed("cloud-endpoint"),
+		SecretID:             secretID,
+		SecretKey:            secretKey,
+		Token:                config.GetToken(),
+		GenerateSkeleton:     generateSkeleton,
 	}
-	if deps.IO != nil {
-		deps.Stdin = deps.IO.In
+	streams := IO()
+	cfg := *config.Get()
+	deps := command.Deps{
+		Globals:                 globals,
+		Config:                  &cfg,
+		IO:                      streams,
+		ClassifyError:           ClassifyCLIError,
+		DiagnosticWriter:        DiagnosticWriter,
+		Sandbox:                 sandbox.ConnectWithCache,
+		AcquireInstanceToken:    sandbox.AcquireInstanceToken,
+		GetCachedTokenOrAcquire: sandbox.GetCachedTokenOrAcquire,
+		OverlayCreate:           overlay.CloudCreate,
+		OverlayDelete:           overlay.CloudDelete,
+	}
+	if commandID == "api.call" {
+		deps.RawAPI = controlplane.RawAPIClient{}
+	} else {
+		sdk := &controlplane.SDK{Warnf: deps.Stderr}
+		deps.ControlPlane = sdk
+		deps.Instances, deps.Tools = sdk, sdk
+		deps.InstanceDeletion, deps.ToolDeletion, deps.NotFound = sdk, sdk, sdk
+		deps.Deployments, deps.DeploymentWait = sdk, sdk
+	}
+	if streams != nil {
+		deps.Stdin = streams.In
 	}
 	deps.NewSpinner = func() *progress.Spinner {
-		if deps.IO == nil {
+		if streams == nil {
 			return progress.Nop()
 		}
-		return progress.NewForCLI(deps.IO.ErrOut, IsJSONOutput(), NonInteractive(), deps.IO.IsStderrTTY(), NoColor())
+		return progress.NewForCLI(streams.ErrOut, globals.IsJSON || globals.IsNDJSON, globals.NonInteractive, streams.IsStderrTTY(), globals.NoColor)
 	}
 	return deps
 }

@@ -61,7 +61,7 @@ func TestPromptTimeoutAndCancellationCoverPreparation(t *testing.T) {
 				defer cancel()
 				plane := &blockedPreparePlane{phase: phase, started: make(chan struct{}), stopped: make(chan struct{})}
 				ios, _, _, _ := iostreams.Test()
-				deps := command.Deps{IO: ios, ControlPlane: plane}
+				deps := command.Deps{IO: ios, ControlPlane: plane, Deployments: plane}
 				client, err := harnesscli.NewClient(deps, "harness.prompt")
 				if err != nil {
 					t.Fatal(err)

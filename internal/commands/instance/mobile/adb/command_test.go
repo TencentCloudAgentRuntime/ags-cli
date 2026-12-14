@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -29,7 +28,7 @@ func TestModuleDescriptor(t *testing.T) {
 }
 
 func TestRunADBRequiresSeparator(t *testing.T) {
-	_, err := buildRuntime(t, &fakeStore{}).Handler.Run(context.Background(), command.Request{Args: []string{"ins-1"}, DashPos: -1})
+	_, err := buildRuntime(t, command.Globals{}, &fakeStore{}).Handler.Run(context.Background(), command.Request{Args: []string{"ins-1"}, DashPos: -1})
 	if err == nil || !strings.Contains(err.Error(), "Use '--'") {
 		t.Fatalf("error = %v, want separator usage", err)
 	}
@@ -37,7 +36,7 @@ func TestRunADBRequiresSeparator(t *testing.T) {
 
 func TestRunADBStreamsCommand(t *testing.T) {
 	store := &fakeStore{entries: map[string]tunnelstore.TunnelEntry{"ins-1": {Port: 5555}}}
-	runtime := buildRuntime(t, store)
+	runtime := buildRuntime(t, command.Globals{}, store)
 	result, err := runtime.Handler.Run(context.Background(), command.Request{Args: []string{"ins-1", "shell", "pwd"}, DashPos: 1})
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
@@ -51,11 +50,8 @@ func TestRunADBStreamsCommand(t *testing.T) {
 }
 
 func TestRunADBReturnsBufferedJSONResult(t *testing.T) {
-	config.SetOutput("json")
-	t.Cleanup(func() { config.SetOutput("text") })
-
 	store := &fakeStore{entries: map[string]tunnelstore.TunnelEntry{"ins-1": {Port: 5555}}}
-	runtime := buildRuntime(t, store)
+	runtime := buildRuntime(t, command.Globals{Output: "json", IsJSON: true}, store)
 	result, err := runtime.Handler.Run(context.Background(), command.Request{Args: []string{"ins-1", "shell", "false"}, DashPos: 1})
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
@@ -68,22 +64,21 @@ func TestRunADBReturnsBufferedJSONResult(t *testing.T) {
 }
 
 func TestRunADBReturnsNoActiveTunnel(t *testing.T) {
-	_, err := buildRuntime(t, &fakeStore{entries: map[string]tunnelstore.TunnelEntry{}}).Handler.Run(context.Background(), command.Request{Args: []string{"ins-1", "shell"}, DashPos: 1})
+	_, err := buildRuntime(t, command.Globals{}, &fakeStore{entries: map[string]tunnelstore.TunnelEntry{}}).Handler.Run(context.Background(), command.Request{Args: []string{"ins-1", "shell"}, DashPos: 1})
 	if err == nil || !strings.Contains(err.Error(), "no active tunnel") {
 		t.Fatalf("error = %v, want no active tunnel", err)
 	}
 }
 
-func buildRuntime(t *testing.T, store *fakeStore) command.Runtime {
+func buildRuntime(t *testing.T, globals command.Globals, store *fakeStore) command.Runtime {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{
-		IO: &iostreams.IOStreams{In: &bytes.Buffer{}, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}},
-		DataPlane: RuntimeDeps{
-			NewStore:        func() (Store, error) { return store, nil },
-			RequireADB:      func() (string, error) { return "/adb", nil },
-			RunADBBuffered:  store.runBuffered,
-			RunADBStreaming: store.runStreaming,
-		},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewStore:        func() (Store, error) { return store, nil },
+		RequireADB:      func() (string, error) { return "/adb", nil },
+		RunADBBuffered:  store.runBuffered,
+		RunADBStreaming: store.runStreaming,
+	}).Build(command.Deps{
+		Globals: globals, IO: &iostreams.IOStreams{In: &bytes.Buffer{}, Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

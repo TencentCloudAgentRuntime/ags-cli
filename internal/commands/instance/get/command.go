@@ -14,11 +14,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
-// ControlPlane supplies the instance lookup used by the get workflow.
-type ControlPlane interface {
-	GetInstance(ctx context.Context, instanceID string) (apivalue.Object, error)
-}
-
 // Module returns this package's command module.
 func Module() command.Module {
 	spec := command.Spec{
@@ -46,9 +41,9 @@ func Module() command.Module {
 			Source: command.SourceWorkflow,
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("instance.get requires command.Deps.ControlPlane implementing instance/get.ControlPlane")
+			cp := deps.Instances
+			if cp == nil {
+				return command.Runtime{}, fmt.Errorf("instance.get requires command.Deps.Instances")
 			}
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				instanceID := req.ArgValues["instance-id"]

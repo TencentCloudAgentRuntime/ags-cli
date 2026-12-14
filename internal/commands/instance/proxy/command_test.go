@@ -25,16 +25,15 @@ func TestRunProxyStartsAndStops(t *testing.T) {
 	fake := &fakeProxy{addr: "127.0.0.1:3000"}
 	var opts proxy.Options
 	ios, _, stdout, stderr := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
-		IO: ios,
-		DataPlane: RuntimeDeps{
-			AcquireToken: func(context.Context, string) (string, error) { return "token", nil },
-			NewProxy: func(o proxy.Options) (Proxy, error) {
-				opts = o
-				return fake, nil
-			},
-			Wait: func(context.Context) {},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		AcquireToken: func(context.Context, string) (string, error) { return "token", nil },
+		NewProxy: func(o proxy.Options) (Proxy, error) {
+			opts = o
+			return fake, nil
 		},
+		Wait: func(context.Context) {},
+	}).Build(command.Deps{
+		IO: ios,
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

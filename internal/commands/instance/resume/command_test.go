@@ -59,9 +59,7 @@ func TestModuleResumesInstanceAndRendersText(t *testing.T) {
 
 func TestModuleWaitsAfterResumingExactlyOnce(t *testing.T) {
 	cp := &fakeMixedControlPlane{status: "RUNNING"}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -83,9 +81,7 @@ func TestModuleWaitsAfterResumingExactlyOnce(t *testing.T) {
 
 func TestModuleWaitReportsConcurrentStopAsPreempted(t *testing.T) {
 	cp := &fakeMixedControlPlane{status: "STOPPED"}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

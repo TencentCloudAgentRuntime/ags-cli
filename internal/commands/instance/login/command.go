@@ -7,19 +7,14 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/pty"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
-
-// ControlPlane supplies the instance lookup needed before opening an
-// interactive login session.
-type ControlPlane interface {
-	GetInstance(ctx context.Context, instanceID string) (apivalue.Object, error)
-}
 
 // Session is the interactive PTY connection opened against a sandbox instance.
 //
@@ -41,7 +36,10 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
+func Module() command.Module { return ModuleWithRuntime(RuntimeDeps{}) }
+
+// ModuleWithRuntime overrides process-specific services for this module.
+func ModuleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:    "instance.login",
 		Path:  []string{"instance", "login"},
@@ -72,11 +70,11 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
-				return command.Runtime{}, fmt.Errorf("instance.login requires command.Deps.ControlPlane implementing instance/login.ControlPlane")
+			cp := deps.Instances
+			if cp == nil {
+				return command.Runtime{}, fmt.Errorf("instance.login requires command.Deps.Instances")
 			}
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected, deps)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				return runLogin(ctx, req, cp, rt)
 			})}, nil
@@ -84,16 +82,20 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps, deps command.Deps) RuntimeDeps {
 	if rt.RequireTTY == nil {
-		rt.RequireTTY = cli.RequireTTY
+		rt.RequireTTY = func() error {
+			if !deps.IO.IsStdinTTY() {
+				return output.NewUsageError("TTY_REQUIRED", "this command requires a TTY", "Run the command from an interactive terminal.")
+			}
+			return nil
+		}
 	}
 	if rt.Interactive == nil {
-		rt.Interactive = func() bool { return !cli.NonInteractive() }
+		rt.Interactive = func() bool { return !deps.Globals.NonInteractive }
 	}
 	if rt.GetToken == nil {
-		rt.GetToken = cli.GetCachedTokenOrAcquire
+		rt.GetToken = deps.GetCachedTokenOrAcquire
 	}
 	if rt.NewSession == nil {
 		rt.NewSession = func(accessToken, domain string) Session {
@@ -103,7 +105,7 @@ func runtimeDeps(injected any) RuntimeDeps {
 	return rt
 }
 
-func runLogin(ctx context.Context, req command.Request, cp ControlPlane, rt RuntimeDeps) (*command.Result, error) {
+func runLogin(ctx context.Context, req command.Request, cp command.InstanceGetter, rt RuntimeDeps) (*command.Result, error) {
 	if err := rt.RequireTTY(); err != nil {
 		return nil, err
 	}
@@ -135,7 +137,7 @@ func runLogin(ctx context.Context, req command.Request, cp ControlPlane, rt Runt
 	}
 	cfg := config.Get()
 	session := rt.NewSession(accessToken, cfg.DataPlaneRegionDomain())
-	exitCode, err := session.Connect(ctx, instanceID, resolveUser(stringFlag(req, "user")))
+	exitCode, err := session.Connect(ctx, instanceID, sandbox.ResolveUser(stringFlag(req, "user"), cfg.Sandbox.DefaultUser))
 	if err != nil {
 		return nil, classifySessionError(err)
 	}
@@ -203,8 +205,4 @@ func stringFlag(req command.Request, name string) string {
 		return ""
 	}
 	return flag.String
-}
-
-func resolveUser(flagValue string) string {
-	return cli.ResolveUser(flagValue)
 }

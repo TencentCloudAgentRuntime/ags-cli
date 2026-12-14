@@ -63,22 +63,21 @@ func TestRunProxyUsesLazyRefreshableTokenProvider(t *testing.T) {
 	var acquiredToken string
 	var acquireErr error
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
-		IO:           ios,
-		ControlPlane: cp,
-		DataPlane: RuntimeDeps{
-			NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
-				if cp.tokenCalls != 0 {
-					t.Fatalf("token acquired before proxy start: calls=%d", cp.tokenCalls)
-				}
-				options = opts
-				return fake, nil
-			},
-			Wait: func(context.Context) {
-				acquiredToken, acquireErr = options.TokenProvider(context.Background())
-			},
-			Now: func() time.Time { return time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC) },
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
+			if cp.tokenCalls != 0 {
+				t.Fatalf("token acquired before proxy start: calls=%d", cp.tokenCalls)
+			}
+			options = opts
+			return fake, nil
 		},
+		Wait: func(context.Context) {
+			acquiredToken, acquireErr = options.TokenProvider(context.Background())
+		},
+		Now: func() time.Time { return time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC) },
+	}).Build(command.Deps{
+		IO:          ios,
+		Deployments: cp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -129,16 +128,15 @@ func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 	fake := &fakeProxy{addr: "127.0.0.1:3000"}
 	var options dataplaneproxy.Options
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
-		IO:           ios,
-		ControlPlane: cp,
-		DataPlane: RuntimeDeps{
-			NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
-				options = opts
-				return fake, nil
-			},
-			Wait: func(context.Context) {},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
+			options = opts
+			return fake, nil
 		},
+		Wait: func(context.Context) {},
+	}).Build(command.Deps{
+		IO:          ios,
+		Deployments: cp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,15 +167,14 @@ func TestRunProxyUsesDefaultAffinityHeader(t *testing.T) {
 	mode := "BEST_EFFORT"
 	cp := &fakeControlPlane{deployment: apivalue.Object{"AffinityConfiguration": apivalue.Object{"Mode": mode}}}
 	var options dataplaneproxy.Options
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		DataPlane: RuntimeDeps{
-			NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
-				options = opts
-				return &fakeProxy{addr: "127.0.0.1:3000"}, nil
-			},
-			Wait: func(context.Context) {},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewProxy: func(opts dataplaneproxy.Options) (Proxy, error) {
+			options = opts
+			return &fakeProxy{addr: "127.0.0.1:3000"}, nil
 		},
+		Wait: func(context.Context) {},
+	}).Build(command.Deps{
+		Deployments: cp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -196,14 +193,13 @@ func TestRunProxyUsesDefaultAffinityHeader(t *testing.T) {
 
 func TestRunProxyRejectsAffinityIDWhenDeploymentAffinityIsDisabled(t *testing.T) {
 	setupProxyConfig(t)
-	runtime, err := Module().Build(command.Deps{
-		ControlPlane: &fakeControlPlane{},
-		DataPlane: RuntimeDeps{
-			NewProxy: func(dataplaneproxy.Options) (Proxy, error) {
-				t.Fatal("proxy must not be created")
-				return nil, nil
-			},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewProxy: func(dataplaneproxy.Options) (Proxy, error) {
+			t.Fatal("proxy must not be created")
+			return nil, nil
 		},
+	}).Build(command.Deps{
+		Deployments: &fakeControlPlane{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -223,13 +219,12 @@ func TestRunProxyRejectsAffinityIDWhenDeploymentAffinityIsDisabled(t *testing.T)
 func TestRunProxyRetainsNonLoopbackWarning(t *testing.T) {
 	setupProxyConfig(t)
 	ios, _, _, stderr := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{
-		IO:           ios,
-		ControlPlane: &fakeControlPlane{},
-		DataPlane: RuntimeDeps{
-			NewProxy: func(dataplaneproxy.Options) (Proxy, error) { return &fakeProxy{addr: "0.0.0.0:3000"}, nil },
-			Wait:     func(context.Context) {},
-		},
+	runtime, err := moduleWithRuntime(RuntimeDeps{
+		NewProxy: func(dataplaneproxy.Options) (Proxy, error) { return &fakeProxy{addr: "0.0.0.0:3000"}, nil },
+		Wait:     func(context.Context) {},
+	}).Build(command.Deps{
+		IO:          ios,
+		Deployments: &fakeControlPlane{},
 	})
 	if err != nil {
 		t.Fatal(err)

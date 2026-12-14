@@ -7,18 +7,10 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
-
-// ControlPlane supplies the generated delete call and status polling seam.
-type ControlPlane interface {
-	apicli.ControlPlane
-	GetDeployment(context.Context, string) (apivalue.Object, error)
-	IsDeploymentNotFound(error) bool
-}
 
 // Module returns the generated delete operation with its asynchronous wait workflow.
 func Module() command.Module {
@@ -43,12 +35,12 @@ func Module() command.Module {
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp, ok := deps.ControlPlane.(ControlPlane)
-			if !ok {
+			cp := deps.DeploymentWait
+			if cp == nil || deps.ControlPlane == nil {
 				return command.Runtime{}, fmt.Errorf("deployment.delete requires Deployment control-plane support")
 			}
 			builder := apicli.NewRequestBuilder(api)
-			executor := apicli.NewExecutor(api, cp)
+			executor := apicli.NewExecutor(api, deps.ControlPlane)
 			waitOptions := resourcewait.OptionsFromDeps(deps)
 			waitOptions.IsNotFound = cp.IsDeploymentNotFound
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
@@ -31,7 +30,7 @@ func run(ctx context.Context, req command.Request, env harnesscli.Env) (*command
 	}
 	harnessID, _ := request["HarnessId"].(string)
 	needsPrompt := !harnesscli.Bool(req, "yes") && !harnesscli.Bool(req, "dry-run")
-	if needsPrompt && (cli.NonInteractive() || !env.Deps.IO.IsStdinTTY()) {
+	if needsPrompt && (env.Deps.Globals.NonInteractive || !env.Deps.IO.IsStdinTTY()) {
 		return nil, output.NewUsageError("CONFIRMATION_REQUIRED",
 			fmt.Sprintf("deleting harness %s requires confirmation", harnessID),
 			fmt.Sprintf("Re-run with --yes: agr harness delete %s --yes", harnessID))

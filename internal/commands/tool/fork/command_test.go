@@ -70,9 +70,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 
 func TestModuleWaitsForForkedToolWithoutRepeatingCreate(t *testing.T) {
 	cp := &fakeControlPlane{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -96,9 +94,7 @@ func TestModuleWaitsForForkedToolWithoutRepeatingCreate(t *testing.T) {
 
 func TestModuleWaitReportsForkedToolIsolatedAsUnavailable(t *testing.T) {
 	cp := &fakeControlPlane{newStatus: "ISOLATED"}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Values: map[string]any{
-		resourcewait.OptionsKey: resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond},
-	}})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp, Wait: &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -467,7 +463,7 @@ func runForkErr(t *testing.T, cp *fakeControlPlane, req command.Request) error {
 
 func runForkResult(t *testing.T, cp *fakeControlPlane, req command.Request) (*command.Result, error) {
 	t.Helper()
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Tools: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -537,8 +533,8 @@ func sourceTool(id string) apivalue.Object {
 	}
 }
 
-var _ ControlPlane = (*fakeControlPlane)(nil)
-var _ apicli.ControlPlane = (*fakeControlPlane)(nil)
+var _ command.ControlPlane = (*fakeControlPlane)(nil)
+var _ command.ToolGetter = (*fakeControlPlane)(nil)
 
 // Mutate every existing field, not only a newly added fixture field. This catches
 // wrappers that accidentally freeze any current parser or flag definition.

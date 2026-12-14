@@ -29,7 +29,7 @@ func previewDebugSourceTool(t *testing.T) map[string]any {
 
 func TestDebugCopiesSandboxConfigurationToTheDebugTool(t *testing.T) {
 	cp := &fakeControlPlane{sourceTool: previewDebugSourceTool(t)}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}

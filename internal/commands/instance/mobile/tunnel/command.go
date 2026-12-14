@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -42,7 +41,10 @@ type RuntimeDeps struct {
 }
 
 // Module returns this package's command module.
-func Module() command.Module {
+func Module() command.Module { return ModuleWithRuntime(RuntimeDeps{}) }
+
+// ModuleWithRuntime overrides process-specific services for this module.
+func ModuleWithRuntime(injected RuntimeDeps) command.Module {
 	spec := command.Spec{
 		ID:       "instance.mobile.tunnel",
 		Path:     []string{"instance", "mobile", "tunnel"},
@@ -71,7 +73,7 @@ Examples:
 		},
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			rt := runtimeDeps(deps.DataPlane)
+			rt := runtimeDeps(injected, deps)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 				return runTunnel(ctx, req, deps, rt)
 			})}, nil
@@ -79,10 +81,9 @@ Examples:
 	}
 }
 
-func runtimeDeps(injected any) RuntimeDeps {
-	rt, _ := injected.(RuntimeDeps)
+func runtimeDeps(rt RuntimeDeps, deps command.Deps) RuntimeDeps {
 	if rt.AcquireToken == nil {
-		rt.AcquireToken = cli.AcquireInstanceToken
+		rt.AcquireToken = deps.AcquireInstanceToken
 	}
 	if rt.ValidateConfig == nil {
 		rt.ValidateConfig = config.Validate
@@ -110,11 +111,11 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt R
 	readyWritten := false
 	defer func() {
 		if daemon && !readyWritten && retErr != nil {
-			classified := cli.ClassifyCLIError(retErr)
+			classified := deps.Classify(retErr)
 			_ = json.NewEncoder(deps.IO.Out).Encode(adbtunnel.ReadyMessage{Status: "error", Failure: classified.Failure, ExitCode: classified.ExitCode})
 		}
 	}()
-	logger := log.New(cli.DiagnosticWriter(deps.IO.ErrOut), "", log.LstdFlags)
+	logger := log.New(deps.Diagnostics(), "", log.LstdFlags)
 	port := intFlag(req, "port")
 	if port < 0 || port > 65535 {
 		return nil, output.NewUsageError("INVALID_PORT", "--port must be between 0 and 65535", "Use 0 for an automatically assigned port, or a port from 1 to 65535.")
@@ -135,7 +136,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt R
 			token, err := rt.AcquireToken(ctx, instanceID)
 			if err == nil {
 				// Register every token the tunnel sends, whichever provider issued it.
-				cli.MaskSecret(token)
+				output.MaskSecret(token)
 			}
 			return token, err
 		},

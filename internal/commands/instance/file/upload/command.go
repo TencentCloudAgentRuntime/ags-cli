@@ -8,9 +8,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -100,21 +100,11 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	if testDP := cli.TestDataPlane(); testDP != nil {
-		path, size, err := testDP.Upload(ctx, instanceID, localPath, remotePath, reader)
-		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
-		if err != nil {
-			return nil, err
-		}
-		data := map[string]any{"Operation": "upload", "Path": path, "LocalPath": localPath, "Size": size}
-		return &command.Result{Data: data, Text: func(w io.Writer) { fmt.Fprintf(w, "Uploaded %s -> %s\n", localPath, path) }}, nil
-	}
-
-	sandbox, err := cli.ConnectSandboxWithCache(ctx, instanceID)
+	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
-	info, err := sandbox.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: cli.ResolveUser(stringFlag(req, "user"))})
+	info, err := clients.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: sandbox.ResolveUser(stringFlag(req, "user"), deps.Config.Sandbox.DefaultUser)})
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %w", err)

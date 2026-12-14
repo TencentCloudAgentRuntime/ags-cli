@@ -276,19 +276,6 @@ func aliasesForCommand(commandID string) []string {
 	return nil
 }
 
-func argsForCommand(commandID string) string {
-	switch commandID {
-	case "instance.update", "instance.pause", "instance.resume", "tool.update":
-		return "cli.ArgsExactUnlessSkeleton(1)"
-	case "apikey.delete", "pre-cache-image-task.get", "deployment.get", "deployment.update", "deployment.delete":
-		return "cli.ArgsExactUnlessSkeleton(1)"
-	case "instance.delete", "tool.delete":
-		return "func(cmd *cobra.Command, args []string) error { if cli.GenerateSkeletonEnabled() { return nil }; return cobra.MinimumNArgs(1)(cmd, args) }"
-	default:
-		return "cobra.NoArgs"
-	}
-}
-
 func useForCommand(commandID string) string {
 	switch commandID {
 	case "gpu.group.rename":
@@ -342,42 +329,6 @@ func useForCommand(commandID string) string {
 	}
 	parts := strings.Split(commandID, ".")
 	return parts[len(parts)-1]
-}
-
-func hookForCommand(commandID string) string {
-	switch commandID {
-	case "instance.create":
-		return "instanceCreateFn"
-	case "instance.list":
-		return "instanceListFn"
-	case "instance.update":
-		return "instanceUpdateFn"
-	case "instance.pause":
-		return "instancePauseFn"
-	case "instance.resume":
-		return "instanceResumeFn"
-	case "instance.delete":
-		return "instanceDeleteFn"
-	case "tool.create":
-		return "toolCreateFn"
-	case "tool.list":
-		return "toolListFn"
-	case "tool.update":
-		return "toolUpdateFn"
-	case "tool.delete":
-		return "toolDeleteFn"
-	case "apikey.create":
-		return "apikeyCreateFn"
-	case "apikey.list":
-		return "apikeyListFn"
-	case "apikey.delete":
-		return "apikeyDeleteFn"
-	case "pre-cache-image-task.create":
-		return "imagePrecacheCreateFn"
-	case "pre-cache-image-task.get":
-		return "imagePrecacheGetFn"
-	}
-	return "cli.UnsupportedGeneratedCommand(" + quote(commandID) + ")"
 }
 
 func goTypeForInput(t string) string {

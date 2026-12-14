@@ -97,11 +97,18 @@ func (f *fakeControlPlane) DeleteInstance(_ context.Context, instanceID string) 
 	return f.deleteInstanceErr
 }
 
+func debugDeps(cp *fakeControlPlane) command.Deps {
+	return command.Deps{
+		ControlPlane: cp, Instances: cp, Tools: cp,
+		InstanceDeletion: cp, ToolDeletion: cp,
+	}
+}
+
 func TestModuleRunsFullDebugWorkflow(t *testing.T) {
 	cp := &fakeControlPlane{sourceTool: sourceTool()}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Now:          func() time.Time { return time.Date(2026, 6, 1, 10, 11, 12, 0, time.UTC) },
+		ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp,
+		Now: func() time.Time { return time.Date(2026, 6, 1, 10, 11, 12, 0, time.UTC) },
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -195,7 +202,7 @@ func TestModuleRunsFullDebugWorkflow(t *testing.T) {
 
 func TestModulePassesInstanceTimeout(t *testing.T) {
 	cp := &fakeControlPlane{sourceTool: sourceTool()}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -219,7 +226,7 @@ func TestModuleCleansUpOnToolReadyFailure(t *testing.T) {
 		sourceTool: sourceTool(),
 		debugTool:  apivalue.Object{"ToolId": "sdt-debug", "Status": failed},
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -239,11 +246,11 @@ func TestModuleCleansUpInstanceThenToolOnInstanceFailure(t *testing.T) {
 		instance:   apivalue.Object{"InstanceId": "ins-debug", "Status": failed},
 	}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  50 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -273,11 +280,11 @@ func TestModuleInstanceWaitTimeoutIncludesLastStatus(t *testing.T) {
 		instance:   apivalue.Object{"InstanceId": "ins-debug", "Status": starting},
 	}
 	runtime, err := Module().Build(command.Deps{
-		ControlPlane: cp,
-		Values: map[string]any{resourcewait.OptionsKey: resourcewait.Options{
+		ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp,
+		Wait: &resourcewait.Options{
 			Interval: time.Millisecond,
 			Timeout:  5 * time.Millisecond,
-		}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -299,7 +306,7 @@ func TestModuleReturnsCleanupWarnings(t *testing.T) {
 		deleteInstanceErr: errors.New("delete instance boom"),
 		deleteToolErr:     errors.New("delete tool boom"),
 	}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp, IO: ios})
+	runtime, err := Module().Build(command.Deps{ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -320,7 +327,7 @@ func TestModuleFiltersInheritedQcsTags(t *testing.T) {
 		{"Key": "qcs-region-gz", "Value": "internal"},
 	}
 	cp := &fakeControlPlane{sourceTool: tool}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -338,7 +345,7 @@ func TestModuleOmitsTagsWhenOnlyInheritedQcsTagsRemain(t *testing.T) {
 	tool := sourceTool()
 	tool["Tags"] = []apivalue.Object{{"Key": "qcs:project-123", "Value": "internal"}}
 	cp := &fakeControlPlane{sourceTool: tool}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -353,7 +360,7 @@ func TestModuleOmitsTagsWhenOnlyInheritedQcsTagsRemain(t *testing.T) {
 
 func TestModuleRejectsMissingToolID(t *testing.T) {
 	cp := &fakeControlPlane{sourceTool: sourceTool()}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -375,7 +382,7 @@ func TestModuleRejectsDebugMountConflict(t *testing.T) {
 			tool := sourceTool()
 			tool["StorageMounts"] = []apivalue.Object{tc.mount}
 			cp := &fakeControlPlane{sourceTool: tool}
-			runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+			runtime, err := Module().Build(debugDeps(cp))
 			if err != nil {
 				t.Fatalf("Build returned error: %v", err)
 			}
@@ -394,7 +401,7 @@ func TestModuleRejectsSourceWithoutRoleArn(t *testing.T) {
 	tool := sourceTool()
 	tool["RoleArn"] = nil
 	cp := &fakeControlPlane{sourceTool: tool}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -409,7 +416,7 @@ func TestModuleRejectsSourceWithoutRoleArn(t *testing.T) {
 
 func TestModuleReturnsControlPlaneErrors(t *testing.T) {
 	cp := &fakeControlPlane{sourceTool: sourceTool(), err: errors.New("boom")}
-	runtime, err := Module().Build(command.Deps{ControlPlane: cp})
+	runtime, err := Module().Build(debugDeps(cp))
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -526,4 +533,4 @@ func assertDebugCleanupHint(t *testing.T, err error) {
 	}
 }
 
-var _ ControlPlane = (*fakeControlPlane)(nil)
+var _ command.ControlPlane = (*fakeControlPlane)(nil)

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
@@ -18,14 +20,13 @@ import (
 func TestModuleUploadsWithTestDataPlane(t *testing.T) {
 	setupConfig(t)
 	dp := &fakeFileDataPlane{}
-	defer cli.SetTestDataPlaneForTest(dp)()
 
 	localPath := filepath.Join(t.TempDir(), "data.txt")
 	if err := os.WriteFile(localPath, []byte("hello"), 0o600); err != nil {
 		t.Fatalf("write local file: %v", err)
 	}
 	ios, _, stdout, _ := iostreams.Test()
-	runtime, err := Module().Build(command.Deps{IO: ios})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: ios})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -56,10 +57,10 @@ func TestModuleUploadsWithTestDataPlane(t *testing.T) {
 func TestModuleUploadsStdin(t *testing.T) {
 	setupConfig(t)
 	dp := &fakeFileDataPlane{}
-	defer cli.SetTestDataPlaneForTest(dp)()
+
 	ios, stdin, _, _ := iostreams.Test()
 	stdin.WriteString("from stdin")
-	runtime, err := Module().Build(command.Deps{IO: ios, Stdin: stdin})
+	runtime, err := Module().Build(command.Deps{Sandbox: dp.connect, IO: ios, Stdin: stdin})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -95,35 +96,26 @@ func TestModuleRejectsMissingLocalFile(t *testing.T) {
 }
 
 type fakeFileDataPlane struct {
+	sandbox.Files
 	uploadInstanceID string
 	uploadBody       string
 }
 
-func (f *fakeFileDataPlane) RunCode(context.Context, string, string, string) (string, string, any, any, int, error) {
-	return "", "", nil, nil, 0, nil
+func (f *fakeFileDataPlane) connect(_ context.Context, id string) (*sandbox.Clients, error) {
+	f.uploadInstanceID = id
+	return &sandbox.Clients{Files: f}, nil
 }
-
-func (f *fakeFileDataPlane) Exec(context.Context, string, []string) (string, string, int, any, error) {
-	return "", "", 0, nil, nil
-}
-
-func (f *fakeFileDataPlane) Upload(_ context.Context, instanceID, _ string, remotePath string, r io.Reader) (string, int64, error) {
-	f.uploadInstanceID = instanceID
+func (f *fakeFileDataPlane) Write(_ context.Context, remotePath string, r io.Reader, _ *filesystem.WriteConfig) (*filesystem.WriteInfo, error) {
 	body, err := io.ReadAll(r)
 	if err != nil {
-		return "", 0, err
+		return nil, err
 	}
 	f.uploadBody = string(body)
-	return remotePath, int64(len(body)), nil
-}
-
-func (f *fakeFileDataPlane) Download(context.Context, string, string) (io.Reader, int64, error) {
-	return bytes.NewBufferString(""), 0, nil
+	return &filesystem.WriteInfo{Path: remotePath}, nil
 }
 
 func setupConfig(t *testing.T) {
 	t.Helper()
-	cli.SetIOStreams(testIO())
 	if err := config.Init(); err != nil {
 		t.Fatalf("config.Init: %v", err)
 	}

@@ -27,7 +27,7 @@ func (f *fakeRawCaller) RawCall(_ context.Context, action string, raw []byte) (*
 
 func TestModuleBuildsRawCallRequest(t *testing.T) {
 	caller := &fakeRawCaller{}
-	runtime, err := Module().Build(command.Deps{ControlPlane: caller})
+	runtime, err := Module().Build(command.Deps{RawAPI: caller})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestRawCallPreservesJSONDiagnosticCause(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &fakeRawCaller{}
-			runtime, err := Module().Build(command.Deps{ControlPlane: caller})
+			runtime, err := Module().Build(command.Deps{RawAPI: caller})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -22,10 +24,7 @@ const (
 )
 
 // DeploymentPlane is the Deployment capability shared with deployment proxy.
-type DeploymentPlane interface {
-	GetDeployment(context.Context, string) (apivalue.Object, error)
-	GetDeploymentToken(context.Context, string) (apivalue.Object, error)
-}
+type DeploymentPlane = command.DeploymentPlane
 
 // Target identifies the Deployment entries of a harness.
 type Target struct {
