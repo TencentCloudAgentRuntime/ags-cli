@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Breaking Changes
+- The unified signed JSON transport now sends explicit `null` values for
+  optional request fields such as `UpdateSandboxInstance.Metadata` and
+  `ModifyDeployment.Tags` in both channels. The typed SDK omitted these
+  fields when set to `null`. Explicit empty arrays (`[]`) still pass through.
+- `agr doctor -o json` now reports `Status: "failed"` for non-partial failures
+  previously reported as `"partial"`. If the connectivity probe returns
+  `InternalError`, `Failure.Code` remains `DOCTOR_CHECKS_FAILED` and the exit
+  code remains 1.
+
 ### Features
 - Ship one binary per platform, defaulting to `stable`. Stable mode treats
   experimental commands and fields as unknown without suggesting activation.
@@ -41,7 +51,7 @@ All notable changes to this project will be documented in this file.
   in stable), `-o json` sorts response object keys alphabetically and preserves
   server-supplied `null`, empty arrays, extension fields and exact integers
   beyond the `int64` range. Parse fields by name and allow additional keys.
-  Command-specific projections and the output envelope are unchanged. Transport
+  Command-specific projections and the envelope structure are unchanged. Transport
   errors now follow the shared sender's rules without the SDK's regional
   circuit breaker. (#193)
 - Drive `agr explain` from a shared error-code table and cache the lookup

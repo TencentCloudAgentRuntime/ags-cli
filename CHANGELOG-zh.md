@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+### 破坏性变更
+- 统一的签名 JSON 传输现在会原样发送可选请求字段中显式传入的 `null`，例如两个渠道的
+  `UpdateSandboxInstance.Metadata` 和 `ModifyDeployment.Tags`。
+  旧版强类型 SDK 会省略值为 `null` 的字段。显式传入的空数组（`[]`）仍会原样发送。
+- `agr doctor -o json` 遇到非部分成功的错误时，`Status` 从 `"partial"` 改为
+  `"failed"`。例如，连通性探测返回 `InternalError` 时，`Failure.Code` 仍为
+  `DOCTOR_CHECKS_FAILED`，退出码仍为 1。
+
 ### 新功能
 - 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。稳定模式将实验性命令和字段
   视为未知项，不提示启用方式。仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用预览，

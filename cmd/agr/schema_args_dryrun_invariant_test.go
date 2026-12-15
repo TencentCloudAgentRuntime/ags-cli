@@ -29,18 +29,19 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // argsInvariantHelperEnv marks the re-executed test binary as the agr CLI, so
@@ -86,24 +87,6 @@ type invariantSchema struct {
 	SupportsDryRun bool            `json:"SupportsDryRun"`
 	Args           []invariantArg  `json:"Args"`
 	Flags          []invariantFlag `json:"Flags"`
-}
-
-var schemaArgsCatalogOnce struct {
-	sync.Once
-	commands []invariantSchema
-	err      error
-}
-
-// schemaArgsCatalog loads the published catalog once per test binary.
-func schemaArgsCatalog(t *testing.T) []invariantSchema {
-	t.Helper()
-	schemaArgsCatalogOnce.Do(func() {
-		schemaArgsCatalogOnce.commands, schemaArgsCatalogOnce.err = readSchemaArgsCatalog(t)
-	})
-	if schemaArgsCatalogOnce.err != nil {
-		t.Fatalf("load schema catalog: %v", schemaArgsCatalogOnce.err)
-	}
-	return schemaArgsCatalogOnce.commands
 }
 
 // readSchemaArgsCatalog re-executes the CLI to print `schema -o json`.
@@ -160,7 +143,8 @@ func isolatedSchemaArgsEnv() []string {
 		}
 		out = append(out, entry)
 	}
-	return out
+	// Both the catalog and individual CLI probes must match the isolated tree.
+	return append(out, testchannel.Env())
 }
 
 // argsValidatorGap records a command whose Cobra argument validator is looser
@@ -214,7 +198,14 @@ func noArgsValidatorGap(source string) argsValidatorGap {
 // report a missing required positional as MISSING_REQUIRED_ARG even in
 // --request mode.
 func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
-	catalog := schemaArgsCatalog(t)
+	testchannel.Isolated(t, testRegistryArgsAndDryRunMatchSchema)
+}
+
+func testRegistryArgsAndDryRunMatchSchema(t *testing.T) {
+	catalog, err := readSchemaArgsCatalog(t)
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := contractRoot()
 	// buildSchemaCatalog initializes the help command; mirror it so every
 	// published leaf can be resolved against the Cobra tree.
@@ -229,14 +220,12 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 		modules[mod.Spec.ID] = mod
 	}
 
-	leaves := 0
+	leaves := map[string]bool{}
 	dryRunCommands := 0
 	for _, schema := range catalog {
 		if schema.Kind != "command" {
 			continue
 		}
-		leaves++
-		schema := schema
 		t.Run(schema.Name, func(t *testing.T) {
 			cmd, ok := findCobraCommand(root, schema.Name)
 			if !ok {
@@ -249,6 +238,7 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 			}
 
 			hasFlag := cmd.Flags().Lookup("dry-run") != nil
+			leaves[schema.Name] = hasFlag
 			if hasFlag {
 				dryRunCommands++
 			}
@@ -263,10 +253,39 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 		})
 	}
 
-	if leaves < 100 {
-		t.Fatalf("checked only %d leaf commands, want at least 100 (the sweep would be vacuous)", leaves)
+	if len(leaves) < 100 {
+		t.Fatalf("checked only %d leaf commands, want at least 100 (the sweep would be vacuous)", len(leaves))
 	}
-	t.Logf("checked %d leaf commands, %d of them with --dry-run", leaves, dryRunCommands)
+	t.Logf("checked %d leaf commands, %d of them with --dry-run", len(leaves), dryRunCommands)
+
+	preview := apimeta.ActiveChannel() == apimeta.Preview
+	for name, dryRun := range map[string]bool{"harness.create": true, "model-provider.update": true, "volume.list": false} {
+		if got, checked := leaves[name]; checked != preview || (checked && got != dryRun) {
+			t.Errorf("%s: checked=%t dry-run=%t, want checked=%t and dry-run=%t when present", name, checked, got, preview, dryRun)
+		}
+	}
+	if preview {
+		t.Run("compare stable coverage", func(t *testing.T) {
+			// Read a fresh stable catalog without rebuilding the attached preview tree.
+			apimeta.UseChannel(t, apimeta.Stable)
+			stable, err := readSchemaArgsCatalog(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stableLeaves, stableDryRuns := 0, 0
+			for _, schema := range stable {
+				if schema.Kind == "command" {
+					stableLeaves++
+					if schema.SupportsDryRun {
+						stableDryRuns++
+					}
+				}
+			}
+			if len(leaves) <= stableLeaves || dryRunCommands <= stableDryRuns {
+				t.Fatalf("preview coverage (%d leaves, %d dry runs) must exceed stable (%d leaves, %d dry runs)", len(leaves), dryRunCommands, stableLeaves, stableDryRuns)
+			}
+		})
+	}
 
 	t.Run("api request validation", func(t *testing.T) {
 		checked := 0
@@ -637,12 +656,16 @@ func runArgsInvariantCLI(t *testing.T, args ...string) argsInvariantResult {
 		t.Fatalf("agr %s produced no JSON envelope: %q", strings.Join(args, " "), body)
 	}
 	var envelope struct {
+		Meta    struct{ Channel string }
 		Failure *struct {
 			Code string `json:"Code"`
 		} `json:"Failure"`
 	}
 	if err := json.Unmarshal([]byte(body[start:]), &envelope); err != nil {
 		t.Fatalf("decode agr %s envelope: %v", strings.Join(args, " "), err)
+	}
+	if (envelope.Meta.Channel == "preview") != (apimeta.ActiveChannel() == apimeta.Preview) {
+		t.Fatalf("agr %s returned channel %q, want %s", strings.Join(args, " "), envelope.Meta.Channel, apimeta.ActiveChannel())
 	}
 	if envelope.Failure == nil {
 		return argsInvariantResult{exit: exit}

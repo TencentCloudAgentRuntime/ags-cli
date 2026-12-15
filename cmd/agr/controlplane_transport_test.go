@@ -77,9 +77,13 @@ func TestCreateAndDebugPersistTokensOnlyForMappedStarts(t *testing.T) {
 }
 
 func TestDoctorSignedProbe(t *testing.T) {
-	for _, tc := range []struct{ name, body, message string }{
-		{"ok", `{"Response":{"InstanceSet":[]}}`, "API reachable, credentials valid"},
-		{"denied", `{"Response":{"Error":{"Code":"AuthFailure","Message":"denied"},"RequestId":"req-denied"}}`, "API probe failed: denied"},
+	for _, tc := range []struct {
+		name, body, message string
+		exit                int
+	}{
+		{"ok", `{"Response":{"InstanceSet":[]}}`, "API reachable, credentials valid", 0},
+		{"denied", `{"Response":{"Error":{"Code":"AuthFailure","Message":"denied"},"RequestId":"req-denied"}}`, "API probe failed: denied", 4},
+		{"internal", `{"Response":{"Error":{"Code":"InternalError","Message":"boom"}}}`, "API probe failed: boom", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, requests := cleanupPolicyServer(t, func(string, map[string]any) string { return tc.body })
@@ -88,8 +92,15 @@ func TestDoctorSignedProbe(t *testing.T) {
 			if _, statErr := os.Stat(filepath.Join(home, token.CacheDir)); !os.IsNotExist(statErr) {
 				t.Fatalf("doctor should leave a missing cache directory untouched, stat error = %v", statErr)
 			}
-			if (err != nil) != (tc.name == "denied") || !strings.Contains(stdout, tc.message) || len(requests) != 1 {
+			var env struct {
+				Status  string
+				Failure *struct{ Code string }
+			}
+			if exitCodeOf(err) != tc.exit || json.Unmarshal([]byte(stdout), &env) != nil || !strings.Contains(stdout, tc.message) || len(requests) != 1 {
 				t.Fatalf("doctor: %v %s %s", err, stdout, stderr)
+			}
+			if tc.exit != 0 && (env.Status != "failed" || env.Failure == nil || env.Failure.Code != "DOCTOR_CHECKS_FAILED") {
+				t.Fatalf("unexpected doctor failure: %s", stdout)
 			}
 			probe := <-requests
 			if probe.action != "DescribeSandboxInstanceList" || len(probe.payload) != 1 || probe.payload["Limit"] != float64(1) {
@@ -146,5 +157,34 @@ func TestTemporaryInstanceCleanupFailureJSON(t *testing.T) {
 				t.Fatalf("unexpected cleanup diagnostics: %s %s", stdout, stderr)
 			}
 		})
+	}
+}
+
+func TestStableUpdateExplicitNullAndEmptyArray(t *testing.T) {
+	for _, tc := range []struct{ group, action, id, field string }{
+		{"instance", "UpdateSandboxInstance", "ins-test", "Metadata"},
+		{"deployment", "ModifyDeployment", "dpl-test", "Tags"},
+	} {
+		for _, value := range []string{"null", "[]"} {
+			t.Run(tc.action+"/"+value, func(t *testing.T) {
+				server, requests := cleanupPolicyServer(t, func(action string, _ map[string]any) string {
+					if action == "ModifyDeployment" {
+						return `{"Response":{"Deployment":{"DeploymentId":"dpl-test"}}}`
+					}
+					return `{"Response":{}}`
+				})
+				args := []string{tc.group, "update", tc.id, "--request", `{"` + tc.field + `":` + value + `}`, "-o", "json"}
+				stdout, stderr, err := runTokenCLI(t, server, t.TempDir(), nil, args)
+				if err != nil || len(requests) != 1 {
+					t.Fatalf("update: %v %s %s", err, stdout, stderr)
+				}
+				req := <-requests
+				got, present := req.payload[tc.field]
+				raw, err := json.Marshal(got)
+				if req.action != tc.action || !present || err != nil || string(raw) != value {
+					t.Fatalf("expected %s.%s=%s, got %+v", tc.action, tc.field, value, req)
+				}
+			})
+		}
 	}
 }
