@@ -38,6 +38,7 @@ strict command below against the real backend in an isolated test environment.
 Include the exact command (without credentials), current head/base
 SHAs, source tree, patch/plan digests, environment alias, timestamps, executed
 scenarios/assertions, pass/fail/skip counts and confirmed cleanup results.
+Both archive builds run with `GOENV=off GOWORK=off GOFLAGS=`.
 The archived worker uses an ordinary Go build (`-buildvcs=false -mod=readonly`)
 so it can locate contracts in the extracted source. The candidate CLI uses a
 reproducible Go build (`-trimpath -buildvcs=false -mod=readonly`) to keep the
@@ -115,8 +116,10 @@ untracked files make the strict command fail. Do not hide changes with Git
 assume-unchanged/skip-worktree. The launcher rebuilds the test runner (including
 its scenario registry) from a temporary `git archive` of the recorded commit.
 That worker rejects a different head and builds the candidate CLI from the same
-commit. Both builds disable workspace mode, ambient Go flags and automatic VCS
-stamping (`-buildvcs=false`), since the archives have no `.git` metadata. Source
+commit. Both builds ignore the user Go configuration file (`GOENV=off`), disable
+workspace mode (`GOWORK=off`) and clear inherited flags (`GOFLAGS=`). Clearing
+`GOFLAGS` alone would still allow flags saved by `go env -w`. Both builds disable
+automatic VCS stamping (`-buildvcs=false`) because the archives have no `.git` metadata. Source
 identity is checked again after testing. The runner itself is candidate code:
 its report is not cryptographically trusted. Review its implementation and apply
 the independent-reproduction requirements below.

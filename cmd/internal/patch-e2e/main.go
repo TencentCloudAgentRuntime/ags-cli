@@ -287,7 +287,8 @@ func archiveBuild(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly")
 	build.Args = append(build.Args, args...)
 	build.Dir = dir
-	build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	// Empty GOFLAGS alone still allows flags persisted by go env -w.
+	build.Env = append(os.Environ(), "GOENV=off", "GOWORK=off", "GOFLAGS=")
 	return build
 }
 

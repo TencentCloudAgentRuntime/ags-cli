@@ -72,8 +72,18 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 	write("internal/patchscenarios/registry.go", registry)
 	write(".gitignore", "internal/patchscenarios/ignored.go\n")
 	t.Chdir(root)
+	t.Setenv("GOENV", "off")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "")
+	// An empty process GOFLAGS still lets Go read flags from its config file.
+	persistFlags := func(t *testing.T, flags string) {
+		t.Helper()
+		cfg := filepath.Join(t.TempDir(), "goenv")
+		if err := os.WriteFile(cfg, []byte("GOFLAGS="+flags+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GOENV", cfg)
+	}
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	command := func(name string, args ...string) string {
@@ -92,7 +102,7 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 	command("git", "commit", "-m", "passing-scenario")
 	headA := command("git", "rev-parse", "HEAD")
 	t.Run("reproducible_candidate", func(t *testing.T) {
-		build := func() [sha256.Size]byte {
+		build := func(t *testing.T) [sha256.Size]byte {
 			t.Helper()
 			dir := t.TempDir()
 			if err := extractCommit(t.Context(), headA, dir); err != nil {
@@ -111,8 +121,17 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 			}
 			return sha256.Sum256(data)
 		}
-		if first, second := build(), build(); first != second {
+		first := build(t)
+		if second := build(t); first != second {
 			t.Errorf("candidate SHA-256 differs across extractions: %x != %x", first, second)
+		}
+		for _, flags := range []string{"-trimpath", "-tags=agr_strict_failures", "-ldflags=-s"} {
+			t.Run(flags, func(t *testing.T) {
+				persistFlags(t, flags)
+				if got := build(t); got != first {
+					t.Errorf("persisted GOFLAGS=%s changed candidate SHA-256: %x != %x", flags, got, first)
+				}
+			})
 		}
 	})
 	binDir := t.TempDir()
@@ -146,9 +165,12 @@ func init() { Registry["fixture"] = patchtest.Scenario{Assertions: []string{"beh
 		}
 		return report, err
 	}
+	// The launcher must build a worker that can still locate CreateRegistryResponse.
+	persistFlags(t, "-trimpath")
 	if r, err := runBinary(launcher, headA); err != nil || r.Status != "pass" || r.Channel != "preview" || len(r.CandidateSHA256) != 64 {
 		t.Fatalf("archived worker failed Registry validation or ran ignored source: %+v %v\n%s", r, err, &diagnostics)
 	}
+	t.Setenv("GOENV", "off")
 	write("internal/patchscenarios/registry.go", strings.Replace(registry, `s.Assert("behavior", true)`, `s.Assert("behavior", false)`, 1))
 	command("git", "add", "internal/patchscenarios/registry.go")
 	command("git", "commit", "-m", "failing-scenario-same-IDs")
