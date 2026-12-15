@@ -8,9 +8,9 @@
 - 缺少必填位置参数时，通常会返回 `MISSING_REQUIRED_ARG`（原为 `INVALID_USAGE`，
   退出码仍为 2），涵盖 `completion`、`explain` 及缺参的 `config set`。单独使用
   `config set --token` 时，值不能仅含空白字符。
-- JSON 帮助会拒绝无效选项；未知帮助主题和无效的 `--jq` 表达式返回
-  `Command: "help"` 并以 2 退出。重复指定输出格式时以最后一次为准；禁用的帮助
-  选项与 `--` 后的参数不再触发帮助。
+- JSON 帮助会拒绝无效选项。`agr help <topic> -o json` 遇到未知主题时，或 JSON
+  帮助遇到无效的 `--jq` 表达式时，返回 `Command: "help"` 并以 2 退出。
+  重复指定输出格式时以最后一次为准。禁用的帮助选项与 `--` 后的参数不再触发帮助。
 - `instance login` 的 Connect PTY 错误统一返回 `DATA_PLANE_SESSION_ERROR`，可从
   stderr 的 `ConnectCode:` 行读取大写的 Connect 错误码。
 - `instance code run` 的远程异常在 JSON 和 NDJSON 中包含 `REMOTE_CODE_FAILED`
@@ -47,15 +47,17 @@
   恢复支持直接挂载 COS 和 Image，克隆时继承源实例挂载；支持按名称更新 Tool 已有
   的 Image 挂载，并保持挂载路径和只读设置不变。
 - `instance create` 新增 `--computer-configuration`（支持内联 JSON、`@file` 或
-  `-` 标准输入）与 `--request` 支持，可在启动实例时覆盖 WAA 桌面 `Resolution` 和
-  一次性 `InitScript`（传入 `InitScript.Content: ""` 可跳过本次初始化脚本）。Tool
-  创建、更新和 fork 同步支持上述 WAA 字段。
+  `-` 标准输入），也可在已有的 `--request` 中指定 `ComputerConfiguration`。
+  启动实例时可覆盖 WAA 桌面 `Resolution` 和一次性 `InitScript`（传入
+  `InitScript.Content: ""` 可跳过本次初始化脚本）。Tool 创建、更新和 fork
+  同步支持上述 WAA 字段。
 - `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入由字符串
   `Key`/`Value` 对象组成的 JSON 数组（支持内联 JSON、`@file` 或 `-` 标准输入）。
 - 交互式文本模式下，耗时的 `--wait` 和 `--all` 分页查询会在 stderr 显示进度；
   资源等待改为指数退避轮询，并在原超时范围内重试被限流的状态查询。
-- `instance list --all` 支持并发分页，按偏移量顺序合并结果、自动重试被限流的分页
-  请求，并在 `Failure.Details` 中报告进度及失败的偏移量或批次。
+- `instance list --all` 支持并发分页，按偏移量顺序合并结果，自动重试被限流的分页
+  请求。后续页或 ID 批次请求失败时，`Failure.Details` 会附上已完成的进度和失败的
+  偏移量或批次。
 - `agr schema` 新增 `FailuresScope` 及 Connect、分页错误详情字段；`agr explain`
   以 `ExitCodeVaries` 标记退出码可变的错误并列出相关命令。
 
@@ -63,8 +65,8 @@
 - 修复 `instance list --all` 对未满页和跨页重复项的处理：按每批最多 100 个 ID
   分批查询，单独筛选 `UNHEALTHY` 时仅查询一次，缺少总数时使用实际条目数，并保留
   服务返回的末页 `RequestId`。
-- `tool update --request` 确认提示显示实际提交的 Tool ID，并拒绝仅含空白且无更新
-  字段的请求。
+- `tool update --request` 更新成功后在文本输出中显示实际提交的 Tool ID，
+  并拒绝仅含空白且无更新字段的请求。
 - 统一 `agr help <command>` 与 `agr <command> --help` 的 JSON schema 输出（含仅
   支持文本输出的命令）；显式传入 `-o ndjson` 但当前命令不支持时
   （`NDJSON_REQUIRES_STREAM`），提示通过 `agr schema -o json` 查找支持流式输出的
@@ -75,7 +77,8 @@
   `AUTH_FAILED`、`INVALID_TOOL` 等不可达错误码，并修正 `agr explain` 对
   `TOOL_NOT_FOUND`、`PARTIAL_DELETE_FAILED`、命令分隔符和等待错误的说明。
 - 确定性解决配置文件中的键冲突，优先采用全小写键和嵌套表。
-- 从文件或标准输入读取 JSON 选项失败时，报错明确指出对应的选项名。
+- `credential` 命令从文件或标准输入读取 `--provider-config`、`--metadata` 或
+  `--custom-parameters` 失败时，错误信息会指出对应的选项名。
 
 ### 文档
 - 补充实时健康状态 `UNHEALTHY`、`RUNNING` 筛选与分页语义、包含 `SubAccountUin`

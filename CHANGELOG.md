@@ -9,10 +9,10 @@ All notable changes to this project will be documented in this file.
   `MISSING_REQUIRED_ARG` instead of `INVALID_USAGE` (exit 2), including
   `completion`, `explain`, and incomplete `config set` calls. A standalone
   `config set --token` rejects whitespace-only values.
-- JSON help rejects invalid flags. Unknown topics and invalid `--jq`
-  expressions in JSON help report `Command: "help"` and exit 2. Repeated
-  output flags use the final value. Disabled help flags and arguments after
-  `--` no longer trigger help.
+- JSON help rejects invalid flags. Unknown topics on `agr help <topic> -o json`
+  and invalid `--jq` expressions in JSON help report `Command: "help"` and exit
+  2. Repeated output flags use the final value. Disabled help flags and
+  arguments after `--` no longer trigger help.
 - `instance login` reports Connect PTY errors as `DATA_PLANE_SESSION_ERROR`;
   read the uppercase Connect code from the `ConnectCode:` line on stderr.
 - Remote exceptions in `instance code run` include `REMOTE_CODE_FAILED` in
@@ -59,10 +59,10 @@ All notable changes to this project will be documented in this file.
   clones inherit source mounts. Update existing Tool Image mounts by name
   while preserving mount path and read-only settings.
 - Support `--computer-configuration` (inline JSON, `@file`, or `-` for stdin)
-  and `--request` on `instance create` for WAA desktop `Resolution` and
-  one-time `InitScript` overrides (including `InitScript.Content: ""` to skip
-  the script for that start). Tool create, update, and fork accept the same
-  WAA fields.
+  or set `ComputerConfiguration` in `--request` on `instance create` for WAA
+  desktop `Resolution` and one-time `InitScript` overrides (including
+  `InitScript.Content: ""` to skip the script for that start). Tool create,
+  update, and fork accept the same WAA fields.
 - Pass custom OAuth2 parameters to `credential oauth2 acquire` with
   `--custom-parameters` as a JSON array of string `Key`/`Value` objects
   inline, from `@file`, or via `-` for stdin.
@@ -71,7 +71,7 @@ All notable changes to this project will be documented in this file.
   and retry throttled status reads within the existing timeout.
 - Fetch pages concurrently in `instance list --all`, preserving offset order,
   retrying throttled pages, and reporting progress and failed offsets or
-  batches in `Failure.Details`.
+  batches in `Failure.Details` when a subsequent page or ID batch fails.
 - Add `FailuresScope` and Connect/pagination detail fields to `agr schema`,
   and mark variable exit codes with `ExitCodeVaries` along with affected
   commands in `agr explain`.
@@ -81,8 +81,8 @@ All notable changes to this project will be documented in this file.
   `instance list --all`; batch ID queries in groups of up to 100, query
   standalone `UNHEALTHY` once, fall back to fetched item counts when totals
   are unavailable, and include the last page's `RequestId` when returned.
-- Show the submitted Tool ID in `tool update --request` confirmations and
-  reject whitespace-only requests with no update fields.
+- Show the submitted Tool ID in the `tool update --request` text success
+  message and reject whitespace-only requests with no update fields.
 - Return the same JSON schema from `agr help <command>` and
   `agr <command> --help`, including text-only commands. Point unsupported
   explicit `-o ndjson` errors (`NDJSON_REQUIRES_STREAM`) to
@@ -96,8 +96,8 @@ All notable changes to this project will be documented in this file.
   `TOOL_NOT_FOUND`, `PARTIAL_DELETE_FAILED`, command separators, and waits.
 - Resolve conflicting configuration keys deterministically, preferring
   canonical lowercase keys and nested tables.
-- Identify the originating flag when reading JSON flag input from a file or
-  stdin fails.
+- Identify the originating flag when reading `--provider-config`, `--metadata`,
+  or `--custom-parameters` from a file or stdin fails on `credential` commands.
 
 ### Docs
 - Document live `UNHEALTHY` status, `RUNNING` filters and pagination,
