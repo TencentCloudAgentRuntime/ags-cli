@@ -5,9 +5,6 @@
 ## Unreleased
 
 ### 新功能
-- 新增稳定命令 `agr mcp`，通过 stdio 提供 `agr_discover`、`agr_schema`、`agr_run`
-  和 `agr_explain`。默认执行写操作时不提示确认，使用 `--read-only` 可限制为已审核的只读命令。
-  设置 `AGR_UNSTABLE_PREVIEW=1` 可启用预览命令。参见 [MCP 客户端配置](README-zh.md#mcp-服务器)。
 - 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。稳定模式将实验性命令和字段
   视为未知项，不提示启用方式。仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用预览，
   不提供稳定性 SLA。文本模式向 stderr 输出一次提示（补全除外），JSON 输出包含

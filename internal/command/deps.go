@@ -28,7 +28,6 @@ type Globals struct {
 	CloudEndpointChanged       bool
 	SecretID, SecretKey, Token string
 	GenerateSkeleton           bool
-	ReadOnly                   bool
 }
 
 // ValidateStream checks the output modes shared by exec and code run.

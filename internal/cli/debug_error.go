@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -28,23 +27,15 @@ var diagnosticQuery = regexp.MustCompile(`([?&;])([^=&#;]+)=([^&#;]*)`)
 // text: lost failure context defeats the purpose of diagnostics. Text formats
 // are not parsed; credentials the CLI holds are replaced by exact value.
 func redactSensitive(text string) string {
-	return redactSensitiveContext(context.Background(), text)
-}
-
-func redactSensitiveContext(ctx context.Context, text string) string {
 	text = diagnosticURL.ReplaceAllStringFunc(text, redactURL)
 	text = diagnosticAuthToken.ReplaceAllString(text, "${1}[REDACTED]")
-	return maskSecrets(text, knownSecretsContext(ctx))
+	return maskSecrets(text, knownSecrets())
 }
 
 // knownSecrets returns the non-empty raw and URL-encoded credential values.
 func knownSecrets() []string {
-	return knownSecretsContext(context.Background())
-}
-
-func knownSecretsContext(ctx context.Context) []string {
 	ensureSecretsLoadedForRedaction()
-	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, output.RuntimeSecretsContext(ctx)...)
+	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, output.RuntimeSecrets()...)
 	var secrets []string
 	for _, value := range values {
 		for _, form := range []string{value, url.QueryEscape(value)} {
@@ -101,11 +92,7 @@ func maskRanges(text string, ranges [][2]int) string {
 
 // Redact before truncating: truncation must not leave a partial credential.
 func redactDiagnostic(text string) string {
-	return redactDiagnosticContext(context.Background(), text)
-}
-
-func redactDiagnosticContext(ctx context.Context, text string) string {
-	return truncateDiagnostic(redactSensitiveContext(ctx, text), diagnosticLimit)
+	return truncateDiagnostic(redactSensitive(text), diagnosticLimit)
 }
 
 func truncateDiagnostic(text string, limit int) string {
@@ -231,17 +218,13 @@ func debugError(err error) {
 
 // Sanitize a copy, keeping the in-memory cause and classification intact.
 func sanitizeFailure(failure *output.Failure) *output.Failure {
-	return sanitizeFailureContext(context.Background(), failure)
-}
-
-func sanitizeFailureContext(ctx context.Context, failure *output.Failure) *output.Failure {
 	if failure == nil {
 		return nil
 	}
 	copy := *failure
-	copy.Message = redactSensitiveContext(ctx, copy.Message)
-	copy.Hint = redactSensitiveContext(ctx, copy.Hint)
-	copy.Fix = redactSensitiveContext(ctx, copy.Fix)
+	copy.Message = redactSensitive(copy.Message)
+	copy.Hint = redactSensitive(copy.Hint)
+	copy.Fix = redactSensitive(copy.Fix)
 	if failure.Details != nil {
 		data, err := json.Marshal(failure.Details)
 		if err != nil {
@@ -252,27 +235,27 @@ func sanitizeFailureContext(ctx context.Context, failure *output.Failure) *outpu
 		decoder.UseNumber()
 		var details map[string]any
 		if decoder.Decode(&details) == nil {
-			copy.Details = sanitizeDiagnosticValue(ctx, details).(map[string]any)
+			copy.Details = sanitizeDiagnosticValue(details).(map[string]any)
 		}
 	}
 	return &copy
 }
 
-func sanitizeDiagnosticValue(ctx context.Context, value any) any {
+func sanitizeDiagnosticValue(value any) any {
 	switch typed := value.(type) {
 	case string:
-		return redactSensitiveContext(ctx, typed)
+		return redactSensitive(typed)
 	case map[string]any:
 		for key, item := range typed {
 			if sensitiveDetailKey(key) {
 				typed[key] = "[REDACTED]"
 			} else {
-				typed[key] = sanitizeDiagnosticValue(ctx, item)
+				typed[key] = sanitizeDiagnosticValue(item)
 			}
 		}
 	case []any:
 		for i, item := range typed {
-			typed[i] = sanitizeDiagnosticValue(ctx, item)
+			typed[i] = sanitizeDiagnosticValue(item)
 		}
 	}
 	return value

@@ -52,6 +52,14 @@ var _ = Describe("Tunnel store", func() {
 		Expect(store.Remove("missing")).To(Succeed())
 	})
 
+	It("recovers a null registry before storing new entries", func() {
+		store := newBDDStore()
+		Expect(os.WriteFile(store.path, []byte("null"), 0600)).To(Succeed())
+		_, err := store.List()
+		Expect(err).To(BeAssignableToTypeOf(&CorruptStoreRecoveredError{}))
+		Expect(store.Save("live", TunnelEntry{PID: os.Getpid(), Port: 15555})).To(Succeed())
+	})
+
 	It("lists live entries and cleans zombies", func() {
 		store := newBDDStore()
 		Expect(store.Save("zombie", TunnelEntry{PID: 99999999, Port: 1, CreatedAt: time.Now()})).To(Succeed())

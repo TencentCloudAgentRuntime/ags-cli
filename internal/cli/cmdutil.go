@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -181,7 +180,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
-		prepareResultFailure(context.Background(), result)
+		prepareResultFailure(result)
 		output.CheckFailure(commandID, result.Failure)
 		if result.RenderText != nil {
 			result.RenderText(ios.Out)
@@ -235,9 +234,9 @@ func resultFailureError(result *CmdResult) error {
 	return &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode, Cause: result.Cause}
 }
 
-func prepareResultFailure(ctx context.Context, result *CmdResult) {
+func prepareResultFailure(result *CmdResult) {
 	if result.Failure != nil {
-		result.Failure = sanitizeFailureContext(ctx, result.Failure)
+		result.Failure = sanitizeFailure(result.Failure)
 		client.AttachFix(result.Failure)
 	}
 }
@@ -256,13 +255,8 @@ func resultStatus(result *CmdResult) string {
 	}
 }
 
-// RenderEnvelope applies the channel watermark and checks the unfiltered failure.
 func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
-	return buildEnvelopeContext(context.Background(), commandID, result, durationMs)
-}
-
-func buildEnvelopeContext(ctx context.Context, commandID string, result *CmdResult, durationMs int64) *output.Envelope {
-	prepareResultFailure(ctx, result)
+	prepareResultFailure(result)
 	env := output.NewSuccessEnvelope(commandID, result.Data, config.GetBackend(), durationMs)
 	env.Status = resultStatus(result)
 	env.Failure = withIdempotencyHint(commandID, result.Failure)

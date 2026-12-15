@@ -15,7 +15,6 @@ import (
 type mobileStore interface {
 	Get(string) (tunnelstore.TunnelEntry, bool, error)
 	List() (map[string]tunnelstore.TunnelEntry, error)
-	ListReadOnly() (map[string]tunnelstore.TunnelEntry, error)
 	Cleanup(string) error
 	CleanupAll() error
 }
@@ -71,12 +70,7 @@ func runMobileADB(deps command.Deps, adbPath string, args ...string) error {
 
 func defaultMobileStoreDeps(rt mobileStoreDeps, deps command.Deps) mobileStoreDeps {
 	if rt.NewStore == nil {
-		rt.NewStore = func() (mobileStore, error) {
-			if deps.Globals.ReadOnly {
-				return tunnelstore.NewReadOnlyStore()
-			}
-			return tunnelstore.NewStore()
-		}
+		rt.NewStore = func() (mobileStore, error) { return tunnelstore.NewStore() }
 	}
 	if rt.RequireADB == nil {
 		rt.RequireADB = mobileadb.Require

@@ -57,11 +57,7 @@ func runList(_ context.Context, deps command.Deps, rt mobileStoreDeps, prune boo
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize tunnel store: %w", err)
 	}
-	list := store.List
-	if deps.Globals.ReadOnly {
-		list = store.ListReadOnly
-	}
-	entries, err := list()
+	entries, err := store.List()
 	if err != nil {
 		var recovered *tunnelstore.CorruptStoreRecoveredError
 		if errors.As(err, &recovered) {
@@ -79,7 +75,7 @@ func runList(_ context.Context, deps command.Deps, rt mobileStoreDeps, prune boo
 	}
 
 	// --prune: clean up unreachable entries
-	if prune && !deps.Globals.ReadOnly {
+	if prune {
 		pruneUnreachable(deps, rt, store, entries)
 		// Re-read entries after pruning
 		entries, err = store.List()

@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -342,7 +341,7 @@ func shouldRunUpdateCheck(args []string, raw rawArgs) bool {
 	// Find the first positional token (skip flags and their values).
 	cmd := raw.commandToken()
 	switch cmd {
-	case "version", "help", "update", "mcp":
+	case "version", "help", "update":
 		return false
 	}
 	// When no subcommand is found (cmd == ""), the user may have passed
@@ -374,10 +373,6 @@ func (raw rawArgs) commandToken() string {
 
 // ClassifyCLIError returns the same sanitized failure as the CLI wrapper.
 func ClassifyCLIError(err error) *output.CLIError {
-	return classifyCLIErrorContext(context.Background(), err)
-}
-
-func classifyCLIErrorContext(ctx context.Context, err error) *output.CLIError {
 	cliErr := client.ClassifyError(err)
 	if cliErr == nil {
 		return output.ClassifyError(err)
@@ -386,7 +381,7 @@ func classifyCLIErrorContext(ctx context.Context, err error) *output.CLIError {
 		cliErr = output.NewUsageError("INVALID_USAGE", err.Error(), "Run 'agr --help' or 'agr schema -o json' to inspect valid commands and flags.").WithCause(err)
 	}
 	copy := *cliErr
-	copy.Failure = sanitizeFailureContext(ctx, cliErr.Failure)
+	copy.Failure = sanitizeFailure(cliErr.Failure)
 	cliErr = &copy
 	return cliErr
 }

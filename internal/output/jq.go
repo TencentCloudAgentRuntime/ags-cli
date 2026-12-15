@@ -13,21 +13,6 @@ import (
 	"github.com/itchyny/gojq"
 )
 
-// ValidateJQ checks syntax and resolves functions before a command can have side effects.
-func ValidateJQ(expr string) error {
-	if expr == "" {
-		return nil
-	}
-	q, err := gojq.Parse(expr)
-	if err == nil {
-		_, err = gojq.Compile(q)
-	}
-	if err != nil {
-		return fmt.Errorf("invalid --jq expression: %w", err)
-	}
-	return nil
-}
-
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {

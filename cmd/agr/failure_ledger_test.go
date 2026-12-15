@@ -44,8 +44,6 @@ var failureBoundaries = []failureBoundary{
 
 // Additional local validation cases for codes shared by multiple commands.
 var extraFailureArgs = map[failurePair][]string{
-	{"mcp", "INVALID_USAGE"}:                                      {"extra"},
-	{"mcp", "UNSUPPORTED_OUTPUT"}:                                 {"-o", "json"},
 	{"api.call", "INVALID_REQUEST_JSON"}:                          {"Describe", "--request", "{"},
 	{"api.call", "INVALID_REQUEST_INPUT"}:                         {"Describe", "--request", "@" + missingInputPath},
 	{"credential.oauth2.complete", "INVALID_REQUEST_INPUT"}:       {"--session-uri", "s", "--user-id="},

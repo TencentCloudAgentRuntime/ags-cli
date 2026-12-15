@@ -83,13 +83,67 @@ func TestDoctorSignedProbe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, requests := cleanupPolicyServer(t, func(string, map[string]any) string { return tc.body })
-			stdout, stderr, err := runTokenCLI(t, server, t.TempDir(), nil, []string{"doctor", "-o", "json"})
+			home := t.TempDir()
+			stdout, stderr, err := runTokenCLI(t, server, home, nil, []string{"doctor", "-o", "json"})
+			if _, statErr := os.Stat(filepath.Join(home, token.CacheDir)); !os.IsNotExist(statErr) {
+				t.Fatalf("doctor should leave a missing cache directory untouched, stat error = %v", statErr)
+			}
 			if (err != nil) != (tc.name == "denied") || !strings.Contains(stdout, tc.message) || len(requests) != 1 {
 				t.Fatalf("doctor: %v %s %s", err, stdout, stderr)
 			}
 			probe := <-requests
 			if probe.action != "DescribeSandboxInstanceList" || len(probe.payload) != 1 || probe.payload["Limit"] != float64(1) {
 				t.Fatalf("unexpected probe: %+v", probe)
+			}
+		})
+	}
+}
+
+func TestTemporaryInstanceCleanupFailureJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"exec", []string{"instance", "exec", "--create-temp-instance", "--tool-id", "sdt-test", "-o", "json", "--", "true"}},
+		{"code", []string{"instance", "code", "run", "--create-temp-instance", "--tool-id", "sdt-test", "-o", "json", "--code", "pass"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, requests := cleanupPolicyServer(t, func(action string, payload map[string]any) string {
+				switch action {
+				case "StartSandboxInstance":
+					return `{"Response":{"Instance":{"InstanceId":"ins-temp"}}}`
+				case "AcquireSandboxInstanceToken":
+					return `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"token denied"}}}`
+				case "StopSandboxInstance":
+					if payload["InstanceId"] != "ins-temp" {
+						t.Errorf("unexpected cleanup request: %v", payload)
+					}
+					return `{"Response":{"Error":{"Code":"UnauthorizedOperation","Message":"cleanup denied fixture-key https://example.com/?token=private"}}}`
+				default:
+					t.Errorf("unexpected action %s", action)
+					return `{"Response":{}}`
+				}
+			})
+			stdout, stderr, err := runTokenCLI(t, server, t.TempDir(), nil, tc.args)
+			var env struct {
+				Status   string
+				Failure  struct{ Code, Message string }
+				Warnings []string
+				Data     struct {
+					ExecutionContext struct {
+						Cleanup struct{ Status, Reason string }
+					}
+				}
+			}
+			if err == nil || len(requests) != 3 || json.Unmarshal([]byte(stdout), &env) != nil ||
+				env.Status != "failed" || env.Failure.Code != "UnauthorizedOperation" || env.Failure.Message != "token denied" {
+				t.Fatalf("lost primary failure: %v %s %s", err, stdout, stderr)
+			}
+			cleanup := env.Data.ExecutionContext.Cleanup
+			if cleanup.Status != "failed" || !strings.Contains(cleanup.Reason, "cleanup denied [REDACTED]") ||
+				len(env.Warnings) != 1 || !strings.Contains(env.Warnings[0], "ins-temp cleanup failed") ||
+				strings.Contains(stdout+stderr, "fixture-key") || strings.Contains(stdout+stderr, "private") {
+				t.Fatalf("unexpected cleanup diagnostics: %s %s", stdout, stderr)
 			}
 		})
 	}

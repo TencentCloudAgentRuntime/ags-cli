@@ -5,10 +5,6 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 ### Features
-- Add stable `agr mcp` over stdio with `agr_discover`, `agr_schema`, `agr_run` and
-  `agr_explain`. Mutations run without terminal prompts by default. Use `--read-only`
-  for audited reads and `AGR_UNSTABLE_PREVIEW=1` to enable preview commands.
-  See the [MCP client configuration examples](README.md#mcp-server).
 - Ship one binary per platform, defaulting to `stable`. Stable mode treats
   experimental commands and fields as unknown without suggesting activation.
   Enable them only with `AGR_UNSTABLE_PREVIEW=1`. Preview has no stability SLA.

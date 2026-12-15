@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -208,4 +210,28 @@ func TestModelsJSONTransports(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Concurrent requests must not append workflow flags into shared shortcut slices.
+func TestConcurrentWorkflowFlags(t *testing.T) {
+	env := Env{Builder: apicli.NewRequestBuilder(command.APIBinding{})}
+	req := request(map[string]command.FlagValue{
+		"request": {String: `{"Name":"test"}`},
+		"dry-run": {Bool: true},
+	})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if _, err := BuildCreateRequest(t.Context(), req, env); err != nil {
+				t.Error(err)
+			}
+			if _, err := BuildUpdateRequest(req, env); err != nil {
+				t.Error(err)
+			}
+			if _, err := BuildProviderRequest(req, env, true); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }

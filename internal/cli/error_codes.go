@@ -543,12 +543,6 @@ var errorDefinitions = map[string]errorDefinition{
 		Meaning: "--jq was used without an explicit -o json output mode.",
 		Fix:     []string{"Add -o json, for example: agr status -o json --jq '.Data'."},
 	},
-	"MCP_COMMAND_BLOCKED": {
-		Kind: output.KindUsage, ExitCode: output.ExitUsage, Scope: allCommands,
-		Meaning: "The MCP server does not permit this command or input in the current mode.",
-		Fix:     []string{"Use agr_discover to list allowed commands and agr_schema to inspect their inputs. Check whether the server uses --read-only."},
-		Related: []string{"agr mcp --help", "agr schema -o json"},
-	},
 	"MISSING_ACTION": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "agr api call was invoked without the required API action name.",

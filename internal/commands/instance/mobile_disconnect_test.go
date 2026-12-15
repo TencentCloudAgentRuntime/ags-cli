@@ -101,8 +101,6 @@ func (f *fakeMobileStore) Get(id string) (tunnelstore.TunnelEntry, bool, error) 
 	return entry, ok, nil
 }
 
-func (f *fakeMobileStore) ListReadOnly() (map[string]tunnelstore.TunnelEntry, error) { return f.List() }
-
 func (f *fakeMobileStore) List() (map[string]tunnelstore.TunnelEntry, error) {
 	return f.entries, f.err
 }

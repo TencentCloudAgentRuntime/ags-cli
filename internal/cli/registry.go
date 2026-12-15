@@ -11,7 +11,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -122,10 +121,7 @@ func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
 }
 
 func runRegistryModule(cmd *cobra.Command, module command.Def, spec command.Spec, args []string) (*command.Result, error) {
-	return runRegistryModuleWithDeps(cmd, module, spec, args, registryRuntimeDeps(spec.ID))
-}
-
-func runRegistryModuleWithDeps(cmd *cobra.Command, module command.Def, spec command.Spec, args []string, deps command.Deps) (*command.Result, error) {
+	deps := registryRuntimeDeps(spec.ID)
 	runtime, err := module.Build(deps)
 	if err != nil {
 		return nil, err
@@ -141,12 +137,8 @@ func runRegistryModuleWithDeps(cmd *cobra.Command, module command.Def, spec comm
 }
 
 func registryRuntimeDeps(commandID string) command.Deps {
-	return newRuntimeDeps(commandID, IO(), runtimeGlobals())
-}
-
-func runtimeGlobals() command.Globals {
 	format := effectiveOutput()
-	return command.Globals{
+	globals := command.Globals{
 		Output:               format,
 		IsJSON:               format == "json",
 		IsNDJSON:             format == "ndjson",
@@ -164,9 +156,7 @@ func runtimeGlobals() command.Globals {
 		Token:                config.GetToken(),
 		GenerateSkeleton:     generateSkeleton,
 	}
-}
-
-func newRuntimeDeps(commandID string, streams *iostreams.IOStreams, globals command.Globals) command.Deps {
+	streams := IO()
 	cfg := *config.Get()
 	deps := command.Deps{
 		Globals:                 globals,

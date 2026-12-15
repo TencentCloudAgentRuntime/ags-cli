@@ -124,7 +124,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 			token, err := rt.AcquireToken(ctx, instanceID)
 			if err == nil {
 				// Register every token the tunnel sends, whichever provider issued it.
-				output.MaskSecretContext(ctx, token)
+				output.MaskSecret(token)
 			}
 			return token, err
 		},
