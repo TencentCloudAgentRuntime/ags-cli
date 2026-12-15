@@ -4995,9 +4995,9 @@
             ],
             "Fields": [
               "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-              "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+              "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
             ],
-            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c300s-1800s\u003e\"}",
+            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c120s-1800s\u003e\"}",
             "Name": "keepalive-configuration",
             "Type": "json",
             "Values": [
@@ -6665,9 +6665,9 @@
             ],
             "Fields": [
               "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-              "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+              "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
             ],
-            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c300s-1800s\u003e\"}",
+            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c120s-1800s\u003e\"}",
             "Name": "keepalive-configuration",
             "Type": "json",
             "Values": [
@@ -11627,9 +11627,9 @@
             ],
             "Fields": [
               "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-              "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+              "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
             ],
-            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c300s-1800s\u003e\"}",
+            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c120s-1800s\u003e\"}",
             "Name": "keepalive-configuration",
             "Type": "json",
             "Values": [
@@ -12017,9 +12017,9 @@
             ],
             "Fields": [
               "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-              "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+              "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
             ],
-            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c300s-1800s\u003e\"}",
+            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c120s-1800s\u003e\"}",
             "Name": "keepalive-configuration",
             "Type": "json",
             "Values": [
@@ -12403,9 +12403,9 @@
             ],
             "Fields": [
               "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-              "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+              "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
             ],
-            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c300s-1800s\u003e\"}",
+            "Format": "{\"KeepaliveMode\":\"\u003cNONE|REQUEST|CONNECTION|MIXED\u003e\",\"KeepaliveTimeout\":\"\u003c120s-1800s\u003e\"}",
             "Name": "keepalive-configuration",
             "Type": "json",
             "Values": [

@@ -461,10 +461,10 @@
       "inputs": {
         "keepalive-configuration": {
           "usage": "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.",
-          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}",
+          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}",
           "fields": [
             "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-            "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+            "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
           ],
           "values": [
             "NONE: no keepalive",
@@ -511,10 +511,10 @@
       "inputs": {
         "keepalive-configuration": {
           "usage": "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.",
-          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}",
+          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}",
           "fields": [
             "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-            "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+            "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
           ],
           "values": [
             "NONE: no keepalive",
@@ -561,10 +561,10 @@
       "inputs": {
         "keepalive-configuration": {
           "usage": "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.",
-          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}",
+          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}",
           "fields": [
             "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-            "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+            "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
           ],
           "values": [
             "NONE: no keepalive",
@@ -611,10 +611,10 @@
       "inputs": {
         "keepalive-configuration": {
           "usage": "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.",
-          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}",
+          "format": "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}",
           "fields": [
             "KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-            "KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m"
+            "KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s"
           ],
           "values": [
             "NONE: no keepalive",

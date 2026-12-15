@@ -13,6 +13,7 @@
   `DOCTOR_CHECKS_FAILED`，退出码仍为 1。
 
 ### 新功能
+- 预览模式下，`KeepaliveConfiguration.KeepaliveTimeout` 下限从 300 秒降至 120 秒（#210）。
 - 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。稳定模式将实验性命令和字段
   视为未知项，不提示启用方式。仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用预览，
   不提供稳定性 SLA。文本模式向 stderr 输出一次提示（补全除外），JSON 输出包含

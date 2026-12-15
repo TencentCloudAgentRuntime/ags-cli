@@ -25,7 +25,7 @@ The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
   `apivalue.Object` that retains unknown members.
 - No client-side defaults: `KeepaliveConfiguration` may be absent entirely and
   the CLI never fills `{}`, a mode, a duration or `false`. `KeepaliveTimeout`
-  keeps the spelling the caller sent (for example `600s`, `5m`, `30m`).
+  keeps the spelling the caller sent (for example `120s`, `2m`, `299s`, `1800s`).
   `ContentFormat` is neither defaulted to `raw` nor case-normalized locally.
 
 - Observed on the live service (ap-guangzhou, 2026-11-17):
@@ -64,8 +64,8 @@ The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
 ## Review status
 
 Not yet accepted by an AGS API owner. The inheritance order (instance member >
-tool current value > platform default `REQUEST`/`10m`), the `300s`-`1800s`
-window and the `raw`/`auto` semantics are claims from the issue, verified in
+tool current value > platform default `REQUEST`/`10m`), the `120s`-`1800s`
+window and the `raw`/`auto` semantics are claims from #172 and #210, verified in
 this repository by a loopback fixture and by the registered live scenarios, not
 by an API owner confirmation. The live scenarios prove configuration
 persistence, per-member inheritance, normalization and cleanup; they do not

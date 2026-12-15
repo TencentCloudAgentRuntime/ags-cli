@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
   code remains 1.
 
 ### Features
+- Preview lowers the minimum `KeepaliveConfiguration.KeepaliveTimeout` from 300s to 120s (#210).
 - Ship one binary per platform, defaulting to `stable`. Stable mode treats
   experimental commands and fields as unknown without suggesting activation.
   Enable them only with `AGR_UNSTABLE_PREVIEW=1`. Preview has no stability SLA.

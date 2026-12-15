@@ -84,7 +84,7 @@ the backend behaved correctly. `TestRegistryAssertionsAreBoundInManifest` in
 - `sandbox.keepalive` creates one disposable code-interpreter tool and several
   `30m` instances in `ap-guangzhou`, checks tool defaults, per-member instance
   inheritance, explicit `false`, `{}` overrides, mode-only and timeout-only
-  overrides, the `300s`/`1800s` boundaries, `tool fork` copy/override, and reads
+  overrides, the `120s`/`1800s` boundaries, `tool fork` copy/override, and reads
   the stored values back through `tool get/list`, `instance get/list` and
   `api call DescribeSandboxInstances`. Service-side rejections are probed with
   `api call` against a disposable instance; unknown top-level members are

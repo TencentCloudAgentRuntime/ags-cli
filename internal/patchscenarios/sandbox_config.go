@@ -180,7 +180,7 @@ func sandboxKeepaliveInvalidRequests() []map[string]any {
 		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "600"}},
 		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "-600s"}},
 		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "600.5s"}},
-		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "299s"}},
+		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "119s"}},
 		{"KeepaliveConfiguration": map[string]any{"KeepaliveTimeout": "1801s"}},
 	}
 }
@@ -212,7 +212,7 @@ func sandboxUniqueName(prefix string) string {
 
 // sandboxKeepaliveMatches compares a readback with the effective members. The
 // timeout is compared verbatim: the service echoes the accepted source spelling
-// (600s, 5m, 30m) instead of a client-side normalization.
+// (600s, 2m, 30m) instead of a client-side normalization.
 func sandboxKeepaliveMatches(object map[string]any, mode, timeout string, autoPause, autoResume bool) bool {
 	configuration := sandboxNested(object, "KeepaliveConfiguration")
 	pause, pauseSet := sandboxBool(object, "AutoPause")
@@ -642,7 +642,7 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 		return err
 	}
 	timeoutOnlyID, timeoutOnly, err := sandboxCreateInstance(s, ctx, toolID,
-		"--keepalive-configuration", `{"KeepaliveTimeout":"5m"}`)
+		"--keepalive-configuration", `{"KeepaliveTimeout":"2m"}`)
 	if err != nil {
 		return err
 	}
@@ -674,7 +674,7 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 	}
 	// Before the tool update every omitted member follows the tool value.
 	inheritanceStep := sandboxKeepaliveMatches(modeOnly, "NONE", "600s", true, true) &&
-		sandboxKeepaliveMatches(timeoutOnly, "REQUEST", "5m", true, true)
+		sandboxKeepaliveMatches(timeoutOnly, "REQUEST", "2m", true, true)
 	if !inheritanceStep {
 		sandboxDiagnoseKeepalive("mode-only instance", modeOnly)
 		sandboxDiagnoseKeepalive("timeout-only instance", timeoutOnly)
@@ -716,7 +716,7 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 		{inheritedID, "MIXED", "900s"},
 		{emptyID, "MIXED", "900s"},
 		{modeOnlyID, "NONE", "900s"},
-		{timeoutOnlyID, "MIXED", "5m"},
+		{timeoutOnlyID, "MIXED", "2m"},
 		{overrideID, "CONNECTION", "30m"},
 	} {
 		instance, err := sandboxGetInstance(s, ctx, expected.id)
@@ -754,7 +754,7 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 
 	// Boundaries: the accepted minimum and maximum are echoed verbatim.
 	if _, err := sandboxRun(s, ctx, "instance", "update", timeoutOnlyID,
-		"--keepalive-configuration", `{"KeepaliveMode":"MIXED","KeepaliveTimeout":"300s"}`,
+		"--keepalive-configuration", `{"KeepaliveMode":"MIXED","KeepaliveTimeout":"120s"}`,
 		"--auto-pause", "--auto-resume"); err != nil {
 		return err
 	}
@@ -762,22 +762,24 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 	if err != nil {
 		return err
 	}
-	minimumAccepted := sandboxKeepaliveMatches(timeoutOnly, "MIXED", "300s", true, true)
-	if _, err := sandboxRun(s, ctx, "instance", "update", timeoutOnlyID,
-		"--keepalive-configuration", `{"KeepaliveTimeout":"1800s"}`); err != nil {
+	if err := s.Assert("keepalive.boundaries", sandboxKeepaliveMatches(timeoutOnly, "MIXED", "120s", true, true)); err != nil {
+		sandboxDiagnoseKeepalive("minimum timeout", timeoutOnly)
 		return err
 	}
-	timeoutOnly, err = sandboxGetInstance(s, ctx, timeoutOnlyID)
-	if err != nil {
-		return err
-	}
-	maxAccepted := sandboxKeepaliveMatches(timeoutOnly, "MIXED", "1800s", true, true)
-	if !minimumAccepted || !maxAccepted {
-		sandboxDiagnostic("boundaries step: minimumAccepted=%v maxAccepted=%v", minimumAccepted, maxAccepted)
-		sandboxDiagnoseKeepalive("boundary instance", timeoutOnly)
-	}
-	if err := s.Assert("keepalive.boundaries", minimumAccepted && maxAccepted); err != nil {
-		return err
+	// Timeout-only updates preserve the mode and accept values below the old minimum.
+	for _, timeout := range []string{"299s", "1800s"} {
+		if _, err := sandboxRun(s, ctx, "instance", "update", timeoutOnlyID,
+			"--keepalive-configuration", fmt.Sprintf(`{"KeepaliveTimeout":%q}`, timeout)); err != nil {
+			return err
+		}
+		instance, err := sandboxGetInstance(s, ctx, timeoutOnlyID)
+		if err != nil {
+			return err
+		}
+		if err := s.Assert("keepalive.boundaries", sandboxKeepaliveMatches(instance, "MIXED", timeout, true, true)); err != nil {
+			sandboxDiagnoseKeepalive("expected "+timeout, instance)
+			return err
+		}
 	}
 
 	// A tool without keepalive and with AutoPause=false yields no object, while

@@ -943,9 +943,9 @@ var previewCatalog = Catalog{
 						}, Type: "string"},
 				}},
 				{Name: "KeepaliveConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
-					{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}", Fields: []string{
+					{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}", Fields: []string{
 						"KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-						"KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m",
+						"KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s",
 					},
 						Examples: []string{"agr instance create --tool-id sdt-xxxx --keepalive-configuration '{\"KeepaliveTimeout\":\"5m\"}' --auto-pause=false -o text"}, Values: []string{
 							"NONE: no keepalive",
@@ -983,9 +983,9 @@ var previewCatalog = Catalog{
 					Examples: []string{"agr instance update <id> --metadata '[{\"Name\":\"env\",\"Value\":\"prod\"}]'"}, Type: "string"},
 			}},
 			{Name: "KeepaliveConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
-				{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}", Fields: []string{
+				{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}", Fields: []string{
 					"KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-					"KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m",
+					"KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s",
 				},
 					Examples: []string{"agr instance update ins-xxxx --keepalive-configuration '{\"KeepaliveTimeout\":\"1800s\"}' --auto-resume=false -o text"}, Values: []string{
 						"NONE: no keepalive",
@@ -1229,9 +1229,9 @@ var previewCatalog = Catalog{
 					{Name: "persistent", Flag: "persistent", Usage: "Whether the sandbox tool creates persistent sandboxes", Type: "bool"},
 				}},
 				{Name: "KeepaliveConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
-					{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}", Fields: []string{
+					{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}", Fields: []string{
 						"KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-						"KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m",
+						"KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s",
 					},
 						Examples: []string{"agr tool create -n my-tool -t code-interpreter --network-configuration '{\"NetworkMode\":\"SANDBOX\"}' --keepalive-configuration '{\"KeepaliveMode\":\"REQUEST\",\"KeepaliveTimeout\":\"600s\"}' --auto-pause --auto-resume -o json"}, Values: []string{
 							"NONE: no keepalive",
@@ -1315,9 +1315,9 @@ var previewCatalog = Catalog{
 					}, Type: "string"},
 			}},
 			{Name: "KeepaliveConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
-				{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<300s-1800s>\"}", Fields: []string{
+				{Name: "keepalive-configuration", Flag: "keepalive-configuration", Usage: "KeepaliveConfiguration as JSON object, @file, or - for stdin. Members are inherited one by one from the instance value, then the tool's current value, then the platform default; the CLI applies no default. Omit the flag to send nothing, or pass {} to send an empty override.", Format: "{\"KeepaliveMode\":\"<NONE|REQUEST|CONNECTION|MIXED>\",\"KeepaliveTimeout\":\"<120s-1800s>\"}", Fields: []string{
 					"KeepaliveMode: NONE, REQUEST, CONNECTION or MIXED",
-					"KeepaliveTimeout: integer seconds with a unit, from 300s to 1800s, for example 600s, 5m or 30m",
+					"KeepaliveTimeout: integer seconds with a unit, from 120s to 1800s, for example 120s, 2m, 299s or 1800s",
 				},
 					Examples: []string{"agr tool update sdt-xxxx --keepalive-configuration '{\"KeepaliveMode\":\"MIXED\",\"KeepaliveTimeout\":\"900s\"}' -o text"}, Values: []string{
 						"NONE: no keepalive",

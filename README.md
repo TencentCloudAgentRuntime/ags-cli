@@ -283,8 +283,10 @@ AGR_UNSTABLE_PREVIEW=1 agr tool get sdt-xxxx -o json
 AGR_UNSTABLE_PREVIEW=1 agr instance list --tool-id sdt-xxxx -o text
 ```
 
-`KeepaliveTimeout` is the keepalive renewal window (300s to 1800s, integer
-seconds with a unit, echoed with the spelling you sent). It is unrelated to
+`KeepaliveTimeout` is the keepalive renewal window (120s to 1800s inclusive,
+with a platform default of 600s). Supply whole seconds with a unit, such as
+`120s`, `2m`, `299s` or `1800s`. The service preserves the spelling you send.
+This window is independent of
 `--default-timeout` / `--timeout`, which bound how long a sandbox may live.
 Mode and duration are validated by the service, which also rejects values
 outside the enum or range. `--auto-pause` selects pause or stop at expiry.

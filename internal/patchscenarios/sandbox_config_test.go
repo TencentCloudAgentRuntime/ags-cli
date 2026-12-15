@@ -103,13 +103,14 @@ type sandboxFixtureInstance struct {
 }
 
 type sandboxFixture struct {
-	t         *testing.T
-	mu        sync.Mutex
-	fault     string
-	calls     int
-	sequence  int
-	tools     map[string]map[string]any
-	instances map[string]*sandboxFixtureInstance
+	t                 *testing.T
+	mu                sync.Mutex
+	fault             string
+	calls             int
+	keepaliveTimeouts []string
+	sequence          int
+	tools             map[string]map[string]any
+	instances         map[string]*sandboxFixtureInstance
 	// deferred holds the configuration members of a tool the service has not
 	// published yet; pending counts the observations left before publication.
 	deferred map[string]map[string]any
@@ -455,6 +456,7 @@ func (f *sandboxFixture) validatedKeepalive(value any, present bool) (map[string
 		if !ok {
 			return invalid("KeepaliveTimeout must be a string with a unit")
 		}
+		f.keepaliveTimeouts = append(f.keepaliveTimeouts, text)
 		match := sandboxTimeoutPattern.FindStringSubmatch(text)
 		if match == nil {
 			return invalid("KeepaliveTimeout must be an integer with a unit")
@@ -470,8 +472,8 @@ func (f *sandboxFixture) validatedKeepalive(value any, present bool) (map[string
 		case "h":
 			seconds *= 3600
 		}
-		if seconds < 300 || seconds > 1800 {
-			return invalid("KeepaliveTimeout must be between 300s and 1800s")
+		if seconds < 120 || seconds > 1800 {
+			return invalid("KeepaliveTimeout must be between 120s and 1800s")
 		}
 		if f.fault == "normalize-timeout" {
 			text = strconv.Itoa(seconds)
@@ -727,6 +729,11 @@ func TestSandboxKeepaliveCandidate(t *testing.T) {
 			// creates the full set. Every other run must still leave nothing
 			// running and no tool behind.
 			if fault == "" {
+				for _, timeout := range []string{"119s", "120s", "2m", "299s", "1800s", "1801s"} {
+					if !slices.Contains(fixture.keepaliveTimeouts, timeout) {
+						t.Errorf("candidate did not send KeepaliveTimeout %q", timeout)
+					}
+				}
 				if len(fixture.instances) != 7 {
 					t.Fatalf("fixture instances=%d, want the 7 created by the scenario", len(fixture.instances))
 				}

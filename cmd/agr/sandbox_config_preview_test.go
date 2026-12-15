@@ -59,6 +59,10 @@ func testSandboxConfigPreviewSchemaMatchesHelp(t *testing.T) {
 				t.Errorf("%s help does not document --%s:\n%s", commandID, want.flag, help)
 			}
 		}
+		format := schema.Flags["keepalive-configuration"].Format
+		if !strings.Contains(format, "120s-1800s") || !strings.Contains(help, "120s-1800s") {
+			t.Errorf("%s must document the keepalive range 120s-1800s in schema and help", commandID)
+		}
 		if !strings.Contains(help, "no default") {
 			t.Errorf("%s help must state that the CLI applies no keepalive default:\n%s", commandID, help)
 		}
