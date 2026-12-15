@@ -84,39 +84,14 @@ func RunStreamingContext(ctx context.Context, adbPath string, args []string, std
 	return 0, nil
 }
 
-const maxStreamBytes = 2 << 20
-
-type cappedBuffer struct {
-	data      []byte
-	truncated bool
-}
-
-// Continue draining both pipes even when a long-running logcat fills the buffers.
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	n := min(len(p), maxStreamBytes-len(b.data))
-	b.data = append(b.data, p[:n]...)
-	if n < len(p) {
-		b.truncated = true
-	}
-	return len(p), nil
-}
-
-func (b *cappedBuffer) String() string {
-	if b.truncated {
-		const marker = "\n[truncated]"
-		return string(b.data[:maxStreamBytes-len(marker)]) + marker
-	}
-	return string(b.data)
-}
-
-// RunBuffered executes adb with bounded output capture.
+// RunBuffered captures both streams in full and preserves adb's exit code for JSON output.
 func RunBuffered(adbPath string, args ...string) (string, string, int, error) {
 	return RunBufferedContext(context.Background(), adbPath, args...)
 }
 
-// RunBufferedContext captures up to 2 MiB per stream, marking truncated output.
+// RunBufferedContext captures both streams and stops adb on cancellation.
 func RunBufferedContext(ctx context.Context, adbPath string, args ...string) (string, string, int, error) {
-	var stdout, stderr cappedBuffer
+	var stdout, stderr strings.Builder
 	code, err := RunStreamingContext(ctx, adbPath, args, nil, &stdout, &stderr)
 	if err != nil {
 		return "", "", 0, err

@@ -2,12 +2,12 @@ package mobileadb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -41,22 +41,25 @@ func TestNonzeroExitRemainsBusinessData(t *testing.T) {
 	}
 }
 
-func TestBoundedCapture(t *testing.T) {
+func TestRunBufferedPreservesLargeJSON(t *testing.T) {
+	wantOut := `{"stdout":"` + strings.Repeat("a", 2<<20) + `"}`
+	wantErr := `{"stderr":"` + strings.Repeat("b", 2<<20) + `"}`
 	if os.Getenv("AGR_ADB_OUTPUT_HELPER") == "1" {
-		_, _ = io.WriteString(os.Stdout, strings.Repeat("a", maxStreamBytes+1))
-		_, _ = io.WriteString(os.Stderr, strings.Repeat("b", maxStreamBytes+65536))
+		_, _ = io.WriteString(os.Stdout, wantOut)
+		_, _ = io.WriteString(os.Stderr, wantErr)
 		os.Exit(17)
 	}
 	t.Setenv("AGR_ADB_OUTPUT_HELPER", "1")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	stdout, stderr, code, err := RunBufferedContext(ctx, os.Args[0], "-test.run=^TestBoundedCapture$")
+	stdout, stderr, code, err := RunBuffered(os.Args[0], "-test.run=^TestRunBufferedPreservesLargeJSON$")
 	if err != nil || code != 17 {
 		t.Fatalf("code=%d, err=%v", code, err)
 	}
-	for prefix, stream := range map[string]string{"a": stdout, "b": stderr} {
-		if len(stream) != maxStreamBytes || !strings.HasPrefix(stream, prefix) || !strings.HasSuffix(stream, "\n[truncated]") {
-			t.Errorf("unexpected %s stream (%d bytes)", prefix, len(stream))
+	for _, stream := range []struct{ name, got, want string }{
+		{"stdout", stdout, wantOut},
+		{"stderr", stderr, wantErr},
+	} {
+		if stream.got != stream.want || !json.Valid([]byte(stream.got)) {
+			t.Errorf("%s: got %d bytes, want %d bytes of intact JSON", stream.name, len(stream.got), len(stream.want))
 		}
 	}
 }
