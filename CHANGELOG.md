@@ -2,92 +2,110 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [0.8.0] - 2026-12-15
+
+### Breaking Changes
+- Missing required positional arguments now generally return
+  `MISSING_REQUIRED_ARG` instead of `INVALID_USAGE` (exit 2), including
+  `completion`, `explain`, and incomplete `config set` calls. A standalone
+  `config set --token` rejects whitespace-only values.
+- JSON help rejects invalid flags. Unknown topics on `agr help <topic> -o json`
+  and invalid `--jq` expressions in JSON help report `Command: "help"` and exit
+  2. Repeated output flags use the final value. Disabled help flags and
+  arguments after `--` no longer trigger help.
+- `instance login` reports Connect PTY errors as `DATA_PLANE_SESSION_ERROR`;
+  read the uppercase Connect code from the `ConnectCode:` line on stderr.
+- Remote exceptions in `instance code run` include `REMOTE_CODE_FAILED` in
+  JSON and NDJSON output (exit 255). Nonzero `instance exec` and
+  `instance mobile adb` results include `REMOTE_COMMAND_FAILED` in JSON
+  output, and exit 1 now reports status `failed` instead of `partial`; stdout,
+  stderr, and process exit codes are preserved.
+- `credential secret set` and `get` now require a nonblank `--scope`;
+  `delete` omits `--scope` to delete all scopes for a user and rejects
+  explicit blank values. `credential oauth2 complete` requires nonblank
+  `--user-id` and `--session-uri`.
+- `--provider-config` and secret `--metadata` require arrays of objects with
+  exact string fields (`Key`/`Value` and `Name`/`Value`, respectively);
+  missing or unknown keys and `null` values return `INVALID_JSON_FLAG`
+  locally.
+- Default configuration discovery reads only `~/.agr/config.toml`. Replace
+  undocumented dotted environment aliases (such as `AGR_AUTH.*`) with
+  `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, `TENCENTCLOUD_TOKEN`,
+  or `AGR_SANDBOX_DEFAULT_USER`. Boolean config values coerce to
+  `true`/`false` instead of `1`/`0`.
+- Configuring `ndjson` as the default output in the config file or
+  `AGR_OUTPUT` now fails ordinary commands with `INVALID_CONFIG` (exit 2).
+  `agr status` displays the configuration error and `agr doctor` exits 2. Set
+  the default to `text` or `json` and pass `-o ndjson` explicitly for
+  streaming commands.
+- Offset-based `--all` queries stop at 1,000 pages with `INVALID_PAGINATION`
+  (exit 2); narrow filters or paginate manually. Cloud errors matching
+  `RequestLimitExceeded.*` now have kind `rate_limit` and are marked
+  retryable (exit 1).
 
 ### Features
-- Sync `StartSandboxInstanceRequest.ComputerConfiguration`,
-  `WAAConfiguration.Resolution`, and `WAAConfiguration.InitScript` (`InitScript`
-  and `Resolution` objects) from upstream AGS `v20250920` contracts. `agr
-  instance create` now exposes `--computer-configuration` (inline JSON, `@file`,
-  or `-` for stdin) and `--request` support for WAA desktop resolution and
-  one-time init scripts (including passing explicit `""` for `InitScript.Content`
-  at instance start to disable the init script), alongside updated help and
-  schema documentation for `instance create` and `tool create`/`update`/`fork`. (#204)
+- Manage account-level idle cleanup policies with
+  `agr pre-cache-image-cleanup-policy create|list|update|delete`, setting
+  `--idle-ttl` in minutes, hours, or days and optional registry host and
+  repository pattern scopes.
 - Set `--idle-ttl` on `pre-cache-image-task create` for ordinary `image`
-  pre-caches. Omit it to inherit the account cleanup policy for a new cache or
-  preserve the existing TTL on reuse. Use `inherit` to restore inheritance, `0`
-  to disable idle cleanup, or a duration to set a custom idle lifetime.
-  `pre-cache-image-task get` shows `IdleTTL` and `ExpireTime` when returned. (#183)
+  pre-caches: omit to inherit the account policy for new caches or preserve
+  the existing TTL on reuse, pass a duration, `0` to disable idle cleanup, or
+  `inherit` to restore inheritance. `pre-cache-image-task get` displays
+  returned `IdleTTL` and `ExpireTime`.
+- Support `--storage-mounts` (and `StorageMounts` in `--request`) on
+  `instance create` and `tool update`. Tool launches accept Volume, CFS, COS,
+  and Image mounts; snapshot restores accept direct COS and Image mounts;
+  clones inherit source mounts. Update existing Tool Image mounts by name
+  while preserving mount path and read-only settings.
+- Support `--computer-configuration` (inline JSON, `@file`, or `-` for stdin)
+  or set `ComputerConfiguration` in `--request` on `instance create` for WAA
+  desktop `Resolution` and one-time `InitScript` overrides (including
+  `InitScript.Content: ""` to skip the script for that start). Tool create,
+  update, and fork accept the same WAA fields.
 - Pass custom OAuth2 parameters to `credential oauth2 acquire` with
-  `--custom-parameters` as an inline JSON array of `Key`/`Value` objects, `@file`,
-  or `-` for stdin. (#99)
+  `--custom-parameters` as a JSON array of string `Key`/`Value` objects
+  inline, from `@file`, or via `-` for stdin.
+- Display delayed progress on interactive text stderr during `--wait` and
+  paginated `--all` queries. Resource waits use exponential polling backoff
+  and retry throttled status reads within the existing timeout.
+- Fetch pages concurrently in `instance list --all`, preserving offset order,
+  retrying throttled pages, and reporting progress and failed offsets or
+  batches in `Failure.Details` when a subsequent page or ID batch fails.
+- Add `FailuresScope` and Connect/pagination detail fields to `agr schema`,
+  and mark variable exit codes with `ExitCodeVaries` along with affected
+  commands in `agr explain`.
 
 ### Bug Fixes
-- Replace `spf13/viper` with direct `go-toml/v2` configuration loading. Default
-  discovery now reads only `~/.agr/config.toml` (ignoring non-`.toml` sibling
-  files, directories, broken symlinks, and non-directory parent paths), and
-  environment overrides bind only the eight documented variables instead of
-  undocumented dotted `AGR_AUTH.*` aliases. Conflicting duplicate keys now
-  prefer canonical lowercase keys and nested tables deterministically, boolean
-  config values coerce to `"true"`/`"false"`, and non-empty environment
-  overrides skip file type checks for the overridden field. (#193)
-- Require a non-blank `--scope` on `credential secret set` and `credential secret get`.
-  `credential secret delete` rejects an explicitly blank `--scope`. Omit `--scope`
-  to delete all scopes for the user. `credential oauth2 complete` requires a
-  non-blank `--user-id` and rejects a blank `--session-uri`. `--provider-config`,
-  `--metadata`, and `--custom-parameters` return `INVALID_JSON_FLAG` locally for
-  missing or unknown object keys, non-string member values (including `null`),
-  or `null` in place of an array or array item. File and stdin read errors
-  identify the flag that supplied the input. (#99)
-- Document locally declared failure codes in `agr schema` and `agr explain`,
-  align `TOOL_NOT_FOUND` with the SDK not-found contract (exit 1), and return a
-  structured JSON failure envelope with `Command: "help"` and exit code 2 for
-  unknown help topics and invalid `--jq` expressions on `help` and `--help`.
-  Disabled help flags and arguments after `--` preserve the target command in
-  the failure envelope. JSON help reports invalid flags, and repeated output
-  flags use the final value.
-  This continues the command-line and `--request` `MISSING_REQUIRED_ARG` contract
-  from #182, and adds schema invariants for declared failure reachability, after-dash
-  argument forwarding, and explain guidance for wait, browser-open, and data-plane
-  session failures.
-- Replace `DATA_PLANE_<CONNECT_CODE>` with `DATA_PLANE_SESSION_ERROR` for
-  `instance login` PTY failures. When available, the uppercase Connect code is
-  printed on its own `ConnectCode:` stderr line. `agr schema` documents it under
-  `FailureDetails.ConnectCode`, and `agr explain DATA_PLANE_SESSION_ERROR`
-  describes how to use it.
-- Report `INVALID_CONFIG` when `AGR_OUTPUT=ndjson` is used as a default for
-  commands such as `instance list`. `agr status` now exits 0 and reports the
-  `ConfigError` value on its `Config error:` line. `agr schema` renders in text
-  and exits 0. `agr doctor` exits 2 with the output configuration error.
-- Return the same JSON command schema from `agr help <command>` and
-  `agr <command> --help`, including for text-only commands.
-- Add top-level `FailuresScope` metadata to `agr schema -o json` to explain how
-  declared CLI failure codes relate to pass-through Tencent Cloud SDK errors.
-- Include `REMOTE_CODE_FAILED` alongside the remote exception in JSON and NDJSON
-  output from `instance code run`. Remote execution failures still exit with 255.
-- Report nonzero `instance exec` and `instance mobile adb` exits as
-  `REMOTE_COMMAND_FAILED` in JSON output while preserving stdout, stderr, and
-  the original exit code. `agr explain -o json` marks failures that can return
-  different process exit codes with
-  `ExitCodeVaries: true`, including missing credentials, failed doctor checks,
-  and Web console readiness failures. It lists affected commands for
-  `COMMAND_FAILED` from the published schema.
-- Declare `NDJSON_REQUIRES_STREAM` where explicit NDJSON output is rejected
-  and `REQUEST_ARG_CONFLICT` where positional arguments bind to request
-  fields. Align the local mobile commands' schema with their credential
-  requirements. Document which tag and model flags Harness commands accept
-  and how to diagnose non-2xx ACP responses.
-- Remove unreachable `AUTH_FAILED` and `INVALID_TOOL` schema declarations and the
-  `INSTANCE_NOT_FOUND` declaration for `instance delete`. Cloud authentication
-  errors retain their SDK codes, and `instance delete` reports per-instance
-  failures through `PARTIAL_DELETE_FAILED`. `agr explain TOOL_NOT_FOUND` lists
-  commands that declare that failure.
+- Handle short pages and deduplicate items across pages in
+  `instance list --all`; batch ID queries in groups of up to 100, query
+  standalone `UNHEALTHY` once, fall back to fetched item counts when totals
+  are unavailable, and include the last page's `RequestId` when returned.
+- Show the submitted Tool ID in the `tool update --request` text success
+  message and reject whitespace-only requests with no update fields.
+- Return the same JSON schema from `agr help <command>` and
+  `agr <command> --help`, including text-only commands. Point unsupported
+  explicit `-o ndjson` errors (`NDJSON_REQUIRES_STREAM`) to
+  `agr schema -o json`.
+- Correct `agr schema` positional arguments for `instance delete`,
+  `instance pause`, and `instance snapshot delete`; mark local
+  `instance mobile` commands (`adb`, `disconnect`, `list`) as
+  credential-free; report dry-run support for `instance delete` and
+  `tool delete`; remove unreachable failure declarations such as
+  `AUTH_FAILED` and `INVALID_TOOL`; and correct `agr explain` entries for
+  `TOOL_NOT_FOUND`, `PARTIAL_DELETE_FAILED`, command separators, and waits.
+- Resolve conflicting configuration keys deterministically, preferring
+  canonical lowercase keys and nested tables.
+- Identify the originating flag when reading `--provider-config`, `--metadata`,
+  or `--custom-parameters` from a file or stdin fails on `credential` commands.
 
 ### Docs
-- Document live `UNHEALTHY` status in `instance lookup` and how it interacts with
-  `RUNNING` filters, pagination, and totals in `instance list`. (#185)
-- Document combined `ToolId`, `ToolType`, and `SubAccountUin` filters and
-  top-level `--tool-ids` precedence in `tool list`. (#186)
+- Document live `UNHEALTHY` status, `RUNNING` filters and pagination,
+  combined Tool filters including `SubAccountUin`, and `--tool-ids`
+  precedence. Update stable installation and download examples to v0.8.0.
+- Expand command help for mount digest checks, WAA settings, cleanup
+  policies, OAuth2 polling, and available language and temporary-instance
+  cleanup choices.
 
 ## [0.9.0-preview.1] - 2026-11-20
 

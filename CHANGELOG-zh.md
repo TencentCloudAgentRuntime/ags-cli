@@ -2,31 +2,89 @@
 
 本项目的所有重要更改都将记录在此文件中。
 
-## Unreleased
+## [0.8.0] - 2026-12-15
+
+### 破坏性变更
+- 缺少必填位置参数时，通常会返回 `MISSING_REQUIRED_ARG`（原为 `INVALID_USAGE`，
+  退出码仍为 2），涵盖 `completion`、`explain` 及缺参的 `config set`。单独使用
+  `config set --token` 时，值不能仅含空白字符。
+- JSON 帮助会拒绝无效选项。`agr help <topic> -o json` 遇到未知主题时，或 JSON
+  帮助遇到无效的 `--jq` 表达式时，返回 `Command: "help"` 并以 2 退出。
+  重复指定输出格式时以最后一次为准。禁用的帮助选项与 `--` 后的参数不再触发帮助。
+- `instance login` 的 Connect PTY 错误统一返回 `DATA_PLANE_SESSION_ERROR`，可从
+  stderr 的 `ConnectCode:` 行读取大写的 Connect 错误码。
+- `instance code run` 的远程异常在 JSON 和 NDJSON 中包含 `REMOTE_CODE_FAILED`
+  （退出码仍为 255）。`instance exec` 和 `instance mobile adb` 非零退出时，JSON
+  包含 `REMOTE_COMMAND_FAILED`，退出码为 1 时状态由 `partial` 改为 `failed`，同时
+  保留原始输出和进程退出码。
+- `credential secret set` 和 `get` 必须提供非空白的 `--scope`；`delete` 省略时
+  删除该用户的所有作用域，显式传入空白值会报错。`credential oauth2 complete` 必须
+  提供非空白的 `--user-id` 和 `--session-uri`。
+- `--provider-config` 和密钥的 `--metadata` 必须传入对象数组，每个对象仅允许包含
+  两个字符串字段（分别为 `Key`/`Value` 与 `Name`/`Value`）；缺少键、未知键或
+  `null` 值会在本地返回 `INVALID_JSON_FLAG`。
+- 默认配置探测仅读取 `~/.agr/config.toml`。请将未文档化的点号环境变量别名（如
+  `AGR_AUTH.*`）替换为 `TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`、
+  `TENCENTCLOUD_TOKEN` 或 `AGR_SANDBOX_DEFAULT_USER`。配置文件中的布尔值转为
+  `true`/`false`（原为 `1`/`0`）。
+- 在配置文件或 `AGR_OUTPUT` 中将默认输出设为 `ndjson` 时，普通命令会返回
+  `INVALID_CONFIG`（退出码 2），`agr status` 会显示配置错误，`agr doctor` 以 2
+  退出。请将默认值设为 `text` 或 `json`，流式命令显式传入 `-o ndjson`。
+- 基于偏移量分页的 `--all` 查询上限为 1,000 页，超限返回 `INVALID_PAGINATION`
+  （退出码 2），请缩小筛选范围或手动分页。匹配 `RequestLimitExceeded.*` 的云端
+  错误类型改为 `rate_limit` 并标记为可重试（退出码仍为 1）。
 
 ### 新功能
-- 同步上游 AGS `v20250920` 契约中的 `StartSandboxInstanceRequest.ComputerConfiguration`、
-  `WAAConfiguration.Resolution` 和 `WAAConfiguration.InitScript`（含 `InitScript` 与
-  `Resolution` 对象）。`agr instance create` 新增 `--computer-configuration`（支持内联
-  JSON、`@file` 或 `-` 标准输入）与 `--request` 支持，可在启动实例时配置 WAA 桌面分辨率与
-  一次性初始化脚本（支持在启动时显式传入 `InitScript.Content: ""` 禁用本次脚本），并同步更新
-  `instance create` 与 `tool create`/`update`/`fork` 的帮助与 schema 文档。 (#204)
-- `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入自定义 OAuth2
-  参数。可以传入由 `Key`/`Value` 对象组成的 JSON 数组、通过 `@file` 读取文件，
-  或使用 `-` 从标准输入读取。 (#99)
+- 新增 `agr pre-cache-image-cleanup-policy create|list|update|delete` 管理账号级
+  镜像预热空闲清理策略，支持按分钟、小时或天设置 `--idle-ttl`，并按镜像仓库主机
+  和仓库路径规则限定范围。
+- 普通镜像预热支持 `pre-cache-image-task create --idle-ttl`：省略时新建缓存继承
+  账号策略、复用缓存保留原 TTL；支持传入自定义时长、`0`（禁用清理）或 `inherit`
+  （恢复继承）。`pre-cache-image-task get` 展示服务返回的 `IdleTTL` 和
+  `ExpireTime`。
+- `instance create` 和 `tool update` 支持 `--storage-mounts`（及 `--request` 中
+  的 `StorageMounts`）。从 Tool 启动支持 Volume、CFS、COS 和 Image 挂载，从快照
+  恢复支持直接挂载 COS 和 Image，克隆时继承源实例挂载；支持按名称更新 Tool 已有
+  的 Image 挂载，并保持挂载路径和只读设置不变。
+- `instance create` 新增 `--computer-configuration`（支持内联 JSON、`@file` 或
+  `-` 标准输入），也可在已有的 `--request` 中指定 `ComputerConfiguration`。
+  启动实例时可覆盖 WAA 桌面 `Resolution` 和一次性 `InitScript`（传入
+  `InitScript.Content: ""` 可跳过本次初始化脚本）。Tool 创建、更新和 fork
+  同步支持上述 WAA 字段。
+- `credential oauth2 acquire` 支持通过 `--custom-parameters` 传入由字符串
+  `Key`/`Value` 对象组成的 JSON 数组（支持内联 JSON、`@file` 或 `-` 标准输入）。
+- 交互式文本模式下，耗时的 `--wait` 和 `--all` 分页查询会在 stderr 显示进度；
+  资源等待改为指数退避轮询，并在原超时范围内重试被限流的状态查询。
+- `instance list --all` 支持并发分页，按偏移量顺序合并结果，自动重试被限流的分页
+  请求。后续页或 ID 批次请求失败时，`Failure.Details` 会附上已完成的进度和失败的
+  偏移量或批次。
+- `agr schema` 新增 `FailuresScope` 及 Connect、分页错误详情字段；`agr explain`
+  以 `ExitCodeVaries` 标记退出码可变的错误并列出相关命令。
 
 ### Bug 修复
-- 将配置加载从 `spf13/viper` 替换为直接基于 `go-toml/v2` 的读取实现。默认探测仅读取
-  `~/.agr/config.toml`（忽略非 `.toml` 同名文件、目录、失效软链及非目录父路径），环境
-  变量仅绑定已文档化的 8 个变量，不再响应未文档化的点号别名（如 `AGR_AUTH.*`）。冲突
-  重复键的优先级改为确定性规则（全小写键与嵌套表优先），布尔配置值转为 `"true"`/`"false"`，
-  且非空环境变量覆盖会跳过被覆盖字段的文件类型校验。 (#193)
-- `credential secret set` 和 `credential secret get` 要求提供非空白的 `--scope`。
-  `credential secret delete` 会在本地拒绝显式传入的空白 `--scope`，省略时会删除该用户
-  所有作用域下的密钥。`credential oauth2 complete` 要求提供非空白的 `--user-id`，并拒绝
-  空白的 `--session-uri`。`--provider-config`、`--metadata` 和 `--custom-parameters` 在
-  JSON 对象缺少必需键、包含未知键、成员值不是字符串（包括 `null`），或数组及其元素被替换为
-  `null` 时，会在本地返回 `INVALID_JSON_FLAG`。读取文件或标准输入失败时，错误会指出对应的参数。 (#99)
+- 修复 `instance list --all` 对未满页和跨页重复项的处理：按每批最多 100 个 ID
+  分批查询，单独筛选 `UNHEALTHY` 时仅查询一次，缺少总数时使用实际条目数，并保留
+  服务返回的末页 `RequestId`。
+- `tool update --request` 更新成功后在文本输出中显示实际提交的 Tool ID，
+  并拒绝仅含空白且无更新字段的请求。
+- 统一 `agr help <command>` 与 `agr <command> --help` 的 JSON schema 输出（含仅
+  支持文本输出的命令）；显式传入 `-o ndjson` 但当前命令不支持时
+  （`NDJSON_REQUIRES_STREAM`），提示通过 `agr schema -o json` 查找支持流式输出的
+  命令。
+- 修正 `instance delete`、`instance pause` 和 `instance snapshot delete` 的位置
+  参数声明，将本地 `instance mobile` 命令（`adb`、`disconnect`、`list`）标记为
+  无需凭据，补充 `instance delete` 与 `tool delete` 的 dry-run 声明，移除
+  `AUTH_FAILED`、`INVALID_TOOL` 等不可达错误码，并修正 `agr explain` 对
+  `TOOL_NOT_FOUND`、`PARTIAL_DELETE_FAILED`、命令分隔符和等待错误的说明。
+- 确定性解决配置文件中的键冲突，优先采用全小写键和嵌套表。
+- `credential` 命令从文件或标准输入读取 `--provider-config`、`--metadata` 或
+  `--custom-parameters` 失败时，错误信息会指出对应的选项名。
+
+### 文档
+- 补充实时健康状态 `UNHEALTHY`、`RUNNING` 筛选与分页语义、包含 `SubAccountUin`
+  的 Tool 组合筛选及 `--tool-ids` 优先级说明；稳定版安装和下载示例更新至 v0.8.0。
+- 补充挂载镜像摘要核验、WAA 配置、清理策略、OAuth2 轮询及编程语言和临时实例清理
+  选项的命令帮助。
 
 ## [0.9.0-preview.1] - 2026-11-20
 
