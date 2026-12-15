@@ -13,7 +13,7 @@ import (
 )
 
 func contractRoot() *cobra.Command {
-	if err := attachCommands(); err != nil {
+	if err := attachCommandsWithEnv(nil); err != nil {
 		panic(err)
 	}
 	return cli.RootCmd()

@@ -7,10 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
@@ -643,6 +645,10 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 }
 
 func TestCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_SchemaListsEveryPublicLeafCommand)
+}
+
+func testCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
 	root := contractRoot()
 	output, err := runAGR(t, "schema", "-o", "json")
 	if err != nil {
@@ -666,7 +672,14 @@ func TestCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
 	for _, command := range env.Data.Commands {
 		got[command.Name] = true
 	}
-	for _, want := range leafCommandIDs(root) {
+	leaves := leafCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness.create", "model-provider.list", "volume.list"} {
+		if slices.Contains(leaves, previewID) != wantPreview {
+			t.Fatalf("leafCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, want := range leaves {
 		if !got[want] {
 			t.Fatalf("schema list is missing public leaf command %q", want)
 		}
@@ -1228,8 +1241,19 @@ func TestCharacterization_HiddenCommandsAreNotResolvableThroughSchema(t *testing
 }
 
 func TestCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand)
+}
+
+func testCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand(t *testing.T) {
 	root := contractRoot()
-	for _, commandID := range allPublicCommandIDs(root) {
+	commandIDs := allPublicCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness", "harness.web", "model-provider.list", "volume.list", "volume-template.list"} {
+		if slices.Contains(commandIDs, previewID) != wantPreview {
+			t.Fatalf("allPublicCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, commandID := range commandIDs {
 		aliases := aliasPathsForCommand(root, commandID)
 		t.Run(commandID, func(t *testing.T) {
 			// Commands execute in isolated subprocesses; parallelism follows -parallel.

@@ -23,10 +23,16 @@ var (
 )
 
 func attachCommands() error {
+	return attachCommandsWithEnv(os.Getenv)
+}
+
+func attachCommandsWithEnv(getenv func(string) string) error {
 	attachOnce.Do(func() {
-		ch, err := cli.ResolveChannel(os.Getenv)
-		cli.SetPreviewError(err)
-		apimeta.SetActiveChannel(ch)
+		if getenv != nil {
+			ch, err := cli.ResolveChannel(getenv)
+			cli.SetPreviewError(err)
+			apimeta.SetActiveChannel(ch)
+		}
 		registry, err := commands.Registry()
 		if err != nil {
 			attachErr = err

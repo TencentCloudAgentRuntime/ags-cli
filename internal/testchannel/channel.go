@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -49,7 +50,14 @@ func Isolated(t *testing.T, test func(*testing.T), channels ...apimeta.Channel) 
 		t.Run(string(ch), func(t *testing.T) {
 			apimeta.UseChannel(t, ch)
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+regexp.QuoteMeta(name)+"$")
-			cmd.Env = append(os.Environ(), child+"="+name, Env(), "GORACE=atexit_sleep_ms=0", "GOCOVERDIR="+t.TempDir())
+			env := make([]string, 0, len(os.Environ())+4)
+			for _, entry := range os.Environ() {
+				if key, _, _ := strings.Cut(entry, "="); strings.EqualFold(key, "AGR_UNSTABLE_PREVIEW") {
+					continue
+				}
+				env = append(env, entry)
+			}
+			cmd.Env = append(env, child+"="+name, Env(), "GORACE=atexit_sleep_ms=0", "GOCOVERDIR="+t.TempDir())
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v\n%s", name, err, out)
 			}
