@@ -46,7 +46,7 @@ type Envelope struct {
 
 // Failure describes a CLI-level failure.
 type Failure struct {
-	sdkCode   string         // Original pass-through code, never serialized.
+	sdkCode   string         // Original pass-through code, excluded from public envelopes.
 	Code      string         `json:"Code"`
 	Kind      string         `json:"Kind"`
 	Message   string         `json:"Message"`
@@ -55,6 +55,9 @@ type Failure struct {
 	Retryable bool           `json:"Retryable"`
 	Details   map[string]any `json:"Details,omitempty"`
 }
+
+// SDKCode returns the original SDK code for private subprocess handoffs.
+func (f *Failure) SDKCode() string { return f.sdkCode }
 
 // RecordSDKCode preserves provenance for strict tests. A translated code
 // (e.g. CLIENT_TOKEN_CONFLICT) still belongs to the CLI.

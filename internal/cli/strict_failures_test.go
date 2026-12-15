@@ -52,3 +52,17 @@ func TestStrictFailureAllowsOriginalSDKCodeOnly(t *testing.T) {
 	}()
 	output.CheckFailure("config.path", classified.Failure)
 }
+
+func TestStrictFailureRejectsMismatchedSDKCode(t *testing.T) {
+	failure := &output.Failure{Code: "UNREGISTERED_CHILD_FAILURE"}
+	failure.RecordSDKCode("AuthFailure.SignatureFailure")
+	if failure.SDKCode() != "" {
+		t.Fatalf("accepted mismatched SDK code %q", failure.SDKCode())
+	}
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, `unregistered failure "UNREGISTERED_CHILD_FAILURE"`) {
+			t.Fatalf("mismatched child failure escaped strict mode: %s", got)
+		}
+	}()
+	output.CheckFailure("instance.mobile.connect", failure)
+}

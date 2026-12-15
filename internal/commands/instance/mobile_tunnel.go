@@ -100,7 +100,10 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 	defer func() {
 		if daemon && !readyWritten && retErr != nil {
 			classified := deps.Classify(retErr)
-			_ = json.NewEncoder(deps.IO.Out).Encode(adbtunnel.ReadyMessage{Status: "error", Failure: classified.Failure, ExitCode: classified.ExitCode})
+			_ = json.NewEncoder(deps.IO.Out).Encode(adbtunnel.ReadyMessage{
+				Status: "error", Failure: classified.Failure, ExitCode: classified.ExitCode,
+				SDKCode: classified.Failure.SDKCode(),
+			})
 		}
 	}()
 	logger := log.New(deps.Diagnostics(), "", log.LstdFlags)

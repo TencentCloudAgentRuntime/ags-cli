@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -415,4 +417,41 @@ func registeredDef(t *testing.T, id string) command.Def {
 		t.Fatalf("missing command %s", id)
 	}
 	return def
+}
+
+// Use the strict agr binary for both sides of the private readiness protocol.
+func TestMobileConnectSDKFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		t.Skip("platform certificate store does not use SSL_CERT_FILE")
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ InstanceID string }
+		if r.Header.Get("X-TC-Action") != "AcquireSandboxInstanceToken" || json.NewDecoder(r.Body).Decode(&req) != nil || req.InstanceID != "ins-unittest" {
+			t.Errorf("unexpected token request: %s %+v", r.Header.Get("X-TC-Action"), req)
+		}
+		_, _ = io.WriteString(w, `{"Response":{"Error":{"Code":"AuthFailure.SignatureFailure","Message":"denied"},"RequestId":"req-token"}}`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	cert := filepath.Join(home, "server.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	adb := filepath.Join(home, "adb")
+	if err := os.WriteFile(adb, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := append(credentialFreeEnv(home), "SSL_CERT_FILE="+cert, "ADB_PATH="+adb,
+		"TENCENTCLOUD_SECRET_ID=fixture-id", "TENCENTCLOUD_SECRET_KEY=fixture-key",
+		"AGR_NON_INTERACTIVE=1", "AGR_CLOUD_ENDPOINT="+strings.TrimPrefix(server.URL, "https://"))
+	got := execAgr(t, env, "instance", "mobile", "connect", "ins-unittest", "-o", "json")
+	logData, err := os.ReadFile(filepath.Join(home, ".agr", "tunnel-ins-unittest.log"))
+	if err != nil || strings.Contains(got.stderr+string(logData), "panic:") || got.exitCode != 4 {
+		t.Fatalf("connect: %+v child log=%s (%v)", got, logData, err)
+	}
+	var result envelope
+	if json.Unmarshal([]byte(got.stdout), &result) != nil || result.Status != "failed" || result.Failure == nil ||
+		result.Failure.Code != "AuthFailure.SignatureFailure" || strings.Contains(got.stdout, "sdk_code") || strings.Contains(got.stdout, "SDKCode") {
+		t.Fatalf("unexpected public failure: %s", got.stdout)
+	}
 }

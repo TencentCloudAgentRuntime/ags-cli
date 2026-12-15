@@ -213,3 +213,32 @@ func TestIntegerOverflowRejectedBeforeDispatch(t *testing.T) {
 		check("ModifyDeployment", map[string]any{"DeploymentId": "dpl-test", "ScalingConfiguration": map[string]any{"MinInstanceCount": json.Number("9223372036854775808")}})
 	})
 }
+
+func TestCreateDeploymentResponseError(t *testing.T) {
+	for _, tc := range []struct {
+		name, errorField string
+		wantError        bool
+	}{
+		{"omitted", "", false},
+		{"empty", `"Error":{},`, false},
+		{"failure", `"Error":{"Code":"InternalError","Message":"boom"},`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signedServer(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"Response":{%s"Deployment":{"DeploymentId":"dpl-test"},"RequestId":"req-123"}}`, tc.errorField)
+			})
+			response, err := (&SDK{}).Call(t.Context(), "CreateDeployment", map[string]any{"DeploymentName": "test"})
+			if !tc.wantError {
+				if err != nil || response.Object("Deployment").String("DeploymentId") != "dpl-test" {
+					t.Fatalf("creation lost deployment ID: %v, %v", response, err)
+				}
+				return
+			}
+			var cliErr *output.CLIError
+			if !errors.As(err, &cliErr) || cliErr.Failure.Code != "InternalError" ||
+				cliErr.Failure.Message != "boom" || cliErr.Failure.Details["RequestId"] != "req-123" {
+				t.Fatalf("unexpected creation failure: %#v, %v", cliErr, err)
+			}
+		})
+	}
+}

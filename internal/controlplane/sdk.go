@@ -117,8 +117,10 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	}
 	if rawFailure, ok := response["Error"].(map[string]any); ok {
 		failure := apivalue.Object(rawFailure)
-		cause := sdkerrors.NewTencentCloudSDKError(failure.String("Code"), failure.String("Message"), response.String("RequestId"))
-		return nil, client.ClassifyCloudError(diagnose(cause))
+		if code := failure.String("Code"); code != "" {
+			cause := sdkerrors.NewTencentCloudSDKError(code, failure.String("Message"), response.String("RequestId"))
+			return nil, client.ClassifyCloudError(diagnose(cause))
+		}
 	}
 	if !official {
 		delete(response, "RequestId")
@@ -151,7 +153,23 @@ func (s *SDK) GetInstance(ctx context.Context, instanceID string) (apivalue.Obje
 }
 
 func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.Object, error) {
-	return s.getResource(ctx, "DescribeDeployment", map[string]any{"DeploymentId": deploymentID}, "Deployment", "ResourceNotFound.Deployment", deploymentID)
+	response, err := s.Call(ctx, "DescribeDeployment", map[string]any{"DeploymentId": deploymentID})
+	if err != nil {
+		return nil, err
+	}
+	if response["Deployment"] == nil {
+		// Deletion polling treats a null deployment like the API's exact not-found error.
+		return nil, client.ClassifyCloudError(sdkerrors.NewTencentCloudSDKError(
+			"ResourceNotFound.Deployment", fmt.Sprintf("resource not found: %s", deploymentID), response.String("RequestId")))
+	}
+	deployment := response.Object("Deployment")
+	if deployment == nil {
+		return nil, fmt.Errorf("DescribeDeployment: invalid Deployment object")
+	}
+	if deployment.String("DeploymentId") == "" {
+		return nil, fmt.Errorf("DescribeDeployment: resource is missing DeploymentId")
+	}
+	return deployment, nil
 }
 
 // GetDeploymentToken retains the SDK-independent complete response in memory.
@@ -231,35 +249,20 @@ func (s *SDK) getResource(ctx context.Context, action string, request map[string
 	if err != nil {
 		return nil, err
 	}
-	var resource apivalue.Object
-	switch field {
-	case "Deployment":
-		if response[field] != nil {
-			resource = response.Object(field)
-			if resource == nil {
-				return nil, fmt.Errorf("%s: invalid %s object", action, field)
-			}
-		}
-	default:
-		if response[field] != nil {
-			resources := response.Objects(field)
-			if resources == nil {
-				return nil, fmt.Errorf("%s: invalid %s array", action, field)
-			}
-			if len(resources) > 0 {
-				resource = resources[0]
-				if resource == nil {
-					return nil, fmt.Errorf("%s: null resource", action)
-				}
-			}
-		}
+	resources := response.Objects(field)
+	if response[field] != nil && resources == nil {
+		return nil, fmt.Errorf("%s: invalid %s array", action, field)
 	}
-	if resource != nil {
-		idField := map[string]string{"Deployment": "DeploymentId", "InstanceSet": "InstanceId", "SandboxToolSet": "ToolId"}[field]
-		if resource.String(idField) == "" {
-			return nil, fmt.Errorf("%s: resource is missing %s", action, idField)
-		}
-		return resource, nil
+	if len(resources) == 0 {
+		return nil, output.NewNotFoundError(notFound, fmt.Sprintf("resource not found: %s", id), "List resources to find an available ID.")
 	}
-	return nil, output.NewNotFoundError(notFound, fmt.Sprintf("resource not found: %s", id), "List resources to find an available ID.")
+	resource := resources[0]
+	if resource == nil {
+		return nil, fmt.Errorf("%s: null resource", action)
+	}
+	idField := map[string]string{"InstanceSet": "InstanceId", "SandboxToolSet": "ToolId"}[field]
+	if resource.String(idField) == "" {
+		return nil, fmt.Errorf("%s: resource is missing %s", action, idField)
+	}
+	return resource, nil
 }

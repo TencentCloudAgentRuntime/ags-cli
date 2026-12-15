@@ -89,6 +89,7 @@ func countEmissionSites(t *testing.T, sources map[string]string) map[string]int 
 					values:    map[emissionSymbol][]ast.Expr{},
 					constants: map[string]emissionSymbol{},
 					funcs:     map[string]*ast.FuncDecl{},
+					methods:   map[string][]*ast.FuncDecl{},
 					visiting:  map[emissionSymbol]bool{},
 				},
 			}
@@ -97,10 +98,15 @@ func countEmissionSites(t *testing.T, sources map[string]string) map[string]int 
 		pkg.bindings.collect(file)
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil {
+			if !ok {
 				continue
 			}
-			pkg.bindings.funcs[fn.Name.Name] = fn
+			if fn.Recv == nil {
+				pkg.bindings.funcs[fn.Name.Name] = fn
+			} else {
+				methods := pkg.bindings.methods
+				methods[fn.Name.Name] = append(methods[fn.Name.Name], fn)
+			}
 		}
 		for name, object := range file.Scope.Objects {
 			if object.Kind == ast.Con {
@@ -206,6 +212,7 @@ type emissionBindings struct {
 	values    map[emissionSymbol][]ast.Expr
 	constants map[string]emissionSymbol
 	funcs     map[string]*ast.FuncDecl
+	methods   map[string][]*ast.FuncDecl
 	calls     []*ast.CallExpr
 	visiting  map[emissionSymbol]bool
 }
@@ -278,6 +285,12 @@ func (b *emissionBindings) bindCalls() {
 			switch target := fun.(type) {
 			case *ast.FuncLit:
 				bindParams(target.Type.Params, call.Args)
+			case *ast.SelectorExpr:
+				// The syntax-only scan covers all build tags. Conservatively
+				// follow each same-package method with this selector name.
+				for _, method := range b.methods[target.Sel.Name] {
+					bindParams(method.Type.Params, call.Args)
+				}
 			case *ast.Ident:
 				if fn := b.funcs[target.Name]; fn != nil {
 					bindParams(fn.Type.Params, call.Args)
@@ -374,4 +387,26 @@ func emit() {
 			t.Fatalf("counted a message as a code: %v", counts)
 		}
 	})
+}
+
+func TestFailureLiteralGuardRejectsMethodCodes(t *testing.T) {
+	counts := countEmissionSites(t, map[string]string{
+		"dir/helper.go": `package sample
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+type service struct{}
+func (s *service) helper(code string) error {
+	return output.NewNotFoundError(code, "missing", "")
+}`,
+		"dir/caller.go": `package sample
+func emit(s *service) {
+	_ = s.helper("UNREGISTERED_CODE")
+	alias := s.helper
+	_ = alias("ALIASED_METHOD_CODE")
+}`,
+	})
+	for _, code := range []string{"UNREGISTERED_CODE", "ALIASED_METHOD_CODE"} {
+		if counts[code] == 0 || checkFailureLiteral(code) == nil {
+			t.Fatalf("guard missed unregistered %s: %v", code, counts)
+		}
+	}
 }

@@ -148,6 +148,8 @@ func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, l
 	}
 	if validChildFailure(msg) {
 		_ = finish(true)
+		// RecordSDKCode accepts only the original, unchanged failure code.
+		msg.Failure.RecordSDKCode(msg.SDKCode)
 		return ready, &output.CLIError{Failure: msg.Failure, ExitCode: msg.ExitCode}
 	}
 	if msg.Status != "ready" || msg.Failure != nil || msg.ExitCode != 0 || msg.Port <= 0 || msg.Port > 65535 || msg.PID != cmd.Process.Pid {

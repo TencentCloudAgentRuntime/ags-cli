@@ -3,6 +3,8 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -40,5 +42,19 @@ func TestSDKDeploymentWorkflowCapabilities(t *testing.T) {
 	other := output.NewNotFoundError("ResourceNotFound.SandboxTool", "missing", "hint")
 	if !sdk.IsDeploymentNotFound(exact) || sdk.IsDeploymentNotFound(other) || sdk.IsDeploymentNotFound(errors.New("ResourceNotFound.Deployment")) {
 		t.Fatal("IsDeploymentNotFound must match only the structured exact API code")
+	}
+}
+
+func TestGetDeploymentNullResponse(t *testing.T) {
+	signedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"Response":{"Deployment":null,"RequestId":"req-123"}}`)
+	})
+	sdk := &SDK{}
+	_, err := sdk.GetDeployment(t.Context(), "dpl-test")
+	var cliErr *output.CLIError
+	if !sdk.IsDeploymentNotFound(err) || !errors.As(err, &cliErr) ||
+		cliErr.ExitCode != output.ExitGenericError || cliErr.Failure.Kind != output.KindNotFound ||
+		cliErr.Failure.Code != "ResourceNotFound.Deployment" || cliErr.Failure.Details["RequestId"] != "req-123" {
+		t.Fatalf("unexpected null deployment failure: %#v, %v", cliErr, err)
 	}
 }
