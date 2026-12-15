@@ -64,7 +64,7 @@ The preview overlay adds `KeepaliveConfiguration` (`KeepaliveMode`,
 ## Review status
 
 Not yet accepted by an AGS API owner. The inheritance order (instance member >
-tool current value > platform default `REQUEST`/`10m`), the `120s`-`1800s`
+tool current value > platform default `REQUEST`/`10m` (600s)), the `120s`-`1800s`
 window and the `raw`/`auto` semantics are claims from #172 and #210, verified in
 this repository by a loopback fixture and by the registered live scenarios, not
 by an API owner confirmation. The live scenarios prove configuration

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -76,6 +77,30 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 	command("git", "add", ".")
 	command("git", "commit", "-m", "passing-scenario")
 	headA := command("git", "rev-parse", "HEAD")
+	t.Run("reproducible_candidate", func(t *testing.T) {
+		build := func() [sha256.Size]byte {
+			t.Helper()
+			dir := t.TempDir()
+			if err := extractCommit(t.Context(), headA, dir); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(dir, "agr-candidate")
+			if out, err := archiveBuild(t.Context(), dir, "-o", binary, "./cmd/agr").CombinedOutput(); err != nil {
+				t.Fatalf("build candidate: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte(dir)) {
+				t.Error("candidate embeds its extraction directory")
+			}
+			return sha256.Sum256(data)
+		}
+		if first, second := build(), build(); first != second {
+			t.Errorf("candidate SHA-256 differs across extractions: %x != %x", first, second)
+		}
+	})
 	binDir := t.TempDir()
 	launcher := filepath.Join(binDir, "launcher")
 	worker := filepath.Join(binDir, "worker")

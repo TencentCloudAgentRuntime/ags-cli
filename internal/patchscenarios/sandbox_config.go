@@ -766,7 +766,8 @@ func runSandboxKeepalive(s *patchtest.Session) error {
 		sandboxDiagnoseKeepalive("minimum timeout", timeoutOnly)
 		return err
 	}
-	// Timeout-only updates preserve the mode and accept values below the old minimum.
+	// Timeout-only updates preserve MIXED mode at 299s (below the old 300s
+	// minimum) and at the 1800s upper bound.
 	for _, timeout := range []string{"299s", "1800s"} {
 		if _, err := sandboxRun(s, ctx, "instance", "update", timeoutOnlyID,
 			"--keepalive-configuration", fmt.Sprintf(`{"KeepaliveTimeout":%q}`, timeout)); err != nil {

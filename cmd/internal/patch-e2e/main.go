@@ -148,9 +148,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 		}
 		binary := filepath.Join(tmp, "patch-e2e-worker")
 		// The archive has no Git metadata; identity is bound explicitly above.
-		build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly", "-ldflags=-X main.runnerCommit="+r.Source, "-o", binary, "./cmd/internal/patch-e2e")
-		build.Dir = tmp
-		build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		build := archiveBuild(ctx, tmp, "-ldflags=-X main.runnerCommit="+r.Source, "-o", binary, "./cmd/internal/patch-e2e")
 		build.Stderr = diagnostics
 		if build.Run() != nil {
 			return fmt.Errorf("committed runner build failed")
@@ -206,9 +204,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 		return err
 	}
 	binary := filepath.Join(tmp, "agr-candidate")
-	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly", "-o", binary, "./cmd/agr")
-	build.Dir = tmp
-	build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	build := archiveBuild(ctx, tmp, "-o", binary, "./cmd/agr")
 	build.Stderr = diagnostics
 	if build.Run() != nil {
 		return fmt.Errorf("candidate CLI build failed")
@@ -279,6 +275,15 @@ func candidateChannel(ctx context.Context, binary string, env []string) (string,
 		return "", fmt.Errorf("candidate version did not confirm the preview channel")
 	}
 	return channel, nil
+}
+
+func archiveBuild(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	// Keep the random extraction directory out of the binary and its digest.
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly")
+	build.Args = append(build.Args, args...)
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	return build
 }
 
 func extractCommit(ctx context.Context, commit, dir string) error {

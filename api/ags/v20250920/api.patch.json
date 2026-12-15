@@ -1220,7 +1220,7 @@
         },
         {
           "disabled": false,
-          "document": "保活时长，必须带单位且为整秒，取值 120-1800 秒，平台默认 600s，例如 120s、2m、299s、1800s。",
+          "document": "保活时长，必须带单位且为整秒，取值 120-1800 秒，平台默认 10m（600s），例如 120s、2m、299s、1800s。",
           "example": "600s",
           "member": "string",
           "name": "KeepaliveTimeout",

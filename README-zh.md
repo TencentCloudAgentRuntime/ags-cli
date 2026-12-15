@@ -261,7 +261,7 @@ AGR_UNSTABLE_PREVIEW=1 agr tool get sdt-xxxx -o json
 AGR_UNSTABLE_PREVIEW=1 agr instance list --tool-id sdt-xxxx -o text
 ```
 
-`KeepaliveTimeout` 是保活续期窗口（120～1800 秒，含边界，平台默认 600 秒）。
+`KeepaliveTimeout` 是保活续期窗口，取值为 120～1800 秒（含边界），平台默认 10m（600 秒）。
 请使用带单位的整秒时长，例如 `120s`、`2m`、`299s` 或 `1800s`，服务端会原样回显。
 该窗口与限制沙箱存活时长的 `--default-timeout` / `--timeout` 无关。
 枚举与时长由服务端校验，越界或未知值会被拒绝。`--auto-pause` 决定实例到期时暂停还是停止。
