@@ -204,7 +204,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (retErr
 		return err
 	}
 	binary := filepath.Join(tmp, "agr-candidate")
-	build := archiveBuild(ctx, tmp, "-o", binary, "./cmd/agr")
+	build := candidateBuild(ctx, tmp, binary)
 	build.Stderr = diagnostics
 	if build.Run() != nil {
 		return fmt.Errorf("candidate CLI build failed")
@@ -277,9 +277,14 @@ func candidateChannel(ctx context.Context, binary string, env []string) (string,
 	return channel, nil
 }
 
+func candidateBuild(ctx context.Context, dir, binary string) *exec.Cmd {
+	// Only the candidate digest must be independent of the extraction path.
+	// The worker uses runtime.Caller to locate contracts inside its archive.
+	return archiveBuild(ctx, dir, "-trimpath", "-o", binary, "./cmd/agr")
+}
+
 func archiveBuild(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	// Keep the random extraction directory out of the binary and its digest.
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-mod=readonly")
 	build.Args = append(build.Args, args...)
 	build.Dir = dir
 	build.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")

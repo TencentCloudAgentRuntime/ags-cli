@@ -33,13 +33,20 @@ func TestArchivedRunnerUsesCommittedScenarios(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
+	// The archived worker reads the Registry contract relative to its compiled
+	// source path. Keep the canonical contract and isolate coverage to v1.
+	const api = "api/ags/v20250920/"
+	for _, name := range []string{"go.mod", "go.sum", api + "api.json", api + "mapping.yaml", api + "help.json"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		write(name, string(data))
 	}
+	for _, name := range []string{"api", "mapping", "help"} {
+		write(api+name+".patch.json", "[]")
+	}
+	write(api+"e2e-coverage.yaml", "version: 1\ncoverage: []\n")
 	write("cmd/agr/main.go", `package main
 import "fmt"
 func main() { fmt.Print("{\"Meta\":{\"Channel\":\"preview\"}}") }
@@ -48,10 +55,17 @@ func main() { fmt.Print("{\"Meta\":{\"Channel\":\"preview\"}}") }
 	write("api/ags/v1/api.patch.json", `[{"op":"add","path":"/objects/Req/type","value":"object"}]`)
 	write("api/ags/v1/e2e-coverage.yaml", "version: 1\ncoverage:\n  - entry: /objects/Req/type\n    scenario: fixture\n    assertions: [behavior]\n")
 	registry := `package patchscenarios
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
+import (
+ "fmt"
+ "os"
+ "github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
+)
 var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, Run: func(s *patchtest.Session) error {
  s.NoResources()
  if _, err := s.CLI(s.Context); err != nil { return err }
+ if err := validateRegistryResponse("registry create", map[string]any{
+  "RegistryId": "fixture", "Registry": map[string]any{"RegistryId": "fixture"},
+ }); err != nil { fmt.Fprintln(os.Stderr, err); return err }
  return s.Assert("behavior", true)
 }}}
 `
@@ -85,7 +99,7 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "agr-candidate")
-			if out, err := archiveBuild(t.Context(), dir, "-o", binary, "./cmd/agr").CombinedOutput(); err != nil {
+			if out, err := candidateBuild(t.Context(), dir, binary).CombinedOutput(); err != nil {
 				t.Fatalf("build candidate: %v\n%s", err, out)
 			}
 			data, err := os.ReadFile(binary)
@@ -133,7 +147,7 @@ func init() { Registry["fixture"] = patchtest.Scenario{Assertions: []string{"beh
 		return report, err
 	}
 	if r, err := runBinary(launcher, headA); err != nil || r.Status != "pass" || r.Channel != "preview" || len(r.CandidateSHA256) != 64 {
-		t.Fatalf("ignored source contaminated archived runner: %+v %v", r, err)
+		t.Fatalf("archived worker failed Registry validation or ran ignored source: %+v %v\n%s", r, err, &diagnostics)
 	}
 	write("internal/patchscenarios/registry.go", strings.Replace(registry, `s.Assert("behavior", true)`, `s.Assert("behavior", false)`, 1))
 	command("git", "add", "internal/patchscenarios/registry.go")

@@ -38,7 +38,10 @@ strict command below against the real backend in an isolated test environment.
 Include the exact command (without credentials), current head/base
 SHAs, source tree, patch/plan digests, environment alias, timestamps, executed
 scenarios/assertions, pass/fail/skip counts and confirmed cleanup results.
-The archived worker and candidate CLI use ordinary Go builds. The runner sets
+The archived worker uses an ordinary Go build (`-buildvcs=false -mod=readonly`)
+so it can locate contracts in the extracted source. The candidate CLI uses a
+reproducible Go build (`-trimpath -buildvcs=false -mod=readonly`) to keep the
+extraction path out of its digest. The runner sets
 `AGR_UNSTABLE_PREVIEW=1` for the candidate. Reports record `channel` as `preview` and
 include `candidate_sha256` when a candidate is executed. Expect a preview
 warning and `Meta.Channel: "preview"` in JSON envelopes, one stderr notice
