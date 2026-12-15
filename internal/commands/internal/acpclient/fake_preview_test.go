@@ -1,35 +1,43 @@
 package acpclient
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeAgent implements the harness ACP Streamable HTTP transport on loopback:
 // initialize answers inline, other requests get 202 and their responses and
 // updates arrive on the connection or session SSE stream.
 type fakeAgent struct {
-	t          *testing.T
-	mu         sync.Mutex
-	streams    map[string]chan []byte
-	deleted    bool
-	tokens     []string
-	affinities []string
-	cancelled  bool
-	reply      string
-	block      chan struct{}
-	permission bool
-	status     int
+	t               *testing.T
+	mu              sync.Mutex
+	streams         map[string]chan []byte
+	deleted         bool
+	tokens          []string
+	affinities      []string
+	cancelled       bool
+	reply           string
+	block           chan struct{}
+	permission      bool
+	permissionReply chan error
+	status          int
 }
 
 const affinityHeader = "X-Tencent-Agr-Affinity-Id"
 
 func newFakeAgent(t *testing.T) *fakeAgent {
-	return &fakeAgent{t: t, streams: map[string]chan []byte{}, reply: "hello world"}
+	return &fakeAgent{
+		t:               t,
+		streams:         map[string]chan []byte{},
+		reply:           "hello world",
+		permissionReply: make(chan error, 1),
+	}
 }
 
 func (f *fakeAgent) stream(key string) chan []byte {
@@ -124,6 +132,14 @@ func (f *fakeAgent) handle(id json.RawMessage, method string, params map[string]
 			f.push(session, map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{
 				"sessionId": session, "toolCall": map[string]any{"toolCallId": "t1"}, "options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
 			}})
+			select {
+			case err := <-f.permissionReply:
+				if err != nil {
+					f.t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				f.t.Error("timed out waiting for permission reply for id=900")
+			}
 		}
 		f.push(session, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls", "kind": "execute", "status": "in_progress"}}})
 		f.push(session, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}}})
@@ -151,9 +167,20 @@ func (f *fakeAgent) handle(id json.RawMessage, method string, params map[string]
 				Outcome string `json:"outcome"`
 			} `json:"outcome"`
 		}
-		_ = json.Unmarshal(result, &outcome)
-		if outcome.Outcome.Outcome != "cancelled" {
-			f.t.Errorf("permission outcome = %q, want cancelled", outcome.Outcome.Outcome)
+		var err error
+		if string(bytes.TrimSpace(id)) != "900" {
+			err = fmt.Errorf("permission reply id = %s, want 900", string(bytes.TrimSpace(id)))
+		} else if decodeErr := json.Unmarshal(result, &outcome); decodeErr != nil {
+			err = fmt.Errorf("decode permission reply: %w", decodeErr)
+		} else if outcome.Outcome.Outcome != "cancelled" {
+			err = fmt.Errorf("permission outcome = %q, want cancelled", outcome.Outcome.Outcome)
+		}
+		select {
+		case f.permissionReply <- err:
+		default:
+			if err != nil {
+				f.t.Error(err)
+			}
 		}
 	}
 }

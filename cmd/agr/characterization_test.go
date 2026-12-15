@@ -895,8 +895,19 @@ func commandHelp(t *testing.T, cmd *cobra.Command) string {
 }
 
 func TestCharacterization_LeafHelpIncludesGroupedExamples(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_LeafHelpIncludesGroupedExamples)
+}
+
+func testCharacterization_LeafHelpIncludesGroupedExamples(t *testing.T) {
 	root := contractRoot()
-	for _, commandID := range leafCommandIDs(root) {
+	leaves := leafCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness.web", "model-provider.list", "volume.list"} {
+		if slices.Contains(leaves, previewID) != wantPreview {
+			t.Fatalf("leafCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, commandID := range leaves {
 		cmd, ok := findCobraCommand(root, commandID)
 		if !ok {
 			t.Fatalf("command %s not found", commandID)
