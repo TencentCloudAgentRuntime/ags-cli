@@ -83,6 +83,9 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	if !official {
 		contract = apimeta.WorkflowSpec()
 	}
+	if request == nil {
+		request = map[string]any{}
+	}
 	if err := contract.ValidateRequest(action, request); err != nil {
 		hint := "Use agr schema for the active channel's fields."
 		return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.ActiveChannel(), err), hint)

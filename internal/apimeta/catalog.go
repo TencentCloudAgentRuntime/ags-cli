@@ -7,7 +7,6 @@ import (
 	"iter"
 	"slices"
 	"sync/atomic"
-	"testing"
 )
 
 type CatalogAction struct {
@@ -50,7 +49,10 @@ func ActiveChannel() Channel {
 func SetActiveChannel(ch Channel) { previewActive.Store(ch == Preview) }
 
 // UseChannel temporarily changes the process channel for a non-parallel test.
-func UseChannel(t testing.TB, ch Channel) {
+func UseChannel(t interface {
+	Helper()
+	Cleanup(func())
+}, ch Channel) {
 	t.Helper()
 	prev := ActiveChannel()
 	SetActiveChannel(ch)

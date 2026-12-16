@@ -47,7 +47,7 @@ func obsoleteOutputs(expected map[string][]byte) ([]string, error) {
 			if !bytes.Contains(data, []byte(generatedMarker)) {
 				return fmt.Errorf("refusing to manage unmarked file %s", path)
 			}
-			if _, ok := expected[path]; !ok {
+			if _, ok := expected[filepath.ToSlash(path)]; !ok {
 				obsolete = append(obsolete, path)
 			}
 			return nil

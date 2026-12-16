@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
@@ -33,7 +32,7 @@ type SuiteState struct {
 }
 
 // RunSpecs wires Gomega into Ginkgo and runs the named suite.
-func RunSpecs(t *testing.T, description string) {
+func RunSpecs(t ginkgo.GinkgoTestingT, description string) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
 	ginkgo.RunSpecs(t, description)
 }

@@ -34,6 +34,22 @@ func TestMappedCallPreservesClassifiedCauseAndContext(t *testing.T) {
 	}
 }
 
+func TestSDKCallSendsEmptyObjectForNilRequest(t *testing.T) {
+	config.SetSecretID("fake")
+	config.SetSecretKey("fake")
+	var sent string
+	sdk := &SDK{RawSender: func(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+		sent = string(body)
+		return []byte(`{"Response":{"InstanceSet":[]}}`), nil
+	}}
+	if _, err := sdk.Call(t.Context(), "DescribeSandboxInstanceList", nil); err != nil {
+		t.Fatal(err)
+	}
+	if sent != "{}" {
+		t.Fatalf("sent %q, want {}", sent)
+	}
+}
+
 func TestUnsignedRequestAndResponse(t *testing.T) {
 	config.SetSecretID("fake")
 	config.SetSecretKey("fake")

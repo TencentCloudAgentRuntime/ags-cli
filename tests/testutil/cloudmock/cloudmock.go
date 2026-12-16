@@ -7,17 +7,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 )
+
+type testContext interface {
+	Helper()
+	Cleanup(func())
+	Errorf(string, ...any)
+}
 
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // Install replaces the transport only for the lifetime of the test.
-func Install(t *testing.T, respond func(string, map[string]any) (map[string]any, error)) {
+func Install(t testContext, respond func(string, map[string]any) (map[string]any, error)) {
 	t.Helper()
 	previous := http.DefaultTransport
 	id, key := config.GetSecretID(), config.GetSecretKey()
@@ -51,7 +56,7 @@ func Install(t *testing.T, respond func(string, map[string]any) (map[string]any,
 
 type OverlayCalls struct{ Starts, Stops int }
 
-func Overlay(t *testing.T, id string) *OverlayCalls {
+func Overlay(t testContext, id string) *OverlayCalls {
 	t.Helper()
 	calls := &OverlayCalls{}
 	Install(t, func(action string, request map[string]any) (map[string]any, error) {

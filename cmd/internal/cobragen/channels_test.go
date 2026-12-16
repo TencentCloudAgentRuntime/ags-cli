@@ -80,6 +80,27 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 	}
 }
 
+func TestObsoleteOutputsMatchesNativePathsToSlashKeys(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const key = "internal/apimeta/generated_model.go"
+	// WalkDir returns backslashes on Windows, but renderTables always uses slashes.
+	path := filepath.FromSlash(key)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(generatedMarker)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	obsolete, err := obsoleteOutputs(map[string][]byte{key: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obsolete) != 0 {
+		t.Fatalf("expected generated file marked obsolete: %v", obsolete)
+	}
+}
+
 func TestGeneratorNeverDeletesUnmarkedFile(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.MkdirAll("internal/commands/fixture", 0755); err != nil {

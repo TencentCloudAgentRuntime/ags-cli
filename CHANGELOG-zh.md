@@ -5,6 +5,9 @@
 ## Unreleased
 
 ### 破坏性变更
+- 已移除 `-tags=preview` 构建开关。Go 会静默忽略未知的构建标签。
+  即使是 `vX.Y.Z-preview.N` 预发布版二进制文件也默认使用 `stable` 模式，
+  只有设置 `AGR_UNSTABLE_PREVIEW=1` 才会启用预览模式。
 - 统一的签名 JSON 传输现在会原样发送可选请求字段中显式传入的 `null`，例如两个渠道的
   `UpdateSandboxInstance.Metadata` 和 `ModifyDeployment.Tags`。
   旧版强类型 SDK 会省略值为 `null` 的字段。显式传入的空数组（`[]`）仍会原样发送。
@@ -19,8 +22,6 @@
   不提供稳定性 SLA。文本模式向 stderr 输出一次提示（补全除外），JSON 输出包含
   `Meta.Channel` 和警告且不额外打印文本提示，控制面 User-Agent 统一标识为
   `agr-cli/<version>` 并在预览模式下追加 `(preview)` 后缀。
-  移除 `-tags=preview` 构建开关。`vX.Y.Z-preview.N` 标签仍发布为 GitHub 预发布版，
-  提供相同的统一二进制文件，默认也使用 stable 模式。
 
 ### Bug 修复
 - stable 和 preview 的所有控制面调用统一使用签名 JSON 传输，移除对

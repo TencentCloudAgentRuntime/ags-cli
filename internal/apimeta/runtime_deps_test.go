@@ -19,6 +19,7 @@ const (
 )
 
 var runtimeForbidden = []string{
+	"testing",
 	cloudSDK + "/ags",
 	agentSDK + "/sandbox/core",
 	agentSDK + "/sandbox/code",

@@ -190,9 +190,9 @@ omit HTTP request details. The SDK preserves `InitializationError` so
 for every action in the active and workflow catalogs. Transport tests also
 cover service errors, cancellation and missing credentials. In
 `internal/apimeta/runtime_deps_test.go`, `TestCLIBinaryStaysLean` checks
-`go list -deps` against `runtimeForbidden` for every release target in stable
-and preview. This keeps the typed AGS SDK and the sandbox core and code
-packages out of the CLI binary.
+`go list -deps` against `runtimeForbidden` for the single CLI binary shipped
+for each release target. Stable and preview share this binary, which excludes
+`testing`, the typed AGS SDK and the sandbox core and code packages.
 
 HTTP proxy business responses (4xx) use `[HTTP]` only in verbose mode; 5xx always
 use `[ERROR]`. Both retain
