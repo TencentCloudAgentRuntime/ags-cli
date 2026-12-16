@@ -641,7 +641,7 @@ var previewCatalog = Catalog{
 		&sharedBinding[12],
 		&sharedBinding[13],
 		{ID: "harness.create", Action: "CreateHarness", Use: "create", Short: "Create a harness and publish revision 1",
-			Long: "Create a harness from the shortcut flags or a complete --request body. Managed harnesses run in VPC mode only: --role-arn, --subnet-id and --security-group-id are required and cannot be changed after create. The service saves the draft, creates revision 1, and starts publishing it asynchronously: it creates a Sandbox Tool and then a Deployment.\n\nWithout --wait the command returns after the request is accepted. With --wait it polls revision 1 until PUBLISHED or PUBLISH_FAILED. Timing out or pressing Ctrl+C stops only the local wait.\n\nCreate is not idempotent and the CLI never retries it. If the result is unknown after a timeout, check with 'agr harness list --name <name>' before running create again. Available in preview builds.",
+			Long: "Create a harness from the shortcut flags or a complete --request body. Managed harnesses run in VPC mode only: --role-arn, --subnet-id and --security-group-id are required and cannot be changed after create. The service saves the draft, creates revision 1, and starts publishing it asynchronously: it creates a Sandbox Tool and then a Deployment.\n\nWithout --wait the command returns after the request is accepted. With --wait it polls revision 1 until PUBLISHED or PUBLISH_FAILED. Timing out or pressing Ctrl+C stops only the local wait.\n\nCreate is not idempotent and the CLI never retries it. If the result is unknown after a timeout, check with 'agr harness list --name <name>' before running create again. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Minimal harness with one model:\n  agr harness create --name my-agent --engine pi --engine-version 1.3.0 \\\n    --model mp-a1b2c3d4:hy3 \\\n    --role-arn qcs::cam::uin/100000000001:roleName/AgentRole \\\n    --subnet-id subnet-a1b2c3d4 --security-group-id sg-a1b2c3d4 --wait -o text",
 				"Example - Two providers with an explicit default model, a Skill and a prompt file:\n  agr harness create --name support-bot --engine pi --engine-version 1.3.0 \\\n    --model mp-a1b2c3d4:hy3 --model mp-e5f6g7h8:deepseek-v3 --default-model mp-e5f6g7h8:deepseek-v3 \\\n    --skill reg-0123abcd/rec-0123abcd/rv-0123abcd --system-prompt @prompt.md \\\n    --role-arn qcs::cam::uin/100000000001:roleName/AgentRole \\\n    --subnet-id subnet-a1b2c3d4 --security-group-id sg-a1b2c3d4 \\\n    --initialize-configuration @init.json --tags team=support",
@@ -688,7 +688,7 @@ var previewCatalog = Catalog{
 				"Tags",
 			}},
 		{ID: "harness.delete", Action: "DeleteHarness", Use: "delete <harness-id>", Short: "Delete a harness and its Deployment",
-			Long: "Delete a harness. The service deletes the managed Deployment and then removes the harness, its revisions, and references. The Sandbox Tool, model providers, session spaces, Registry assets, and credentials are kept; remove the Sandbox Tool with 'agr tool delete' if it is no longer needed.\n\nInteractive terminals ask for confirmation. Non-interactive callers must pass --yes. A DELETE_FAILED harness can be deleted again. Available in preview builds.",
+			Long: "Delete a harness. The service deletes the managed Deployment and then removes the harness, its revisions, and references. The Sandbox Tool, model providers, session spaces, Registry assets, and credentials are kept; remove the Sandbox Tool with 'agr tool delete' if it is no longer needed.\n\nInteractive terminals ask for confirmation. Non-interactive callers must pass --yes. A DELETE_FAILED harness can be deleted again. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Preview the deletion:\n  agr harness delete hns-a1b2c3d4 --dry-run",
 				"Example - Delete and wait until the harness is gone:\n  agr harness delete hns-a1b2c3d4 --yes --wait",
@@ -700,13 +700,13 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.engine.list", Action: "DescribeHarnessEngineList", Use: "list", Short: "List available Harness Engines and versions",
-			Long: "List the Harness Engine and version combinations offered in the current region. Use these values for --engine and --engine-version. Available in preview builds.",
+			Long: "List the Harness Engine and version combinations offered in the current region. Use these values for --engine and --engine-version. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Show available engines:\n  agr harness engine list -o text",
 				"Example - Read the versions of one engine:\n  agr harness engine list -o json --jq '.Data.HarnessEngineSet[] | select(.HarnessEngine==\"pi\") | .HarnessEngineVersion'",
 			}, Aliases: []string{"ls"}, Output: "DescribeHarnessEngineListResponse response."},
 		{ID: "harness.get", Action: "DescribeHarness", Use: "get <harness-id>", Short: "Describe a harness draft and its resources",
-			Long: "Show the editable draft configuration, status, and the Sandbox Tool and Deployment IDs of a harness. The draft may differ from the published revision; use 'agr harness status' to see what is live. Available in preview builds.",
+			Long: "Show the editable draft configuration, status, and the Sandbox Tool and Deployment IDs of a harness. The draft may differ from the published revision; use 'agr harness status' to see what is live. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Inspect a harness:\n  agr harness get hns-a1b2c3d4 -o text",
 				"Example - Read the Deployment ID for scripts:\n  agr harness get hns-a1b2c3d4 -o json --jq '.Data.Harness.ResourceInfo.DeploymentId'",
@@ -718,7 +718,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.list", Action: "DescribeHarnessList", Use: "list", Short: "List harnesses",
-			Long: "List harnesses in the current account and region with filter shortcuts or raw --filters. Results are sorted by ID in descending order. Available in preview builds.",
+			Long: "List harnesses in the current account and region with filter shortcuts or raw --filters. Results are sorted by ID in descending order. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - List harnesses:\n  agr harness list -o text",
 				"Example - Find harnesses by exact name:\n  agr harness list --name my-agent -o text",
@@ -744,7 +744,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.revision.create", Action: "CreateHarnessRevision", Use: "create <harness-id>", Short: "Freeze the harness draft as a new revision",
-			Long: "Create an immutable revision from the current harness draft. The revision pins the latest revision of each referenced model provider and starts as UNPUBLISHED. Use --publish to publish it in the same command; the two requests are not a transaction, so a publish failure still returns the new revision number. Available in preview builds.",
+			Long: "Create an immutable revision from the current harness draft. The revision pins the latest revision of each referenced model provider and starts as UNPUBLISHED. Use --publish to publish it in the same command; the two requests are not a transaction, so a publish failure still returns the new revision number. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Freeze and publish the draft:\n  agr harness revision create hns-a1b2c3d4 --publish --wait -o text",
 				"Example - Freeze with a name and publish later:\n  agr harness revision create hns-a1b2c3d4 --name release-candidate -o text\n  agr harness revision publish hns-a1b2c3d4 3 --wait",
@@ -759,7 +759,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.revision.get", Action: "DescribeHarnessRevision", Use: "get <harness-id> <revision>", Short: "Describe a harness revision",
-			Long: "Show the frozen configuration and publish status of one revision. StatusReason explains PUBLISH_FAILED. Available in preview builds.",
+			Long: "Show the frozen configuration and publish status of one revision. StatusReason explains PUBLISH_FAILED. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Inspect revision 2:\n  agr harness revision get hns-a1b2c3d4 2 -o text",
 				"Example - Read only the status:\n  agr harness revision get hns-a1b2c3d4 2 -o json --jq '.Data.HarnessRevision.Status'",
@@ -775,7 +775,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.revision.list", Action: "DescribeHarnessRevisionList", Use: "list <harness-id>", Short: "List harness revisions",
-			Long: "List retained revisions of a harness, newest first. The service keeps the latest 10 revisions plus PUBLISHED and PUBLISHING ones. Available in preview builds.",
+			Long: "List retained revisions of a harness, newest first. The service keeps the latest 10 revisions plus PUBLISHED and PUBLISHING ones. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Show revision history:\n  agr harness revision list hns-a1b2c3d4 -o text",
 				"Example - Find the live revision number:\n  agr harness revision list hns-a1b2c3d4 -o json --jq '.Data.HarnessRevisionSet[] | select(.Status==\"PUBLISHED\") | .Revision'",
@@ -793,7 +793,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.revision.publish", Action: "PublishHarnessRevision", Use: "publish <harness-id> <revision>", Short: "Publish a harness revision",
-			Long: "Publish a revision asynchronously. UNPUBLISHED, PUBLISH_FAILED and SUPERSEDED revisions can be published; republishing an earlier revision is how you roll back. For a PUBLISHING revision, --wait follows the ongoing publish; otherwise the command reports its current state. If the revision is already PUBLISHED, the command reports AlreadyPublished. Both cases skip the publish request.\n\nPublishing changes only instances created afterwards; existing instances and sessions keep their configuration. Available in preview builds.",
+			Long: "Publish a revision asynchronously. UNPUBLISHED, PUBLISH_FAILED and SUPERSEDED revisions can be published; republishing an earlier revision is how you roll back. For a PUBLISHING revision, --wait follows the ongoing publish; otherwise the command reports its current state. If the revision is already PUBLISHED, the command reports AlreadyPublished. Both cases skip the publish request.\n\nPublishing changes only instances created afterwards; existing instances and sessions keep their configuration. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Publish and wait for the outcome:\n  agr harness revision publish hns-a1b2c3d4 3 --wait -o text",
 				"Example - Roll back to revision 1:\n  agr harness revision publish hns-a1b2c3d4 1 --wait",
@@ -809,7 +809,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "harness.update", Action: "ModifyHarness", Use: "update <harness-id>", Short: "Update the harness draft",
-			Long: "Change the editable draft of a harness. Omitted flags keep their current values; array flags replace the whole list. The change is not live until you create and publish a revision: 'agr harness revision create <harness-id> --publish --wait'.\n\nInitialization settings and the role cannot be changed after create. Available in preview builds.",
+			Long: "Change the editable draft of a harness. Omitted flags keep their current values; array flags replace the whole list. The change is not live until you create and publish a revision: 'agr harness revision create <harness-id> --publish --wait'.\n\nInitialization settings and the role cannot be changed after create. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Change the system prompt, then publish:\n  agr harness update hns-a1b2c3d4 --system-prompt @prompt.md\n  agr harness revision create hns-a1b2c3d4 --publish --wait",
 				"Example - Switch the default model among selected models:\n  agr harness update hns-a1b2c3d4 --model mp-a1b2c3d4:hy3 --model mp-a1b2c3d4:hy3-lite --default-model mp-a1b2c3d4:hy3-lite",
@@ -1002,7 +1002,7 @@ var previewCatalog = Catalog{
 			}},
 		}},
 		{ID: "model-provider.create", Action: "CreateModelProvider", Use: "create", Short: "Create a model provider",
-			Long: "Create a model connection and register its models. Choose exactly one source: --base-url for an OpenAI-compatible service (with an optional SecretMultiUser credential), or --tokenhub-api-key-id for TokenHub. Creating a provider also creates revision 1. Create is not idempotent. Available in preview builds.",
+			Long: "Create a model connection and register its models. Choose exactly one source: --base-url for an OpenAI-compatible service (with an optional SecretMultiUser credential), or --tokenhub-api-key-id for TokenHub. Creating a provider also creates revision 1. Create is not idempotent. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - TokenHub source with one text model:\n  agr model-provider create --name my-models --tokenhub-api-key-id <api-key-id> --model hy3",
 				"Example - OpenAI-compatible source with a managed credential and a vision model:\n  agr model-provider create --name my-models --base-url https://llm.example.com/v1 \\\n    --credential-provider-id agc-a1b2c3d4 --credential-user-id model-user --credential-scope inference \\\n    --model deepseek-v3 --model qwen-vl:TEXT,IMAGE",
@@ -1013,7 +1013,7 @@ var previewCatalog = Catalog{
 				}},
 			}, Excluded: []string{"Source", "Models", "Tags"}},
 		{ID: "model-provider.delete", Action: "DeleteModelProvider", Use: "delete <model-provider-id>", Short: "Delete a model provider",
-			Long:     "Delete a model provider. Deletion fails with ResourceInUse while any harness draft or retained harness revision references it. Available in preview builds.",
+			Long:     "Delete a model provider. Deletion fails with ResourceInUse while any harness draft or retained harness revision references it. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Delete a provider:\n  agr model-provider delete mp-a1b2c3d4 --yes"}, Aliases: []string{"rm", "del"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
 			}, Output: "DeleteModelProviderResponse response.", Effects: []string{"delete:model-provider"}, Fields: []FieldSpec{
@@ -1022,7 +1022,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "model-provider.get", Action: "DescribeModelProvider", Use: "get <model-provider-id>", Short: "Describe a model provider",
-			Long:     "Show the current source, registered models and tags of a model provider. Secrets are never returned. Available in preview builds.",
+			Long:     "Show the current source, registered models and tags of a model provider. Secrets are never returned. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Inspect a provider:\n  agr model-provider get mp-a1b2c3d4 -o text"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
 			}, Output: "DescribeModelProviderResponse response.", Fields: []FieldSpec{
@@ -1031,7 +1031,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "model-provider.list", Action: "DescribeModelProviderList", Use: "list", Short: "List model providers",
-			Long: "List model providers in the current account and region with filter shortcuts or raw --filters. Available in preview builds.",
+			Long: "List model providers in the current account and region with filter shortcuts or raw --filters. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - List providers:\n  agr model-provider list -o text",
 				"Example - TokenHub providers only:\n  agr model-provider list --type TOKENHUB -o text",
@@ -1053,7 +1053,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "model-provider.revision.get", Action: "DescribeModelProviderRevision", Use: "get <model-provider-id> <revision>", Short: "Describe a model provider revision",
-			Long:     "Show the frozen source and models of one model provider revision. Available in preview builds.",
+			Long:     "Show the frozen source and models of one model provider revision. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Inspect revision 1:\n  agr model-provider revision get mp-a1b2c3d4 1 -o text"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
 				{Name: "revision", Description: "Revision number.", Required: true},
@@ -1066,7 +1066,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "model-provider.revision.list", Action: "DescribeModelProviderRevisionList", Use: "list <model-provider-id>", Short: "List model provider revisions",
-			Long:     "List retained revisions of a model provider, newest first. Available in preview builds.",
+			Long:     "List retained revisions of a model provider, newest first. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Show revision history:\n  agr model-provider revision list mp-a1b2c3d4 -o text"}, Aliases: []string{"ls"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
 			}, Output: "DescribeModelProviderRevisionListResponse response.", Fields: []FieldSpec{
@@ -1081,7 +1081,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "model-provider.update", Action: "ModifyModelProvider", Use: "update <model-provider-id>", Short: "Update a model provider",
-			Long: "Update the name, source or registered models of a model provider. Every configuration change creates a new revision; changing only tags does not. A new source replaces the old one completely, including its credential. --model or --models replaces the whole model list; removing a model still selected by a harness draft fails.\n\nHarnesses pick up the change only after 'agr harness revision create'. Available in preview builds.",
+			Long: "Update the name, source or registered models of a model provider. Every configuration change creates a new revision; changing only tags does not. A new source replaces the old one completely, including its credential. --model or --models replaces the whole model list; removing a model still selected by a harness draft fails.\n\nHarnesses pick up the change only after 'agr harness revision create'. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Register an additional model:\n  agr model-provider update mp-a1b2c3d4 --model hy3 --model hy3-lite",
 				"Example - Switch to another TokenHub API key:\n  agr model-provider update mp-a1b2c3d4 --tokenhub-api-key-id <api-key-id>",
@@ -1334,7 +1334,7 @@ var previewCatalog = Catalog{
 			}},
 		}},
 		{ID: "volume-template.create", Action: "CreateVolumeTemplate", Use: "create", Short: "Create a volume template",
-			Long:     "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview builds.",
+			Long:     "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Derive one COS prefix per session:\n  agr volume-template create --volume-template-name agent-session-workspace --access-mode ReadWriteMany --reclaim-policy Delete --storage-type Cos --storage-spec '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPathPattern\":\"sessions/${reuse_key}\"}}' --volume-name-pattern 'agent-workspace-${reuse_key}'"}, Output: "CreateVolumeTemplateResponse response.", Effects: []string{"create:volume-template"}, Fields: []FieldSpec{
 				{Name: "VolumeTemplateName", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "volume-template-name", Flag: "volume-template-name", Usage: "Volume template name, unique within the account. (required)", SchemaUsage: "Volume template name, unique within the account.", Type: "string"},
@@ -1372,7 +1372,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume-template.delete", Action: "DeleteVolumeTemplate", Use: "delete", Short: "Delete a volume template",
-			Long:     "Delete a volume template by ID or name. Deletion fails while active volumes still reference it. Available in preview builds.",
+			Long:     "Delete a volume template by ID or name. Deletion fails while active volumes still reference it. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Delete by name:\n  agr volume-template delete --volume-template-name agent-session-workspace"}, Aliases: []string{"rm", "del"}, Output: "DeleteVolumeTemplateResponse response.", Effects: []string{"delete:volume-template"}, Fields: []FieldSpec{
 				{Name: "VolumeTemplateId", Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "volume-template-id", Flag: "volume-template-id", Usage: "Volume template ID. Provide either this or --volume-template-name.", Type: "string"},
@@ -1382,7 +1382,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume-template.list", Action: "DescribeVolumeTemplateList", Use: "list", Short: "List volume templates",
-			Long: "List volume templates with exact ID/name filters, generic filters and pagination. Available in preview builds.",
+			Long: "List volume templates with exact ID/name filters, generic filters and pagination. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Look up specific templates:\n  agr volume-template list --volume-template-ids volt-a1b2c3d4",
 				"Example - Filter by status and tag:\n  agr volume-template list --filters '[{\"Name\":\"status\",\"Values\":[\"ACTIVE\"]},{\"Name\":\"tag-key\",\"Values\":[\"team\"]}]'",
@@ -1409,7 +1409,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume-template.update", Action: "UpdateVolumeTemplate", Use: "update", Short: "Update a volume template",
-			Long: "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview builds.",
+			Long: "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Replace the tag set:\n  agr volume-template update --volume-template-id volt-a1b2c3d4 --tags '[{\"Key\":\"team\",\"Value\":\"agents\"}]'",
 				"Example - Clear all tags:\n  agr volume-template update --volume-template-id volt-a1b2c3d4 --tags '[]'",
@@ -1428,7 +1428,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume.create", Action: "CreateVolume", Use: "create", Short: "Create a volume",
-			Long:     "Create a standalone sandbox volume bound to a concrete storage location. Available in preview builds.",
+			Long:     "Create a standalone sandbox volume bound to a concrete storage location. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Bind an existing COS bucket path:\n  agr volume create --volume-name agent-workspace --access-mode ReadWriteMany --storage-type Cos --storage '{\"Cos\":{\"Endpoint\":\"cos.ap-guangzhou.myqcloud.com\",\"BucketName\":\"agent-data-1250000000\",\"BucketPath\":\"workspaces/agent\"}}' --storage-role-arn qcs::cam::uin/100000000001:roleName/AGSCOSRole"}, Output: "CreateVolumeResponse response.", Effects: []string{"create:volume"}, Fields: []FieldSpec{
 				{Name: "VolumeName", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "volume-name", Flag: "volume-name", Usage: "Volume name, unique within the account. (required)", SchemaUsage: "Volume name, unique within the account.", Type: "string"},
@@ -1453,7 +1453,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume.delete", Action: "DeleteVolume", Use: "delete", Short: "Delete a volume",
-			Long:     "Delete a volume by ID or name. Deletion fails while the volume is still mounted. Available in preview builds.",
+			Long:     "Delete a volume by ID or name. Deletion fails while the volume is still mounted. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Delete by name:\n  agr volume delete --volume-name agent-workspace"}, Aliases: []string{"rm", "del"}, Output: "DeleteVolumeResponse response.", Effects: []string{"delete:volume"}, Fields: []FieldSpec{
 				{Name: "VolumeId", Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "volume-id", Flag: "volume-id", Usage: "Volume ID. Provide either this or --volume-name.", Type: "string"},
@@ -1463,7 +1463,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume.list", Action: "DescribeVolumeList", Use: "list", Short: "List volumes",
-			Long: "List volumes with exact ID/name filters, generic filters and pagination. Available in preview builds.",
+			Long: "List volumes with exact ID/name filters, generic filters and pagination. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Look up specific volumes:\n  agr volume list --volume-ids vol-a1b2c3d4 --volume-ids vol-e5f6g7h8",
 				"Example - Filter by status and tag:\n  agr volume list --filters '[{\"Name\":\"status\",\"Values\":[\"ACTIVE\"]},{\"Name\":\"tag-key\",\"Values\":[\"team\"]}]'",
@@ -1490,7 +1490,7 @@ var previewCatalog = Catalog{
 				}},
 			}},
 		{ID: "volume.update", Action: "UpdateVolume", Use: "update", Short: "Update a volume",
-			Long: "Update volume tags. Storage, access mode and name cannot be changed. Identify the volume by ID or name. Available in preview builds.",
+			Long: "Update volume tags. Storage, access mode and name cannot be changed. Identify the volume by ID or name. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
 				"Example - Replace the tag set:\n  agr volume update --volume-name agent-workspace --tags '[{\"Key\":\"team\",\"Value\":\"agents\"}]'",
 				"Example - Clear all tags:\n  agr volume update --volume-id vol-a1b2c3d4 --tags '[]'",

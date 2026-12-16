@@ -21,7 +21,7 @@ func acpDef() command.Def {
 		Use:   "acp <harness-id>",
 		Short: "Run a harness as a local stdio ACP agent",
 		Long: "Bridge newline-delimited ACP JSON-RPC on stdin/stdout to the remote harness, so any ACP client that launches agents as subprocesses (editors, acpx, SDKs) can use the managed harness. The bridge refreshes access tokens and keeps the affinity value for the whole process.\n\n" +
-			"stdout carries only ACP messages; diagnostics go to stderr. The process exits when stdin closes. Each process is one ACP connection; closing it does not cancel a running turn or delete history. Available in preview builds.",
+			"stdout carries only ACP messages; diagnostics go to stderr. The process exits when stdin closes. Each process is one ACP connection; closing it does not cancel a running turn or delete history. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 		Examples: []string{
 			"Example - One-shot prompt through acpx:\n  acpx --agent 'agr harness acp hns-a1b2c3d4' exec 'Summarize /workspace'",
 			"Example - Editor agent configuration (command and args):\n  command: agr\n  args: [\"harness\", \"acp\", \"hns-a1b2c3d4\"]",

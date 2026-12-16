@@ -26,7 +26,7 @@ func TestDetailsFollowsTheResponse(t *testing.T) {
 func testDetailsFollowsTheResponse(t *testing.T) {
 	if apimeta.ActiveChannel() != apimeta.Preview {
 		if Details(apivalue.Object{"AutoPause": false}, true) != nil {
-			t.Fatal("stable build must not render keepalive details")
+			t.Fatal("stable mode must not render keepalive details")
 		}
 		return
 	}
@@ -76,7 +76,7 @@ func TestHeadersAndValuesStayAligned(t *testing.T) {
 func testHeadersAndValuesStayAligned(t *testing.T) {
 	if apimeta.ActiveChannel() != apimeta.Preview {
 		if Headers(true) != nil || Values(apivalue.Object{}, true) != nil {
-			t.Fatal("stable build must not add columns")
+			t.Fatal("stable mode must not add columns")
 		}
 		return
 	}

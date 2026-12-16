@@ -4,7 +4,7 @@
     "path": "/commands/volume.create",
     "value": {
       "short": "Create a volume",
-      "long": "Create a standalone sandbox volume bound to a concrete storage location. Available in preview builds.",
+      "long": "Create a standalone sandbox volume bound to a concrete storage location. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeName": {
           "description": "Volume name, unique within the account.",
@@ -83,7 +83,7 @@
     "path": "/commands/volume.list",
     "value": {
       "short": "List volumes",
-      "long": "List volumes with exact ID/name filters, generic filters and pagination. Available in preview builds.",
+      "long": "List volumes with exact ID/name filters, generic filters and pagination. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeIds": {
           "description": "Volume IDs to match exactly. Repeat the flag to pass multiple values.",
@@ -143,7 +143,7 @@
     "path": "/commands/volume.update",
     "value": {
       "short": "Update a volume",
-      "long": "Update volume tags. Storage, access mode and name cannot be changed. Identify the volume by ID or name. Available in preview builds.",
+      "long": "Update volume tags. Storage, access mode and name cannot be changed. Identify the volume by ID or name. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeId": {
           "description": "Volume ID. Provide either this or --volume-name.",
@@ -186,7 +186,7 @@
     "path": "/commands/volume.delete",
     "value": {
       "short": "Delete a volume",
-      "long": "Delete a volume by ID or name. Deletion fails while the volume is still mounted. Available in preview builds.",
+      "long": "Delete a volume by ID or name. Deletion fails while the volume is still mounted. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeId": {
           "description": "Volume ID. Provide either this or --volume-name.",
@@ -215,7 +215,7 @@
     "path": "/commands/volume-template.create",
     "value": {
       "short": "Create a volume template",
-      "long": "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview builds.",
+      "long": "Create a volume template. Templates derive or reuse concrete volumes per reuse key instead of binding one fixed path. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeTemplateName": {
           "description": "Volume template name, unique within the account.",
@@ -318,7 +318,7 @@
     "path": "/commands/volume-template.list",
     "value": {
       "short": "List volume templates",
-      "long": "List volume templates with exact ID/name filters, generic filters and pagination. Available in preview builds.",
+      "long": "List volume templates with exact ID/name filters, generic filters and pagination. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeTemplateIds": {
           "description": "Volume template IDs to match exactly. Repeat the flag to pass multiple values.",
@@ -378,7 +378,7 @@
     "path": "/commands/volume-template.update",
     "value": {
       "short": "Update a volume template",
-      "long": "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview builds.",
+      "long": "Update volume template tags and default capacity. Storage spec, access mode and reclaim policy cannot be changed. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeTemplateId": {
           "description": "Volume template ID. Provide either this or --volume-template-name.",
@@ -429,7 +429,7 @@
     "path": "/commands/volume-template.delete",
     "value": {
       "short": "Delete a volume template",
-      "long": "Delete a volume template by ID or name. Deletion fails while active volumes still reference it. Available in preview builds.",
+      "long": "Delete a volume template by ID or name. Deletion fails while active volumes still reference it. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "fields": {
         "VolumeTemplateId": {
           "description": "Volume template ID. Provide either this or --volume-template-name.",
@@ -697,7 +697,7 @@
     "path": "/commands/harness.engine.list",
     "value": {
       "short": "List available Harness Engines and versions",
-      "long": "List the Harness Engine and version combinations offered in the current region. Use these values for --engine and --engine-version. Available in preview builds.",
+      "long": "List the Harness Engine and version combinations offered in the current region. Use these values for --engine and --engine-version. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Show available engines:\n  agr harness engine list -o text",
         "Example - Read the versions of one engine:\n  agr harness engine list -o json --jq '.Data.HarnessEngineSet[] | select(.HarnessEngine==\"pi\") | .HarnessEngineVersion'"
@@ -709,7 +709,7 @@
     "path": "/commands/harness.create",
     "value": {
       "short": "Create a harness and publish revision 1",
-      "long": "Create a harness from the shortcut flags or a complete --request body. Managed harnesses run in VPC mode only: --role-arn, --subnet-id and --security-group-id are required and cannot be changed after create. The service saves the draft, creates revision 1, and starts publishing it asynchronously: it creates a Sandbox Tool and then a Deployment.\n\nWithout --wait the command returns after the request is accepted. With --wait it polls revision 1 until PUBLISHED or PUBLISH_FAILED. Timing out or pressing Ctrl+C stops only the local wait.\n\nCreate is not idempotent and the CLI never retries it. If the result is unknown after a timeout, check with 'agr harness list --name <name>' before running create again. Available in preview builds.",
+      "long": "Create a harness from the shortcut flags or a complete --request body. Managed harnesses run in VPC mode only: --role-arn, --subnet-id and --security-group-id are required and cannot be changed after create. The service saves the draft, creates revision 1, and starts publishing it asynchronously: it creates a Sandbox Tool and then a Deployment.\n\nWithout --wait the command returns after the request is accepted. With --wait it polls revision 1 until PUBLISHED or PUBLISH_FAILED. Timing out or pressing Ctrl+C stops only the local wait.\n\nCreate is not idempotent and the CLI never retries it. If the result is unknown after a timeout, check with 'agr harness list --name <name>' before running create again. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "preserve_flag_order": true,
       "examples": [
         "Example - Minimal harness with one model:\n  agr harness create --name my-agent --engine pi --engine-version 1.3.0 \\\n    --model mp-a1b2c3d4:hy3 \\\n    --role-arn qcs::cam::uin/100000000001:roleName/AgentRole \\\n    --subnet-id subnet-a1b2c3d4 --security-group-id sg-a1b2c3d4 --wait -o text",
@@ -789,7 +789,7 @@
     "path": "/commands/harness.get",
     "value": {
       "short": "Describe a harness draft and its resources",
-      "long": "Show the editable draft configuration, status, and the Sandbox Tool and Deployment IDs of a harness. The draft may differ from the published revision; use 'agr harness status' to see what is live. Available in preview builds.",
+      "long": "Show the editable draft configuration, status, and the Sandbox Tool and Deployment IDs of a harness. The draft may differ from the published revision; use 'agr harness status' to see what is live. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Inspect a harness:\n  agr harness get hns-a1b2c3d4 -o text",
         "Example - Read the Deployment ID for scripts:\n  agr harness get hns-a1b2c3d4 -o json --jq '.Data.Harness.ResourceInfo.DeploymentId'"
@@ -801,7 +801,7 @@
     "path": "/commands/harness.list",
     "value": {
       "short": "List harnesses",
-      "long": "List harnesses in the current account and region with filter shortcuts or raw --filters. Results are sorted by ID in descending order. Available in preview builds.",
+      "long": "List harnesses in the current account and region with filter shortcuts or raw --filters. Results are sorted by ID in descending order. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - List harnesses:\n  agr harness list -o text",
         "Example - Find harnesses by exact name:\n  agr harness list --name my-agent -o text",
@@ -851,7 +851,7 @@
     "path": "/commands/harness.update",
     "value": {
       "short": "Update the harness draft",
-      "long": "Change the editable draft of a harness. Omitted flags keep their current values; array flags replace the whole list. The change is not live until you create and publish a revision: 'agr harness revision create <harness-id> --publish --wait'.\n\nInitialization settings and the role cannot be changed after create. Available in preview builds.",
+      "long": "Change the editable draft of a harness. Omitted flags keep their current values; array flags replace the whole list. The change is not live until you create and publish a revision: 'agr harness revision create <harness-id> --publish --wait'.\n\nInitialization settings and the role cannot be changed after create. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "preserve_flag_order": true,
       "examples": [
         "Example - Change the system prompt, then publish:\n  agr harness update hns-a1b2c3d4 --system-prompt @prompt.md\n  agr harness revision create hns-a1b2c3d4 --publish --wait",
@@ -916,7 +916,7 @@
     "path": "/commands/harness.delete",
     "value": {
       "short": "Delete a harness and its Deployment",
-      "long": "Delete a harness. The service deletes the managed Deployment and then removes the harness, its revisions, and references. The Sandbox Tool, model providers, session spaces, Registry assets, and credentials are kept; remove the Sandbox Tool with 'agr tool delete' if it is no longer needed.\n\nInteractive terminals ask for confirmation. Non-interactive callers must pass --yes. A DELETE_FAILED harness can be deleted again. Available in preview builds.",
+      "long": "Delete a harness. The service deletes the managed Deployment and then removes the harness, its revisions, and references. The Sandbox Tool, model providers, session spaces, Registry assets, and credentials are kept; remove the Sandbox Tool with 'agr tool delete' if it is no longer needed.\n\nInteractive terminals ask for confirmation. Non-interactive callers must pass --yes. A DELETE_FAILED harness can be deleted again. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Preview the deletion:\n  agr harness delete hns-a1b2c3d4 --dry-run",
         "Example - Delete and wait until the harness is gone:\n  agr harness delete hns-a1b2c3d4 --yes --wait"
@@ -928,7 +928,7 @@
     "path": "/commands/harness.revision.create",
     "value": {
       "short": "Freeze the harness draft as a new revision",
-      "long": "Create an immutable revision from the current harness draft. The revision pins the latest revision of each referenced model provider and starts as UNPUBLISHED. Use --publish to publish it in the same command; the two requests are not a transaction, so a publish failure still returns the new revision number. Available in preview builds.",
+      "long": "Create an immutable revision from the current harness draft. The revision pins the latest revision of each referenced model provider and starts as UNPUBLISHED. Use --publish to publish it in the same command; the two requests are not a transaction, so a publish failure still returns the new revision number. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Freeze and publish the draft:\n  agr harness revision create hns-a1b2c3d4 --publish --wait -o text",
         "Example - Freeze with a name and publish later:\n  agr harness revision create hns-a1b2c3d4 --name release-candidate -o text\n  agr harness revision publish hns-a1b2c3d4 3 --wait"
@@ -950,7 +950,7 @@
     "path": "/commands/harness.revision.get",
     "value": {
       "short": "Describe a harness revision",
-      "long": "Show the frozen configuration and publish status of one revision. StatusReason explains PUBLISH_FAILED. Available in preview builds.",
+      "long": "Show the frozen configuration and publish status of one revision. StatusReason explains PUBLISH_FAILED. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Inspect revision 2:\n  agr harness revision get hns-a1b2c3d4 2 -o text",
         "Example - Read only the status:\n  agr harness revision get hns-a1b2c3d4 2 -o json --jq '.Data.HarnessRevision.Status'"
@@ -962,7 +962,7 @@
     "path": "/commands/harness.revision.list",
     "value": {
       "short": "List harness revisions",
-      "long": "List retained revisions of a harness, newest first. The service keeps the latest 10 revisions plus PUBLISHED and PUBLISHING ones. Available in preview builds.",
+      "long": "List retained revisions of a harness, newest first. The service keeps the latest 10 revisions plus PUBLISHED and PUBLISHING ones. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Show revision history:\n  agr harness revision list hns-a1b2c3d4 -o text",
         "Example - Find the live revision number:\n  agr harness revision list hns-a1b2c3d4 -o json --jq '.Data.HarnessRevisionSet[] | select(.Status==\"PUBLISHED\") | .Revision'"
@@ -992,7 +992,7 @@
     "path": "/commands/harness.revision.publish",
     "value": {
       "short": "Publish a harness revision",
-      "long": "Publish a revision asynchronously. UNPUBLISHED, PUBLISH_FAILED and SUPERSEDED revisions can be published; republishing an earlier revision is how you roll back. For a PUBLISHING revision, --wait follows the ongoing publish; otherwise the command reports its current state. If the revision is already PUBLISHED, the command reports AlreadyPublished. Both cases skip the publish request.\n\nPublishing changes only instances created afterwards; existing instances and sessions keep their configuration. Available in preview builds.",
+      "long": "Publish a revision asynchronously. UNPUBLISHED, PUBLISH_FAILED and SUPERSEDED revisions can be published; republishing an earlier revision is how you roll back. For a PUBLISHING revision, --wait follows the ongoing publish; otherwise the command reports its current state. If the revision is already PUBLISHED, the command reports AlreadyPublished. Both cases skip the publish request.\n\nPublishing changes only instances created afterwards; existing instances and sessions keep their configuration. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Publish and wait for the outcome:\n  agr harness revision publish hns-a1b2c3d4 3 --wait -o text",
         "Example - Roll back to revision 1:\n  agr harness revision publish hns-a1b2c3d4 1 --wait"
@@ -1004,7 +1004,7 @@
     "path": "/commands/model-provider.create",
     "value": {
       "short": "Create a model provider",
-      "long": "Create a model connection and register its models. Choose exactly one source: --base-url for an OpenAI-compatible service (with an optional SecretMultiUser credential), or --tokenhub-api-key-id for TokenHub. Creating a provider also creates revision 1. Create is not idempotent. Available in preview builds.",
+      "long": "Create a model connection and register its models. Choose exactly one source: --base-url for an OpenAI-compatible service (with an optional SecretMultiUser credential), or --tokenhub-api-key-id for TokenHub. Creating a provider also creates revision 1. Create is not idempotent. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "preserve_flag_order": true,
       "examples": [
         "Example - TokenHub source with one text model:\n  agr model-provider create --name my-models --tokenhub-api-key-id <api-key-id> --model hy3",
@@ -1028,7 +1028,7 @@
     "path": "/commands/model-provider.get",
     "value": {
       "short": "Describe a model provider",
-      "long": "Show the current source, registered models and tags of a model provider. Secrets are never returned. Available in preview builds.",
+      "long": "Show the current source, registered models and tags of a model provider. Secrets are never returned. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Inspect a provider:\n  agr model-provider get mp-a1b2c3d4 -o text"
       ]
@@ -1039,7 +1039,7 @@
     "path": "/commands/model-provider.list",
     "value": {
       "short": "List model providers",
-      "long": "List model providers in the current account and region with filter shortcuts or raw --filters. Available in preview builds.",
+      "long": "List model providers in the current account and region with filter shortcuts or raw --filters. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - List providers:\n  agr model-provider list -o text",
         "Example - TokenHub providers only:\n  agr model-provider list --type TOKENHUB -o text"
@@ -1085,7 +1085,7 @@
     "path": "/commands/model-provider.update",
     "value": {
       "short": "Update a model provider",
-      "long": "Update the name, source or registered models of a model provider. Every configuration change creates a new revision; changing only tags does not. A new source replaces the old one completely, including its credential. --model or --models replaces the whole model list; removing a model still selected by a harness draft fails.\n\nHarnesses pick up the change only after 'agr harness revision create'. Available in preview builds.",
+      "long": "Update the name, source or registered models of a model provider. Every configuration change creates a new revision; changing only tags does not. A new source replaces the old one completely, including its credential. --model or --models replaces the whole model list; removing a model still selected by a harness draft fails.\n\nHarnesses pick up the change only after 'agr harness revision create'. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "preserve_flag_order": true,
       "examples": [
         "Example - Register an additional model:\n  agr model-provider update mp-a1b2c3d4 --model hy3 --model hy3-lite",
@@ -1108,7 +1108,7 @@
     "path": "/commands/model-provider.delete",
     "value": {
       "short": "Delete a model provider",
-      "long": "Delete a model provider. Deletion fails with ResourceInUse while any harness draft or retained harness revision references it. Available in preview builds.",
+      "long": "Delete a model provider. Deletion fails with ResourceInUse while any harness draft or retained harness revision references it. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Delete a provider:\n  agr model-provider delete mp-a1b2c3d4 --yes"
       ]
@@ -1119,7 +1119,7 @@
     "path": "/commands/model-provider.revision.get",
     "value": {
       "short": "Describe a model provider revision",
-      "long": "Show the frozen source and models of one model provider revision. Available in preview builds.",
+      "long": "Show the frozen source and models of one model provider revision. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Inspect revision 1:\n  agr model-provider revision get mp-a1b2c3d4 1 -o text"
       ]
@@ -1130,7 +1130,7 @@
     "path": "/commands/model-provider.revision.list",
     "value": {
       "short": "List model provider revisions",
-      "long": "List retained revisions of a model provider, newest first. Available in preview builds.",
+      "long": "List retained revisions of a model provider, newest first. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
       "examples": [
         "Example - Show revision history:\n  agr model-provider revision list mp-a1b2c3d4 -o text"
       ],

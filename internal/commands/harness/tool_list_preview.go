@@ -20,7 +20,7 @@ func toolListDef() command.Def {
 		Short: "List official MCP servers, Skills and Plugins for harnesses",
 		Long: "List the stable version of every tool in the tool market of the current region. Each row shows the reference to pass to harness create or update, whether an MCP server needs your own credential, and which engines a Plugin supports.\n\n" +
 			"--compatible-with <harness-id> (or --engine with --engine-version) checks compatibility. Plugins must declare the exact engine and version. MCP servers need a streamable-http remote with all required URL variables set. " +
-			"With --type plugin the incompatible Plugins are filtered out on the server. Available in preview builds.",
+			"With --type plugin the incompatible Plugins are filtered out on the server. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 		Examples: []string{
 			"Example - Browse every tool:\n  agr harness tool list -o text",
 			"Example - Search MCP servers:\n  agr harness tool list --type mcp --search github -o text",

@@ -476,7 +476,7 @@ func runForkResult(t *testing.T, cp *fakeForkControlPlane, req command.Request) 
 
 // previewSourceTool returns the same source as sourceTool plus the preview-only
 // configuration members, so the derived source-copy policy test covers them in
-// the preview build without changing the stable fixture.
+// preview mode without changing the stable fixture.
 func previewSourceTool(id string) map[string]any {
 	value := sourceTool(id)
 	value["KeepaliveConfiguration"] = map[string]any{"KeepaliveMode": "MIXED", "KeepaliveTimeout": "600s"}

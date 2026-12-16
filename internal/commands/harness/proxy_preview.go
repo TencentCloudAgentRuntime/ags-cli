@@ -35,7 +35,7 @@ func proxyWithRuntime(injected Runtime) command.Def {
 		Short: "Serve the harness ACP endpoint on a local address for testing",
 		Long: "Start a local HTTP proxy to the harness Deployment. The proxy adds and refreshes the access token and keeps the affinity value, so browsers, IDE plugins and ACP SDKs can connect to http://127.0.0.1:<port>/acp without credentials.\n\n" +
 			"The proxy runs until interrupted. With -o ndjson it prints one 'ready' event with the local URL, then stays running; agents can start it in the background and read the first line. Single-envelope -o json is not supported; use -o text or -o ndjson. Use --port 0 to pick a free port.\n\n" +
-			"Intended for local testing. To connect a client directly, use 'agr harness endpoint'. Available in preview builds.",
+			"Intended for local testing. To connect a client directly, use 'agr harness endpoint'. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 		Examples: []string{
 			"Example - Serve on port 8080:\n  agr harness proxy hns-a1b2c3d4",
 			"Example - Pick a free port and read the URL from the first NDJSON line:\n  agr harness proxy hns-a1b2c3d4 --port 0 -o ndjson",
