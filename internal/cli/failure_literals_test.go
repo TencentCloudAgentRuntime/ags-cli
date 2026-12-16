@@ -90,6 +90,8 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
 		concreteTypes:      map[types.Type]bool{},
 		instantiatedIfaces: map[*types.TypeName][]*types.Interface{},
+		instances:          map[types.Object][][]types.Type{},
+		genericUses:        map[types.Object][]genericUse{},
 		visited:            map[codeParam]bool{}, resolved: map[*types.Var]bool{},
 	}
 	for _, src := range allow {
@@ -122,6 +124,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 			a.indexFile(p.TypesInfo, file)
 		}
 	}
+	a.propagateInstances()
 	// Starting at the field itself discovers every constructor (including new
 	// ones), then follows only parameters that actually feed that field.
 	for _, expr := range a.sinks {
@@ -148,8 +151,9 @@ type codeParam struct {
 
 type funcUse struct {
 	codeExpr
-	parent ast.Node
-	offset int // explicit receiver in a method expression
+	followed map[int]bool // several implementations can reach the same interface call
+	parent   ast.Node
+	offset   int // explicit receiver in a method expression
 }
 
 type failureAudit struct {
@@ -160,6 +164,9 @@ type failureAudit struct {
 	files, ignored     []string
 	concreteTypes      map[types.Type]bool
 	instantiatedIfaces map[*types.TypeName][]*types.Interface
+	instances          map[types.Object][][]types.Type
+	genericUses        map[types.Object][]genericUse
+	pending            []genericUse
 	sinks              []codeExpr
 	writes             map[*types.Var][]codeExpr
 	unsafe             map[*types.Var]bool
@@ -235,41 +242,146 @@ func hasTypeParam(t types.Type) bool {
 	return found
 }
 
-// Instantiation drops function type parameters from the resulting signature.
-// Recover constraints such as E emitter[T] using the declaration's parameter
-// identities, since the constraint may use only a subset in a different order.
-func addInstanceConstraints(origin types.Object, inst types.Instance, add func(types.Type)) {
-	var params *types.TypeParamList
-	switch t := origin.Type().(type) {
-	case *types.Signature:
-		params = t.TypeParams()
-	case *types.Named:
-		params = t.TypeParams()
-	default:
-		return
-	}
-	if params.Len() != inst.TypeArgs.Len() {
-		return
-	}
-	bindings := make(map[types.Type]types.Type, params.Len())
-	for i := range params.Len() {
-		bindings[params.At(i)] = inst.TypeArgs.At(i)
-	}
-	for param := range params.TypeParams() {
-		named, ok := types.Unalias(param.Constraint()).(*types.Named)
-		if !ok || named.TypeArgs().Len() == 0 || !types.IsInterface(named) {
-			continue
+// Named types stop recursion at their type arguments. Interface methods omit
+// their implicit receiver, which points back to the containing interface.
+func substituteType(t types.Type, bindings map[*types.TypeParam]types.Type) types.Type {
+	sub := func(t types.Type) types.Type { return substituteType(t, bindings) }
+	switch x := types.Unalias(t).(type) {
+	case *types.TypeParam:
+		if bound := bindings[x]; bound != nil {
+			return bound
 		}
-		args := slices.Collect(named.TypeArgs().Types())
-		for i, arg := range args {
-			if bound, ok := bindings[types.Unalias(arg)]; ok {
-				args[i] = bound
+	case *types.Pointer:
+		return types.NewPointer(sub(x.Elem()))
+	case *types.Slice:
+		return types.NewSlice(sub(x.Elem()))
+	case *types.Array:
+		return types.NewArray(sub(x.Elem()), x.Len())
+	case *types.Map:
+		return types.NewMap(sub(x.Key()), sub(x.Elem()))
+	case *types.Chan:
+		return types.NewChan(x.Dir(), sub(x.Elem()))
+	case *types.Named:
+		if x.TypeArgs().Len() > 0 {
+			args := slices.Collect(x.TypeArgs().Types())
+			for i, arg := range args {
+				args[i] = sub(arg)
+			}
+			if inst, err := types.Instantiate(nil, x.Origin(), args, false); err == nil {
+				return inst
 			}
 		}
-		if constraint, err := types.Instantiate(nil, named.Origin(), args, false); err == nil {
-			add(constraint)
+	case *types.Tuple:
+		var vars []*types.Var
+		for v := range x.Variables() {
+			vars = append(vars, types.NewVar(v.Pos(), v.Pkg(), v.Name(), sub(v.Type())))
+		}
+		return types.NewTuple(vars...)
+	case *types.Signature:
+		return types.NewSignatureType(nil, nil, nil, sub(x.Params()).(*types.Tuple), sub(x.Results()).(*types.Tuple), x.Variadic())
+	case *types.Struct:
+		var fields []*types.Var
+		var tags []string
+		for i := range x.NumFields() {
+			f := x.Field(i)
+			fields = append(fields, types.NewField(f.Pos(), f.Pkg(), f.Name(), sub(f.Type()), f.Embedded()))
+			tags = append(tags, x.Tag(i))
+		}
+		return types.NewStruct(fields, tags)
+	case *types.Interface:
+		var methods []*types.Func
+		var embedded []types.Type
+		for m := range x.ExplicitMethods() {
+			methods = append(methods, types.NewFunc(m.Pos(), m.Pkg(), m.Name(), sub(m.Signature()).(*types.Signature)))
+		}
+		for e := range x.EmbeddedTypes() {
+			embedded = append(embedded, sub(e))
+		}
+		return types.NewInterfaceType(methods, embedded).Complete()
+	}
+	return types.Unalias(t)
+}
+
+// Methods declare fresh receiver parameters. Share instances by named type,
+// then bind arguments by position to the parameters of the particular method.
+func genericOwner(fn *types.Func) (types.Object, *types.TypeParamList) {
+	if fn == nil {
+		return nil, nil
+	}
+	sig := fn.Signature()
+	if sig.RecvTypeParams().Len() > 0 {
+		t := types.Unalias(sig.Recv().Type())
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		return t.(*types.Named).Origin().Obj(), sig.RecvTypeParams()
+	}
+	return fn, sig.TypeParams()
+}
+
+type genericUse struct {
+	params *types.TypeParamList
+	target types.Object
+	args   []types.Type
+}
+
+func typeBindings(params *types.TypeParamList, args []types.Type) map[*types.TypeParam]types.Type {
+	b := make(map[*types.TypeParam]types.Type, len(args))
+	for i, arg := range args {
+		b[params.At(i)] = arg
+	}
+	return b
+}
+
+func (a *failureAudit) recordInstance(target types.Object, args []types.Type) {
+	if len(args) == 0 || slices.ContainsFunc(args, hasTypeParam) {
+		return
+	}
+	for _, prev := range a.instances[target] {
+		if slices.EqualFunc(prev, args, types.Identical) {
+			return
 		}
 	}
+	a.instances[target] = append(a.instances[target], args)
+	a.pending = append(a.pending, genericUse{target: target, args: args})
+}
+
+// Process each distinct concrete instance once, including recursive calls.
+func (a *failureAudit) propagateInstances() {
+	for len(a.pending) > 0 {
+		inst := a.pending[0]
+		a.pending = a.pending[1:]
+		if name, ok := inst.target.(*types.TypeName); ok {
+			a.propagateTypeInstance(name, inst.args)
+		}
+		for _, use := range a.genericUses[inst.target] {
+			b := typeBindings(use.params, inst.args)
+			args := slices.Clone(use.args)
+			for i, arg := range args {
+				args[i] = substituteType(arg, b)
+			}
+			a.recordInstance(use.target, args)
+		}
+	}
+}
+
+// Resolve aliases to the named receiver that owns the methods. Keep concrete
+// interfaces for calls whose enclosing declaration has no known instances.
+func (a *failureAudit) propagateTypeInstance(name *types.TypeName, args []types.Type) {
+	if !name.IsAlias() && !types.IsInterface(name.Type()) {
+		return
+	}
+	t, err := types.Instantiate(nil, name.Type(), args, false)
+	if err != nil {
+		return
+	}
+	if name.IsAlias() {
+		if named, ok := types.Unalias(t).(*types.Named); ok {
+			a.recordInstance(named.Origin().Obj(), slices.Collect(named.TypeArgs().Types()))
+		}
+		return
+	}
+	a.instantiatedIfaces[name] = append(a.instantiatedIfaces[name], t.Underlying().(*types.Interface))
 }
 
 // A method can be promoted by a named wrapper or by an anonymous struct
@@ -290,22 +402,19 @@ func (a *failureAudit) collectDispatchTypes(pkg *packages.Package) {
 			a.concreteTypes[t] = true
 		case *types.Named:
 			add(t.Underlying())
-			if iface, ok := t.Underlying().(*types.Interface); !ok {
+			if !types.IsInterface(t) {
 				a.concreteTypes[t] = true
-			} else if t.TypeArgs().Len() > 0 {
-				origin := t.Origin().Obj()
-				a.instantiatedIfaces[origin] = append(a.instantiatedIfaces[origin], iface)
 			}
 			if t.TypeArgs().Len() > 0 {
+				a.recordInstance(t.Origin().Obj(), slices.Collect(t.TypeArgs().Types()))
 				for method := range t.Methods() {
 					add(method.Signature())
 				}
 			}
 		}
 	}
-	for id, inst := range pkg.TypesInfo.Instances {
+	for _, inst := range pkg.TypesInfo.Instances {
 		add(inst.Type)
-		addInstanceConstraints(pkg.TypesInfo.ObjectOf(id), inst, add)
 	}
 	scope := pkg.Types.Scope()
 	for _, name := range scope.Names() {
@@ -344,6 +453,24 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 			a.parameters(fn)
 			a.reference(fn, at(x), stack)
 		case *ast.Ident:
+			if inst, ok := info.Instances[x]; ok {
+				target := info.ObjectOf(x)
+				args := slices.Collect(inst.TypeArgs.Types())
+				owner, params := genericOwner(at(x).caller)
+				for _, parent := range slices.Backward(stack) {
+					if spec, ok := parent.(*ast.TypeSpec); ok && spec.TypeParams != nil {
+						name := info.Defs[spec.Name].(*types.TypeName)
+						owner = name
+						params = name.Type().(interface{ TypeParams() *types.TypeParamList }).TypeParams()
+						break
+					}
+				}
+				if params.Len() > 0 && slices.ContainsFunc(args, hasTypeParam) {
+					a.genericUses[owner] = append(a.genericUses[owner], genericUse{params, target, args})
+				} else {
+					a.recordInstance(target, args)
+				}
+			}
 			switch obj := info.Uses[x].(type) {
 			case *types.Func:
 				// Preserve interface type arguments, but bind concrete calls to their declarations.
@@ -462,16 +589,28 @@ func (a *failureAudit) reference(obj types.Object, e codeExpr, stack []ast.Node)
 				continue
 			}
 		}
-		a.uses[obj] = append(a.uses[obj], funcUse{e, n, offset})
+		a.uses[obj] = append(a.uses[obj], funcUse{codeExpr: e, parent: n, offset: offset})
 		return
 	}
 }
 
-func (a *failureAudit) implements(fn, method *types.Func, iface *types.Interface) bool {
+func (a *failureAudit) implements(fn, method *types.Func, u funcUse) bool {
+	recv := method.Signature().Recv().Type()
+	owner, params := genericOwner(u.caller)
 	var instances []*types.Interface
-	if named, ok := method.Signature().Recv().Type().(*types.Named); ok && named.TypeParams().Len() > 0 &&
-		(named.TypeArgs().Len() == 0 || hasTypeParam(named)) {
-		instances = a.instantiatedIfaces[named.Origin().Obj()]
+	if hasTypeParam(recv) {
+		ownerInsts := a.instances[owner]
+		// Only use global interface instances when the caller gives no concrete bindings.
+		if named, ok := types.Unalias(recv).(*types.Named); ok && len(ownerInsts) == 0 {
+			instances = a.instantiatedIfaces[named.Origin().Obj()]
+		}
+		for _, args := range ownerInsts {
+			concrete := substituteType(recv, typeBindings(params, args))
+			instances = append(instances, concrete.Underlying().(*types.Interface))
+		}
+	}
+	if len(instances) == 0 {
+		instances = append(instances, recv.Underlying().(*types.Interface))
 	}
 	matches := func(t types.Type) bool {
 		impl, _, _ := types.LookupFieldOrMethod(t, true, method.Pkg(), method.Name())
@@ -484,7 +623,7 @@ func (a *failureAudit) implements(fn, method *types.Func, iface *types.Interface
 		implements := func(candidate *types.Interface) bool {
 			return types.Implements(t, candidate) || types.Implements(ptr, candidate)
 		}
-		return implements(iface) || slices.ContainsFunc(instances, implements)
+		return slices.ContainsFunc(instances, implements)
 	}
 	if matches(fn.Signature().Recv().Type()) {
 		return true
@@ -505,43 +644,55 @@ func (a *failureAudit) follow(p codeParam) {
 	// An interface call selects a different *types.Func. Follow the matching
 	// interface slot for direct and promoted implementations.
 	if fn, ok := p.fn.(*types.Func); ok && fn.Signature().Recv() != nil {
-		for obj := range a.uses {
+		for obj, uses := range a.uses {
 			method, ok := obj.(*types.Func)
 			if !ok || method.Name() != fn.Name() || method.Signature().Recv() == nil {
 				continue
 			}
-			iface, ok := method.Signature().Recv().Type().Underlying().(*types.Interface)
-			if ok && a.implements(fn, method, iface) {
-				a.follow(codeParam{method, p.index})
+			if types.IsInterface(method.Signature().Recv().Type()) {
+				for i := range uses {
+					u := &uses[i]
+					if !u.followed[p.index] && a.implements(fn, method, *u) {
+						if u.followed == nil {
+							u.followed = make(map[int]bool)
+						}
+						u.followed[p.index] = true
+						a.followUse(p.index, *u)
+					}
+				}
 			}
 		}
 	}
 	for _, u := range a.uses[p.fn] {
-		i := p.index + u.offset
-		var alias ast.Expr
-		switch x := u.parent.(type) {
-		case *ast.CallExpr:
-			if x.Fun == u.Expr && i < len(x.Args) {
-				a.resolve(codeExpr{x.Args[i], u.info, u.caller})
-				continue
-			}
-		case *ast.AssignStmt:
-			if j := slices.Index(x.Rhs, u.Expr); j >= 0 && len(x.Lhs) == len(x.Rhs) {
-				alias = x.Lhs[j]
-			}
-		case *ast.ValueSpec:
-			if j := slices.Index(x.Values, u.Expr); j >= 0 && len(x.Names) == len(x.Values) {
-				alias = x.Names[j]
-			}
-		}
-		if id, ok := alias.(*ast.Ident); ok {
-			if v, ok := u.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] && len(a.writes[v]) == 1 {
-				a.follow(codeParam{v, i})
-				continue
-			}
-		}
-		a.reject(u)
+		a.followUse(p.index, u)
 	}
+}
+
+func (a *failureAudit) followUse(index int, u funcUse) {
+	i := index + u.offset
+	var alias ast.Expr
+	switch x := u.parent.(type) {
+	case *ast.CallExpr:
+		if x.Fun == u.Expr && i < len(x.Args) {
+			a.resolve(codeExpr{x.Args[i], u.info, u.caller})
+			return
+		}
+	case *ast.AssignStmt:
+		if j := slices.Index(x.Rhs, u.Expr); j >= 0 && len(x.Lhs) == len(x.Rhs) {
+			alias = x.Lhs[j]
+		}
+	case *ast.ValueSpec:
+		if j := slices.Index(x.Values, u.Expr); j >= 0 && len(x.Names) == len(x.Values) {
+			alias = x.Names[j]
+		}
+	}
+	if id, ok := alias.(*ast.Ident); ok {
+		if v, ok := u.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] && len(a.writes[v]) == 1 {
+			a.follow(codeParam{v, i})
+			return
+		}
+	}
+	a.reject(u)
 }
 
 func local(v *types.Var) bool { return v.Pkg() != nil && v.Parent() != v.Pkg().Scope() }
@@ -752,7 +903,47 @@ func TestFailureCodeAuditGenericInterfaces(t *testing.T) {
 	const concrete = `type impl struct{}
 func (impl) Emit(code string) error { return output.NewUsageError(code, "", "") }
 func (impl) Other(int) {}`
+	const sliceImpl = `type implSliceInt struct{}
+func (implSliceInt) Emit(code string) error { return output.NewUsageError(code, "", "") }
+func (implSliceInt) Other([]int) {}`
+	const service = sliceImpl + `
+type svcF[U any] struct{}
+func (svcF[U]) Run(e emitter[U]) error { return e.Emit(%q) }
+func probe() error { return g[int](implSliceInt{}) }
+`
 	for _, tc := range []struct{ code, declarations string }{
+		{"PR211_UNKNOWN_OWNER", concrete + `
+var _ emitter[int] = impl{}
+func run[T any](e emitter[T]) error { return e.Emit(%q) }`},
+		{"PR211_SERVICE_FIELD", service + `
+type holdF[T any] struct{ s svcF[[]T] }
+func g[T any](e emitter[[]T]) error { var o holdF[T]; return o.s.Run(e) }`},
+		{"PR211_SERVICE_PROMOTED", service + `
+type holdE[T any] struct{ svcF[[]T] }
+func g[T any](e emitter[[]T]) error { var o holdE[T]; return o.Run(e) }`},
+		{"PR211_SERVICE_ALIAS", service + `
+type aliasA[T any] = svcF[[]T]
+func g[T any](e emitter[[]T]) error { var a aliasA[T]; return a.Run(e) }`},
+		{"PR211_NESTED_CONSTRAINT", sliceImpl + `
+func run[T any, E emitter[[]T]](e E) error { return e.Emit(%q) }
+func probe() error { return run[int](implSliceInt{}) }`},
+		{"PR211_GENERIC_ASSERT", concrete + `
+func run[T any](v any) error { return v.(emitter[T]).Emit(%q) }
+func probe() error { return run[int](impl{}) }`},
+		{"PR211_CHAINED_GENERIC", sliceImpl + `
+func outer[T any](e emitter[[]T]) error { return inner[[]T](e) }
+func inner[U any](e emitter[U]) error { return e.Emit(%q) }
+func probe() error { return outer[int](implSliceInt{}) }`},
+		{"PR211_CHAINED_ASSERT", sliceImpl + `
+func outer[T any](v any) error { return inner[[]T](v) }
+func inner[U any](v any) error { return v.(emitter[U]).Emit(%q) }
+func probe() error { return outer[int](implSliceInt{}) }`},
+		{"PR211_METHOD_CLOSURE", concrete + `
+type svc[T any] struct{}
+func (*svc[U]) Run(v any) error {
+	return func() error { return v.(emitter[U]).Emit(%q) }()
+}
+func probe() error { return new(svc[int]).Run(impl{}) }`},
 		{"PR211_GENERIC_IFACE", concrete + `
 func probe() error { var e emitter[int] = impl{}; return e.Emit(%q) }`},
 		{"PR211_GENERIC_PROMOTED", `type base struct{}
@@ -816,6 +1007,8 @@ type implStr struct{}
 func (implStr) Emit(string) error { return nil }
 func (implStr) Other(string) {}
 var dynamicMsg string
+func run[T any](e emitter[T]) error { return e.Emit(dynamicMsg) }
+func genericProbe() error { return run[string](implStr{}) }
 func probe() error { var e emitter[string] = implStr{}; return e.Emit(dynamicMsg) }`
 	a := fixtureAudit(t, map[string]string{"sample.go": src})
 	if len(a.errors) != 0 {
