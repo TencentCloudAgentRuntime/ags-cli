@@ -26,7 +26,7 @@ type harnessRuntime struct {
 	instances                       map[string]bool
 }
 
-// These tests invoke a reviewed preview binary and create billable resources.
+// These tests invoke a reviewed binary in preview mode and create billable resources.
 // They are separate from the control-plane coverage scenario and require an
 // additional opt-in, so ordinary tests never start model turns or MCP calls.
 func newHarnessRuntime(t *testing.T, optIn string) *harnessRuntime {

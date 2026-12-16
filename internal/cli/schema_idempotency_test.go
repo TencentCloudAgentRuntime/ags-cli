@@ -8,9 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	toolcreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/create"
-	toolfork "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/fork"
-	toolget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/get"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -39,7 +37,7 @@ func TestRequestAcceptsClientToken(t *testing.T) {
 // commands: a ClientToken request derives client_token, a command without one
 // stays at none, and an explicit declaration wins over derivation.
 func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
-	forkDescriptor := toolfork.Module().Descriptor
+	forkDescriptor := registeredDef(t, "tool.fork")
 	if forkDescriptor.Spec.Idempotency != "" {
 		t.Fatalf("tool.fork must derive idempotency from its request contract, spec declares %q", forkDescriptor.Spec.Idempotency)
 	}
@@ -52,7 +50,7 @@ func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
 	})
 
 	t.Run("request without client token stays none", func(t *testing.T) {
-		registerTestSchemas(t, withoutClientToken(forkDescriptor), toolget.Module().Descriptor)
+		registerTestSchemas(t, withoutClientToken(forkDescriptor), registeredDef(t, "tool.get"))
 		requireIdempotency(t, "tool.fork", "none")
 		requireIdempotency(t, "tool.get", "none")
 		requireClientTokenHint(t, "tool.fork", true, false)
@@ -61,7 +59,7 @@ func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
 	t.Run("explicit idempotency wins over derivation", func(t *testing.T) {
 		// tool.create is a mapped API command whose request carries ClientToken,
 		// so it only stays at none when the declaration overrides derivation.
-		mapped := toolcreate.Module().Descriptor
+		mapped := registeredDef(t, "tool.create")
 		registerTestSchemas(t, mapped)
 		requireIdempotency(t, "tool.create", "client_token")
 
@@ -76,9 +74,9 @@ func TestIdempotencyFollowsDeclaredDescriptor(t *testing.T) {
 	})
 }
 
-func registerTestSchemas(t *testing.T, descriptors ...command.Descriptor) {
+func registerTestSchemas(t *testing.T, descriptors ...command.Def) {
 	t.Helper()
-	restore := cli.RegisterRegistrySchemaDescriptorsForTest(descriptors)
+	restore := cli.RegisterRegistrySchemaDefsForTest(descriptors)
 	t.Cleanup(restore)
 }
 
@@ -106,17 +104,30 @@ func requireClientTokenHint(t *testing.T, commandID string, retryable, want bool
 
 // withoutClientToken strips the ClientToken contract from a production
 // descriptor, which is the shape of a command that cannot dedupe retries.
-func withoutClientToken(desc command.Descriptor) command.Descriptor {
+func withoutClientToken(desc command.Def) command.Def {
 	desc.Spec.Flags = slices.DeleteFunc(slices.Clone(desc.Spec.Flags), func(flag command.FlagSpec) bool {
 		return flag.Name == "client-token"
 	})
-	api, ok := desc.API.(apicli.APIDescriptor)
-	if !ok {
+	if desc.API == nil {
 		panic("descriptor has no API metadata")
 	}
+	api := *desc.API
 	api.Fields = slices.DeleteFunc(slices.Clone(api.Fields), func(field apicli.FieldSpec) bool {
 		return field.Name == "ClientToken"
 	})
-	desc.API = api
+	desc.API = &api
 	return desc
+}
+
+func registeredDef(t *testing.T, id string) command.Def {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := registry.Lookup(id)
+	if !ok {
+		t.Fatalf("missing command %s", id)
+	}
+	return def
 }

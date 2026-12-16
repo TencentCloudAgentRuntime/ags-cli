@@ -16,8 +16,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/spf13/cobra"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestDebugLogProcess(t *testing.T) {
@@ -279,18 +281,11 @@ func TestDebugFlagAfterResolvingLeaf(t *testing.T) {
 func useTestSecrets(t *testing.T) {
 	t.Helper()
 	oldID, oldKey, oldToken := secretID, secretKey, tokenFlag
-	runtimeSecrets.Lock()
-	oldRuntime := runtimeSecrets.values
-	runtimeSecrets.values = nil
-	runtimeSecrets.Unlock()
 	t.Cleanup(func() {
 		secretID, secretKey, tokenFlag = oldID, oldKey, oldToken
-		runtimeSecrets.Lock()
-		runtimeSecrets.values = oldRuntime
-		runtimeSecrets.Unlock()
 	})
 	secretID, secretKey, tokenFlag = "test-access-id", "active-private/key", "test-session-token"
-	MaskSecret("runtime-access-token-value")
+	output.MaskSecret("runtime-access-token-value")
 }
 
 var testSecrets = []string{"test-access-id", "active-private/key", url.QueryEscape("active-private/key"), "test-session-token", "runtime-access-token-value"}
@@ -330,7 +325,7 @@ func TestDebugLogChunkingEquivalence(t *testing.T) {
 	selfOverlap, left, right := "ABCD1234567890ABCD", "cross-left-XYZW", "XYZW-cross-right"
 	secrets := []string{selfOverlap, left, right}
 	for _, secret := range secrets {
-		MaskSecret(secret)
+		output.MaskSecret(secret)
 	}
 	for _, tc := range []struct{ raw, want string }{
 		{selfOverlap + "\n", "[REDACTED]\n"},
@@ -383,12 +378,26 @@ func TestDebugLogChunkingEquivalence(t *testing.T) {
 	}
 }
 
+func TestDebugLogBytewiseUTF8AndSecret(t *testing.T) {
+	useTestSecrets(t)
+	for _, end := range []string{"", "\nnext\n"} {
+		raw := "长 test-session-token 末" + end
+		chunks := make([]string, len(raw))
+		for i := range len(raw) {
+			chunks[i] = raw[i : i+1]
+		}
+		if got := captureDebugLogChunks(t, chunks); got != "长 [REDACTED] 末"+end {
+			t.Fatalf("bytewise capture = %q", got)
+		}
+	}
+}
+
 func TestDebugLogKeepsLongLinesWhole(t *testing.T) {
 	useTestSecrets(t)
 	long := strings.Repeat("长", 50000) + " test-session-token " + strings.Repeat("x", 200000)
 	for _, raw := range []string{long + "\nnext\n", long} {
 		want := strings.Replace(raw, "test-session-token", "[REDACTED]", 1)
-		for _, size := range []int{1, 7, 4096, len(raw)} {
+		for _, size := range []int{4096, 32 << 10, 150010, len(raw)} {
 			var chunks []string
 			for remaining := raw; remaining != ""; {
 				n := min(size, len(remaining))

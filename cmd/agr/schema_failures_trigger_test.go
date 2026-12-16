@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"net/http"
 	"os"
@@ -20,28 +17,22 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+
 	"connectrpc.com/connect"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	providerget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/get"
-	deploymentproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/deployment/proxy"
-	identityget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/identity/get"
-	coderun "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/code/run"
-	instancecreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/create"
-	instancedebug "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/debug"
-	instancedelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/delete"
-	instanceget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/get"
-	instancelogin "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/login"
-	mobileconnect "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/connect"
-	mobiletunnel "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/mobile/tunnel"
-	instancepause "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance/pause"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 // Invariant A from issue #158: every failure code a command declares must be
@@ -56,11 +47,11 @@ import (
 //     flags. One lane case is generated per catalog command that matches the
 //     lane's precondition, so the sweep always tracks the registry.
 //   - The per-code trigger tables (stableFailureTriggers, and
-//     previewFailureTriggers from the preview build) cover codes that need a
+//     previewFailureTriggerTable in preview mode) cover codes that need a
 //     specific command, argument, local file state, or faked dependency.
 //
-// Every trigger asserts that the catalog command it names really declares the
-// code, and that running the trigger observes exactly that Failure.Code.
+// The ledger checks every (command, code) pair in both directions. Only
+// explicitly named runtime boundaries may lack a trigger in this suite.
 
 // failureTrigger exercises one declared failure code in-process against a real
 // command that declares it, returning the observed Failure.Code.
@@ -68,9 +59,6 @@ type failureTrigger struct {
 	command string
 	run     func(t *testing.T) string
 }
-
-// previewFailureTriggers is populated by init() in schema_failures_trigger_preview_test.go.
-var previewFailureTriggers = map[string]failureTrigger{}
 
 // ── helper process ────────────────────────────────────────────────────────
 
@@ -101,6 +89,7 @@ func isolatedSubprocessEnv(home string) []string {
 		"PATH=" + os.Getenv("PATH"),
 		"GORACE=atexit_sleep_ms=0",
 		"AGR_NON_INTERACTIVE=1",
+		testchannel.Env(),
 		"AGR_CLOUD_ENDPOINT=" + closedLoopbackEndpoint,
 	}
 }
@@ -113,8 +102,13 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	if os.Getenv(remoteCodeFailureFixtureEnv) == "1" {
 		installRemoteCodeFailureFixture(t)
 	}
+	// Custom transports bypass main, but still need the selected catalog.
+	if os.Getenv("AGR_UNSTABLE_PREVIEW") == "1" {
+		apimeta.UseChannel(t, apimeta.Preview)
+	}
+	attach := attachCommands
 	if fixture := os.Getenv(execFailureFixtureEnv); fixture != "" {
-		installExecFailureFixture(t, fixture)
+		attach = installExecFailureFixture(t, fixture)
 	}
 	separator := slices.Index(os.Args, "--")
 	if separator < 0 {
@@ -122,7 +116,6 @@ func TestDeclaredFailuresHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
-	attach := attachCommands
 	if os.Getenv(loginFailureFixtureEnv) == "1" {
 		attach = attachLoginFailureFixture
 	}
@@ -263,26 +256,13 @@ type failureCatalogCommand struct {
 	Failures []string `json:"Failures"`
 }
 
-var schemaCatalogOnce struct {
-	once struct {
-		commands []failureCatalogCommand
-		err      error
-	}
-}
-
-// loadFailureCatalog reads the whole command catalog from the attached root
-// command. The catalog is the single source of truth for which commands exist
-// and which failure codes they declare.
 func loadFailureCatalog(t *testing.T) []failureCatalogCommand {
 	t.Helper()
-	if schemaCatalogOnce.once.commands == nil && schemaCatalogOnce.once.err == nil {
-		out := runSchemaOnly(t)
-		schemaCatalogOnce.once.commands, schemaCatalogOnce.once.err = parseFailureCatalog(out)
+	commands, err := parseFailureCatalog(runSchemaOnly(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if schemaCatalogOnce.once.err != nil {
-		t.Fatalf("load schema catalog: %v", schemaCatalogOnce.once.err)
-	}
-	return schemaCatalogOnce.once.commands
+	return commands
 }
 
 // runSchemaOnly re-executes the CLI once to print `schema -o json`.
@@ -836,14 +816,10 @@ var requestPropertyValueOverrides = map[string]any{
 
 func ruleLaneKey(code, command string) string { return code + "/" + command }
 
-// TestDeclaredFailures is the only entry point for both invariants in this
-// file, so a single -run selector covers the whole surface and each invariant
-// runs exactly once. The subtests are unexported helpers on purpose: a
-// top-level TestDeclaredFailures* function would also match -run
-// TestDeclaredFailures and execute the whole sweep a second time.
+// TestDeclaredFailures triggers each channel's failures. TestFailureLedger
+// separately checks that all declared command/code pairs are accounted for.
 func TestDeclaredFailures(t *testing.T) {
-	t.Run("AreTriggerable", testDeclaredFailuresAreTriggerable)
-	t.Run("ExemptionsStayHonest", testDeclaredFailuresExemptionsStayHonest)
+	testchannel.Both(t, testDeclaredFailuresAreTriggerable)
 }
 
 func TestNestedMidPathHelp(t *testing.T) {
@@ -1318,24 +1294,13 @@ func TestCredentialEmptyFlagFailures(t *testing.T) {
 	}
 }
 
-// testDeclaredFailuresAreTriggerable proves every failure code the schema
-// declares is observable from a command that declares it.
+// testDeclaredFailuresAreTriggerable runs the ledger's rule and table cases.
 func testDeclaredFailuresAreTriggerable(t *testing.T) {
 	catalog := loadFailureCatalog(t)
-	declared := map[string][]string{}
-	for _, command := range catalog {
-		for _, code := range command.Failures {
-			declared[code] = append(declared[code], command.Name)
-		}
-	}
-	if len(declared) == 0 {
-		t.Fatal("schema catalog declares no failure codes")
-	}
-
-	ruleCovered := map[string]bool{}
 	for _, lane := range declaredFailuresRuleLanes() {
-		lane := lane
 		t.Run("rule/"+lane.code, func(t *testing.T) {
+			// Each rule uses isolated child processes and a read-only catalog.
+			t.Parallel()
 			cases := 0
 			for _, command := range catalog {
 				if !lane.applies(command) {
@@ -1350,12 +1315,7 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 					}
 					continue
 				}
-				want := lane.code
-				// A bulk handler may report credential failures in its result.
-				// Exercise it either way so an incorrect declaration is visible.
-				if lane.missingCredentials && !command.declares(lane.code) && command.declares("PARTIAL_DELETE_FAILED") {
-					want = "PARTIAL_DELETE_FAILED"
-				}
+				want := lane.expected(command)
 				if !command.declares(want) {
 					t.Errorf("%s (%s) does not declare %s; the lane precondition and the published schema disagree", command.Name, lane.label, lane.code)
 					if !lane.missingCredentials {
@@ -1395,53 +1355,15 @@ func testDeclaredFailuresAreTriggerable(t *testing.T) {
 				}
 			}
 			t.Logf("%s: %d command(s) triggered", lane.code, cases)
-			ruleCovered[lane.code] = true
 		})
 	}
 
-	triggers, conflicts := declaredFailureTriggers()
-	for _, code := range conflicts {
-		t.Errorf("previewFailureTriggers[%s] duplicates a stable trigger; pick a code the stable build does not cover", code)
-	}
-	usedExemptions := map[string]bool{}
-	for _, code := range sortedKeys(declared) {
-		code := code
-		t.Run("table/"+code, func(t *testing.T) {
-			trigger, ok := triggers[code]
-			if !ok {
-				if ruleCovered[code] {
-					return
-				}
-				if exemption, exempt := stableFailureExemptions[code]; exempt {
-					usedExemptions[code] = true
-					t.Logf("declared by %s; exempt: %s", strings.Join(declared[code], ", "), exemption.reason)
-					return
-				}
-				t.Fatalf("declared by %s but no in-process trigger is registered: add a rule lane, a stableFailureTriggers entry, or a reasoned stableFailureExemptions entry",
-					strings.Join(declared[code], ", "))
-			}
-			command, ok := findFailureCatalogCommand(catalog, trigger.command)
-			if !ok {
-				t.Fatalf("trigger command %q is not in the schema catalog", trigger.command)
-			}
-			if !command.declares(code) {
-				t.Fatalf("trigger command %q does not declare %s (declared by %s)", trigger.command, code, strings.Join(declared[code], ", "))
-			}
-			if got := trigger.run(t); got != code {
-				t.Fatalf("trigger for %s via %s observed %s", code, trigger.command, got)
+	for pair, run := range failureTriggers(t) {
+		t.Run("table/"+pair.command+"/"+pair.code, func(t *testing.T) {
+			if got := run(t); got != pair.code {
+				t.Fatalf("observed %s, want %s", got, pair.code)
 			}
 		})
-	}
-
-	for code, trigger := range triggers {
-		if _, ok := declared[code]; !ok {
-			t.Errorf("stableFailureTriggers[%s] (via %s) is stale: no command declares %s", code, trigger.command, code)
-		}
-	}
-	for code := range stableFailureExemptions {
-		if _, declaredNow := declared[code]; !declaredNow {
-			t.Errorf("stableFailureExemptions[%s] is stale: no command declares %s", code, code)
-		}
 	}
 }
 
@@ -1454,20 +1376,11 @@ func findFailureCatalogCommand(commands []failureCatalogCommand, name string) (f
 	return failureCatalogCommand{}, false
 }
 
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 // ── per-code trigger table ────────────────────────────────────────────────
 
 // stableFailureTriggers maps a declared failure code to a real command that
-// declares it and an in-process run that observes the code. Codes covered by
-// declaredFailuresRuleLanes must not be duplicated here.
+// declares it and a run that observes the code. Additional commands sharing
+// the same code are keyed by the full pair in failureTriggers.
 var stableFailureTriggers = map[string]failureTrigger{
 	// ── isolated CLI invocations ─────────────────────────────────────────
 	// Each entry re-executes the real command tree with fake cloud credentials
@@ -1637,16 +1550,16 @@ var stableFailureTriggers = map[string]failureTrigger{
 		// The deployment resolves but enables no affinity.
 		withFakeCloudCredentials(t)
 		cp := invariantDeploymentControlPlane{deployment: apivalue.Object{"DeploymentId": "dep-invariant"}}
-		return runModuleFailure(t, deploymentproxy.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "deployment.proxy"), command.Deps{Deployments: cp}, moduleCommandRequest("deployment.proxy", []string{"dep-invariant", "8080"}, map[string]command.FlagValue{
 			"address":     stringFlagValue("address", "127.0.0.1"),
 			"affinity-id": stringFlagValue("affinity-id", "affinity-invariant"),
 		}))
 	}},
 	"CLIENT_TOKEN_CONFLICT": {command: "instance.create", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) {
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) {
 			return nil, sdkerrors.NewTencentCloudSDKError("DuplicatedClientToken", "token reused", "req-invariant")
 		}}
-		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.create"), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
 	}},
@@ -1657,48 +1570,48 @@ var stableFailureTriggers = map[string]failureTrigger{
 			"ToolId":        "sdt-invariant",
 			"StorageMounts": []any{map[string]any{"Name": "invariant-other", "MountPath": "/envd"}},
 		}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
 	"DEBUG_ROLE_ARN_REQUIRED": {command: "instance.debug", run: func(t *testing.T) string {
 		cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "ToolName": "invariant-tool"}}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-id": stringFlagValue("tool-id", "sdt-invariant"),
 		}))
 	}},
 	"IDENTITY_NOT_FOUND": {command: "identity.get", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, identityget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("identity.get", []string{"wi-invariant"}, nil))
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
+		return runModuleFailure(t, registeredDef(t, "identity.get"), command.Deps{ControlPlane: cp}, moduleCommandRequest("identity.get", []string{"wi-invariant"}, nil))
 	}},
 	"INSTANCE_NOT_FOUND": {command: "instance.get", run: func(t *testing.T) string {
 		cp := invariantInstanceControlPlane{instance: func(context.Context, string) (apivalue.Object, error) {
 			return nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "resource not found: ins-invariant", "List resources to find an available ID.")
 		}}
-		return runModuleFailure(t, instanceget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "instance.get"), command.Deps{Instances: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
 	}},
 	"INTERNAL_ERROR": {command: "instance.create", run: func(t *testing.T) string {
 		// The control plane answers without an Instance object.
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, instancecreate.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
+		return runModuleFailure(t, registeredDef(t, "instance.create"), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.create", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-tool"),
 		}))
 	}},
 	"PARTIAL_DELETE_FAILED": {command: "instance.delete", run: func(t *testing.T) string {
 		cp := invariantDeleteControlPlane{deleteErr: errors.New("delete refused")}
-		return runModuleFailure(t, instancedelete.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
+		return runModuleFailure(t, registeredDef(t, "instance.delete"), command.Deps{InstanceDeletion: cp}, moduleCommandRequest("instance.delete", []string{"ins-invariant"}, nil))
 	}},
 	"PORT_IN_USE": {command: "instance.mobile.connect", run: func(t *testing.T) string {
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: syscall.EADDRINUSE})
 	}},
 	"PROVIDER_NOT_FOUND": {command: "credential.provider.get", run: func(t *testing.T) string {
-		cp := invariantCallControlPlane{call: func(string, map[string]any) (any, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, providerget.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("credential.provider.get", []string{"p-invariant"}, nil))
+		cp := invariantCallControlPlane{call: func(string, map[string]any) (apivalue.Object, error) { return map[string]any{}, nil }}
+		return runModuleFailure(t, registeredDef(t, "credential.provider.get"), command.Deps{ControlPlane: cp}, moduleCommandRequest("credential.provider.get", []string{"p-invariant"}, nil))
 	}},
 	"TOOL_NOT_FOUND": {command: "instance.debug", run: func(t *testing.T) string {
 		// The name lookup returns no matching tool.
-		cp := invariantDebugControlPlane{toolNameLookup: func() (any, error) { return map[string]any{}, nil }}
-		return runModuleFailure(t, instancedebug.Module(), command.Deps{ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		cp := invariantDebugControlPlane{toolNameLookup: func() (apivalue.Object, error) { return map[string]any{}, nil }}
+		return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
 			"tool-name": stringFlagValue("tool-name", "invariant-missing-tool"),
 		}))
 	}},
@@ -1711,342 +1624,21 @@ var stableFailureTriggers = map[string]failureTrigger{
 		return runConnectTunnelFailure(t, invariantTunnel{startErr: errors.New("tunnel exploded")})
 	}},
 	"WAIT_FAILED": {command: "instance.get", run: func(t *testing.T) string {
-		return runWaitFailure(t, instanceget.Module(), "instance.get", "FAILED")
+		return runWaitFailure(t, registeredDef(t, "instance.get"), "instance.get", "FAILED")
 	}},
 	"WAIT_PREEMPTED": {command: "instance.pause", run: func(t *testing.T) string {
-		return runWaitFailure(t, instancepause.Module(), "instance.pause", "STOPPED")
+		return runWaitFailure(t, registeredDef(t, "instance.pause"), "instance.pause", "STOPPED")
 	}},
-}
-
-// stableFailureExemptions documents declared codes that this file cannot
-// trigger in-process. Every entry must also carry a verifiable claim, checked in
-// TestDeclaredFailuresExemptionsStayHonest, so an exemption cannot silently
-// hide a code that lost its only emitter or gained an unreachable declaration.
-type failureExemption struct {
-	reason string
-	// emitters is the number of production emission sites the reason depends on.
-	emitters int
-}
-
-var stableFailureExemptions = map[string]failureExemption{
-	// Reachable in production, but only from the connect daemon parent, which
-	// spawns a real tunnel child process. TestDaemonFailureProcess in
-	// internal/commands/instance/mobile/connect asserts every one of them.
-	"TUNNEL_START_FAILED":   {reason: "emitted by the connect daemon parent when spawning the tunnel child", emitters: 3},
-	"TUNNEL_EXITED":         {reason: "emitted by the connect daemon parent when the tunnel child exits early", emitters: 1},
-	"TUNNEL_PROTOCOL_ERROR": {reason: "emitted by the connect daemon parent on a malformed readiness frame", emitters: 2},
-	"TUNNEL_READY_TIMEOUT":  {reason: "emitted by the connect daemon parent when tunnel readiness times out", emitters: 1},
-	// The poll timeout lives in internal/commands/internal/resourcewait, which
-	// cmd/agr cannot import (nested internal boundary). The internal command
-	// tests shorten it through resourcewait.OptionsKey.
-	"WAIT_TIMEOUT": {reason: "requires shortening the resourcewait poll timeout, unavailable from cmd/agr", emitters: 1},
-}
-
-// testDeclaredFailuresExemptionsStayHonest re-derives each exemption's claim
-// from the production sources. Every exemption must have a runtime emitter,
-// and a changed emitter count requires reviewing the trigger or exemption.
-func testDeclaredFailuresExemptionsStayHonest(t *testing.T) {
-	counts := countEmissionSites(t, loadProductionSources(t))
-	for code, exemption := range stableFailureExemptions {
-		if exemption.emitters <= 0 {
-			t.Errorf("stableFailureExemptions[%s] must have a runtime emitter", code)
-		}
-		got := counts[code]
-		if got != exemption.emitters {
-			t.Errorf("stableFailureExemptions[%s] claims %d emission site(s) (%s), found %d: %s",
-				code, exemption.emitters, exemption.reason, got, "fix the trigger or the exemption")
-		}
-	}
-}
-
-// loadProductionSources reads every production Go file in the module, keyed by
-// repo-relative path, so the exemption audit never depends on a hand list.
-func loadProductionSources(t *testing.T) map[string]string {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	sources := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			switch entry.Name() {
-			case ".git", "node_modules", "testdata":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		content, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		relative, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return relErr
-		}
-		sources[relative] = string(content)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk production sources: %v", err)
-	}
-	if len(sources) < 100 {
-		t.Fatalf("read only %d production sources", len(sources))
-	}
-	return sources
-}
-
-// countEmissionSites counts failure constructions, code assignments, and calls
-// that pass a code to an error constructor. The AST keeps declaration lists,
-// comments, and comparisons outside those positions.
-func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
-	t.Helper()
-	type packageKey struct{ dir, name string }
-	files := make(map[string]*ast.File, len(sources))
-	packageConsts := map[packageKey]map[string]*ast.ValueSpec{}
-	consts := map[*ast.ValueSpec][]ast.Expr{}
-	for path, content := range sources {
-		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		files[path] = file
-		collectEmissionConstValues(file, consts)
-		key := packageKey{filepath.Dir(path), file.Name.Name}
-		pkg := packageConsts[key]
-		if pkg == nil {
-			pkg = map[string]*ast.ValueSpec{}
-			packageConsts[key] = pkg
-		}
-		for name, object := range file.Scope.Objects {
-			if object.Kind == ast.Con {
-				pkg[name] = object.Decl.(*ast.ValueSpec)
-			}
-		}
-	}
-
-	counts := map[string]int{}
-	for path, file := range files {
-		dir := filepath.Dir(path)
-		pkg := packageConsts[packageKey{dir, file.Name.Name}]
-		outputName := ""
-		for _, imp := range file.Imports {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			if path == "github.com/TencentCloudAgentRuntime/ags-cli/internal/output" {
-				outputName = "output"
-				if imp.Name != nil {
-					outputName = imp.Name.Name
-				}
-				break
-			}
-		}
-		unqualifiedOutput := filepath.ToSlash(dir) == "internal/output" || outputName == "."
-		count := func(expr ast.Expr) {
-			if code := resolveEmissionCode(expr, consts, pkg); code != "" {
-				counts[code]++
-			}
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.CallExpr:
-				name := emissionOutputMember(node.Fun, outputName, unqualifiedOutput)
-				if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "daemonFailure" {
-					name = id.Name
-				}
-				switch name {
-				case "NewUsageError", "NewNotFoundError", "NewAuthError", "NewConflictError", "NewRemoteExecutionError", "daemonFailure":
-					if len(node.Args) > 0 {
-						count(node.Args[0])
-					}
-				}
-			case *ast.CompositeLit:
-				if emissionOutputMember(node.Type, outputName, unqualifiedOutput) != "Failure" {
-					break
-				}
-				for _, element := range node.Elts {
-					if field, ok := element.(*ast.KeyValueExpr); ok {
-						if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Code" {
-							count(field.Value)
-						}
-					}
-				}
-			case *ast.AssignStmt:
-				if node.Tok != token.ASSIGN || len(node.Lhs) != len(node.Rhs) {
-					break
-				}
-				for i, lhs := range node.Lhs {
-					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Code" {
-						count(node.Rhs[i])
-					}
-				}
-			}
-			return true
-		})
-	}
-	return counts
-}
-
-// emissionOutputMember recognizes qualified output members and members used
-// without a qualifier inside the output package.
-func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) string {
-	switch node := ast.Unparen(expr).(type) {
-	case *ast.SelectorExpr:
-		if qualifier, ok := node.X.(*ast.Ident); ok && qualifier.Obj == nil && qualifier.Name == outputName {
-			return node.Sel.Name
-		}
-	case *ast.Ident:
-		if unqualified {
-			return node.Name
-		}
-	}
-	return ""
-}
-
-// collectEmissionConstValues records explicit and inherited initializers for each
-// const spec. Identifier references are resolved to the declaring spec, so a
-// later local shadow cannot change an earlier alias's value.
-func collectEmissionConstValues(file *ast.File, values map[*ast.ValueSpec][]ast.Expr) {
-	ast.Inspect(file, func(node ast.Node) bool {
-		decl, ok := node.(*ast.GenDecl)
-		if !ok || decl.Tok != token.CONST {
-			return true
-		}
-		var initializers []ast.Expr
-		for _, spec := range decl.Specs {
-			value := spec.(*ast.ValueSpec)
-			if len(value.Values) > 0 {
-				initializers = value.Values
-			}
-			values[value] = initializers
-		}
-		return false
-	})
-}
-
-func resolveEmissionCode(expr ast.Expr, consts map[*ast.ValueSpec][]ast.Expr, packageConsts map[string]*ast.ValueSpec) string {
-	seen := map[*ast.Ident]bool{}
-	for {
-		switch value := ast.Unparen(expr).(type) {
-		case *ast.BasicLit:
-			if value.Kind == token.STRING {
-				code, _ := strconv.Unquote(value.Value)
-				return code
-			}
-		case *ast.Ident:
-			if seen[value] {
-				return ""
-			}
-			seen[value] = true
-			var spec *ast.ValueSpec
-			if value.Obj == nil {
-				spec = packageConsts[value.Name]
-			} else {
-				spec, _ = value.Obj.Decl.(*ast.ValueSpec)
-			}
-			expr = nil
-			for i, initializer := range consts[spec] {
-				if i < len(spec.Names) && spec.Names[i].Name == value.Name {
-					expr = initializer
-					break
-				}
-			}
-			continue
-		}
-		return ""
-	}
-}
-
-func TestStringConstAliasesGroupedConst(t *testing.T) {
-	const source = `package sample
-
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-
-const (
-	authCode = "AUTH_FAILED"
-)
-
-var failure = output.Failure{Code: authCode}
-`
-	counts := countEmissionSites(t, map[string]string{"sample.go": source})
-	if got := counts["AUTH_FAILED"]; got != 1 {
-		t.Fatalf("grouped const authCode produced %d emissions, want 1", got)
-	}
-}
-
-func TestCountEmissionSitesGroupedTransitiveConst(t *testing.T) {
-	const source = `package sample
-
-import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-
-const (
-	a = "AUTH_FAILED"
-	b = a
-)
-
-func emit() {
-	%s
-}
-`
-	for _, tc := range []struct {
-		name  string
-		body  string
-		count int
-	}{
-		{"failure literal", `_ = out.NewCLIError(&out.Failure{Code: b})`, 1},
-		{"field assignment", `var failure out.Failure; failure.Code = b`, 1},
-		{"error constructor", `_ = out.NewAuthError(b, "denied", "fix")`, 1},
-		{"declaration and comparison", `var failure out.Failure; _ = []string{b}; _ = failure.Code == b`, 0},
-		{"shadowed alias", `const b = "OTHER"; _ = out.Failure{Code: b}`, 0},
-		{"earlier alias", `const c = b; const b = "OTHER"; _ = out.Failure{Code: c}`, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
-			if got := counts["AUTH_FAILED"]; got != tc.count {
-				t.Fatalf("AUTH_FAILED emissions = %d, want %d", got, tc.count)
-			}
-		})
-	}
-	t.Run("cross-file package const", func(t *testing.T) {
-		counts := countEmissionSites(t, map[string]string{
-			"sample/codes.go": `package sample
-const a = "AUTH_FAILED"
-`,
-			"sample/aliases.go": `package sample
-const (
-	b = a
-	c
-)
-`,
-			"sample/emit.go": `package sample
-import out "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-func emit() {
-	const earlier = c
-	const c = "OTHER"
-	_ = out.NewAuthError(earlier, "denied", "fix")
-	_ = out.Failure{Code: c}
-}
-func emitLocalVariable() {
-	c := "RUNTIME_CODE"
-	_ = out.Failure{Code: c}
-}
-`,
-			"elsewhere/codes.go": `package sample
-const a = "WRONG_PACKAGE"
-`,
-		})
-		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || len(counts) != 2 {
-			t.Fatalf("emissions = %v, want one each for AUTH_FAILED and OTHER", counts)
-		}
-	})
 }
 
 // declaredFailureCLITrigger builds a table entry that runs one isolated CLI
 // invocation.
 func declaredFailureCLITrigger(command string, invocation cliInvocation) failureTrigger {
 	return failureTrigger{command: command, run: func(t *testing.T) string {
+		path := strings.Split(command, ".")
+		if len(invocation.args) < len(path) || !slices.Equal(invocation.args[:len(path)], path) {
+			t.Fatalf("%s trigger invokes %v", command, invocation.args)
+		}
 		return runObservedFailureCode(t, invocation)
 	}}
 }
@@ -2069,10 +1661,10 @@ func writeInvariantHomeFile(t *testing.T, home, relative, content string) {
 
 // invariantCallControlPlane serves the generated API commands.
 type invariantCallControlPlane struct {
-	call func(action string, request map[string]any) (any, error)
+	call func(action string, request map[string]any) (apivalue.Object, error)
 }
 
-func (c invariantCallControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (c invariantCallControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	return c.call(action, request)
 }
 
@@ -2099,15 +1691,14 @@ func (invariantDeploymentControlPlane) GetDeploymentToken(context.Context, strin
 const loginFailureFixtureEnv = "AGR_TEST_LOGIN_CONNECT_FAILURE"
 
 func attachLoginFailureFixture() error {
-	module := instancelogin.Module()
+	module := instance.LoginWithRuntime(instance.LoginDeps{
+		RequireTTY:  func() error { return nil },
+		Interactive: func() bool { return true },
+		NewSession:  func(string, string) instance.Session { return invariantSession{} },
+	})
 	build := module.Build
 	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		deps.ControlPlane = invariantLoginControlPlane{}
-		deps.DataPlane = instancelogin.RuntimeDeps{
-			RequireTTY:  func() error { return nil },
-			Interactive: func() bool { return true },
-			NewSession:  func(string, string) instancelogin.Session { return invariantSession{} },
-		}
+		deps.Instances = invariantLoginControlPlane{}
 		return build(deps)
 	}
 	registry := command.NewRegistry()
@@ -2148,7 +1739,7 @@ func (invariantSession) Connect(context.Context, string, string) (int, error) {
 // tool lookup and the tool-name search.
 type invariantDebugControlPlane struct {
 	tool           apivalue.Object
-	toolNameLookup func() (any, error)
+	toolNameLookup func() (apivalue.Object, error)
 }
 
 func (c invariantDebugControlPlane) GetTool(context.Context, string) (apivalue.Object, error) {
@@ -2162,7 +1753,7 @@ func (c invariantDebugControlPlane) GetInstance(context.Context, string) (apival
 func (invariantDebugControlPlane) DeleteTool(context.Context, string) error     { return nil }
 func (invariantDebugControlPlane) DeleteInstance(context.Context, string) error { return nil }
 
-func (c invariantDebugControlPlane) Call(_ context.Context, action string, _ map[string]any) (any, error) {
+func (c invariantDebugControlPlane) Call(_ context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	if action == "DescribeSandboxToolList" && c.toolNameLookup != nil {
 		return c.toolNameLookup()
 	}
@@ -2199,12 +1790,12 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 	t.Helper()
 	withFakeCloudCredentials(t)
 
-	tunnelRuntime, err := mobiletunnel.Module().Build(command.Deps{DataPlane: mobiletunnel.RuntimeDeps{
+	tunnelRuntime, err := instance.MobileTunnelWithRuntime(instance.MobileTunnelDeps{
 		ValidateConfig: func() error { return nil },
 		AcquireToken:   func(context.Context, string) (string, error) { return "invariant-token", nil },
-		NewTunnel:      func(adbtunnel.TunnelOptions) (mobiletunnel.Tunnel, error) { return tunnel, nil },
+		NewTunnel:      func(adbtunnel.TunnelOptions) (instance.Tunnel, error) { return tunnel, nil },
 		Wait:           func(context.Context) {},
-	}})
+	}).Build(command.Deps{})
 	if err != nil {
 		t.Fatalf("build tunnel module: %v", err)
 	}
@@ -2213,16 +1804,16 @@ func runConnectTunnelFailure(t *testing.T, tunnel invariantTunnel) string {
 		t.Fatal("invariant tunnel unexpectedly succeeded")
 	}
 
-	connectRuntime, err := mobileconnect.Module().Build(command.Deps{DataPlane: mobileconnect.RuntimeDeps{
+	connectRuntime, err := instance.MobileConnectWithRuntime(instance.MobileConnectDeps{
 		RequireADB:     func() (string, error) { return "invariant-adb", nil },
 		ValidateConfig: func() error { return nil },
-		NewStore:       func() (mobileconnect.Store, error) { return invariantTunnelStore{}, nil },
+		NewStore:       func() (instance.MobileConnectStore, error) { return invariantTunnelStore{}, nil },
 		DisconnectADB:  func(string, string) error { return nil },
-		StartTunnel: func(context.Context, string, int) (mobileconnect.TunnelReady, error) {
-			return mobileconnect.TunnelReady{}, tunnelErr
+		StartTunnel: func(context.Context, string, int) (instance.TunnelReady, error) {
+			return instance.TunnelReady{}, tunnelErr
 		},
 		ConnectADB: func(string, string, int, io.Writer) error { return nil },
-	}})
+	}).Build(command.Deps{})
 	if err != nil {
 		t.Fatalf("build connect module: %v", err)
 	}
@@ -2248,7 +1839,7 @@ func (invariantTunnelStore) Save(string, tunnelstore.TunnelEntry) error { return
 
 // runWaitFailure runs a --wait command whose first poll already observes a
 // terminal status, so no polling delay is incurred.
-func runWaitFailure(t *testing.T, module command.Module, commandID, status string) string {
+func runWaitFailure(t *testing.T, module command.Def, commandID, status string) string {
 	t.Helper()
 	withFakeCloudCredentials(t)
 	cp := invariantWaitControlPlane{status: status}
@@ -2257,7 +1848,7 @@ func runWaitFailure(t *testing.T, module command.Module, commandID, status strin
 	})
 	// Generated API commands read the positional from ArgValues, not Args.
 	req.ArgValues["instance-id"] = "ins-invariant"
-	return runModuleFailure(t, module, command.Deps{ControlPlane: cp}, req)
+	return runModuleFailure(t, module, command.Deps{ControlPlane: cp, Instances: cp}, req)
 }
 
 // runCodeRunFailure runs instance.code.run's real handler with the given flags
@@ -2267,7 +1858,7 @@ func runCodeRunFailure(t *testing.T, args []string, flags map[string]command.Fla
 	t.Helper()
 	withFakeCloudCredentials(t)
 	deps := command.Deps{Stdin: &emptyStdinReader{}}
-	return runModuleFailure(t, coderun.Module(), deps, moduleCommandRequest("instance.code.run", args, flags))
+	return runModuleFailure(t, registeredDef(t, "instance.code.run"), deps, moduleCommandRequest("instance.code.run", args, flags))
 }
 
 // emptyStdinReader reports no pending bytes, so commands that sniff stdin for
@@ -2281,7 +1872,7 @@ func (*emptyStdinReader) Len() int                 { return 0 }
 // poll with one fixed status.
 type invariantWaitControlPlane struct{ status string }
 
-func (c invariantWaitControlPlane) Call(context.Context, string, map[string]any) (any, error) {
+func (c invariantWaitControlPlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
 	return map[string]any{"InstanceId": "ins-invariant"}, nil
 }
 
@@ -2289,33 +1880,12 @@ func (c invariantWaitControlPlane) GetInstance(context.Context, string) (apivalu
 	return apivalue.Object{"InstanceId": "ins-invariant", "Status": c.status}, nil
 }
 
-// declaredFailureTriggers merges the stable table with the preview extension
-// hook. A code present in both is a conflict, not an override: the preview
-// table exists for codes the stable build cannot cover, so a duplicate means the
-// extension was pointed at the wrong code.
-func declaredFailureTriggers() (map[string]failureTrigger, []string) {
-	out := make(map[string]failureTrigger, len(stableFailureTriggers)+len(previewFailureTriggers))
-	for code, trigger := range stableFailureTriggers {
-		out[code] = trigger
-	}
-	var conflicts []string
-	for code, trigger := range previewFailureTriggers {
-		if _, exists := out[code]; exists {
-			conflicts = append(conflicts, code)
-			continue
-		}
-		out[code] = trigger
-	}
-	slices.Sort(conflicts)
-	return out, conflicts
-}
-
 // ── in-process module triggers ────────────────────────────────────────────
 
 // runModuleFailure builds a real command module with injected dependencies and
 // returns the Failure.Code the handler produces. Errors are classified with the
 // same helper cli.Wrap uses, so the observed code matches production.
-func runModuleFailure(t *testing.T, module command.Module, deps command.Deps, req command.Request) string {
+func runModuleFailure(t *testing.T, module command.Def, deps command.Deps, req command.Request) string {
 	t.Helper()
 	if deps.IO == nil {
 		deps.IO = &iostreams.IOStreams{In: strings.NewReader(""), Out: io.Discard, ErrOut: io.Discard}
@@ -2325,21 +1895,21 @@ func runModuleFailure(t *testing.T, module command.Module, deps command.Deps, re
 	}
 	runtime, err := module.Build(deps)
 	if err != nil {
-		t.Fatalf("%s: build module: %v", module.Descriptor.Spec.ID, err)
+		t.Fatalf("%s: build module: %v", module.Spec.ID, err)
 	}
 	if runtime.Handler == nil {
-		t.Fatalf("%s: module has no handler", module.Descriptor.Spec.ID)
+		t.Fatalf("%s: module has no handler", module.Spec.ID)
 	}
 	result, err := runtime.Handler.Run(context.Background(), req)
 	if err != nil {
 		classified := cli.ClassifyCLIError(err)
 		if classified == nil || classified.Failure == nil {
-			t.Fatalf("%s: error without a failure code: %v", module.Descriptor.Spec.ID, err)
+			t.Fatalf("%s: error without a failure code: %v", module.Spec.ID, err)
 		}
 		return classified.Failure.Code
 	}
 	if result == nil || result.Failure == nil {
-		t.Fatalf("%s: handler reported no failure", module.Descriptor.Spec.ID)
+		t.Fatalf("%s: handler reported no failure", module.Spec.ID)
 	}
 	return result.Failure.Code
 }
@@ -2386,4 +1956,26 @@ func withFakeCloudCredentials(t *testing.T) {
 		config.SetSource("secret_id", previousIDSource)
 		config.SetSource("secret_key", previousKeySource)
 	})
+}
+
+// Debug validates JSON after the source tool has been resolved.
+func runDebugInputFailure(t *testing.T, value string) string {
+	cp := invariantDebugControlPlane{tool: apivalue.Object{"ToolId": "sdt-invariant", "RoleArn": "role"}}
+	return runModuleFailure(t, registeredDef(t, "instance.debug"), command.Deps{Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, ControlPlane: cp}, moduleCommandRequest("instance.debug", nil, map[string]command.FlagValue{
+		"tool-id":  stringFlagValue("tool-id", "sdt-invariant"),
+		"metadata": stringFlagValue("metadata", value),
+	}))
+}
+
+func registeredDef(t *testing.T, id string) command.Def {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := registry.Lookup(id)
+	if !ok {
+		t.Fatalf("missing command %s", id)
+	}
+	return def
 }

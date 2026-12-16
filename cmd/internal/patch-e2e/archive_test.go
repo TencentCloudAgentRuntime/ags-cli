@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -32,30 +33,57 @@ func TestArchivedRunnerUsesCommittedScenarios(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
+	// The archived worker reads the Registry contract relative to its compiled
+	// source path. Keep the canonical contract and isolate coverage to v1.
+	const api = "api/ags/v20250920/"
+	for _, name := range []string{"go.mod", "go.sum", api + "api.json", api + "mapping.yaml", api + "help.json"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		write(name, string(data))
 	}
-	write("cmd/agr/main.go", "package main\nfunc main() {}\n")
+	for _, name := range []string{"api", "mapping", "help"} {
+		write(api+name+".patch.json", "[]")
+	}
+	write(api+"e2e-coverage.yaml", "version: 1\ncoverage: []\n")
+	write("cmd/agr/main.go", `package main
+import "fmt"
+func main() { fmt.Print("{\"Meta\":{\"Channel\":\"preview\"}}") }
+`)
 	write("api/ags/v1/api.json", `{"actions":{},"objects":{"Req":{"members":[]}}}`)
 	write("api/ags/v1/api.patch.json", `[{"op":"add","path":"/objects/Req/type","value":"object"}]`)
 	write("api/ags/v1/e2e-coverage.yaml", "version: 1\ncoverage:\n  - entry: /objects/Req/type\n    scenario: fixture\n    assertions: [behavior]\n")
 	registry := `package patchscenarios
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
+import (
+ "fmt"
+ "os"
+ "github.com/TencentCloudAgentRuntime/ags-cli/internal/patchtest"
+)
 var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, Run: func(s *patchtest.Session) error {
  s.NoResources()
  if _, err := s.CLI(s.Context); err != nil { return err }
+ if err := validateRegistryResponse("registry create", map[string]any{
+  "RegistryId": "fixture", "Registry": map[string]any{"RegistryId": "fixture"},
+ }); err != nil { fmt.Fprintln(os.Stderr, err); return err }
  return s.Assert("behavior", true)
 }}}
 `
 	write("internal/patchscenarios/registry.go", registry)
 	write(".gitignore", "internal/patchscenarios/ignored.go\n")
 	t.Chdir(root)
+	t.Setenv("GOENV", "off")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "")
+	// An empty process GOFLAGS still lets Go read flags from its config file.
+	persistFlags := func(t *testing.T, flags string) {
+		t.Helper()
+		cfg := filepath.Join(t.TempDir(), "goenv")
+		if err := os.WriteFile(cfg, []byte("GOFLAGS="+flags+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GOENV", cfg)
+	}
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	command := func(name string, args ...string) string {
@@ -73,6 +101,39 @@ var Registry = patchtest.Registry{"fixture": {Assertions: []string{"behavior"}, 
 	command("git", "add", ".")
 	command("git", "commit", "-m", "passing-scenario")
 	headA := command("git", "rev-parse", "HEAD")
+	t.Run("reproducible_candidate", func(t *testing.T) {
+		build := func(t *testing.T) [sha256.Size]byte {
+			t.Helper()
+			dir := t.TempDir()
+			if err := extractCommit(t.Context(), headA, dir); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(dir, "agr-candidate")
+			if out, err := candidateBuild(t.Context(), dir, binary).CombinedOutput(); err != nil {
+				t.Fatalf("build candidate: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte(dir)) {
+				t.Error("candidate embeds its extraction directory")
+			}
+			return sha256.Sum256(data)
+		}
+		first := build(t)
+		if second := build(t); first != second {
+			t.Errorf("candidate SHA-256 differs across extractions: %x != %x", first, second)
+		}
+		for _, flags := range []string{"-trimpath", "-tags=agr_strict_failures", "-ldflags=-s"} {
+			t.Run(flags, func(t *testing.T) {
+				persistFlags(t, flags)
+				if got := build(t); got != first {
+					t.Errorf("persisted GOFLAGS=%s changed candidate SHA-256: %x != %x", flags, got, first)
+				}
+			})
+		}
+	})
 	binDir := t.TempDir()
 	launcher := filepath.Join(binDir, "launcher")
 	worker := filepath.Join(binDir, "worker")
@@ -104,9 +165,12 @@ func init() { Registry["fixture"] = patchtest.Scenario{Assertions: []string{"beh
 		}
 		return report, err
 	}
-	if r, err := runBinary(launcher, headA); err != nil || r.Status != "pass" || r.Channel != "preview" || r.BuildTags != "preview" || len(r.CandidateSHA256) != 64 {
-		t.Fatalf("ignored source contaminated archived runner: %+v %v", r, err)
+	// The launcher must build a worker that can still locate CreateRegistryResponse.
+	persistFlags(t, "-trimpath")
+	if r, err := runBinary(launcher, headA); err != nil || r.Status != "pass" || r.Channel != "preview" || len(r.CandidateSHA256) != 64 {
+		t.Fatalf("archived worker failed Registry validation or ran ignored source: %+v %v\n%s", r, err, &diagnostics)
 	}
+	t.Setenv("GOENV", "off")
 	write("internal/patchscenarios/registry.go", strings.Replace(registry, `s.Assert("behavior", true)`, `s.Assert("behavior", false)`, 1))
 	command("git", "add", "internal/patchscenarios/registry.go")
 	command("git", "commit", "-m", "failing-scenario-same-IDs")

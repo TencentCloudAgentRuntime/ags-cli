@@ -14,8 +14,11 @@ import (
 	"connectrpc.com/connect"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process/processconnect"
+	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -44,10 +47,7 @@ func TestExecRemoteFailure(t *testing.T) {
 						t.Fatalf("exit=%d stdout=%q stderr=%q, want exit %d", exit, stdout, stderr, wantExit)
 					}
 					if format == "text" {
-						wantStderr := execFixtureStderr
-						if backend == "sdk" {
-							wantStderr = "--- stderr ---\n" + wantStderr
-						}
+						wantStderr := "--- stderr ---\n" + execFixtureStderr
 						if stdout != execFixtureStdout || stderr != wantStderr {
 							t.Fatalf("stdout=%q stderr=%q, want %q and %q", stdout, stderr, execFixtureStdout, wantStderr)
 						}
@@ -73,7 +73,7 @@ func TestExecRemoteFailure(t *testing.T) {
 	}
 }
 
-func installExecFailureFixture(t *testing.T, fixture string) {
+func installExecFailureFixture(t *testing.T, fixture string) func() error {
 	t.Helper()
 	backend, rawExit, _ := strings.Cut(fixture, ":")
 	exitCode, err := strconv.ParseInt(rawExit, 10, 32)
@@ -81,8 +81,19 @@ func installExecFailureFixture(t *testing.T, fixture string) {
 		t.Fatal(err)
 	}
 	if backend == "override" {
-		t.Cleanup(cli.SetTestDataPlaneForTest(execFixtureOverride{exitCode: int(exitCode)}))
-		return
+		return func() error {
+			module := registeredDef(t, "instance.exec")
+			build := module.Build
+			module.Build = func(deps command.Deps) (command.Runtime, error) {
+				deps.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
+					return &sandbox.Clients{Commands: execFixtureOverride{exitCode: int32(exitCode)}}, nil
+				}
+				return build(deps)
+			}
+			registry := command.NewRegistry()
+			registry.MustRegister(module)
+			return cli.AttachCommandRegistry(registry)
+		}
 	}
 	cache, err := token.NewCache()
 	if err != nil {
@@ -94,15 +105,16 @@ func installExecFailureFixture(t *testing.T, fixture string) {
 	_, handler := processconnect.NewProcessHandler(execFixtureProcess{exitCode: int32(exitCode)})
 	// Exercise the SDK's real Connect client and response parser in memory.
 	http.DefaultTransport = execFixtureTransport{handler: handler}
+	return attachCommands
 }
 
 type execFixtureOverride struct {
-	cli.DataPlaneOverride
-	exitCode int
+	sandbox.Commands
+	exitCode int32
 }
 
-func (f execFixtureOverride) Exec(context.Context, string, []string) (string, string, int, any, error) {
-	return execFixtureStdout, execFixtureStderr, f.exitCode, nil, nil
+func (f execFixtureOverride) Run(context.Context, string, *sdkcommand.ProcessConfig, *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return &sdkcommand.Result{Stdout: []byte(execFixtureStdout), Stderr: []byte(execFixtureStderr), ExitCode: f.exitCode}, nil
 }
 
 type execFixtureProcess struct {

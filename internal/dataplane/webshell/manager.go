@@ -7,14 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/connection"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/constant"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/code"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/core"
-	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 )
 
 const (
@@ -64,57 +59,14 @@ func NewManagerWithToken(accessToken string, domain string) Manager {
 }
 
 // getSandbox connects to the sandbox instance using access token
-func (m *manager) getSandbox(ctx context.Context, instanceID string) (result *code.Sandbox, resultErr error) {
-	defer func() {
-		resultErr = output.WithContext(resultErr, map[string]any{"Stage": "remote_connect", "Operation": "webshell.connect", "InstanceId": instanceID})
-	}()
-	// Create connection config
-	connConfig := &connection.Config{
-		Domain:      m.domain,
-		AccessToken: m.accessToken,
-	}
-
-	// Create core with nil client (we only use data plane operations)
-	coreInstance := core.NewCore(nil, instanceID, connConfig)
-
-	// Create sandbox wrapper
-	sandbox := &code.Sandbox{
-		Core: coreInstance,
-	}
-
-	// Initialize data plane clients
-	var err error
-
-	// Initialize filesystem client
-	sandbox.Files, err = filesystem.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.EnvdPort),
-		AccessToken: m.accessToken,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize filesystem client: %w", err)
-	}
-
-	// Initialize command client
-	sandbox.Commands, err = command.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.EnvdPort),
-		AccessToken: m.accessToken,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize command client: %w", err)
-	}
-
-	// Initialize code execution client
-	sandbox.Code = toolcode.New(&connection.Config{
-		Domain:      sandbox.GetHost(constant.CodePort),
-		AccessToken: m.accessToken,
-	})
-
-	return sandbox, nil
+func (m *manager) getSandbox(instanceID string) (*sandbox.Clients, error) {
+	clients, err := sandbox.New(instanceID, m.domain, m.accessToken)
+	return clients, output.WithContext(err, map[string]any{"Stage": "remote_connect", "Operation": "webshell.connect", "InstanceId": instanceID})
 }
 
 // IsRunning checks if ttyd is running and responding
 func (m *manager) IsRunning(ctx context.Context, instanceID string) (bool, error) {
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return false, err
 	}
@@ -155,7 +107,7 @@ fi
 
 // Download downloads ttyd binary to the specified instance
 func (m *manager) Download(ctx context.Context, instanceID string) error {
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return err
 	}
@@ -233,7 +185,7 @@ func (m *manager) Start(ctx context.Context, instanceID string, accessToken stri
 		return nil
 	}
 
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return err
 	}
@@ -264,7 +216,7 @@ func (m *manager) Start(ctx context.Context, instanceID string, accessToken stri
 
 // waitForService waits for ttyd service to be ready
 func (m *manager) waitForService(ctx context.Context, instanceID string, timeout time.Duration) error {
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return err
 	}
@@ -305,7 +257,7 @@ fi
 
 // Stop stops ttyd service in the specified instance
 func (m *manager) Stop(ctx context.Context, instanceID string) error {
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return err
 	}
@@ -326,7 +278,7 @@ func (m *manager) UploadTTYD(ctx context.Context, instanceID string, ttydPath st
 		return fmt.Errorf("ttyd binary validation failed: %w", err)
 	}
 
-	sandbox, err := m.getSandbox(ctx, instanceID)
+	sandbox, err := m.getSandbox(instanceID)
 	if err != nil {
 		return err
 	}

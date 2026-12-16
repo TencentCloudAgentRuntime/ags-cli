@@ -145,7 +145,7 @@ JSON Patch 记录差异；无差异时保持为 `[]`。
 
 - 新增 Action、Object 或参数使用 `add`，参数数组只使用 `/-` 追加。
 - `replace` 或 `remove` 前必须紧邻一个同路径的 `test` 操作。
-- 有效契约改变时，同步更新 `mapping.yaml`、生成命令、帮助和测试。
+- 有效契约改变时，同步更新 `mapping.yaml`、生成的 API 元数据、帮助和测试。
 
 提交补丁变更前运行：
 
@@ -182,8 +182,8 @@ go run ./cmd/internal/apipatch rebase --upstream /tmp/ags-upstream-api.json
 所有改动（包括 API Patch）均以 `main` 为目标。长期 `preview` 分支及其同步流程
 已退役。PR 遵守仓库常规审批和 CI 要求；额外的补丁验证按上述改动影响范围执行。
 
-默认构建为 **stable**，只读取基础 `api.json`、`mapping.yaml` 和 `help.json`。
-preview 构建叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺文件直接报错。
+默认渠道为 **stable**，只读取基础 `api.json`、`mapping.yaml` 和 `help.json`。
+preview 渠道叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺文件直接报错。
 官方字段进入基础文件后即允许 stable 使用。`agr api call` 保留显式原始透传能力，
 不受普通资源命令的字段校验约束。
 
@@ -191,27 +191,33 @@ preview 构建叠加对应的三份 `*.patch.json`；空补丁保留 `[]`，缺�
 go run ./cmd/internal/apipatch check-all
 go run ./cmd/internal/cobragen          # 同时生成两种渠道，清理过期生成文件
 go run ./cmd/internal/cobragen check
-go build -o /tmp/agr-stable ./cmd/agr
-go build -tags=preview -o /tmp/agr-preview ./cmd/agr
+go build -o /tmp/agr ./cmd/agr
+/tmp/agr version
+AGR_UNSTABLE_PREVIEW=1 /tmp/agr version
 go run ./cmd/internal/apigen --channel preview coverage
-GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
-go test ./tests/channels               # 非空补丁验收，仅访问本地模拟 HTTP
+go run ./cmd/internal/apipatch coverage
+bash scripts/ci-tests.sh unit
+bash scripts/ci-tests.sh scenarios     # 包含 tests/channels，使用本地模拟 HTTP
 ```
 
-现有 stable 文件不改名；只有产生差异的生成文件拆成互斥 `!preview` / `preview`
-版本。手写 preview 代码及测试使用 `//go:build preview`；独立新工作流在
-`cmd/internal/cobragen/main.go` 的 `previewWorkflowIDs` 中显式登记。
-preview 必须保留所有 stable 命令路径。已有生成命令可以通过 `command_preview.go`
-提供 preview 的 `Module()`，但每种渠道只能有一个生效实现。
+`cobragen` 在 `internal/apimeta` 中生成共享 API 元数据和两个渠道的索引。
+仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用实验性功能。稳定模式的帮助、schema、
+补全和错误均不得提示这些功能。预览功能不提供稳定性 SLA。请验证文本模式的
+stderr 提示仅出现一次（补全除外）、JSON 的 `Meta.Channel` 和 `Warnings` 以及
+控制面 User-Agent 的 `(preview)` 后缀。仅 preview 提供的工作流通过业务域的
+`Defs()` 和 `internal/commands/registry.go` 中的 `previewCommands()` 注册为
+`command.Def`。preview 必须保留所有 stable 命令路径。手写定义会覆盖同 ID 的
+映射 API 命令。
 
 补丁新增操作只能添加新键；修改/删除须紧邻前置 `test`，元数据数组整体替换。
 已有字段修改要同步 API、mapping、help。转正和撤回都要重新生成并执行 `check`；
 生成器不会删除手写文件。工作流接口契约放在 `internal/apimeta/workflow.go`，不写入
-官方基础快照。SDK 无法表达的契约使用通用签名 JSON 传输，字段转正后仍保持该路由。
+官方基础快照。两个渠道的控制面调用均使用签名 JSON 传输，字段转正后也一样。
 
-正式 tag 使用 `vX.Y.Z`，预览 tag 使用 `vX.Y.Z-preview.N`；发布流水线选择构建 tag，
-并检查 `agr version` 的 `Channel`。版本号与构建通道不匹配会被拒绝。
-从源码安装 preview 必须显式使用 `go install -tags=preview github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr@vX.Y.Z-preview.N`。
+CI 在每个测试系统上各运行一次 unit 和 scenarios。归档的 `patch-e2e` 运行器为
+候选 CLI 设置 `AGR_UNSTABLE_PREVIEW=1`。正式标签 `vX.Y.Z` 和预览标签 `vX.Y.Z-preview.N`
+使用相同的构建方式，默认均为 stable 模式。预览标签发布为 GitHub 预发布版，跳过
+Homebrew 更新。用 `agr version` 查看当前运行渠道。
 每个正式/预览版本均在 `CHANGELOG.md` 与 `CHANGELOG-zh.md` 中记录对应条目。
 
 ## 编码规范

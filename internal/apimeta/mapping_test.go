@@ -6,12 +6,13 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func loadCheckedIn(t *testing.T) (*apimeta.Spec, *apimeta.Mapping) {
 	t.Helper()
 	root := filepath.Join("..", "..")
-	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api", "ags", "v20250920"), apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +24,10 @@ func loadCheckedIn(t *testing.T) (*apimeta.Spec, *apimeta.Mapping) {
 // committed spec + mapping. With NextPlan §8 mapping is by-need: it
 // must validate clean even when most fields are not listed.
 func TestCheckedInMappingIsValid(t *testing.T) {
+	testchannel.Both(t, testCheckedInMappingIsValid)
+}
+
+func testCheckedInMappingIsValid(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	issues := mapping.Validate(spec)
 	if len(issues) > 0 {
@@ -36,6 +41,10 @@ func TestCheckedInMappingIsValid(t *testing.T) {
 // raw_only / deferred_with_reason actions document why they are not
 // exposed as resource commands.
 func TestRawOnlyAndDeferredRequireReason(t *testing.T) {
+	testchannel.Both(t, testRawOnlyAndDeferredRequireReason)
+}
+
+func testRawOnlyAndDeferredRequireReason(t *testing.T) {
 	_, mapping := loadCheckedIn(t)
 	for _, n := range mapping.SortedActionNames() {
 		a := mapping.Actions[n]
@@ -51,6 +60,10 @@ func TestRawOnlyAndDeferredRequireReason(t *testing.T) {
 // TestMappingDetectsStaleAction verifies STALE_MAPPING fires when a
 // mapping entry references an action absent from the spec.
 func TestMappingDetectsStaleAction(t *testing.T) {
+	testchannel.Both(t, testMappingDetectsStaleAction)
+}
+
+func testMappingDetectsStaleAction(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	mapping.Actions["MadeUpAction"] = &apimeta.ActionMapping{Name: "MadeUpAction", Status: apimeta.StatusMapped, Command: "fake"}
 	issues := mapping.Validate(spec)
@@ -63,6 +76,10 @@ func TestMappingDetectsStaleAction(t *testing.T) {
 // mapping field references a member the spec does not declare. This is
 // the drift detector kept after MISSING_FIELD was relaxed.
 func TestMappingDetectsStaleField(t *testing.T) {
+	testchannel.Both(t, testMappingDetectsStaleField)
+}
+
+func testMappingDetectsStaleField(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	a := mapping.Actions["StartSandboxInstance"]
 	if a.Fields == nil {
@@ -78,6 +95,10 @@ func TestMappingDetectsStaleField(t *testing.T) {
 // TestMappingDetectsAliasShorthandConflict verifies SHORTHAND_CONFLICT
 // catches two members claiming the same shorthand within one command.
 func TestMappingDetectsAliasShorthandConflict(t *testing.T) {
+	testchannel.Both(t, testMappingDetectsAliasShorthandConflict)
+}
+
+func testMappingDetectsAliasShorthandConflict(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	a := mapping.Actions["StartSandboxInstance"]
 	if a.Fields == nil {
@@ -101,6 +122,10 @@ func TestMappingDetectsAliasShorthandConflict(t *testing.T) {
 // when a field is marked excluded and still declares flag/shorthand/
 // aliases/positional.
 func TestExcludedWithFlagIsRejected(t *testing.T) {
+	testchannel.Both(t, testExcludedWithFlagIsRejected)
+}
+
+func testExcludedWithFlagIsRejected(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	a := mapping.Actions["StartSandboxInstance"]
 	if a.Fields == nil {
@@ -120,6 +145,10 @@ func TestExcludedWithFlagIsRejected(t *testing.T) {
 // alias colliding with another field's canonical kebab-case flag is a
 // hard error.
 func TestFlagConflictWhenAliasShadowsAnotherCanonical(t *testing.T) {
+	testchannel.Both(t, testFlagConflictWhenAliasShadowsAnotherCanonical)
+}
+
+func testFlagConflictWhenAliasShadowsAnotherCanonical(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	a := mapping.Actions["StartSandboxInstance"]
 	if a.Fields == nil {
@@ -140,6 +169,10 @@ func TestFlagConflictWhenAliasShadowsAnotherCanonical(t *testing.T) {
 // TestMissingMappingForUnknownAction asserts MISSING_MAPPING fires for
 // spec actions absent from mapping.yaml.
 func TestMissingMappingForUnknownAction(t *testing.T) {
+	testchannel.Both(t, testMissingMappingForUnknownAction)
+}
+
+func testMissingMappingForUnknownAction(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	// Pretend an action exists in spec without a mapping entry by
 	// removing one and validating.
@@ -155,6 +188,10 @@ func TestMissingMappingForUnknownAction(t *testing.T) {
 // (Severity == "warning") rather than failing CI. NextPlan §8.4 / §8.8
 // mandate this advisory behaviour to keep mapping.yaml clean.
 func TestOverrideFlagEqualsDefaultWarns(t *testing.T) {
+	testchannel.Both(t, testOverrideFlagEqualsDefaultWarns)
+}
+
+func testOverrideFlagEqualsDefaultWarns(t *testing.T) {
 	spec, mapping := loadCheckedIn(t)
 	a := mapping.Actions["StartSandboxInstance"]
 	if a.Fields == nil {
@@ -195,6 +232,10 @@ func hasIssueCode(issues []apimeta.Issue, code string) bool {
 }
 
 func TestOptionalPositionalMapping(t *testing.T) {
+	testchannel.Both(t, testOptionalPositionalMapping)
+}
+
+func testOptionalPositionalMapping(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		positional, excluded bool
@@ -217,12 +258,9 @@ func TestOptionalPositionalMapping(t *testing.T) {
 			}
 		})
 	}
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	field := catalog.Mapping.Actions["DescribePreCacheImageTask"].Fields["ImageDigest"]
-	if !field.OptionalPositional || !field.Positional {
+	catalog := apimeta.Get()
+	binding, ok := catalog.Binding("pre-cache-image-task.get")
+	if !ok || len(binding.Args) != 1 || binding.Args[0].Required || binding.Args[0].Name != "image-digest" {
 		t.Fatal("generated catalog lost optional positional mapping")
 	}
 }

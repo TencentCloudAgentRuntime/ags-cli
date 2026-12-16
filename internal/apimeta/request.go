@@ -12,6 +12,19 @@ import (
 // service validators; null remains compatible with SDK pointer fields.
 func (s *Spec) ValidateRequest(action string, payload map[string]any) error {
 	a, ok := s.Actions[action]
+	return validateRequest(s.Object, action, a.Input, ok, payload)
+}
+
+// UnknownFieldError identifies the exact nested member rejected by validation.
+type UnknownFieldError struct{ Object, Name, Path string }
+
+func (e *UnknownFieldError) Error() string {
+	return fmt.Sprintf("%s.%s: unknown field in current channel", e.Path, e.Name)
+}
+
+type objectLookup func(string) *Object
+
+func validateRequest(s objectLookup, action, request string, ok bool, payload map[string]any) error {
 	if !ok {
 		return fmt.Errorf("action %s is absent from the current contract", action)
 	}
@@ -25,10 +38,10 @@ func (s *Spec) ValidateRequest(action string, payload map[string]any) error {
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	return s.validateValue("object", a.Input, value, action)
+	return s.validateValue("object", request, value, action)
 }
 
-func (s *Spec) validateValue(kind, member string, value any, path string) error {
+func (s objectLookup) validateValue(kind, member string, value any, path string) error {
 	if value == nil {
 		return nil
 	}
@@ -49,7 +62,7 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 		if !ok {
 			return bad()
 		}
-		schema := s.Object(member)
+		schema := s(member)
 		if schema == nil {
 			return fmt.Errorf("%s: unknown object %s", path, member)
 		}
@@ -62,7 +75,7 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 		for name, v := range object {
 			field, ok := fields[name]
 			if !ok {
-				return fmt.Errorf("%s.%s: unknown field in current channel", path, name)
+				return &UnknownFieldError{Object: member, Name: name, Path: path}
 			}
 			if err := s.validateValue(field.Type, field.Member, v, path+"."+name); err != nil {
 				return err
@@ -74,7 +87,7 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 			return bad()
 		}
 		childKind := member
-		if s.Object(member) != nil {
+		if s(member) != nil {
 			childKind = "object"
 		}
 		for i, v := range values {
@@ -95,11 +108,13 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 		if !ok {
 			return bad()
 		}
-		r, ok := new(big.Rat).SetString(string(number))
-		if !ok || !r.IsInt() {
-			return bad()
+		// Generated contracts use Type "int" for both wire types.
+		// The member carries the signedness for fields such as Revision.
+		integerKind := kind
+		if member == "uint64" || member == "uint" {
+			integerKind = member
 		}
-		if (kind == "uint" || kind == "uint64") && r.Sign() < 0 {
+		if _, ok := ParseInteger(integerKind, number); !ok {
 			return bad()
 		}
 	case "float", "double":
@@ -110,4 +125,21 @@ func (s *Spec) validateValue(kind, member string, value any, path string) error 
 		return fmt.Errorf("%s: unsupported contract type %s", path, kind)
 	}
 	return nil
+}
+
+// ParseInteger accepts exact JSON integers, including decimal and exponent
+// notation, within the signed or unsigned 64-bit contract range.
+func ParseInteger(kind string, number json.Number) (*big.Int, bool) {
+	r, ok := new(big.Rat).SetString(number.String())
+	if !ok || !r.IsInt() {
+		return nil, false
+	}
+	n := r.Num()
+	switch kind {
+	case "uint", "uint64":
+		return n, n.Sign() >= 0 && n.IsUint64()
+	case "int", "int64", "integer":
+		return n, n.IsInt64()
+	}
+	return nil, false
 }

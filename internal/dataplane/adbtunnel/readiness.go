@@ -9,5 +9,6 @@ type ReadyMessage struct {
 	Port     int             `json:"port,omitzero"`
 	PID      int             `json:"pid,omitzero"`
 	Failure  *output.Failure `json:"failure,omitempty"`
+	SDKCode  string          `json:"sdk_code,omitempty"`
 	ExitCode int             `json:"exit_code,omitzero"`
 }

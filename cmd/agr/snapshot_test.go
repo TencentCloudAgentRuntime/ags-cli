@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // Run the production entry point with fake credentials and a trusted local TLS
@@ -44,6 +46,7 @@ func runSnapshotCLIWithOutput(t *testing.T, server *httptest.Server, stdin io.Re
 	home := t.TempDir()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	cmd.Env = []string{
+		testchannel.Env(),
 		"HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"),
 		"AGR_TRANSPORT_LIFECYCLE_HELPER=success", "GORACE=atexit_sleep_ms=0",
 		"GOCOVERDIR=" + t.TempDir(),

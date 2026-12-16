@@ -5,21 +5,11 @@ import (
 	"fmt"
 	"io"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 var generateSkeleton bool
-
-func argsExactUnlessSkeleton(n int) func(cmd *cobra.Command, args []string) error {
-	return func(cmd *cobra.Command, args []string) error {
-		if generateSkeleton {
-			return nil
-		}
-		return cobra.ExactArgs(n)(cmd, args)
-	}
-}
 
 func supportsSkeleton(commandName string) bool {
 	// A mapped command supports `--generate-skeleton` only when its
@@ -29,12 +19,8 @@ func supportsSkeleton(commandName string) bool {
 	if supports, ok := requestio.SupportsGeneratedSkeleton(commandName); ok {
 		return supports
 	}
-	for _, s := range getAllSchemas() {
-		if s.Name == commandName {
-			return s.SupportsRequest
-		}
-	}
-	return false
+	def, ok := lookupDef(commandName)
+	return ok && schemaFromDef(def).SupportsRequest
 }
 
 // skeletonResult emits an empty request body for the given command. The
@@ -49,11 +35,8 @@ func skeletonResult(commandName string) (*CmdResult, error) {
 		}), nil
 	}
 	var schema *RequestSchema
-	for _, s := range getAllSchemas() {
-		if s.Name == commandName {
-			schema = s.RequestSchema
-			break
-		}
+	if def, ok := lookupDef(commandName); ok {
+		schema = schemaFromDef(def).RequestSchema
 	}
 	if schema == nil {
 		return nil, output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")

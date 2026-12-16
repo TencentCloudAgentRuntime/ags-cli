@@ -1,0 +1,63 @@
+package identity
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+)
+
+// Cloud API Action: UpdateWorkloadIdentity
+func updateDef() command.Def {
+	spec := command.Spec{
+		ID:    "identity.update",
+		Path:  []string{"identity", "update"},
+		Use:   "update <workload-identity-id>",
+		Short: "Update a workload identity",
+		Examples: []string{
+			"agr identity update wi-xxxx --name new-name",
+			"agr identity update wi-xxxx --allowed-oauth2-return-urls https://new.example.com/cb",
+		},
+		Args: []command.ArgSpec{{Name: "workload-identity-id", Description: "Workload Identity ID", Required: true}},
+		Flags: []command.FlagSpec{
+			{Name: "name", Shorthand: "n", Usage: "New name (max 128 chars)", Type: command.FlagString},
+			{Name: "allowed-oauth2-return-urls", Usage: "Allowed OAuth2 return URLs (replaces all)", Type: command.FlagStringArray},
+			{Name: "tags", Usage: "Tags in key=value format (replaces all)", Type: command.FlagStringArray},
+		},
+		SupportsJSON: true,
+		Output:       command.OutputSpec{Effects: []string{"update:identity"}},
+		Failures:     []string{"NO_UPDATE_FIELDS"},
+	}
+	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
+		wid := req.Args[0]
+		params := map[string]any{"WorkloadIdentityId": wid}
+		hasUpdate := false
+		if name := req.Flags["name"]; name.Changed {
+			params["Name"] = name.String
+			hasUpdate = true
+		}
+		if urls := req.Flags["allowed-oauth2-return-urls"]; urls.Changed {
+			params["AllowedOAuth2ReturnUrls"] = urls.Strings
+			hasUpdate = true
+		}
+		if tags := req.Flags["tags"]; tags.Changed {
+			params["Tags"] = apicli.Tags(tags.Strings)
+			hasUpdate = true
+		}
+		if !hasUpdate {
+			return nil, output.NewUsageError("NO_UPDATE_FIELDS", "at least one field must be specified", "Provide --name, --allowed-oauth2-return-urls, or --tags.")
+		}
+		_, err := cp.Call(ctx, "UpdateWorkloadIdentity", params)
+		if err != nil {
+			return nil, err
+		}
+		return &command.Result{
+			Data:    map[string]any{"WorkloadIdentityId": wid, "Updated": true},
+			Effects: []output.Effect{{Kind: "update", Resource: "identity", Id: wid}},
+			Text:    func(w io.Writer) { fmt.Fprintf(w, "Identity updated: %s\n", wid) },
+		}, nil
+	})
+}

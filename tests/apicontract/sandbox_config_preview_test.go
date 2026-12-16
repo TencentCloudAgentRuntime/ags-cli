@@ -1,5 +1,3 @@
-//go:build preview
-
 package apicontract_test
 
 import (
@@ -47,7 +45,7 @@ func sandboxLiveEnv(cli *testutil.CLI) []string {
 		"TENCENTCLOUD_SECRET_ID="+cli.Config.SecretID,
 		"TENCENTCLOUD_SECRET_KEY="+cli.Config.SecretKey,
 		"AGR_REGION="+cli.Config.Region,
-		"AGR_NON_INTERACTIVE=1",
+		"AGR_NON_INTERACTIVE=1", "AGR_UNSTABLE_PREVIEW=1",
 	)
 	if token := os.Getenv("TENCENTCLOUD_TOKEN"); token != "" {
 		env = append(env, "TENCENTCLOUD_TOKEN="+token)

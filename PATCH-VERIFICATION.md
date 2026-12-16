@@ -38,9 +38,16 @@ strict command below against the real backend in an isolated test environment.
 Include the exact command (without credentials), current head/base
 SHAs, source tree, patch/plan digests, environment alias, timestamps, executed
 scenarios/assertions, pass/fail/skip counts and confirmed cleanup results.
-The archived worker and candidate CLI are both built with `-tags=preview`.
-Reports include the actual `channel`, candidate `build_tags` and
-`candidate_sha256` when a candidate is executed; a stable worker is rejected.
+Both archive builds run with `GOENV=off GOWORK=off GOFLAGS=`.
+The archived worker uses an ordinary Go build (`-buildvcs=false -mod=readonly`)
+so it can locate contracts in the extracted source. The candidate CLI uses a
+reproducible Go build (`-trimpath -buildvcs=false -mod=readonly`) to keep the
+extraction path out of its digest. The runner sets
+`AGR_UNSTABLE_PREVIEW=1` for the candidate. Reports record `channel` as `preview` and
+include `candidate_sha256` when a candidate is executed. Expect a preview
+warning and `Meta.Channel: "preview"` in JSON envelopes, one stderr notice
+in text mode (except completion), and `(preview)` in the control-plane
+User-Agent. Preview features have no stability SLA.
 Mapping/help-only overlays and handwritten preview commands are covered by
 channel tests; an empty API patch report is not evidence for those surfaces.
 Mocks, coverage mappings and checked boxes are not substitutes for this report.
@@ -109,8 +116,10 @@ untracked files make the strict command fail. Do not hide changes with Git
 assume-unchanged/skip-worktree. The launcher rebuilds the test runner (including
 its scenario registry) from a temporary `git archive` of the recorded commit.
 That worker rejects a different head and builds the candidate CLI from the same
-commit. Both builds disable workspace mode, ambient Go flags and automatic VCS
-stamping (`-buildvcs=false`), since the archives have no `.git` metadata. Source
+commit. Both builds ignore the user Go configuration file (`GOENV=off`), disable
+workspace mode (`GOWORK=off`) and clear inherited flags (`GOFLAGS=`). Clearing
+`GOFLAGS` alone would still allow flags saved by `go env -w`. Both builds disable
+automatic VCS stamping (`-buildvcs=false`) because the archives have no `.git` metadata. Source
 identity is checked again after testing. The runner itself is candidate code:
 its report is not cryptographically trusted. Review its implementation and apply
 the independent-reproduction requirements below.
@@ -163,8 +172,8 @@ relevant expertise and conclusions must be verified by the maintainer. Repositor
 write access is not required for that supporting review.
 
 Record the source/disclosure basis, API version and endpoint/namespace match,
-SDK or raw-call strategy, API owner and official-absorption exit condition for
-changed contracts. Link existing confirmed evidence for unchanged parts and check
+mapped or raw signed JSON call strategy, API owner and official-absorption exit
+condition for changed contracts. Link existing confirmed evidence and check
 that it still applies; do not reopen the entire contract review for unrelated
 changes. Public source links or auditable API-owner confirmation may establish
 the source basis. An API reviewer and an API owner are not necessarily the same

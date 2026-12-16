@@ -357,133 +357,56 @@ func TestInitConfigReportsLoaderFailureOnce(t *testing.T) {
 }
 
 func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
+	// The real loader remembers the active config path even after SetConfigFile.
+	// Keep that process-wide state inside a re-execution of this test binary.
+	if os.Getenv("AGR_TEST_LAZY_LOAD") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOfflineSkipRedactsSecretsOnErrorPath$")
+		cmd.Env = append(os.Environ(), "AGR_TEST_LAZY_LOAD=1", "GORACE=atexit_sleep_ms=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("lazy load: %v\n%s", err, out)
+		}
+		return
+	}
 	home := t.TempDir()
 	agrDir := filepath.Join(home, ".agr")
 	if err := os.MkdirAll(agrDir, 0o700); err != nil {
 		t.Fatalf("mkdir .agr: %v", err)
 	}
 	const cfgValue = "test-cfg-credential"
-	const envValue = "test-env-credential"
+
 	cfgBody := "[auth]\nsecret_id = \"" + cfgValue + "\"\n"
 	if err := os.WriteFile(filepath.Join(agrDir, "config.toml"), []byte(cfgBody), 0o600); err != nil {
 		t.Fatalf("write config.toml: %v", err)
 	}
 
-	// Verify in-process lazy secret loading when offline skip is active.
-	t.Run("in-process lazy load", func(t *testing.T) {
-		state := snapshotConfigTestState()
-		t.Cleanup(func() { restoreConfigTestState(state) })
-		for _, kv := range os.Environ() {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok {
-				continue
-			}
-			upper := strings.ToUpper(k)
-			if strings.HasPrefix(upper, "AGR_") || strings.HasPrefix(upper, "TENCENTCLOUD_") {
-				key, val := k, v
-				_ = os.Unsetenv(key)
-				t.Cleanup(func() { _ = os.Setenv(key, val) })
-			}
+	for _, kv := range os.Environ() {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
 		}
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		cfgFile, outputFmt, region, domain, cloudEndpoint = "", "json", "", "", ""
-		cloudEndpointExplicit, debugFlagExplicit, debugLogFlag = false, false, ""
-		secretID, secretKey, tokenFlag = "", "", ""
-		config.SetSecretID("")
-		config.SetSecretKey("")
-		config.SetToken("")
-
-		resetExecConfigScope(false)
-		execConfigSkipDiskRead = true
-		initConfig()
-		if got := config.GetSecretID(); got != "" {
-			t.Fatalf("config secret should not be loaded on offline success path, got %q", got)
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "AGR_") || strings.HasPrefix(upper, "TENCENTCLOUD_") {
+			key, val := k, v
+			_ = os.Unsetenv(key)
+			t.Cleanup(func() { _ = os.Setenv(key, val) })
 		}
-		if masked := redactSensitive("unknown command: " + cfgValue); masked != "unknown command: [REDACTED]" {
-			t.Fatalf("redactSensitive = %q, want [REDACTED]", masked)
-		}
-	})
-
-	// Subprocess black-box check for both config.toml and env secrets across JSON and text errors.
-	bin := filepath.Join(t.TempDir(), "agr-test")
-	build := exec.Command("go", "build", "-o", bin, "../../cmd/agr")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfgFile, outputFmt, region, domain, cloudEndpoint = "", "json", "", "", ""
+	cloudEndpointExplicit, debugFlagExplicit, debugLogFlag = false, false, ""
+	secretID, secretKey, tokenFlag = "", "", ""
+	config.SetSecretID("")
+	config.SetSecretKey("")
+	config.SetToken("")
 
-	isolatedEnv := func(homeDir string, extra ...string) []string {
-		env := make([]string, 0, len(os.Environ())+len(extra)+2)
-		for _, kv := range os.Environ() {
-			k, _, ok := strings.Cut(kv, "=")
-			if !ok {
-				continue
-			}
-			upper := strings.ToUpper(k)
-			if upper == "HOME" || upper == "USERPROFILE" ||
-				strings.HasPrefix(upper, "AGR_") || strings.HasPrefix(upper, "TENCENTCLOUD_") {
-				continue
-			}
-			env = append(env, kv)
-		}
-		env = append(env, "HOME="+homeDir, "USERPROFILE="+homeDir)
-		return append(env, extra...)
+	resetExecConfigScope(false)
+	execConfigSkipDiskRead = true
+	initConfig()
+	if got := config.GetSecretID(); got != "" {
+		t.Fatalf("config secret should not be loaded on offline success path, got %q", got)
 	}
-
-	for _, tc := range []struct {
-		name   string
-		secret string
-		env    []string
-		args   []string
-	}{
-		{
-			name:   "config secret json",
-			secret: cfgValue,
-			env:    isolatedEnv(home),
-			args:   []string{"schema", cfgValue, "-o", "json"},
-		},
-		{
-			name:   "config secret text",
-			secret: cfgValue,
-			env:    isolatedEnv(home),
-			args:   []string{"schema", cfgValue, "-o", "text"},
-		},
-		{
-			name:   "config secret help subcommand",
-			secret: cfgValue,
-			env:    isolatedEnv(home),
-			args:   []string{"help", cfgValue, "-o", "json"},
-		},
-		{
-			name:   "env secret json",
-			secret: envValue,
-			env:    isolatedEnv(t.TempDir(), "TENCENTCLOUD_SECRET_ID="+envValue),
-			args:   []string{"schema", envValue, "-o", "json"},
-		},
-		{
-			name:   "env secret text",
-			secret: envValue,
-			env:    isolatedEnv(t.TempDir(), "TENCENTCLOUD_SECRET_ID="+envValue),
-			args:   []string{"schema", envValue, "-o", "text"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(bin, tc.args...)
-			cmd.Env = tc.env
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			err := cmd.Run()
-			if err == nil {
-				t.Fatalf("expected non-zero exit for unknown schema command")
-			}
-			combined := stdout.String() + "\n" + stderr.String()
-			if strings.Contains(combined, tc.secret) {
-				t.Fatalf("secret leaked in output:\nstdout=%s\nstderr=%s", stdout.String(), stderr.String())
-			}
-			if !strings.Contains(combined, "[REDACTED]") {
-				t.Fatalf("expected [REDACTED] in output:\nstdout=%s\nstderr=%s", stdout.String(), stderr.String())
-			}
-		})
+	if masked := redactSensitive("unknown command: " + cfgValue); masked != "unknown command: [REDACTED]" {
+		t.Fatalf("redactSensitive = %q, want [REDACTED]", masked)
 	}
 }

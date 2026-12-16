@@ -7,22 +7,14 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/tooltags"
 )
 
 // Request copies all current create-capable fields, including preview additions.
 // Response-only fields are deliberately omitted using the request contract.
-func Request(value any) (map[string]any, error) {
-	tool, err := apivalue.Decode(value)
-	if err != nil {
-		return nil, err
-	}
-	catalog, err := apimeta.Get()
-	if err != nil {
-		return nil, err
-	}
-	spec := catalog.Spec
-	req := project(spec, spec.Actions["CreateSandboxTool"].Input, tool)
+func Request(tool apivalue.Object) (map[string]any, error) {
+	catalog := apimeta.Get()
+	action, _ := catalog.Action("CreateSandboxTool")
+	req := project(catalog, action.Request, tool)
 	canonicalizeVolumeRefs(req["StorageMounts"])
 	delete(req, "ToolName")
 	delete(req, "ClientToken")
@@ -30,7 +22,11 @@ func Request(value any) (map[string]any, error) {
 		req["DefaultTimeout"] = fmt.Sprintf("%ds", tool.Int64("DefaultTimeoutSeconds"))
 	}
 	delete(req, "Tags")
-	if tags := tooltags.FilterInheritedValue(tool["Tags"]); len(tags) > 0 {
+	sourceTags, err := tool.ReadObjects("Tags")
+	if err != nil {
+		return nil, err
+	}
+	if tags := FilterInheritedTags(sourceTags); len(tags) > 0 {
 		req["Tags"] = tags
 	}
 	if custom, ok := req["CustomConfiguration"].(map[string]any); ok {
@@ -65,13 +61,9 @@ func canonicalizeVolumeRefs(value any) {
 	}
 }
 
-func project(spec *apimeta.Spec, name string, source apivalue.Object) map[string]any {
+func project(spec *apimeta.Catalog, name string, source apivalue.Object) map[string]any {
 	result := map[string]any{}
-	object := spec.Object(name)
-	if object == nil {
-		return result
-	}
-	for _, member := range object.Members {
+	for member := range spec.Members(name) {
 		value := source[member.Name]
 		if value == nil || member.Disabled {
 			continue
@@ -81,7 +73,7 @@ func project(spec *apimeta.Spec, name string, source apivalue.Object) map[string
 			if err == nil {
 				value = project(spec, member.Member, obj)
 			}
-		} else if (member.Type == "list" || member.Type == "array") && spec.Object(member.Member) != nil {
+		} else if (member.Type == "list" || member.Type == "array") && spec.HasObject(member.Member) {
 			if items := source.Objects(member.Name); items != nil {
 				projected := make([]map[string]any, 0, len(items))
 				for _, item := range items {

@@ -109,7 +109,7 @@ jobs:
         run: python3 scripts/test-ci.py
 
   test:
-    name: Unit Tests (${{ matrix.os }}, ${{ matrix.channel }}, ${{ matrix.shard }})
+    name: Unit Tests (${{ matrix.os }}, ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.ci == 'true'
     runs-on: ${{ matrix.os }}
@@ -117,13 +117,11 @@ jobs:
       fail-fast: false
       matrix:
         # macOS runs once in the consolidated `macos` job below; splitting it
-        # across every channel/shard used five concurrent runners.
+        # across shards would consume extra runners.
         os: [ubuntu-latest]
-        channel: [stable, preview]
         shard: [unit, scenarios]
     env:
-      GOFLAGS: ${{ matrix.channel == 'preview' && '-tags=preview' || '' }}
-      CACHE_PROFILE: test-${{ matrix.channel }}-${{ matrix.shard }}
+      CACHE_PROFILE: test-${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v6
 
@@ -137,7 +135,7 @@ jobs:
         with:
           go-version-file: go.mod
           # Separate race/coverage caches from formatting, native builds and
-          # the other shard/channel. Keep setup-go's module/build cache support.
+          # the other shard. Keep setup-go's module/build cache support.
           cache-dependency-path: |
             go.sum
             go.mod
@@ -169,7 +167,6 @@ jobs:
       - name: Test archived runner with Go 1.26 (no cloud credentials)
         run: |
           go test -v -race ./cmd/internal/patch-e2e -count=1
-          GOFLAGS=-tags=preview go test -v -race ./cmd/internal/patch-e2e -count=1
 
       - name: Test one-line installer
         run: |
@@ -204,24 +201,12 @@ jobs:
             build/.ci-cache-profile
 
       # Run independent checks sequentially on one macOS runner while keeping
-      # fail-fast-false visibility across shards, channels, and installer checks.
-      - name: Run macOS preview unit tests
-        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
-        env:
-          GOFLAGS: -tags=preview
-        run: bash scripts/ci-tests.sh unit
-
-      - name: Run macOS preview scenario tests
-        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
-        env:
-          GOFLAGS: -tags=preview
-        run: bash scripts/ci-tests.sh scenarios
-
-      - name: Run macOS stable unit tests
+      # fail-fast-false visibility across shards and installer checks.
+      - name: Run macOS unit tests
         if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         run: bash scripts/ci-tests.sh unit
 
-      - name: Run macOS stable scenario tests
+      - name: Run macOS scenario tests
         if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         run: bash scripts/ci-tests.sh scenarios
 
@@ -237,14 +222,8 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
-      - name: Test archived runner with Go 1.26 (stable)
+      - name: Test archived runner with Go 1.26
         if: ${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}
-        run: go test -v -race ./cmd/internal/patch-e2e -count=1
-
-      - name: Test archived runner with Go 1.26 (preview)
-        if: ${{ !cancelled() && steps.setup-go-126.outcome == 'success' }}
-        env:
-          GOFLAGS: -tags=preview
         run: go test -v -race ./cmd/internal/patch-e2e -count=1
 
   lint:
@@ -269,16 +248,10 @@ jobs:
           version: latest
 
   generator-gate:
-    name: API Generator Gate (${{ matrix.channel }})
+    name: API Generator Gate
     needs: changes
     if: needs.changes.outputs.ci == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        channel: [stable, preview]
-    env:
-      GOFLAGS: ${{ matrix.channel == 'preview' && '-tags=preview' || '' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -299,7 +272,6 @@ jobs:
         run: go run ./cmd/internal/cobragen check
 
       - name: Validate complete Patch coverage (no credentials)
-        if: matrix.channel == 'stable'
         run: go run ./cmd/internal/apipatch coverage
 
       - name: Docs and man pages can be regenerated
@@ -314,19 +286,17 @@ jobs:
           test -n "$(find "$tmpman" -mindepth 1 -maxdepth 1 -type f -print -quit)"
 
   release-ready:
-    name: Release Ready (${{ matrix.channel }}, ${{ matrix.platform }})
+    name: Release Ready (${{ matrix.platform }})
     needs: changes
     if: needs.changes.outputs.ci == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, preview]
         platform: [linux, darwin, windows]
     env:
-      GOFLAGS: ${{ matrix.channel == 'preview' && '-tags=preview' || '' }}
       TARGET_OS: ${{ matrix.platform }}
-      CACHE_PROFILE: build-${{ matrix.platform }}-${{ matrix.channel }}
+      CACHE_PROFILE: build-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v6
 
@@ -361,6 +331,9 @@ jobs:
         run: |
           ./build/agr-linux-amd64 version
           ./build/agr-linux-amd64 version -o json | grep -q '"Version":"v0.0.0-ci"'
+          ./build/agr-linux-amd64 version -o json | grep -q '"Channel":"stable"'
+          AGR_UNSTABLE_PREVIEW=1 ./build/agr-linux-amd64 version -o json | grep -q '"Channel":"preview"'
+          AGR_UNSTABLE_PREVIEW=1 ./build/agr-linux-amd64 schema harness.create -o json | grep -q '"Name":"harness.create"'
           ./build/agr-linux-amd64 schema instance.create -o json | grep -q '"Name":"instance.create"'
 
   # Keep this display name stable: the default-branch ruleset requires it.

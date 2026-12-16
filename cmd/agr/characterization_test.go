@@ -7,12 +7,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 )
 
@@ -642,6 +645,10 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 }
 
 func TestCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_SchemaListsEveryPublicLeafCommand)
+}
+
+func testCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
 	root := contractRoot()
 	output, err := runAGR(t, "schema", "-o", "json")
 	if err != nil {
@@ -665,7 +672,14 @@ func TestCharacterization_SchemaListsEveryPublicLeafCommand(t *testing.T) {
 	for _, command := range env.Data.Commands {
 		got[command.Name] = true
 	}
-	for _, want := range leafCommandIDs(root) {
+	leaves := leafCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness.create", "model-provider.list", "volume.list"} {
+		if slices.Contains(leaves, previewID) != wantPreview {
+			t.Fatalf("leafCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, want := range leaves {
 		if !got[want] {
 			t.Fatalf("schema list is missing public leaf command %q", want)
 		}
@@ -881,8 +895,19 @@ func commandHelp(t *testing.T, cmd *cobra.Command) string {
 }
 
 func TestCharacterization_LeafHelpIncludesGroupedExamples(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_LeafHelpIncludesGroupedExamples)
+}
+
+func testCharacterization_LeafHelpIncludesGroupedExamples(t *testing.T) {
 	root := contractRoot()
-	for _, commandID := range leafCommandIDs(root) {
+	leaves := leafCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness.web", "model-provider.list", "volume.list"} {
+		if slices.Contains(leaves, previewID) != wantPreview {
+			t.Fatalf("leafCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, commandID := range leaves {
 		cmd, ok := findCobraCommand(root, commandID)
 		if !ok {
 			t.Fatalf("command %s not found", commandID)
@@ -1227,8 +1252,19 @@ func TestCharacterization_HiddenCommandsAreNotResolvableThroughSchema(t *testing
 }
 
 func TestCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand(t *testing.T) {
+	testchannel.Isolated(t, testCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand)
+}
+
+func testCharacterization_JSONHelpMatchesSchemaForEveryPublicJSONCommand(t *testing.T) {
 	root := contractRoot()
-	for _, commandID := range allPublicCommandIDs(root) {
+	commandIDs := allPublicCommandIDs(root)
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness", "harness.web", "model-provider.list", "volume.list", "volume-template.list"} {
+		if slices.Contains(commandIDs, previewID) != wantPreview {
+			t.Fatalf("allPublicCommandIDs contains %q = %t, want %t for channel %s", previewID, !wantPreview, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	for _, commandID := range commandIDs {
 		aliases := aliasPathsForCommand(root, commandID)
 		t.Run(commandID, func(t *testing.T) {
 			// Commands execute in isolated subprocesses; parallelism follows -parallel.
@@ -1469,9 +1505,17 @@ func runAGRExecute(t *testing.T, args ...string) (string, error) {
 
 func runAGRWithMode(t *testing.T, mode string, args ...string) (string, error) {
 	t.Helper()
+	cmd := characterizationCommand(t, mode, args...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func characterizationCommand(t *testing.T, mode string, args ...string) *exec.Cmd {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=TestCharacterizationHelperProcess", "--"}, args...)...)
 	home := t.TempDir()
 	cmd.Env = append(isolatedCharacterizationEnv(),
+		testchannel.Env(),
 		"AGR_CHARACTERIZATION_HELPER="+mode,
 		"HOME="+home,
 		"USERPROFILE="+home,
@@ -1482,8 +1526,7 @@ func runAGRWithMode(t *testing.T, mode string, args ...string) (string, error) {
 		"GOCOVERDIR="+t.TempDir(),
 		"GORACE="+characterizationGORACE(os.Getenv("GORACE")),
 	)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 func isolatedCharacterizationEnv() []string {
@@ -1554,6 +1597,7 @@ func TestCharacterizationHelperProcess(t *testing.T) {
 	}
 	ios := &iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr}
 	cli.SetIOStreams(ios)
+	os.Args = append([]string{"agr"}, args...)
 	if err := attachCommands(); err != nil {
 		_, _ = os.Stderr.WriteString(err.Error() + "\n")
 		os.Exit(1)
@@ -1561,7 +1605,6 @@ func TestCharacterizationHelperProcess(t *testing.T) {
 	if mode == "execute" {
 		// Run the shipped Execute path when a test needs pre-parsed global flags,
 		// JSON error envelopes and production exit codes.
-		os.Args = append([]string{"agr"}, args...)
 		cli.Execute()
 		os.Exit(0)
 	}

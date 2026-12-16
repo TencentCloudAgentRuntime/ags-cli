@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/connection"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/constant"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process/processconnect"
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/sandbox/core"
 	"golang.org/x/term"
 )
 
@@ -252,11 +251,7 @@ func (s *Session) Connect(ctx context.Context, instanceID, user string) (exitCod
 
 // envdHost returns the envd hostname for the given instance.
 func (s *Session) envdHost(instanceID string) string {
-	c := core.NewCore(nil, instanceID, &connection.Config{
-		Domain:      s.domain,
-		AccessToken: s.accessToken,
-	})
-	return c.GetHost(constant.EnvdPort)
+	return sandbox.Host(instanceID, s.domain, constant.EnvdPort)
 }
 
 // newProcessClient builds a processconnect.ProcessClient that connects to envdHost.

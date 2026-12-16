@@ -60,7 +60,7 @@ func TestVolumeSetRejectsMalformedLists(t *testing.T) {
 func TestVolumeLifecycleCandidate(t *testing.T) {
 	root := filepath.Clean("../..")
 	binary := filepath.Join(t.TempDir(), "agr-preview")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags=preview", "-o", binary, "./cmd/agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./cmd/agr")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -171,17 +171,12 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 		}
 	})
 	t.Run("channel-isolation", func(t *testing.T) {
-		stable := filepath.Join(t.TempDir(), "agr-stable")
-		build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-		build.Dir = root
-		build.Env = append(os.Environ(), "GOFLAGS=")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build stable: %v\n%s", err, out)
-		}
 		for _, group := range []string{"volume", "volume-template"} {
-			if out, err := exec.CommandContext(t.Context(), stable, group, "--help").CombinedOutput(); err == nil {
+			t.Setenv("AGR_UNSTABLE_PREVIEW", "0")
+			if out, err := exec.CommandContext(t.Context(), binary, group, "--help").CombinedOutput(); err == nil || strings.Contains(strings.ToLower(string(out)), "preview") {
 				t.Fatalf("stable exposes %s: %s", group, out)
 			}
+			t.Setenv("AGR_UNSTABLE_PREVIEW", "1")
 			if out, err := exec.CommandContext(t.Context(), binary, group, "--help").CombinedOutput(); err != nil {
 				t.Fatalf("preview omits %s: %v %s", group, err, out)
 			}
@@ -199,8 +194,9 @@ func TestVolumeLifecycleCandidate(t *testing.T) {
 		if err != nil || strings.Contains(string(out), "AgentCbs") || strings.Contains(string(out), "AgentCBS") {
 			t.Fatalf("deferred AgentCBS create shape exposed: %v %s", err, out)
 		}
-		for _, candidate := range []string{binary, stable} {
-			out, err := exec.CommandContext(t.Context(), candidate, "tool", "create", "--generate-skeleton").CombinedOutput()
+		for _, channel := range []string{"0", "1"} {
+			t.Setenv("AGR_UNSTABLE_PREVIEW", channel)
+			out, err := exec.CommandContext(t.Context(), binary, "tool", "create", "--generate-skeleton").CombinedOutput()
 			if err != nil {
 				t.Fatalf("skeleton: %v %s", err, out)
 			}
@@ -242,7 +238,7 @@ func volumeEnv(t *testing.T, serverURL string) []string {
 		"TENCENTCLOUD_SECRET_ID=fake",
 		"TENCENTCLOUD_SECRET_KEY=fake",
 		"TENCENTCLOUD_TOKEN=fake-session",
-		"AGR_REGION=ap-guangzhou",
+		"AGR_UNSTABLE_PREVIEW=1", "AGR_REGION=ap-guangzhou",
 		"AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(serverURL, "https://"),
 		"AGR_INSECURE_SKIP_VERIFY=1",
 	}

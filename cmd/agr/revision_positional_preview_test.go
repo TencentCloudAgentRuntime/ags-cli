@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -11,9 +9,12 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func TestRevisionNumberUsage(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Revision uint64 }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Revision != 1 && req.Revision != math.MaxUint64) {

@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // The schema contract is only observable through the assembled CLI, so these
@@ -37,6 +41,9 @@ func TestSchemaCLIHelper(t *testing.T) {
 	}
 	os.Args = append([]string{"agr"}, os.Args[separator+1:]...)
 	cli.SetIOStreams(&iostreams.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr})
+	ch, err := cli.ResolveChannel(os.Getenv)
+	cli.SetPreviewError(err)
+	apimeta.SetActiveChannel(ch)
 	registry, err := commands.Registry()
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
@@ -59,10 +66,14 @@ type cliResult struct {
 
 func runSchemaCLI(t *testing.T, args ...string) cliResult {
 	t.Helper()
-	home := t.TempDir()
+	return runSchemaCLIWithEnv(t, t.TempDir(), nil, args...)
+}
+
+func runSchemaCLIWithEnv(t *testing.T, home string, extra []string, args ...string) cliResult {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestSchemaCLIHelper$", "--"}, args...)...)
 	cmd.Env = append(isolatedEnv(),
-		schemaHelperEnv+"=1",
+		schemaHelperEnv+"=1", testchannel.Env(),
 		"AGR_NON_INTERACTIVE=1",
 		"HOME="+home,
 		"USERPROFILE="+home,
@@ -71,6 +82,7 @@ func runSchemaCLI(t *testing.T, args ...string) cliResult {
 		"GOCOVERDIR="+t.TempDir(),
 		"GORACE=atexit_sleep_ms=0",
 	)
+	cmd.Env = append(cmd.Env, extra...)
 	cmd.Stdin = strings.NewReader("")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -150,11 +162,12 @@ type failureEnvelope struct {
 	Command       string `json:"Command"`
 	Status        string `json:"Status"`
 	Failure       *struct {
-		Code      string `json:"Code"`
-		Kind      string `json:"Kind"`
-		Message   string `json:"Message"`
-		Hint      string `json:"Hint"`
-		Retryable bool   `json:"Retryable"`
+		Code      string         `json:"Code"`
+		Kind      string         `json:"Kind"`
+		Message   string         `json:"Message"`
+		Hint      string         `json:"Hint"`
+		Retryable bool           `json:"Retryable"`
+		Details   map[string]any `json:"Details"`
 	} `json:"Failure"`
 }
 
@@ -178,8 +191,20 @@ func decodeFailure(t *testing.T, result cliResult) failureEnvelope {
 	return envelope
 }
 
-// schemaCatalog loads the published schema once per call.
+// All structural assertions read the same isolated binary output. The
+// snapshot is immutable, independent of in-process descriptor overrides.
+var schemaSnapshot struct {
+	sync.Once
+	commands map[string]commandSchema
+}
+
 func schemaCatalog(t *testing.T) map[string]commandSchema {
+	t.Helper()
+	schemaSnapshot.Do(func() { schemaSnapshot.commands = readSchemaCatalog(t) })
+	return schemaSnapshot.commands
+}
+
+func readSchemaCatalog(t *testing.T) map[string]commandSchema {
 	t.Helper()
 	result := runSchemaCLI(t, "schema", "-o", "json")
 	if result.exitCode != 0 {
@@ -275,4 +300,49 @@ func firstLineDifference(want, got []byte) string {
 		return fmt.Sprintf("snapshot has %d lines, want %d", len(gotLines), len(wantLines))
 	}
 	return "no line differs"
+}
+
+func TestOfflineSkipRedactsSecretsInSubprocess(t *testing.T) {
+	home := t.TempDir()
+	const cfgValue = "test-cfg-credential"
+	const envValue = "test-env-credential"
+	if err := os.MkdirAll(filepath.Join(home, ".agr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".agr", "config.toml"), []byte("[auth]\nsecret_id = \""+cfgValue+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, secret string
+		args         []string
+	}{
+		{"config secret json", cfgValue, []string{"schema", cfgValue, "-o", "json"}},
+		{"config secret text", cfgValue, []string{"schema", cfgValue, "-o", "text"}},
+		{"config secret help subcommand", cfgValue, []string{"help", cfgValue, "-o", "json"}},
+		{"env secret json", envValue, []string{"schema", envValue, "-o", "json"}},
+		{"env secret text", envValue, []string{"schema", envValue, "-o", "text"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := home
+			var env []string
+			if tc.secret == envValue {
+				dir = t.TempDir()
+				env = []string{"TENCENTCLOUD_SECRET_ID=" + envValue}
+			}
+			result := runSchemaCLIWithEnv(t, dir, env, tc.args...)
+			combined := string(result.stdout) + "\n" + string(result.stderr)
+			if result.exitCode == 0 || strings.Contains(combined, tc.secret) || !strings.Contains(combined, "[REDACTED]") {
+				t.Fatalf("expected redacted error, exit=%d stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
+func TestInstanceListMissingCredentialsHasNoHTTPDiagnostics(t *testing.T) {
+	result := runSchemaCLI(t, "instance", "list", "-o", "json")
+	failure := decodeFailure(t, result).Failure
+	if result.exitCode != 4 || failure.Code != "MISSING_CLOUD_CREDENTIALS" || len(failure.Details) != 0 {
+		t.Fatalf("exit=%d stdout=%s", result.exitCode, result.stdout)
+	}
 }

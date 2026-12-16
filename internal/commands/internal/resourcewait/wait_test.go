@@ -11,10 +11,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
@@ -127,11 +127,11 @@ func TestWaitForBacksOffExponentiallyUpToInterval(t *testing.T) {
 	_, err := WaitForInstanceWithPolicy(
 		context.Background(),
 		"ins-1",
-		func(context.Context, string) (*ags.SandboxInstance, error) {
+		func(context.Context, string) (apivalue.Object, error) {
 			polls = append(polls, time.Now())
 			status := statuses[calls]
 			calls++
-			return &ags.SandboxInstance{Status: &status}, nil
+			return apivalue.Object{"Status": status}, nil
 		},
 		InstancePolicy(OperationCreate),
 		Options{InitialInterval: initial, Interval: maxDelay, Timeout: 5 * time.Second},
@@ -168,7 +168,7 @@ func TestWaitForBacksOffExponentiallyUpToInterval(t *testing.T) {
 }
 
 func depsWithOptions(options Options) command.Deps {
-	return command.Deps{Values: map[string]any{OptionsKey: options}}
+	return command.Deps{Wait: &options}
 }
 
 func TestWaitFlagAndRequested(t *testing.T) {
@@ -189,15 +189,15 @@ func TestWaitFlagAndRequested(t *testing.T) {
 func TestWaitForInstanceGetPollsUntilNonFailureTerminalState(t *testing.T) {
 	statuses := []string{"STARTING", "RUNNING"}
 	calls := 0
-	got, err := WaitForInstance(context.Background(), "ins-1", func(context.Context, string) (*ags.SandboxInstance, error) {
+	got, err := WaitForInstance(context.Background(), "ins-1", func(context.Context, string) (apivalue.Object, error) {
 		status := statuses[calls]
 		calls++
-		return &ags.SandboxInstance{Status: &status}, nil
+		return apivalue.Object{"Status": status}, nil
 	}, testOptions())
 	if err != nil {
 		t.Fatalf("WaitForInstance returned error: %v", err)
 	}
-	if calls != 2 || got == nil || got.Status == nil || *got.Status != "RUNNING" {
+	if calls != 2 || got.String("Status") != "RUNNING" {
 		t.Fatalf("calls = %d, instance = %#v", calls, got)
 	}
 }
@@ -205,23 +205,23 @@ func TestWaitForInstanceGetPollsUntilNonFailureTerminalState(t *testing.T) {
 func TestWaitForToolGetPollsUntilNonFailureTerminalState(t *testing.T) {
 	statuses := []string{"CREATING", "ACTIVE"}
 	calls := 0
-	got, err := WaitForTool(context.Background(), "tool-1", func(context.Context, string) (*ags.SandboxTool, error) {
+	got, err := WaitForTool(context.Background(), "tool-1", func(context.Context, string) (apivalue.Object, error) {
 		status := statuses[calls]
 		calls++
-		return &ags.SandboxTool{Status: &status}, nil
+		return apivalue.Object{"Status": status}, nil
 	}, testOptions())
 	if err != nil {
 		t.Fatalf("WaitForTool returned error: %v", err)
 	}
-	if calls != 2 || got == nil || got.Status == nil || *got.Status != "ACTIVE" {
+	if calls != 2 || got.String("Status") != "ACTIVE" {
 		t.Fatalf("calls = %d, tool = %#v", calls, got)
 	}
 }
 
 func TestWaitPollsImmediately(t *testing.T) {
 	status := "ACTIVE"
-	_, err := WaitForTool(context.Background(), "tool-1", func(context.Context, string) (*ags.SandboxTool, error) {
-		return &ags.SandboxTool{Status: &status}, nil
+	_, err := WaitForTool(context.Background(), "tool-1", func(context.Context, string) (apivalue.Object, error) {
+		return apivalue.Object{"Status": status}, nil
 	}, Options{
 		Interval: 50 * time.Millisecond,
 		Timeout:  10 * time.Millisecond,
@@ -255,15 +255,15 @@ func TestWaitForInstancePauseUsesOperationOutcome(t *testing.T) {
 		got, err := WaitForInstanceWithPolicy(
 			context.Background(),
 			"ins-1",
-			func(context.Context, string) (*ags.SandboxInstance, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				status := statuses[calls]
 				calls++
-				return &ags.SandboxInstance{Status: &status}, nil
+				return apivalue.Object{"Status": status}, nil
 			},
 			InstancePolicy(OperationPause),
 			testOptions(),
 		)
-		if err != nil || calls != 3 || got == nil || got.Status == nil || *got.Status != "PAUSED" {
+		if err != nil || calls != 3 || got.String("Status") != "PAUSED" {
 			t.Fatalf("calls = %d, instance = %#v, error = %v", calls, got, err)
 		}
 	})
@@ -274,10 +274,10 @@ func TestWaitForInstancePauseUsesOperationOutcome(t *testing.T) {
 		_, err := WaitForInstanceWithPolicy(
 			context.Background(),
 			"ins-1",
-			func(context.Context, string) (*ags.SandboxInstance, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				status := statuses[calls]
 				calls++
-				return &ags.SandboxInstance{Status: &status}, nil
+				return apivalue.Object{"Status": status}, nil
 			},
 			InstancePolicy(OperationPause),
 			testOptions(),
@@ -354,15 +354,15 @@ func TestUnknownStatusKeepsPolling(t *testing.T) {
 	got, err := WaitForInstanceWithPolicy(
 		context.Background(),
 		"ins-1",
-		func(context.Context, string) (*ags.SandboxInstance, error) {
+		func(context.Context, string) (apivalue.Object, error) {
 			status := statuses[calls]
 			calls++
-			return &ags.SandboxInstance{Status: &status}, nil
+			return apivalue.Object{"Status": status}, nil
 		},
 		InstancePolicy(OperationCreate),
 		testOptions(),
 	)
-	if err != nil || calls != 2 || got == nil || got.Status == nil || *got.Status != "RUNNING" {
+	if err != nil || calls != 2 || got.String("Status") != "RUNNING" {
 		t.Fatalf("calls = %d, instance = %#v, error = %v", calls, got, err)
 	}
 }
@@ -403,7 +403,7 @@ func TestWaitForToolDeleteTreatsOnlyNotFoundAsSuccess(t *testing.T) {
 		got, err := WaitForToolWithPolicy(
 			context.Background(),
 			"tool-1",
-			func(context.Context, string) (*ags.SandboxTool, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				return nil, output.NewNotFoundError("TOOL_NOT_FOUND", "missing", "hint")
 			},
 			ToolPolicy(OperationDelete),
@@ -421,7 +421,7 @@ func TestWaitForToolDeleteTreatsOnlyNotFoundAsSuccess(t *testing.T) {
 		_, err := WaitForToolWithPolicy(
 			context.Background(),
 			"tool-1",
-			func(context.Context, string) (*ags.SandboxTool, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				return nil, want
 			},
 			ToolPolicy(OperationDelete),
@@ -450,7 +450,7 @@ func TestWaitForToolDeleteTreatsOnlyNotFoundAsSuccess(t *testing.T) {
 		_, err := WaitForToolWithPolicy(
 			context.Background(),
 			"tool-1",
-			func(context.Context, string) (*ags.SandboxTool, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				return nil, want
 			},
 			ToolPolicy(OperationDelete),
@@ -484,10 +484,10 @@ func TestWaitForDeploymentDeleteTreatsNotFoundAsSuccess(t *testing.T) {
 	got, err := WaitForDeploymentDeletion(
 		context.Background(),
 		"dpl-1",
-		func(context.Context, string) (*ags.Deployment, error) {
+		func(context.Context, string) (apivalue.Object, error) {
 			calls++
 			if calls == 1 {
-				return &ags.Deployment{Status: &status}, nil
+				return apivalue.Object{"Status": status}, nil
 			}
 			return nil, output.NewNotFoundError("DEPLOYMENT_NOT_FOUND", "missing", "hint")
 		},
@@ -504,8 +504,8 @@ func TestWaitForDeploymentDeleteIncludesFailureReason(t *testing.T) {
 	_, err := WaitForDeploymentDeletion(
 		context.Background(),
 		"dpl-1",
-		func(context.Context, string) (*ags.Deployment, error) {
-			return &ags.Deployment{Status: &status, StatusReason: &reason}, nil
+		func(context.Context, string) (apivalue.Object, error) {
+			return apivalue.Object{"Status": status, "StatusReason": reason}, nil
 		},
 		testOptions(),
 	)
@@ -524,8 +524,8 @@ func TestWaitForDeploymentDeleteTimeoutSuggestsAValidCommand(t *testing.T) {
 	_, err := WaitForDeploymentDeletion(
 		context.Background(),
 		"dpl-1",
-		func(context.Context, string) (*ags.Deployment, error) {
-			return &ags.Deployment{Status: &status}, nil
+		func(context.Context, string) (apivalue.Object, error) {
+			return apivalue.Object{"Status": status}, nil
 		},
 		Options{Interval: time.Millisecond, Timeout: 5 * time.Millisecond},
 	)
@@ -541,9 +541,9 @@ func TestWaitForDeploymentDeleteTimeoutSuggestsAValidCommand(t *testing.T) {
 func TestWaitStopsWhenParentContextIsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	status := "STARTING"
-	_, err := WaitForInstance(ctx, "ins-1", func(context.Context, string) (*ags.SandboxInstance, error) {
+	_, err := WaitForInstance(ctx, "ins-1", func(context.Context, string) (apivalue.Object, error) {
 		cancel()
-		return &ags.SandboxInstance{Status: &status}, nil
+		return apivalue.Object{"Status": status}, nil
 	}, testOptions())
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
@@ -577,7 +577,7 @@ func TestWaitRetriesTransientRateLimitAcrossConcurrentWaiters(t *testing.T) {
 			_, errs[idx] = WaitForInstanceWithPolicy(
 				context.Background(),
 				id,
-				func(context.Context, string) (*ags.SandboxInstance, error) {
+				func(context.Context, string) (apivalue.Object, error) {
 					mu.Lock()
 					now := time.Now()
 					if now.Sub(windowStart) >= windowLength {
@@ -605,7 +605,7 @@ func TestWaitRetriesTransientRateLimitAcrossConcurrentWaiters(t *testing.T) {
 					if n >= successOnCall {
 						status = "RUNNING"
 					}
-					return &ags.SandboxInstance{Status: &status}, nil
+					return apivalue.Object{"Status": status}, nil
 				},
 				InstancePolicy(OperationCreate),
 				Options{
@@ -635,7 +635,7 @@ func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testin
 		_, err := WaitForInstanceWithPolicy(
 			context.Background(),
 			"ins-1",
-			func(context.Context, string) (*ags.SandboxInstance, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				calls++
 				return nil, output.NewCLIError(&output.Failure{
 					Code:      "RequestLimitExceeded",
@@ -662,7 +662,7 @@ func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testin
 		_, err := WaitForInstanceWithPolicy(
 			context.Background(),
 			"ins-1",
-			func(context.Context, string) (*ags.SandboxInstance, error) {
+			func(context.Context, string) (apivalue.Object, error) {
 				calls++
 				return nil, output.NewCLIError(&output.Failure{
 					Code:      "LimitExceeded.Quota",
@@ -687,15 +687,15 @@ func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testin
 	})
 }
 
-func instanceStatusGetter(status string) func(context.Context, string) (*ags.SandboxInstance, error) {
-	return func(context.Context, string) (*ags.SandboxInstance, error) {
-		return &ags.SandboxInstance{Status: &status}, nil
+func instanceStatusGetter(status string) func(context.Context, string) (apivalue.Object, error) {
+	return func(context.Context, string) (apivalue.Object, error) {
+		return apivalue.Object{"Status": status}, nil
 	}
 }
 
-func toolStatusGetter(status string) func(context.Context, string) (*ags.SandboxTool, error) {
-	return func(context.Context, string) (*ags.SandboxTool, error) {
-		return &ags.SandboxTool{Status: &status}, nil
+func toolStatusGetter(status string) func(context.Context, string) (apivalue.Object, error) {
+	return func(context.Context, string) (apivalue.Object, error) {
+		return apivalue.Object{"Status": status}, nil
 	}
 }
 
@@ -818,7 +818,7 @@ func TestOptionsFromDepsForwardsSpinner(t *testing.T) {
 		configured := progress.New(&syncBuffer{})
 		deps := command.Deps{
 			NewSpinner: func() *progress.Spinner { return progress.New(&syncBuffer{}) },
-			Values:     map[string]any{OptionsKey: Options{NewSpinner: func() *progress.Spinner { return configured }}},
+			Wait:       &Options{NewSpinner: func() *progress.Spinner { return configured }},
 		}
 		options := OptionsFromDeps(deps)
 		if options.NewSpinner == nil || options.NewSpinner() != configured {

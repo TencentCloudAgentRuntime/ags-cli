@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	toollist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/tool/list"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -22,7 +22,7 @@ type fakeControlPlane struct {
 	request map[string]any
 }
 
-func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeControlPlane) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	return map[string]any{"Action": action, "Request": request}, nil
@@ -30,7 +30,7 @@ func (f *fakeControlPlane) Call(_ context.Context, action string, request map[st
 
 func TestBuildExecutesGeneratedAPIModule(t *testing.T) {
 	registry := command.NewRegistry()
-	if err := registry.Register(toollist.GeneratedModule()); err != nil {
+	if err := registry.Register(apicli.NewDef(apicli.BindingFor("tool.list"))); err != nil {
 		t.Fatalf("register module: %v", err)
 	}
 	ios, _, stdout, _ := iostreams.Test()
@@ -76,7 +76,7 @@ func TestBuildRejectsDuplicateSiblingAlias(t *testing.T) {
 		t.Fatalf("register first: %v", err)
 	}
 	second := simpleModule("x.two", []string{"x", "two"}, []command.GroupSpec{group})
-	second.Descriptor.Spec.Aliases = []string{"one"}
+	second.Spec.Aliases = []string{"one"}
 	if err := registry.Register(second); err != nil {
 		t.Fatalf("register second: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestBuildRejectsDuplicateSiblingAlias(t *testing.T) {
 func TestBuildRejectsDuplicateShorthand(t *testing.T) {
 	registry := command.NewRegistry()
 	module := simpleModule("x", []string{"x"}, nil)
-	module.Descriptor.Spec.Flags = []command.FlagSpec{
+	module.Spec.Flags = []command.FlagSpec{
 		{Name: "first", Shorthand: "f", Type: command.FlagString},
 		{Name: "force", Shorthand: "f", Type: command.FlagBool},
 	}
@@ -105,7 +105,7 @@ func TestBuildRejectsDuplicateShorthand(t *testing.T) {
 func TestBuildRejectsWorkflowGeneratedFlagConflict(t *testing.T) {
 	registry := command.NewRegistry()
 	module := simpleModule("x", []string{"x"}, nil)
-	module.Descriptor.Spec.Flags = []command.FlagSpec{
+	module.Spec.Flags = []command.FlagSpec{
 		{Name: "request", Type: command.FlagString, Generated: true},
 		{Name: "request", Type: command.FlagBool, Workflow: true},
 	}
@@ -120,7 +120,7 @@ func TestBuildRejectsWorkflowGeneratedFlagConflict(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedID(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.ID = "instance.remove"
+	module.Spec.ID = "instance.remove"
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated command id") {
 		t.Fatalf("expected changed id error, got %v", err)
@@ -129,7 +129,7 @@ func TestBuildRejectsMixedModuleChangedID(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedPath(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Path = []string{"instance", "remove"}
+	module.Spec.Path = []string{"instance", "remove"}
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated path") {
 		t.Fatalf("expected changed path error, got %v", err)
@@ -138,27 +138,25 @@ func TestBuildRejectsMixedModuleChangedPath(t *testing.T) {
 
 func TestBuildRejectsMixedModuleChangedAPIAction(t *testing.T) {
 	module := mixedAPIModule()
-	api := module.Descriptor.API.(apicli.APIDescriptor)
-	api.API.Action = "DeleteSandboxInstance"
-	module.Descriptor.API = api
+	module.API.Action = "DeleteSandboxInstance"
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "changed generated API action") {
 		t.Fatalf("expected changed API action error, got %v", err)
 	}
 }
 
-func TestBuildRejectsMixedModuleMissingGeneratedSnapshot(t *testing.T) {
+func TestBuildRejectsMixedModuleMissingAPIBinding(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Generated = nil
+	module.API = nil
 	err := buildSingle(module)
-	if err == nil || !strings.Contains(err.Error(), "missing generated descriptor snapshot") {
+	if err == nil || !strings.Contains(err.Error(), "missing generated API binding") {
 		t.Fatalf("expected missing generated snapshot error, got %v", err)
 	}
 }
 
 func TestBuildRejectsMixedWorkflowFlagGeneratedAliasConflict(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:     "workflow-id",
 		Aliases:  []string{"id"},
 		Type:     command.FlagString,
@@ -172,13 +170,13 @@ func TestBuildRejectsMixedWorkflowFlagGeneratedAliasConflict(t *testing.T) {
 
 func TestBuildRejectsMixedWorkflowFlagGeneratedShorthandConflict(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:      "generated-short",
 		Shorthand: "x",
 		Type:      command.FlagString,
 		Generated: true,
 	})
-	module.Descriptor.Spec.Flags = append(module.Descriptor.Spec.Flags, command.FlagSpec{
+	module.Spec.Flags = append(module.Spec.Flags, command.FlagSpec{
 		Name:      "workflow-short",
 		Shorthand: "x",
 		Type:      command.FlagString,
@@ -192,7 +190,7 @@ func TestBuildRejectsMixedWorkflowFlagGeneratedShorthandConflict(t *testing.T) {
 
 func TestBuildRejectsMixedModuleMissingOutputDataType(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Spec.Output.DataType = ""
+	module.Spec.Output.DataType = ""
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "must declare output data type") {
 		t.Fatalf("expected output data type error, got %v", err)
@@ -201,8 +199,8 @@ func TestBuildRejectsMixedModuleMissingOutputDataType(t *testing.T) {
 
 func TestBuildRejectsNonDefaultAPIModuleMissingOutputDataType(t *testing.T) {
 	module := mixedAPIModule()
-	module.Descriptor.Source = command.SourceWorkflow
-	module.Descriptor.Spec.Output.DataType = ""
+	module.Source = command.SourceWorkflow
+	module.Spec.Output.DataType = ""
 	err := buildSingle(module)
 	if err == nil || !strings.Contains(err.Error(), "must declare output data type") {
 		t.Fatalf("expected output data type error, got %v", err)
@@ -338,12 +336,10 @@ func TestBuildAcceptsValidMixedModule(t *testing.T) {
 	}
 }
 
-func simpleModule(id string, path []string, groups []command.GroupSpec) command.Module {
-	return command.Module{
-		Descriptor: command.Descriptor{
-			Spec:   command.Spec{ID: id, Path: path, Aliases: []string{"alias-" + id}},
-			Groups: groups,
-		},
+func simpleModule(id string, path []string, groups []command.GroupSpec) command.Def {
+	return command.Def{
+		Spec:   command.Spec{ID: id, Path: path, Aliases: []string{"alias-" + id}},
+		Groups: groups,
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
@@ -355,8 +351,8 @@ func simpleModule(id string, path []string, groups []command.GroupSpec) command.
 	}
 }
 
-func mixedAPIModule() command.Module {
-	api := apicli.APIDescriptor{
+func mixedAPIModule() command.Def {
+	api := command.APIBinding{
 		Spec: command.Spec{
 			ID:           "instance.delete",
 			Path:         []string{"instance", "delete"},
@@ -370,11 +366,9 @@ func mixedAPIModule() command.Module {
 		Groups: []command.GroupSpec{
 			{Path: []string{"instance"}, Use: "instance", Short: "Manage instances"},
 		},
-		API: apicli.APISpec{
-			Action:       "StopSandboxInstance",
-			RequestType:  "StopSandboxInstanceRequest",
-			ResponseType: "StopSandboxInstanceResponse",
-		},
+		Action:       "StopSandboxInstance",
+		RequestType:  "StopSandboxInstanceRequest",
+		ResponseType: "StopSandboxInstanceResponse",
 		Fields: []apicli.FieldSpec{
 			{
 				Name: "InstanceId",
@@ -393,19 +387,11 @@ func mixedAPIModule() command.Module {
 		Workflow: true,
 	})
 	finalSpec.Output = command.OutputSpec{DataType: "DeleteData"}
-	return command.Module{
-		Descriptor: command.Descriptor{
-			Spec: finalSpec,
-			Generated: &command.Descriptor{
-				Spec:   generatedSpec,
-				Groups: api.Groups,
-				API:    api,
-				Source: command.SourceAPICli,
-			},
-			Groups: api.Groups,
-			API:    api,
-			Source: command.SourceMixedAPI,
-		},
+	return command.Def{
+		Spec:   finalSpec,
+		Groups: api.Groups,
+		API:    &api,
+		Source: command.SourceMixedAPI,
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
@@ -416,7 +402,7 @@ func mixedAPIModule() command.Module {
 	}
 }
 
-func buildSingle(module command.Module) error {
+func buildSingle(module command.Def) error {
 	registry := command.NewRegistry()
 	if err := registry.Register(module); err != nil {
 		return err
@@ -427,27 +413,25 @@ func buildSingle(module command.Module) error {
 
 var _ apicli.ControlPlane = (*fakeControlPlane)(nil)
 
-func TestBuildModuleCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
-	module := command.Module{
-		Descriptor: command.Descriptor{
-			Spec: command.Spec{
-				ID:   "test.cmd",
-				Path: []string{"test", "cmd"},
-				Flags: []command.FlagSpec{
-					{
-						Name:     "filters",
-						Type:     command.FlagString,
-						Usage:    "Filter results",
-						Format:   `[{"Name":"<field>","Values":["<value>"]}]`,
-						Fields:   []string{"Name: filter field", "Values: accepted values for the field"},
-						Values:   []string{"Status: RUNNING, STOPPED"},
-						Examples: []string{`agr test cmd --filters '[{"Name":"Status","Values":["RUNNING"]}]'`},
-					},
-					{Name: "offset", Type: command.FlagInt, Usage: "Offset"},
+func TestBuildCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
+	module := command.Def{
+		Spec: command.Spec{
+			ID:   "test.cmd",
+			Path: []string{"test", "cmd"},
+			Flags: []command.FlagSpec{
+				{
+					Name:     "filters",
+					Type:     command.FlagString,
+					Usage:    "Filter results",
+					Format:   `[{"Name":"<field>","Values":["<value>"]}]`,
+					Fields:   []string{"Name: filter field", "Values: accepted values for the field"},
+					Values:   []string{"Status: RUNNING, STOPPED"},
+					Examples: []string{`agr test cmd --filters '[{"Name":"Status","Values":["RUNNING"]}]'`},
 				},
+				{Name: "offset", Type: command.FlagInt, Usage: "Offset"},
 			},
-			Groups: []command.GroupSpec{{Path: []string{"test"}, Use: "test", Short: "Test"}},
 		},
+		Groups: []command.GroupSpec{{Path: []string{"test"}, Use: "test", Short: "Test"}},
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
@@ -457,9 +441,9 @@ func TestBuildModuleCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
 		},
 	}
 
-	cmd, err := BuildModuleCommand(module, command.Deps{})
+	cmd, err := BuildCommand(module, command.Deps{})
 	if err != nil {
-		t.Fatalf("BuildModuleCommand: %v", err)
+		t.Fatalf("BuildCommand: %v", err)
 	}
 
 	f := cmd.Flags().Lookup("filters")
@@ -492,9 +476,9 @@ func TestBuildModuleCommand_FlagUsageIncludesStructuredHelp(t *testing.T) {
 	}
 }
 
-func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T) {
-	module := command.Module{
-		Descriptor: command.Descriptor{Spec: command.Spec{
+func TestBuildCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T) {
+	module := command.Def{
+		Spec: command.Spec{
 			ID:   "test.defaults",
 			Path: []string{"test", "defaults"},
 			Flags: []command.FlagSpec{
@@ -514,7 +498,7 @@ func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T)
 				},
 				{Name: "stream", Type: command.FlagBool, Usage: "Stream output"},
 			},
-		}},
+		},
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
@@ -524,9 +508,9 @@ func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T)
 		},
 	}
 
-	cmd, err := BuildModuleCommand(module, command.Deps{})
+	cmd, err := BuildCommand(module, command.Deps{})
 	if err != nil {
-		t.Fatalf("BuildModuleCommand: %v", err)
+		t.Fatalf("BuildCommand: %v", err)
 	}
 
 	usages := cmd.UsageString()
@@ -572,9 +556,9 @@ func TestBuildModuleCommand_FlagUsageKeepsDefaultOnDescriptionLine(t *testing.T)
 	}
 }
 
-func TestBuildModuleCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T) {
-	module := command.Module{
-		Descriptor: command.Descriptor{Spec: command.Spec{
+func TestBuildCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T) {
+	module := command.Def{
+		Spec: command.Spec{
 			ID:                "test.ordered",
 			Path:              []string{"test", "ordered"},
 			PreserveFlagOrder: true,
@@ -583,7 +567,7 @@ func TestBuildModuleCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T
 				{Name: "zeta", Type: command.FlagString},
 				{Name: "alpha", Type: command.FlagString},
 			},
-		}},
+		},
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
 				return &command.Result{}, nil
@@ -591,9 +575,9 @@ func TestBuildModuleCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T
 		},
 	}
 
-	cmd, err := BuildModuleCommand(module, command.Deps{})
+	cmd, err := BuildCommand(module, command.Deps{})
 	if err != nil {
-		t.Fatalf("BuildModuleCommand: %v", err)
+		t.Fatalf("BuildCommand: %v", err)
 	}
 	cmd.InitDefaultHelpFlag()
 	var got []string
@@ -606,24 +590,22 @@ func TestBuildModuleCommand_PreservesDeclaredFlagOrderWhenRequested(t *testing.T
 	}
 }
 
-func TestBuildModuleCommand_FlagUsagePreservesExistingAnnotations(t *testing.T) {
-	module := command.Module{
-		Descriptor: command.Descriptor{
-			Spec: command.Spec{
-				ID:   "test.ann",
-				Path: []string{"test", "ann"},
-				Flags: []command.FlagSpec{
-					{
-						Name:        "config",
-						Type:        command.FlagString,
-						Usage:       "Config file",
-						Format:      "@file or -",
-						Annotations: map[string][]string{"custom.key": {"custom-value"}},
-					},
+func TestBuildCommand_FlagUsagePreservesExistingAnnotations(t *testing.T) {
+	module := command.Def{
+		Spec: command.Spec{
+			ID:   "test.ann",
+			Path: []string{"test", "ann"},
+			Flags: []command.FlagSpec{
+				{
+					Name:        "config",
+					Type:        command.FlagString,
+					Usage:       "Config file",
+					Format:      "@file or -",
+					Annotations: map[string][]string{"custom.key": {"custom-value"}},
 				},
 			},
-			Groups: []command.GroupSpec{{Path: []string{"test"}, Use: "test", Short: "Test"}},
 		},
+		Groups: []command.GroupSpec{{Path: []string{"test"}, Use: "test", Short: "Test"}},
 		Build: func(command.Deps) (command.Runtime, error) {
 			return command.Runtime{
 				Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
@@ -633,9 +615,9 @@ func TestBuildModuleCommand_FlagUsagePreservesExistingAnnotations(t *testing.T) 
 		},
 	}
 
-	cmd, err := BuildModuleCommand(module, command.Deps{})
+	cmd, err := BuildCommand(module, command.Deps{})
 	if err != nil {
-		t.Fatalf("BuildModuleCommand: %v", err)
+		t.Fatalf("BuildCommand: %v", err)
 	}
 
 	f := cmd.Flags().Lookup("config")

@@ -149,7 +149,7 @@ Unchanged evidence may be referenced instead of repeating its review.
 - Use `add` for new actions, objects, or members. Append members with `/-`.
 - Guard every `replace` or `remove` with an immediately preceding `test` on the
   same path.
-- Update `mapping.yaml`, generated command output, help, and tests when the
+- Update `mapping.yaml`, generated API metadata, help, and tests when the
   effective contract changes.
 
 Before submitting a patch change, run:
@@ -194,8 +194,8 @@ branch and its synchronization workflow have been retired. Normal repository
 review and CI requirements apply; additional patch verification follows the
 change's impact as described above.
 
-The default build is **stable** and uses the unpatched `api.json`, `mapping.yaml`
-and `help.json`. Preview builds use all three corresponding `*.patch.json`
+The default channel is **stable** and uses the unpatched `api.json`, `mapping.yaml`
+and `help.json`. Preview uses all three corresponding `*.patch.json`
 overlays. Keep empty overlays as `[]`; missing files fail validation. Official
 fields entering the base are available to stable immediately. `agr api call`
 remains an explicit raw passthrough, outside resource-command validation.
@@ -204,32 +204,38 @@ remains an explicit raw passthrough, outside resource-command validation.
 go run ./cmd/internal/apipatch check-all
 go run ./cmd/internal/cobragen          # generates both projections; removes stale generated variants
 go run ./cmd/internal/cobragen check
-go build -o /tmp/agr-stable ./cmd/agr
-go build -tags=preview -o /tmp/agr-preview ./cmd/agr
+go build -o /tmp/agr ./cmd/agr
+/tmp/agr version
+AGR_UNSTABLE_PREVIEW=1 /tmp/agr version
 go run ./cmd/internal/apigen --channel preview coverage
-GOFLAGS=-tags=preview go test ./cmd/... ./internal/... ./tests/integ
-go test ./tests/channels               # nonempty overlays, local fake-credential HTTP only
+go run ./cmd/internal/apipatch coverage
+bash scripts/ci-tests.sh unit
+bash scripts/ci-tests.sh scenarios     # includes tests/channels with local HTTP fixtures
 ```
 
-Existing stable filenames stay unchanged. Only differing generated files gain
-mutually exclusive `!preview` / `preview` variants. Handwritten preview code and
-its tests must use `//go:build preview`; declare new standalone workflows in
-`previewWorkflowIDs` in `cmd/internal/cobragen/main.go`. Existing command paths
-must remain available in preview. A preview wrapper may provide `Module()` in
-`command_preview.go`; ensure only one implementation is active per channel.
+`cobragen` emits shared API metadata and both channel indexes in
+`internal/apimeta`. Enable experimental features only via
+`AGR_UNSTABLE_PREVIEW=1`. Stable help, schema, completions and errors must never
+advertise them. Preview has no stability SLA. Verify the single text notice
+on stderr (except completion), JSON `Meta.Channel` and `Warnings`, and the
+`(preview)` suffix on the control-plane User-Agent. Register
+preview-only workflows as `command.Def` values through the domain's `Defs()`
+and `previewCommands()` in `internal/commands/registry.go`.
+Preview must retain all stable command paths. A handwritten definition overrides
+the mapped API command with the same ID.
 
 Patch additions must target new keys. Replacements/removals require an adjacent
 `test` guard. Metadata arrays are replaced as a whole. Update API, mapping and
 help together when changing existing fields. Promotion and withdrawal both
 require regeneration and `check`; never delete handwritten files to clean
 outputs. New workflow-only API contracts belong in `internal/apimeta/workflow.go`,
-not the official snapshot. SDK-incompatible contracts use signed JSON transport
-in both channels, including after promotion.
+not the official snapshot. Both channels use signed JSON transport for all
+control-plane calls, including after promotion.
 
-Release tags are `vX.Y.Z` for stable and `vX.Y.Z-preview.N` for preview. The
-release pipeline selects the corresponding build tag and verifies `version`'s
-`Channel`; a formal version stamped on the wrong projection is rejected.
-Source installation of preview requires `go install -tags=preview github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr@vX.Y.Z-preview.N`.
+CI runs each test shard once per OS. The archived `patch-e2e` runner sets
+`AGR_UNSTABLE_PREVIEW=1` for the candidate CLI. Both `vX.Y.Z` and `vX.Y.Z-preview.N`
+use the same build and default to stable mode. Preview tags produce GitHub
+prereleases and skip Homebrew updates. Check the runtime channel with `agr version`.
 Record each stable/preview version in both `CHANGELOG.md` and `CHANGELOG-zh.md`.
 
 ## Coding Guidelines

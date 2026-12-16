@@ -638,3 +638,9 @@ func isWebSocketRequest(r *http.Request) bool {
 	}
 	return false
 }
+
+// Server is the lifecycle shared by local port-forwarding commands.
+type Server interface {
+	Start() (string, error)
+	Stop()
+}

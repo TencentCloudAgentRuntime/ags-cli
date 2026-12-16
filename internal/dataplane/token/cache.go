@@ -62,22 +62,37 @@ type Cache struct {
 // NewCache creates a new token cache.
 // The cache file is stored at ~/.agr/tokens.json
 func NewCache() (*Cache, error) {
+	cache, err := cacheLocation()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(cache.path), 0700); err != nil {
+		return nil, fmt.Errorf("failed to create cache directory: %w", err)
+	}
+	return cache, nil
+}
+
+func cacheLocation() (*Cache, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user home directory: %w", err)
 	}
+	path := filepath.Join(homeDir, CacheDir, CacheFile)
+	return &Cache{path: path, lockPath: path + ".lock"}, nil
+}
 
-	cacheDir := filepath.Join(homeDir, CacheDir)
-	if err := os.MkdirAll(cacheDir, 0700); err != nil {
-		return nil, fmt.Errorf("failed to create cache directory: %w", err)
+// InspectReadOnly counts cached tokens without creating directories, acquiring
+// file locks or moving a corrupt cache. A missing cache counts as empty.
+func InspectReadOnly() (int, error) {
+	cache, err := cacheLocation()
+	if err != nil {
+		return 0, err
 	}
-
-	cachePath := filepath.Join(cacheDir, CacheFile)
-
-	return &Cache{
-		path:     cachePath,
-		lockPath: cachePath + ".lock",
-	}, nil
+	data, err := cache.readUnlocked()
+	if err != nil {
+		return 0, err
+	}
+	return len(data.Tokens), nil
 }
 
 // withLock acquires the file lock, runs fn, then releases the lock.

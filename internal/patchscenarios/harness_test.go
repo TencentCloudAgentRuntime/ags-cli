@@ -36,7 +36,7 @@ func TestHarnessAssertionsAreUniqueAndRegistered(t *testing.T) {
 func TestHarnessLifecycleRequiresFixture(t *testing.T) {
 	root := filepath.Clean("../..")
 	binary := filepath.Join(t.TempDir(), "agr-preview")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags=preview", "-o", binary, "./cmd/agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./cmd/agr")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)

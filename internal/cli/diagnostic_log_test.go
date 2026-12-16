@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 type testLogSource struct {
@@ -22,7 +23,7 @@ func (e testLogSource) DiagnosticLogPath() string { return e.path }
 
 func TestDiagnosticWriterRedactsBeforeWrite(t *testing.T) {
 	useTestSecrets(t)
-	MaskSecret("short-tok")
+	output.MaskSecret("short-tok")
 	var disk bytes.Buffer
 	logger := log.New(DiagnosticWriter(&disk), "", 0)
 	logger.Print("handshake rejected id=test-access-id key=active-private/key https://user:proxy-secret@host/?Signature=signature-secret\n" +

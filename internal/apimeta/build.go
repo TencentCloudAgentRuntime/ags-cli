@@ -7,175 +7,6 @@ import (
 	"strings"
 )
 
-// CatalogFile is the serialized runtime metadata embedded by
-// generated_model.go. It carries two facts: Actions (per-action mapping
-// state and CLI projection) and Objects (request / response / nested
-// object structure). Derived views are computed from this model.
-type CatalogFile struct {
-	APIVersion string                   `json:"ApiVersion"`
-	Service    string                   `json:"Service,omitempty"`
-	Actions    []CatalogActionEntry     `json:"Actions"`
-	Objects    map[string]CatalogObject `json:"Objects"`
-}
-
-// CatalogActionEntry summarises an action's mapping state and CLI
-// projection. raw_only / deferred entries carry only Status + Reason.
-//
-// CLI is the action -> command projection: the resource command, plus
-// per-field overrides (flag / shorthand / aliases / positional /
-// excluded) that the generator records for each spec member touched
-// by the mapping. Members not listed here are derived purely from the
-// spec at runtime via apispec.KebabCase.
-type CatalogActionEntry struct {
-	Action   string                `json:"Action"`
-	Status   string                `json:"Status"`
-	Command  string                `json:"Command,omitempty"`
-	Request  string                `json:"Request,omitempty"`
-	Response string                `json:"Response,omitempty"`
-	Reason   string                `json:"Reason,omitempty"`
-	CLI      *CatalogCLIProjection `json:"CLI,omitempty"`
-}
-
-// CatalogCLIProjection captures the command/field metadata for a
-// mapped action.
-type CatalogCLIProjection struct {
-	Command string                       `json:"Command"`
-	Fields  map[string]CatalogFieldEntry `json:"Fields,omitempty"`
-}
-
-// CatalogFieldEntry is the catalog-level view of a mapping override
-// for one request member. Empty / zero values indicate "no override".
-type CatalogFieldEntry struct {
-	Flag               string              `json:"Flag,omitempty"`
-	Shorthand          string              `json:"Shorthand,omitempty"`
-	Aliases            []string            `json:"Aliases,omitempty"`
-	Parser             string              `json:"Parser,omitempty"`
-	Inputs             []CatalogInputEntry `json:"Inputs,omitempty"`
-	Positional         bool                `json:"Positional,omitempty"`
-	OptionalPositional bool                `json:"OptionalPositional,omitzero"`
-	Excluded           bool                `json:"Excluded,omitempty"`
-}
-
-// CatalogInputEntry is the catalog-level view of one CLI input override.
-type CatalogInputEntry struct {
-	Flag      string   `json:"Flag,omitempty"`
-	Type      string   `json:"Type,omitempty"`
-	Form      string   `json:"Form,omitempty"`
-	Default   string   `json:"Default,omitempty"`
-	Shorthand string   `json:"Shorthand,omitempty"`
-	Aliases   []string `json:"Aliases,omitempty"`
-}
-
-// CatalogObject is the catalog-level view of a request/response/nested
-// object. Members preserve the spec ordering so derived schema views
-// stay deterministic.
-type CatalogObject struct {
-	Document string          `json:"Document,omitempty"`
-	Members  []CatalogMember `json:"Members,omitempty"`
-}
-
-// CatalogMember mirrors apispec.Member but with stable JSON keys.
-type CatalogMember struct {
-	Name     string `json:"Name"`
-	Type     string `json:"Type,omitempty"`
-	Member   string `json:"Member,omitempty"`
-	Required bool   `json:"Required,omitempty"`
-	Document string `json:"Document,omitempty"`
-}
-
-// BuildCatalog assembles the unified runtime catalog. Per NextPlan
-// §9.2 only `actions` and `objects` are persisted; all other views
-// are derived at runtime.
-func BuildCatalog(spec *Spec, mapping *Mapping) *CatalogFile {
-	cat := &CatalogFile{
-		APIVersion: mapping.APIVersion,
-		Objects:    map[string]CatalogObject{},
-	}
-
-	for _, n := range mapping.SortedActionNames() {
-		a := mapping.Actions[n]
-		entry := CatalogActionEntry{
-			Action:   n,
-			Status:   a.Status,
-			Command:  a.Command,
-			Request:  a.Request,
-			Response: a.Response,
-			Reason:   a.Reason,
-		}
-		if a.Status == StatusMapped {
-			entry.CLI = &CatalogCLIProjection{Command: a.Command}
-			if len(a.Fields) > 0 {
-				fields := map[string]CatalogFieldEntry{}
-				for name, fm := range a.Fields {
-					if fm == nil {
-						continue
-					}
-					fields[name] = CatalogFieldEntry{
-						Flag:               fm.Flag,
-						Shorthand:          fm.Shorthand,
-						Aliases:            append([]string(nil), fm.Aliases...),
-						Parser:             fm.Parser,
-						Inputs:             catalogInputs(fm.Inputs),
-						Positional:         fm.Positional,
-						OptionalPositional: fm.OptionalPositional,
-						Excluded:           fm.Excluded,
-					}
-				}
-				if len(fields) > 0 {
-					entry.CLI.Fields = fields
-				}
-			}
-		}
-		cat.Actions = append(cat.Actions, entry)
-	}
-
-	// Persist every spec object (request, response, nested). Runtime
-	// views walk this map to derive schemas / flags / skeletons.
-	for _, name := range spec.SortedObjectNames() {
-		obj := spec.Object(name)
-		if obj == nil {
-			continue
-		}
-		members := make([]CatalogMember, 0, len(obj.Members))
-		for _, m := range obj.Members {
-			if m.Disabled {
-				continue
-			}
-			members = append(members, CatalogMember{
-				Name:     m.Name,
-				Type:     m.Type,
-				Member:   m.Member,
-				Required: m.Required,
-				Document: stripTags(m.Document),
-			})
-		}
-		cat.Objects[name] = CatalogObject{
-			Document: stripTags(obj.Document),
-			Members:  members,
-		}
-	}
-
-	return cat
-}
-
-func catalogInputs(inputs []InputMapping) []CatalogInputEntry {
-	if len(inputs) == 0 {
-		return nil
-	}
-	out := make([]CatalogInputEntry, 0, len(inputs))
-	for _, in := range inputs {
-		out = append(out, CatalogInputEntry{
-			Flag:      in.Flag,
-			Type:      in.Type,
-			Form:      in.Form,
-			Default:   in.Default,
-			Shorthand: in.Shorthand,
-			Aliases:   append([]string(nil), in.Aliases...),
-		})
-	}
-	return out
-}
-
 // CoverageReport is the structured coverage info the CI gate consumes.
 type CoverageReport struct {
 	Channel          string                  `json:"Channel,omitempty"`
@@ -304,12 +135,12 @@ type FlagsReport struct {
 	Flags      []FieldFlag `json:"Flags"`
 }
 
-// BuildFlags exposes flag generation for runtime consumption.
-func BuildFlags(spec *Spec, mapping *Mapping) *FlagsReport {
-	return buildRequestFlags(spec, mapping)
+// BuildFlags reports the flags of a disk contract for maintainer checks.
+func BuildFlags(spec *Spec, mapping *Mapping, help *Help) *FlagsReport {
+	return buildRequestFlags(spec, mapping, help)
 }
 
-func buildRequestFlags(spec *Spec, mapping *Mapping) *FlagsReport {
+func buildRequestFlags(spec *Spec, mapping *Mapping, help *Help) *FlagsReport {
 	rep := &FlagsReport{APIVersion: mapping.APIVersion}
 	for _, n := range mapping.MappedActionNames() {
 		a := mapping.Actions[n]
@@ -334,12 +165,7 @@ func buildRequestFlags(spec *Spec, mapping *Mapping) *FlagsReport {
 				if fm != nil {
 					source = "mapping-override"
 				}
-				desc := FieldDescription(a.Command, m.Name, stripTags(m.Document))
-				inputHelp := InputHelpFor(a.Command, m.Name, in.Flag, desc)
-				usage := inputHelp.Usage
-				if usage == "" {
-					usage = desc
-				}
+				inputHelp := help.Input(a.Command, m, in.Flag)
 				rep.Flags = append(rep.Flags, FieldFlag{
 					Action:      n,
 					Command:     a.Command,
@@ -356,7 +182,7 @@ func buildRequestFlags(spec *Spec, mapping *Mapping) *FlagsReport {
 					Values:      append([]string(nil), inputHelp.Values...),
 					NestedType:  m.Member,
 					Required:    m.Required,
-					Description: usage,
+					Description: inputHelp.Usage,
 					Positional:  fm != nil && fm.Positional && in.Flag == KebabCase(m.Name),
 					Source:      source,
 					Excluded:    fm != nil && fm.Excluded,
@@ -450,12 +276,12 @@ func buildRequestSkeletons(spec *Spec, mapping *Mapping) *SkeletonReport {
 		if obj == nil {
 			continue
 		}
-		rep.Skeletons[a.Command] = skeletonForObject(spec, obj, 0)
+		rep.Skeletons[a.Command] = skeletonForObject(spec.Object, obj, 0)
 	}
 	return rep
 }
 
-func skeletonForObject(spec *Spec, obj *Object, depth int) map[string]any {
+func skeletonForObject(spec objectLookup, obj *Object, depth int) map[string]any {
 	out := map[string]any{}
 	if depth > 4 {
 		return out
@@ -469,7 +295,7 @@ func skeletonForObject(spec *Spec, obj *Object, depth int) map[string]any {
 	return out
 }
 
-func skeletonValue(spec *Spec, m Member, depth int) any {
+func skeletonValue(spec objectLookup, m Member, depth int) any {
 	switch strings.ToLower(m.Type) {
 	case "string":
 		return ""
@@ -483,13 +309,13 @@ func skeletonValue(spec *Spec, m Member, depth int) any {
 		if IsScalar(m.Member) {
 			return []any{}
 		}
-		nested := spec.Object(m.Member)
+		nested := spec(m.Member)
 		if nested == nil {
 			return []any{}
 		}
 		return []any{skeletonForObject(spec, nested, depth+1)}
 	case "object":
-		nested := spec.Object(m.Member)
+		nested := spec(m.Member)
 		if nested == nil {
 			return map[string]any{}
 		}
@@ -524,12 +350,12 @@ type CommandSchemaActions struct {
 }
 
 // BuildCommandSchemas exposes command schema generation.
-func BuildCommandSchemas(spec *Spec, mapping *Mapping) *CommandSchemaReport {
-	return buildCommandSchemas(spec, mapping)
+func BuildCommandSchemas(spec *Spec, mapping *Mapping, help *Help) *CommandSchemaReport {
+	return buildCommandSchemas(spec, mapping, help)
 }
 
-func buildCommandSchemas(spec *Spec, mapping *Mapping) *CommandSchemaReport {
-	flags := buildRequestFlags(spec, mapping).Flags
+func buildCommandSchemas(spec *Spec, mapping *Mapping, help *Help) *CommandSchemaReport {
+	flags := buildRequestFlags(spec, mapping, help).Flags
 	flagsByCmd := map[string][]FieldFlag{}
 	for _, f := range flags {
 		flagsByCmd[f.Command] = append(flagsByCmd[f.Command], f)

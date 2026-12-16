@@ -29,17 +29,19 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // argsInvariantHelperEnv marks the re-executed test binary as the agr CLI, so
@@ -85,24 +87,6 @@ type invariantSchema struct {
 	SupportsDryRun bool            `json:"SupportsDryRun"`
 	Args           []invariantArg  `json:"Args"`
 	Flags          []invariantFlag `json:"Flags"`
-}
-
-var schemaArgsCatalogOnce struct {
-	sync.Once
-	commands []invariantSchema
-	err      error
-}
-
-// schemaArgsCatalog loads the published catalog once per test binary.
-func schemaArgsCatalog(t *testing.T) []invariantSchema {
-	t.Helper()
-	schemaArgsCatalogOnce.Do(func() {
-		schemaArgsCatalogOnce.commands, schemaArgsCatalogOnce.err = readSchemaArgsCatalog(t)
-	})
-	if schemaArgsCatalogOnce.err != nil {
-		t.Fatalf("load schema catalog: %v", schemaArgsCatalogOnce.err)
-	}
-	return schemaArgsCatalogOnce.commands
 }
 
 // readSchemaArgsCatalog re-executes the CLI to print `schema -o json`.
@@ -159,7 +143,8 @@ func isolatedSchemaArgsEnv() []string {
 		}
 		out = append(out, entry)
 	}
-	return out
+	// Both the catalog and individual CLI probes must match the isolated tree.
+	return append(out, testchannel.Env())
 }
 
 // argsValidatorGap records a command whose Cobra argument validator is looser
@@ -213,7 +198,14 @@ func noArgsValidatorGap(source string) argsValidatorGap {
 // report a missing required positional as MISSING_REQUIRED_ARG even in
 // --request mode.
 func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
-	catalog := schemaArgsCatalog(t)
+	testchannel.Isolated(t, testRegistryArgsAndDryRunMatchSchema)
+}
+
+func testRegistryArgsAndDryRunMatchSchema(t *testing.T) {
+	catalog, err := readSchemaArgsCatalog(t)
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := contractRoot()
 	// buildSchemaCatalog initializes the help command; mirror it so every
 	// published leaf can be resolved against the Cobra tree.
@@ -223,19 +215,17 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
-	modules := map[string]command.Module{}
-	for _, mod := range registry.Modules() {
-		modules[mod.Descriptor.Spec.ID] = mod
+	modules := map[string]command.Def{}
+	for _, mod := range registry.Defs() {
+		modules[mod.Spec.ID] = mod
 	}
 
-	leaves := 0
+	leaves := map[string]bool{}
 	dryRunCommands := 0
 	for _, schema := range catalog {
 		if schema.Kind != "command" {
 			continue
 		}
-		leaves++
-		schema := schema
 		t.Run(schema.Name, func(t *testing.T) {
 			cmd, ok := findCobraCommand(root, schema.Name)
 			if !ok {
@@ -248,6 +238,7 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 			}
 
 			hasFlag := cmd.Flags().Lookup("dry-run") != nil
+			leaves[schema.Name] = hasFlag
 			if hasFlag {
 				dryRunCommands++
 			}
@@ -262,26 +253,55 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 		})
 	}
 
-	if leaves < 100 {
-		t.Fatalf("checked only %d leaf commands, want at least 100 (the sweep would be vacuous)", leaves)
+	if len(leaves) < 100 {
+		t.Fatalf("checked only %d leaf commands, want at least 100 (the sweep would be vacuous)", len(leaves))
 	}
-	t.Logf("checked %d leaf commands, %d of them with --dry-run", leaves, dryRunCommands)
+	t.Logf("checked %d leaf commands, %d of them with --dry-run", len(leaves), dryRunCommands)
+
+	preview := apimeta.ActiveChannel() == apimeta.Preview
+	for name, dryRun := range map[string]bool{"harness.create": true, "model-provider.update": true, "volume.list": false} {
+		if got, checked := leaves[name]; checked != preview || (checked && got != dryRun) {
+			t.Errorf("%s: checked=%t dry-run=%t, want checked=%t and dry-run=%t when present", name, checked, got, preview, dryRun)
+		}
+	}
+	if preview {
+		t.Run("compare stable coverage", func(t *testing.T) {
+			// Read a fresh stable catalog without rebuilding the attached preview tree.
+			apimeta.UseChannel(t, apimeta.Stable)
+			stable, err := readSchemaArgsCatalog(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stableLeaves, stableDryRuns := 0, 0
+			for _, schema := range stable {
+				if schema.Kind == "command" {
+					stableLeaves++
+					if schema.SupportsDryRun {
+						stableDryRuns++
+					}
+				}
+			}
+			if len(leaves) <= stableLeaves || dryRunCommands <= stableDryRuns {
+				t.Fatalf("preview coverage (%d leaves, %d dry runs) must exceed stable (%d leaves, %d dry runs)", len(leaves), dryRunCommands, stableLeaves, stableDryRuns)
+			}
+		})
+	}
 
 	t.Run("api request validation", func(t *testing.T) {
 		checked := 0
-		for _, mod := range registry.Modules() {
-			spec := mod.Descriptor.Spec
-			api, isAPI := mod.Descriptor.API.(apicli.APIDescriptor)
-			if spec.Hidden || !isAPI || api.DisableRequestFlag {
+		for _, mod := range registry.Defs() {
+			spec := mod.Spec
+			if spec.Hidden || mod.API == nil || mod.API.DisableRequestFlag {
 				continue
 			}
+			api := *mod.API
 			fields := requiredPositionalFields(api)
 			if len(fields) == 0 {
 				continue
 			}
 			checked++
 			t.Run(spec.ID, func(t *testing.T) {
-				cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+				cmd, err := cmdtree.BuildCommand(mod, command.Deps{})
 				if err != nil {
 					t.Fatalf("build command: %v", err)
 				}
@@ -307,7 +327,7 @@ func TestRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 
 // assertPositionalArity predicts the command's Cobra arg validator from the
 // published Args metadata and probes it at the boundaries.
-func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra.Command, mod command.Module) {
+func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra.Command, mod command.Def) {
 	t.Helper()
 	hasAfterDash, requiredCount, variadic, maxPositional := analyzeArgs(schema.Args)
 
@@ -315,7 +335,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 	// Registry modules get a freshly built command: the attached one carries
 	// shared flag state that a probe must not observe or mutate.
 	if mod.Build != nil {
-		fresh, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+		fresh, err := cmdtree.BuildCommand(mod, command.Deps{})
 		if err != nil {
 			t.Fatalf("rebuild registry command: %v", err)
 		}
@@ -390,7 +410,7 @@ func assertPositionalArity(t *testing.T, schema invariantSchema, attached *cobra
 // assertAfterDashTail proves the published metadata of the tail argument (the
 // one flagged AfterDash) matches how Cobra really splits arguments at `--` and
 // how the handler treats an empty or multi-word tail.
-func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Module) {
+func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Command, mod command.Def) {
 	t.Helper()
 	tail, ok := afterDashArg(schema.Args)
 	if !ok {
@@ -421,14 +441,14 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 	if len(probe.multiTail) > 1 && !tail.Variadic {
 		t.Fatalf("%s: runtime accepts %d tail words after --, so the tail must publish Variadic=true", schema.Name, len(probe.multiTail))
 	}
-	cmdMulti, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	cmdMulti, err := cmdtree.BuildCommand(mod, command.Deps{})
 	if err != nil {
 		t.Fatalf("build %s for BuildRequest probe: %v", schema.Name, err)
 	}
 	if err := cmdMulti.ParseFlags(cobraMulti); err != nil {
 		t.Fatalf("%s: ParseFlags %v: %v", schema.Name, cobraMulti, err)
 	}
-	req, err := cmdtree.BuildRequest(cmdMulti, mod.Descriptor.Spec, cmdMulti.Flags().Args(), command.Deps{})
+	req, err := cmdtree.BuildRequest(cmdMulti, mod.Spec, cmdMulti.Flags().Args(), command.Deps{})
 	if err != nil {
 		t.Fatalf("%s: BuildRequest %v: %v", schema.Name, cobraMulti, err)
 	}
@@ -546,11 +566,11 @@ func (p dashParse) tail() []string {
 
 // parseDash builds a fresh command and parses args through Cobra, mirroring the
 // shipped path (flag parsing, `--` split, then the positional validator).
-func parseDash(t *testing.T, mod command.Module, args []string) dashParse {
+func parseDash(t *testing.T, mod command.Def, args []string) dashParse {
 	t.Helper()
-	cmd, err := cmdtree.BuildModuleCommand(mod, command.Deps{})
+	cmd, err := cmdtree.BuildCommand(mod, command.Deps{})
 	if err != nil {
-		t.Fatalf("build %s: %v", mod.Descriptor.Spec.ID, err)
+		t.Fatalf("build %s: %v", mod.Spec.ID, err)
 	}
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	// RunE is left in place; ParseFlags stops before execution, so the handler
@@ -636,12 +656,16 @@ func runArgsInvariantCLI(t *testing.T, args ...string) argsInvariantResult {
 		t.Fatalf("agr %s produced no JSON envelope: %q", strings.Join(args, " "), body)
 	}
 	var envelope struct {
+		Meta    struct{ Channel string }
 		Failure *struct {
 			Code string `json:"Code"`
 		} `json:"Failure"`
 	}
 	if err := json.Unmarshal([]byte(body[start:]), &envelope); err != nil {
 		t.Fatalf("decode agr %s envelope: %v", strings.Join(args, " "), err)
+	}
+	if (envelope.Meta.Channel == "preview") != (apimeta.ActiveChannel() == apimeta.Preview) {
+		t.Fatalf("agr %s returned channel %q, want %s", strings.Join(args, " "), envelope.Meta.Channel, apimeta.ActiveChannel())
 	}
 	if envelope.Failure == nil {
 		return argsInvariantResult{exit: exit}
@@ -687,7 +711,7 @@ func assertMissingRequiredArg(t *testing.T, err error, what string) {
 	}
 }
 
-func requiredPositionalFields(api apicli.APIDescriptor) []apicli.FieldSpec {
+func requiredPositionalFields(api command.APIBinding) []apicli.FieldSpec {
 	var out []apicli.FieldSpec
 	for _, field := range api.Fields {
 		if !field.Required {

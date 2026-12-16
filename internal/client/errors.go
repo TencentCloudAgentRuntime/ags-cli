@@ -50,6 +50,7 @@ func ClassifyCloudError(err error) (result error) {
 	}
 	defer func() {
 		if classified, ok := result.(*output.CLIError); ok {
+			classified.Failure.RecordSDKCode(sdkErr.GetCode())
 			result = classified.WithCause(err)
 		}
 	}()

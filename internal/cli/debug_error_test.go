@@ -13,11 +13,13 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/spf13/cobra"
 )
 
 // Exercise the real process exit with an unregistered handler: diagnostic
@@ -30,10 +32,10 @@ func TestDebugErrorProcess(t *testing.T) {
 			cause = fmt.Errorf("opening test connection %s: %w", strings.Repeat("错", 3000), cause)
 		}
 		if os.Getenv("AGR_TEST_AUTH_PROSE") == "1" {
-			cause = output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindGenericError, Message: "failed to set authorization: permission denied by policy"})
+			cause = output.NewCLIError(&output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindGenericError, Message: "failed to set authorization: permission denied by policy"})
 		}
 		if os.Getenv("AGR_TEST_PRESERVE") == "1" {
-			cause = output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindGenericError, Message: strings.Repeat("x", 9000) + " Authorization: Bearer private-token-0123456789; upstream returned 403"})
+			cause = output.NewCLIError(&output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindGenericError, Message: strings.Repeat("x", 9000) + " Authorization: Bearer private-token-0123456789; upstream returned 403"})
 		}
 		spec := command.Spec{ID: "diagnostic-test", Path: []string{"diagnostic-test"}, Use: "diagnostic-test", Short: "test", SupportsJSON: route != "text-only"}
 		if mode == "ndjson" {
@@ -49,7 +51,7 @@ func TestDebugErrorProcess(t *testing.T) {
 			if mode == "ndjson" {
 				nw := output.NewNDJSONWriter(ios.Out, spec.ID)
 				_ = nw.WriteStarted(nil)
-				classified := classifyCLIError(cause)
+				classified := ClassifyCLIError(cause)
 				_ = nw.WriteFailed(nil, classified.Failure)
 				return &command.Result{StreamDone: true, ExitCode: classified.ExitCode, Cause: cause}, nil
 			}
@@ -64,7 +66,7 @@ func TestDebugErrorProcess(t *testing.T) {
 			})
 		} else {
 			var err error
-			cmd, err = buildCLIRegistryCommand(command.Module{Descriptor: command.Descriptor{Spec: spec}, Build: func(command.Deps) (command.Runtime, error) {
+			cmd, err = buildCLIRegistryCommand(command.Def{Spec: spec, Build: func(command.Deps) (command.Runtime, error) {
 				return command.Runtime{Handler: command.HandlerFunc(handler)}, nil
 			}}, command.Deps{})
 			if err != nil {
@@ -250,7 +252,7 @@ func TestDataPlaneTokensAreMasked(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		acquire func(context.Context, string) (string, error)
-	}{{"cached", GetCachedTokenOrAcquire}, {"acquire", acquireInstanceToken}} {
+	}{{"cached", sandbox.GetCachedTokenOrAcquire}, {"acquire", sandbox.AcquireInstanceToken}} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := "data-plane-token-" + tc.name
 			if err := cache.Set("ins-"+tc.name, value); err != nil {

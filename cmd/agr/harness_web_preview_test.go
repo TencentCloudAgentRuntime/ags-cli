@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -15,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 const webTestToken = "web-secret/+?&= with spaces"
@@ -101,6 +101,7 @@ func (f *harnessWebFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestHarnessWebNoOpen(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, showToken := range []bool{false, true} {
 		t.Run(map[bool]string{false: "safe_url", true: "explicit_access_url"}[showToken], func(t *testing.T) {
 			fake := newHarnessWebFake(t)
@@ -154,6 +155,7 @@ func TestHarnessWebNoOpen(t *testing.T) {
 }
 
 func TestHarnessWebRejectsUnavailableTargets(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, tc := range []struct {
 		name string
 		edit func(*harnessWebFake)
@@ -187,6 +189,7 @@ func TestHarnessWebRejectsUnavailableTargets(t *testing.T) {
 }
 
 func TestHarnessWebCloudFailures(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, action := range []string{"DescribeHarness", "DescribeDeployment", "DescribeHarnessRevisionList", "AcquireDeploymentToken", "empty token"} {
 		t.Run(action, func(t *testing.T) {
 			fake := newHarnessWebFake(t)
@@ -217,6 +220,7 @@ func TestHarnessWebCloudFailures(t *testing.T) {
 }
 
 func TestHarnessWebBrowserLaunch(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a Unix shell launcher; platform-independent launch behavior is covered by the command tests")
 	}
@@ -280,6 +284,7 @@ func TestHarnessWebBrowserLaunch(t *testing.T) {
 }
 
 func TestHarnessWebBrowserLaunchFailure(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, format := range []string{"json", "text"} {
 		t.Run(format, func(t *testing.T) {
 			fake := newHarnessWebFake(t)
@@ -306,6 +311,7 @@ func TestHarnessWebBrowserLaunchFailure(t *testing.T) {
 }
 
 func TestHarnessWebReadinessFailureDoesNotLaunch(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, format := range []string{"json", "text"} {
 		for _, status := range []int{401, 502} {
 			t.Run(fmt.Sprintf("%s/%d", format, status), func(t *testing.T) {
@@ -356,6 +362,7 @@ func TestHarnessWebReadinessFailureDoesNotLaunch(t *testing.T) {
 }
 
 func TestHarnessWebSchemaAndHelp(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessWebFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -391,6 +398,7 @@ func TestHarnessWebSchemaAndHelp(t *testing.T) {
 }
 
 func TestHarnessPromptSchemaReportsMutation(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessWebFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()

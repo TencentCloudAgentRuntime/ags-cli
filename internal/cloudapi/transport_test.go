@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func TestJSONTransportPreservesFieldsAndTemporaryCredentials(t *testing.T) {
@@ -142,4 +144,36 @@ func (id requestIDTransport) RoundTrip(req *http.Request) (*http.Response, error
 		StatusCode: http.StatusOK,
 		Body:       io.NopCloser(strings.NewReader(`{"Response":{"RequestId":"` + string(id) + `"}}`)),
 	}, nil
+}
+
+func TestControlPlaneUserAgent(t *testing.T) {
+	previous := cliVersion
+	t.Cleanup(func() { SetVersion(previous) })
+	SetVersion("v1.2.3")
+	for _, tc := range []struct {
+		channel apimeta.Channel
+		want    string
+	}{
+		{apimeta.Stable, "agr-cli/v1.2.3"},
+		{apimeta.Preview, "agr-cli/v1.2.3 (preview)"},
+	} {
+		t.Run(string(tc.channel), func(t *testing.T) {
+			apimeta.UseChannel(t, tc.channel)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.UserAgent(); got != tc.want {
+					t.Errorf("User-Agent = %q, want %q", got, tc.want)
+				}
+				_, _ = io.WriteString(w, `{"Response":{"RequestId":"test"}}`)
+			}))
+			defer server.Close()
+			t.Setenv("AGR_INSECURE_SKIP_VERIFY", "1")
+			caller, err := New("id", "key", "region", strings.TrimPrefix(server.URL, "https://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := caller.Call(t.Context(), "DescribeSandboxInstance", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

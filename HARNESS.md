@@ -2,9 +2,13 @@
 
 [中文](HARNESS-zh.md)
 
-These commands require a **preview build**. From a reviewed checkout, build
-`go build -tags preview -o agr ./cmd/agr` and use `./agr` below. Configure
-credentials, region and data-plane domain as described in the main README.
+Stable mode treats Harness commands as unknown. Preview has no stability SLA.
+Run `export AGR_UNSTABLE_PREVIEW=1` before following this guide and
+`unset AGR_UNSTABLE_PREVIEW` when finished. For a single call, use
+`AGR_UNSTABLE_PREVIEW=1 agr harness engine list`. See the
+[README](README.md#enable-preview-commands-and-fields) for preview notices
+and request headers. Configure credentials, region and data-plane
+domain as described in the main README.
 
 A ModelProvider registers models and their credential source. A Harness has an
 editable draft and immutable revisions, published to a managed Tool and

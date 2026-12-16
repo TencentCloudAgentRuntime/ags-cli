@@ -22,31 +22,28 @@ import (
 // The same registered scenario runs against the real candidate CLI here and
 // against the service in the strict patch runner. The local fixture is not live evidence.
 func TestSessionLifecycleCandidate(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./cmd/agr")
+	build.Dir = "../.."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
 	for _, channel := range []string{"stable", "preview"} {
-		t.Run(channel, func(t *testing.T) { testSessionLifecycleCandidate(t, channel) })
+		t.Run(channel, func(t *testing.T) { testSessionLifecycleCandidate(t, binary, channel) })
 	}
 }
-
-func testSessionLifecycleCandidate(t *testing.T, channel string) {
-	root := filepath.Clean("../..")
-	binary := filepath.Join(t.TempDir(), "agr-"+channel)
-	args := []string{"build", "-buildvcs=false", "-o", binary}
+func testSessionLifecycleCandidate(t *testing.T, binary, channel string) {
+	preview := "0"
 	if channel == "preview" {
-		args = append(args, "-tags=preview")
+		preview = "1"
 	}
-	args = append(args, "./cmd/agr")
-	build := exec.CommandContext(t.Context(), "go", args...)
-	build.Env = append(os.Environ(), "GOFLAGS=")
-	build.Dir = root
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	t.Setenv("AGR_UNSTABLE_PREVIEW", preview)
 	for _, fault := range []string{"", "ignore-space-id", "ignore-name", "ignore-name-like", "ignore-description-like", "ignore-title", "ignore-title-like", "drop-update", "drop-event", "retain-resource", "ignore-session-filters", "ignore-session-offset", "ignore-session-limit", "ignore-space-offset", "ignore-space-limit", "ignore-event-author", "ignore-event-time", "ignore-event-offset", "ignore-event-limit", "drop-inline-data"} {
 		t.Run("fault="+fault, func(t *testing.T) {
 			fixture := &sessionFixture{t: t, fault: fault}
 			server := httptest.NewTLSServer(fixture)
 			defer server.Close()
-			env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+			env := []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 			plan := patchcoverage.Plan{Bindings: []patchcoverage.Binding{{Scenario: "session.lifecycle", Assertions: sessionAssertions}}}
 			results, err := patchtest.Run(t.Context(), plan, Registry, binary, env)
 			if (err != nil) != (fault != "") {
@@ -67,7 +64,7 @@ func testSessionLifecycleCandidate(t *testing.T, channel string) {
 			fixture := &sessionFixture{t: t, fault: fault}
 			server := httptest.NewTLSServer(fixture)
 			defer server.Close()
-			env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+			env := []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 			plan := patchcoverage.Plan{Bindings: []patchcoverage.Binding{{Scenario: "session.event-count", Assertions: []string{"event-count.consistent"}}}}
 			results, err := patchtest.Run(t.Context(), plan, Registry, binary, env)
 			if (err != nil) != (fault != "") {
@@ -90,7 +87,7 @@ func testSessionLifecycleCandidate(t *testing.T, channel string) {
 				server := httptest.NewTLSServer(fixture)
 				defer server.Close()
 				home := t.TempDir()
-				env := []string{"HOME=" + home, "USERPROFILE=" + home, "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+				env := []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + home, "USERPROFILE=" + home, "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 				call := func(id string, flags ...string) map[string]any {
 					t.Helper()
 					args := append(strings.Split(id, "."), flags...)
@@ -160,38 +157,29 @@ func testSessionLifecycleCandidate(t *testing.T, channel string) {
 		}
 	})
 	t.Run("channel-isolation", func(t *testing.T) {
-		stable := filepath.Join(t.TempDir(), "agr-stable")
-		build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", stable, "./cmd/agr")
-		build.Dir = root
-		build.Env = append(os.Environ(), "GOFLAGS=")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build stable: %v\n%s", err, out)
+		for _, path := range [][]string{{"session"}, {"session", "space"}, {"session", "event"}} {
+			cmd := exec.CommandContext(t.Context(), binary, append(path, "--help")...)
+			cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir()}
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "Examples:") {
+				t.Fatalf("group help %v: %v %s", path, err, out)
+			}
 		}
-		for _, candidate := range []string{stable, binary} {
-			for _, path := range [][]string{{"session"}, {"session", "space"}, {"session", "event"}} {
-				cmd := exec.CommandContext(t.Context(), candidate, append(path, "--help")...)
-				cmd.Env = []string{"HOME=" + t.TempDir()}
-				if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "Examples:") {
-					t.Fatalf("group help %v: %v %s", path, err, out)
-				}
+		cmd := exec.CommandContext(t.Context(), binary, "session-space", "--help")
+		cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir()}
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "agr session space") {
+			t.Fatalf("obsolete preview group remains or migration hint is absent: %v %s", err, out)
+		}
+		for _, args := range [][]string{{"session-space", "list", "-o", "json"}, {"session-space", "--help", "-o", "json"}} {
+			cmd := exec.CommandContext(t.Context(), binary, args...)
+			cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir()}
+			out, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				t.Fatalf("removed command exit: %v %s", err, out)
 			}
-			cmd := exec.CommandContext(t.Context(), candidate, "session-space", "--help")
-			cmd.Env = []string{"HOME=" + t.TempDir()}
-			if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "agr session space") {
-				t.Fatalf("obsolete preview group remains or migration hint is absent: %v %s", err, out)
-			}
-			for _, args := range [][]string{{"session-space", "list", "-o", "json"}, {"session-space", "--help", "-o", "json"}} {
-				cmd := exec.CommandContext(t.Context(), candidate, args...)
-				cmd.Env = []string{"HOME=" + t.TempDir()}
-				out, err := cmd.Output()
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() != 2 {
-					t.Fatalf("removed command exit: %v %s", err, out)
-				}
-				var result struct{ Failure struct{ Code, Hint string } }
-				if err := json.Unmarshal(out, &result); err != nil || result.Failure.Code != "INVALID_USAGE" || !strings.Contains(result.Failure.Hint, "agr session space") {
-					t.Fatalf("removed command JSON diagnostic: %v %s", err, out)
-				}
+			var result struct{ Failure struct{ Code, Hint string } }
+			if err := json.Unmarshal(out, &result); err != nil || result.Failure.Code != "INVALID_USAGE" || !strings.Contains(result.Failure.Hint, "agr session space") {
+				t.Fatalf("removed command JSON diagnostic: %v %s", err, out)
 			}
 		}
 		if out, err := exec.CommandContext(t.Context(), binary, "schema", "session.update-title", "-o", "json").CombinedOutput(); err == nil {
@@ -242,7 +230,7 @@ func testSessionLifecycleCandidate(t *testing.T, channel string) {
 				defer server.Close()
 				args := append([]string{"session", "update", "--space-id", "space-fixture", "--user-id", "user-fixture", "--session-id", "session-fixture", "-o", "json"}, tc.flags...)
 				cmd := exec.CommandContext(t.Context(), binary, args...)
-				cmd.Env = []string{"HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+				cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("update: %v %s", err, out)
 				}
@@ -282,7 +270,7 @@ func testSessionLifecycleCandidate(t *testing.T, channel string) {
 			fixture.mu.Unlock()
 			cmd := exec.CommandContext(t.Context(), binary, "session", "event", "append", "--space-id", "space-fixture", "--user-id", "user-fixture", "--session-id", "session-fixture", "--event", tc.input, "-o", "json")
 			cmd.Stdin = strings.NewReader(tc.stdin)
-			cmd.Env = []string{"HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
+			cmd.Env = []string{"AGR_UNSTABLE_PREVIEW=" + preview, "HOME=" + t.TempDir(), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fake-session", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.valid {
 				t.Fatalf("input %q: %v %s", tc.input, err, out)

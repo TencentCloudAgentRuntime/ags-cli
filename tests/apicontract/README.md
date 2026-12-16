@@ -5,7 +5,6 @@ They are skipped unless explicitly enabled:
 
 ```sh
 AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v
-GOFLAGS=-tags=preview AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v
 ```
 
 Credentials, region, endpoint and domain use the existing `tests/testutil`
@@ -63,16 +62,15 @@ process there. Run it alone with:
 
 ```sh
 AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Cleanup policy and sandbox storage mounts'
-GOFLAGS=-tags=preview AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Cleanup policy and sandbox storage mounts'
 ```
 
 ## Sandbox keepalive and log format (preview)
 
 The preview-only `sandbox.keepalive` and `sandbox.log-format` scenarios run as
-part of this suite through the registered patch scenarios:
+part of this suite. The runner sets `AGR_UNSTABLE_PREVIEW=1` for these scenarios.
 
 ```sh
-GOFLAGS=-tags=preview AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Sandbox keepalive and log format'
+AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Sandbox keepalive and log format'
 ```
 
 Both specs derive their assertion plan from `api/ags/v20250920/e2e-coverage.yaml`
@@ -86,7 +84,7 @@ the backend behaved correctly. `TestRegistryAssertionsAreBoundInManifest` in
 - `sandbox.keepalive` creates one disposable code-interpreter tool and several
   `30m` instances in `ap-guangzhou`, checks tool defaults, per-member instance
   inheritance, explicit `false`, `{}` overrides, mode-only and timeout-only
-  overrides, the `300s`/`1800s` boundaries, `tool fork` copy/override, and reads
+  overrides, the `120s`/`1800s` boundaries, `tool fork` copy/override, and reads
   the stored values back through `tool get/list`, `instance get/list` and
   `api call DescribeSandboxInstances`. Service-side rejections are probed with
   `api call` against a disposable instance; unknown top-level members are
@@ -156,7 +154,6 @@ through `agr event list`, separately from the raw-call sync check:
 
 ```sh
 AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Operational event command'
-GOFLAGS=-tags=preview AGR_TEST_API_SYNC_LIVE=1 go test ./tests/apicontract -count=1 -v -ginkgo.focus='Operational event command'
 ```
 
 Its six scenarios check nonempty Raw/Aggregate results and wire types, matching

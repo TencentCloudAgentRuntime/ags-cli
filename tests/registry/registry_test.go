@@ -1,4 +1,4 @@
-// Package registry tests the stable and preview Registry contracts through real binaries.
+// Package registry tests the stable and preview Registry contracts through one CLI binary.
 // The server is a serialization fixture, not evidence of cloud service acceptance.
 package registry
 
@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,19 +21,26 @@ import (
 )
 
 func TestRegistryChannels(t *testing.T) {
-	for _, channel := range []string{"stable", "preview"} {
-		t.Run(channel, func(t *testing.T) { testRegistryChannel(t, channel) })
-	}
-}
-
-func testRegistryChannel(t *testing.T, channel string) {
 	if testing.Short() {
-		t.Skip("builds both CLI channels")
+		t.Skip("builds the CLI")
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
+	bin := filepath.Join(t.TempDir(), "agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "./cmd/agr")
+	build.Dir = root
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	for _, channel := range []string{"stable", "preview"} {
+		t.Run(channel, func(t *testing.T) { testRegistryChannel(t, root, bin, channel) })
+	}
+}
+
+func testRegistryChannel(t *testing.T, root, bin, channel string) {
 	contract, err := apimetapatch.LoadContract(filepath.Join(root, "api/ags/v20250920"), apimeta.Preview)
 	if err != nil {
 		t.Fatal(err)
@@ -72,26 +80,10 @@ func testRegistryChannel(t *testing.T, channel string) {
 	defer server.Close()
 	dir := t.TempDir()
 	env := []string{"HOME=" + dir, "USERPROFILE=" + dir, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fixture-token", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
-	bins := map[string]string{}
-	for _, channel := range []string{"stable", "preview"} {
-		bin := filepath.Join(dir, "agr-"+channel)
-		args := []string{"build", "-buildvcs=false", "-o", bin}
-		if channel == "preview" {
-			args = append(args, "-tags=preview")
-		}
-		args = append(args, "./cmd/agr")
-		cmd := exec.CommandContext(t.Context(), "go", args...)
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build: %v %s", err, out)
-		}
-		bins[channel] = bin
-	}
 	run := func(channel, input string, want bool, args ...string) map[string]any {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), bins[channel], args...)
-		cmd.Env = env
+		cmd := exec.CommandContext(t.Context(), bin, args...)
+		cmd.Env = append(env, "AGR_UNSTABLE_PREVIEW="+strconv.FormatBool(channel == "preview"))
 		cmd.Stdin = strings.NewReader(input)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

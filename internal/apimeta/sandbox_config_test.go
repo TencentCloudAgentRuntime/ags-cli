@@ -100,7 +100,7 @@ func TestSandboxPreviewContractAddsKeepaliveAndLogFormat(t *testing.T) {
 		}
 	}
 	timeoutDoc := requireMember(t, preview, "KeepaliveConfiguration", "KeepaliveTimeout").Document
-	for _, fragment := range []string{"300", "1800", "600s"} {
+	for _, fragment := range []string{"120-1800", "600s", "120s", "2m", "299s", "1800s"} {
 		if !strings.Contains(timeoutDoc, fragment) {
 			t.Fatalf("KeepaliveTimeout document is missing %s: %s", fragment, timeoutDoc)
 		}

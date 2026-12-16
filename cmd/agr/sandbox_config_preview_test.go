@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -10,17 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-)
 
-// Same command set as the stable-channel guard, kept local because the two
-// channel files are compiled separately.
-var sandboxConfigCommands = []string{
-	"tool.create",
-	"tool.update",
-	"instance.create",
-	"instance.update",
-	"tool.fork",
-}
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+)
 
 var sandboxConfigPreviewProperties = []struct {
 	property string
@@ -34,6 +25,10 @@ var sandboxConfigPreviewProperties = []struct {
 }
 
 func TestSandboxConfigPreviewSchemaMatchesHelp(t *testing.T) {
+	testchannel.Isolated(t, testSandboxConfigPreviewSchemaMatchesHelp, apimeta.Preview)
+}
+
+func testSandboxConfigPreviewSchemaMatchesHelp(t *testing.T) {
 	root := contractRoot()
 	for _, commandID := range sandboxConfigCommands {
 		schema := schemaForCommand(t, commandID)
@@ -64,6 +59,10 @@ func TestSandboxConfigPreviewSchemaMatchesHelp(t *testing.T) {
 				t.Errorf("%s help does not document --%s:\n%s", commandID, want.flag, help)
 			}
 		}
+		format := schema.Flags["keepalive-configuration"].Format
+		if !strings.Contains(format, "120s-1800s") || !strings.Contains(help, "120s-1800s") {
+			t.Errorf("%s must document the keepalive range 120s-1800s in schema and help", commandID)
+		}
 		if !strings.Contains(help, "no default") {
 			t.Errorf("%s help must state that the CLI applies no keepalive default:\n%s", commandID, help)
 		}
@@ -73,6 +72,10 @@ func TestSandboxConfigPreviewSchemaMatchesHelp(t *testing.T) {
 // The override flag is optional but must accept an explicit false, and the
 // inherited sentinel must not be presented as a client default.
 func TestSandboxConfigPreviewAutoFlagsDocumentExplicitFalse(t *testing.T) {
+	testchannel.Isolated(t, testSandboxConfigPreviewAutoFlagsDocumentExplicitFalse, apimeta.Preview)
+}
+
+func testSandboxConfigPreviewAutoFlagsDocumentExplicitFalse(t *testing.T) {
 	for _, commandID := range sandboxConfigCommands {
 		schema := schemaForCommand(t, commandID)
 		for _, name := range []string{"auto-pause", "auto-resume"} {
@@ -85,6 +88,10 @@ func TestSandboxConfigPreviewAutoFlagsDocumentExplicitFalse(t *testing.T) {
 }
 
 func TestSandboxConfigPreviewLogHelpCoversContentFormat(t *testing.T) {
+	testchannel.Isolated(t, testSandboxConfigPreviewLogHelpCoversContentFormat, apimeta.Preview)
+}
+
+func testSandboxConfigPreviewLogHelpCoversContentFormat(t *testing.T) {
 	schema := schemaForCommand(t, "tool.create")
 	flag, ok := schema.Flags["log-configuration"]
 	if !ok {
@@ -101,6 +108,10 @@ func TestSandboxConfigPreviewLogHelpCoversContentFormat(t *testing.T) {
 // Rejections that belong to the CLI contract must happen before any request is
 // attempted, so they stay provable without credentials.
 func TestSandboxConfigPreviewRejectsBadInputLocally(t *testing.T) {
+	testchannel.Isolated(t, testSandboxConfigPreviewRejectsBadInputLocally, apimeta.Preview)
+}
+
+func testSandboxConfigPreviewRejectsBadInputLocally(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		args   []string
@@ -162,6 +173,10 @@ func TestSandboxConfigPreviewRejectsBadInputLocally(t *testing.T) {
 // fails with INVALID_JSON_FLAG. Splitting the example into the arguments a shell
 // would produce and parsing each JSON value catches that.
 func TestSandboxConfigPreviewHelpExamplesParseAsShellArgs(t *testing.T) {
+	testchannel.Isolated(t, testSandboxConfigPreviewHelpExamplesParseAsShellArgs, apimeta.Preview)
+}
+
+func testSandboxConfigPreviewHelpExamplesParseAsShellArgs(t *testing.T) {
 	root := contractRoot()
 	for _, commandID := range sandboxConfigCommands {
 		schema := schemaForCommand(t, commandID)

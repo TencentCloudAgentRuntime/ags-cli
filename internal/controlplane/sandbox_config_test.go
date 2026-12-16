@@ -16,7 +16,7 @@ import (
 )
 
 // sandboxPreviewSDK keeps every call on the preview contract and records the raw
-// signed body so a field silently dropped by the presentation SDK is visible.
+// signed body so the test can detect fields lost before transmission.
 func sandboxPreviewSDK(t *testing.T, respond func(action string, body map[string]any) string) (*SDK, *[]byte, *int) {
 	t.Helper()
 	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.Preview)

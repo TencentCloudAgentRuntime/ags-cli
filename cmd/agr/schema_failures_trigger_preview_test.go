@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -14,21 +12,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/endpoint"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/prompt"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/proxy"
-	revisiondiff "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/revision/diff"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/harness/web"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 )
 
 // Preview-only triggers for Invariant A. The stable table in
 // schema_failures_trigger_test.go covers the codes both channels share; this
-// file registers the codes only the preview build declares (managed harness and
+// file registers the codes only the preview channel declares (managed harness and
 // model-provider workflows plus the ACP data plane).
 //
 // Two trigger shapes are used, both with no network access:
@@ -40,13 +34,9 @@ import (
 //     fake control plane. Data-plane codes (ACP and Web readiness) get a
 //     loopback TLS server reached through a test-only transport, mirroring the
 //     loopback fixtures the existing preview tests use.
-func init() {
-	for code, trigger := range previewFailureTriggerTable() {
-		previewFailureTriggers[code] = trigger
-	}
-}
 
 func TestTextOnlyProxyJSONHelp(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, args := range [][]string{
 		{"help", "harness", "proxy", "-o", "json", "--jq", ".Data.Name"},
 		{"harness", "proxy", "--help", "-o", "json", "--jq", ".Data.Name"},
@@ -207,7 +197,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.token = ""
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.endpoint"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"show-token": boolFlagValue("show-token", true),
 				}))
@@ -217,7 +207,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			withFakeCloudCredentials(t)
 			plane := previewLivePlane()
 			plane.harness["ResourceInfo"] = apivalue.Object{}
-			return previewModuleFailure(t, t.Context(), endpoint.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.endpoint"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.endpoint", map[string]string{"harness-id": "hns-preview"}, nil))
 		}),
 		"HARNESS_NOT_PUBLISHED": previewWebTrigger(func(plane *previewHarnessPlane) {
@@ -232,7 +222,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			plane := previewLivePlane()
 			plane.revisions = []any{apivalue.Object{"HarnessId": "hns-preview", "Revision": int64(1), "Status": "SUPERSEDED",
 				"Spec": apivalue.Object{"HarnessEngine": "dsh"}}}
-			return previewModuleFailure(t, t.Context(), revisiondiff.Module(), command.Deps{ControlPlane: plane},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.revision.diff"), command.Deps{ControlPlane: plane, Deployments: plane},
 				previewRequest("harness.revision.diff", map[string]string{
 					"harness-id": "hns-preview", "from": "live", "to": "draft",
 				}, nil))
@@ -248,7 +238,7 @@ func previewFailureTriggerTable() map[string]failureTrigger {
 			port := occupied.Addr().(*net.TCPAddr).Port
 			withPreviewRegion(t)
 			withFakeCloudCredentials(t)
-			return previewModuleFailure(t, t.Context(), proxy.Module(), command.Deps{ControlPlane: previewLivePlane()},
+			return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.proxy"), previewLiveDeps(),
 				previewRequest("harness.proxy", map[string]string{"harness-id": "hns-preview"}, map[string]command.FlagValue{
 					"port":    {Name: "port", Type: command.FlagInt, Int: port, Changed: true},
 					"address": stringFlagValue("address", "127.0.0.1"),
@@ -331,7 +321,7 @@ func previewPromptTrigger(behavior *previewACPBehavior, extraFlags map[string]co
 		} else {
 			withPreviewTransport(t, server.Listener.Addr().String(), server.Certificate())
 		}
-		return previewModuleFailure(t, t.Context(), prompt.Module(), command.Deps{ControlPlane: previewLivePlane()},
+		return previewModuleFailure(t, t.Context(), registeredDef(t, "harness.prompt"), previewLiveDeps(),
 			previewRequest("harness.prompt", map[string]string{"harness-id": "hns-preview", "text": "hello"}, extraFlags))
 	}}
 }
@@ -350,7 +340,7 @@ func previewWebFailure(t *testing.T, ctx context.Context, plane previewHarnessPl
 	if flags == nil {
 		flags = map[string]command.FlagValue{"timeout": stringFlagValue("timeout", previewReadinessDelay)}
 	}
-	return previewModuleFailure(t, ctx, web.Module(), command.Deps{ControlPlane: plane},
+	return previewModuleFailure(t, ctx, registeredDef(t, "harness.web"), command.Deps{ControlPlane: plane, Deployments: plane},
 		previewRequest("harness.web", map[string]string{"harness-id": "hns-preview"}, flags))
 }
 
@@ -374,7 +364,7 @@ func previewReadiness(status int) http.Handler {
 
 // previewModuleFailure is runModuleFailure with a caller-supplied context, so a
 // trigger can prove that a canceled context produces CANCELED.
-func previewModuleFailure(t *testing.T, ctx context.Context, module command.Module, deps command.Deps, req command.Request) string {
+func previewModuleFailure(t *testing.T, ctx context.Context, module command.Def, deps command.Deps, req command.Request) string {
 	t.Helper()
 	if deps.IO == nil {
 		deps.IO = &iostreams.IOStreams{In: strings.NewReader(""), Out: io.Discard, ErrOut: io.Discard}
@@ -384,18 +374,18 @@ func previewModuleFailure(t *testing.T, ctx context.Context, module command.Modu
 	}
 	runtime, err := module.Build(deps)
 	if err != nil {
-		t.Fatalf("%s: build module: %v", module.Descriptor.Spec.ID, err)
+		t.Fatalf("%s: build module: %v", module.Spec.ID, err)
 	}
 	result, err := runtime.Handler.Run(ctx, req)
 	if err != nil {
 		classified := cli.ClassifyCLIError(err)
 		if classified == nil || classified.Failure == nil {
-			t.Fatalf("%s: error without a failure code: %v", module.Descriptor.Spec.ID, err)
+			t.Fatalf("%s: error without a failure code: %v", module.Spec.ID, err)
 		}
 		return classified.Failure.Code
 	}
 	if result == nil || result.Failure == nil {
-		t.Fatalf("%s: handler reported no failure", module.Descriptor.Spec.ID)
+		t.Fatalf("%s: handler reported no failure", module.Spec.ID)
 	}
 	return result.Failure.Code
 }
@@ -463,7 +453,7 @@ func previewLivePlane() previewHarnessPlane {
 	}
 }
 
-func (p previewHarnessPlane) Call(_ context.Context, action string, _ map[string]any) (any, error) {
+func (p previewHarnessPlane) Call(_ context.Context, action string, _ map[string]any) (apivalue.Object, error) {
 	switch action {
 	case "DescribeHarness":
 		return map[string]any{"Harness": p.harness, "RequestId": "req-preview"}, nil
@@ -554,4 +544,66 @@ func (b *previewACPBehavior) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+var previewFailureBoundaries = []failureBoundary{
+	{"harness.create harness.revision.create harness.revision.publish", "WAIT_FAILED WAIT_PREEMPTED WAIT_TIMEOUT", "publish polling, competing revision changes and deadline"},
+	{"harness.delete", "WAIT_FAILED WAIT_TIMEOUT", "deletion polling and deadline"},
+	{"harness.acp harness.endpoint", "ACP_AUTH_FAILED ACP_HTTP_ERROR ACP_UNAVAILABLE ACP_UNREACHABLE", "shared ACP HTTP handshake and transport failures, exercised through harness.prompt"},
+	{"harness.acp harness.prompt harness.proxy harness.web", "HARNESS_NOT_DEPLOYED", "deployment resolution from the remote harness resource"},
+	{"harness.web", "EMPTY_DEPLOYMENT_TOKEN", "empty control-plane deployment token"},
+	{"harness.proxy", "AFFINITY_DISABLED", "deployment returned without affinity"},
+}
+var previewExtraFailureArgs = map[failurePair][]string{
+	{"harness.create", "MISSING_MODEL"}:                       {"--name", "agent", "--engine", "pi", "--engine-version", "1.3.0", "--model="},
+	{"harness.create", "DUPLICATE_TAG"}:                       append(previewHarnessArgs(), "--tags", "env=a", "--tags", "env=b"),
+	{"harness.create", "INVALID_TAG"}:                         append(previewHarnessArgs(), "--tags", "env"),
+	{"harness.create", "INVALID_FILE_INPUT"}:                  append(previewHarnessArgs(), "--system-prompt", "@"+missingInputPath),
+	{"harness.create", "FLAG_CONFLICT"}:                       append(previewHarnessArgs(), "--mcp", "x", "--mcp-servers", "[]"),
+	{"harness.list", "FLAG_CONFLICT"}:                         {"--name", "n", "--name-like", "n"},
+	{"harness.list", "INVALID_PAGINATION"}:                    {"--all", "--limit", "1"},
+	{"harness.proxy", "INVALID_ADDRESS"}:                      {"h", "--address", "1.2.3.999"},
+	{"harness.proxy", "INVALID_PORT"}:                         {"h", "--port", "99999"},
+	{"harness.revision.publish", "INVALID_REVISION"}:          {"h", "0"},
+	{"harness.revision.publish", "INVALID_POSITIONAL_ARG"}:    {"h", "bad"},
+	{"harness.tool.list", "FLAG_CONFLICT"}:                    {"--compatible-with", "h", "--engine", "pi"},
+	{"harness.tool.list", "INVALID_PAGINATION"}:               {"--all", "--limit", "1"},
+	{"harness.update", "INVALID_MCP"}:                         {"h", "--mcp", "github"},
+	{"harness.update", "DEFAULT_MODEL_NOT_SELECTED"}:          {"h", "--model", "mp-a:hy3", "--default-model", "mp-b:other"},
+	{"harness.update", "DUPLICATE_MODEL_REFERENCE"}:           {"h", "--model", "mp-a:hy3", "--model", "mp-a:hy3"},
+	{"harness.update", "INVALID_MODEL_REFERENCE"}:             {"h", "--model", "hy3"},
+	{"harness.update", "INVALID_REGISTRY_REFERENCE"}:          {"h", "--skill", "MARKETPLACE/rec-1"},
+	{"harness.update", "DUPLICATE_TAG"}:                       {"h", "--tags", "env=a", "--tags", "env=b"},
+	{"harness.update", "INVALID_TAG"}:                         {"h", "--tags", "env"},
+	{"harness.update", "STDIN_CONFLICT"}:                      {"h", "--request", "-", "--mcp-servers", "-"},
+	{"harness.update", "DUPLICATE_MCP_NAME"}:                  {"h", "--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp", "github=MARKETPLACE/rec-2/rv-2"},
+	{"harness.update", "FLAG_CONFLICT"}:                       {"h", "--mcp", "x", "--mcp-servers", "[]"},
+	{"harness.update", "INVALID_MCP_CREDENTIAL"}:              {"h", "--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-credential", "github=invalid"},
+	{"harness.update", "INVALID_MCP_HEADER"}:                  {"h", "--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-header", "github"},
+	{"harness.update", "INVALID_MCP_NAME"}:                    {"h", "--mcp", "bad name=MARKETPLACE/rec-1/rv-1"},
+	{"harness.update", "UNKNOWN_MCP_NAME"}:                    {"h", "--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-credential", "other=agc-1/user-1/default"},
+	{"harness.update", "UNUSED_MCP_CREDENTIAL"}:               {"h", "--mcp", "github=MARKETPLACE/rec-1/rv-1", "--mcp-credential", "github=agc-1/user-1/default"},
+	{"harness.web", "INVALID_TIMEOUT"}:                        {"h", "--timeout", "soon"},
+	{"model-provider.create", "INVALID_JSON_FLAG"}:            {"--name", "p", "--tokenhub-api-key-id", "key", "--models", "{"},
+	{"model-provider.create", "INVALID_TAG"}:                  {"--name", "p", "--tokenhub-api-key-id", "key", "--model", "hy3", "--tags", "env"},
+	{"model-provider.delete", "CONFIRMATION_REQUIRED"}:        {"p"},
+	{"model-provider.list", "DUPLICATE_FILTER"}:               {"--name", "a", "--filters", `[{"Name":"model-provider-name","Values":["b"]}]`},
+	{"model-provider.list", "FLAG_CONFLICT"}:                  {"--name", "a", "--name-like", "b"},
+	{"model-provider.list", "INVALID_FILTER"}:                 {"--name="},
+	{"model-provider.list", "INVALID_PAGINATION"}:             {"--all", "--limit", "1"},
+	{"model-provider.list", "INVALID_TAG"}:                    {"--tag", "env"},
+	{"model-provider.revision.get", "INVALID_REVISION"}:       {"p", "0"},
+	{"model-provider.revision.get", "INVALID_POSITIONAL_ARG"}: {"p", "bad"},
+	{"model-provider.update", "FLAG_CONFLICT"}:                {"p", "--model", "a", "--models", "[]"},
+	{"model-provider.update", "NOTHING_TO_UPDATE"}:            {"p"},
+	{"model-provider.update", "DUPLICATE_MODEL"}:              {"p", "--model", "a", "--model", "a"},
+	{"model-provider.update", "INVALID_JSON_FLAG"}:            {"p", "--models", "{"},
+	{"model-provider.update", "INVALID_MODEL"}:                {"p", "--model=", "--model", "a"},
+	{"model-provider.update", "DUPLICATE_TAG"}:                {"p", "--tags", "env=a", "--tags", "env=b"},
+	{"model-provider.update", "INVALID_TAG"}:                  {"p", "--tags", "env"},
+}
+
+func previewLiveDeps() command.Deps {
+	plane := previewLivePlane()
+	return command.Deps{ControlPlane: plane, Deployments: plane}
 }

@@ -19,7 +19,7 @@ func TestJSONInputPreservesDiagnosticCause(t *testing.T) {
 	if err := os.WriteFile(invalid, []byte("bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	builder := NewRequestBuilder(APIDescriptor{
+	builder := NewRequestBuilder(command.APIBinding{
 		Fields: []FieldSpec{{Name: "Event", Parser: "common.default_json", Inputs: []InputSpec{{Name: "event", Flag: "event", Type: command.FlagString}}}},
 	})
 	for _, flag := range []string{"request", "event"} {

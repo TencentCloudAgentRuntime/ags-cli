@@ -1,7 +1,6 @@
 // Package cloudapi exposes a thin wrapper around the Tencent Cloud
-// common client. It is the runtime backend for `agr api call`, which
-// sends JSON payloads to AGS without typed SDK models. Resource commands
-// also use this transport when the SDK cannot express their active contract.
+// common client. It signs JSON payloads for resource commands and
+// `agr api call` without decoding responses into typed SDK models.
 //
 // The wrapper deliberately keeps the surface small: caller passes an
 // Action name and a raw JSON byte slice, the package returns the raw
@@ -21,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	tchttp "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/http"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
@@ -40,6 +40,11 @@ const (
 	Version       = "2025-09-20"
 	SourceVersion = "v20250920"
 )
+
+var cliVersion = "dev"
+
+// SetVersion sets the CLI version at startup, independently of the wire version.
+func SetVersion(version string) { cliVersion = version }
 
 // Caller invokes a raw API action.
 type Caller struct {
@@ -140,6 +145,11 @@ func (c *Caller) Call(ctx context.Context, action string, request []byte) ([]byt
 	req := &wireRequest{BaseRequest: &tchttp.BaseRequest{}, payload: request}
 	req.Init().WithApiInfo(Service, Version, action)
 	req.SetContext(ctx)
+	userAgent := "agr-cli/" + cliVersion
+	if apimeta.ActiveChannel() == apimeta.Preview {
+		userAgent += " (preview)"
+	}
+	req.SetHeader(map[string]string{"User-Agent": userAgent})
 	resp := &wireResponse{}
 	if err := c.client.Send(req, resp); err != nil {
 		if ctx.Err() != nil {

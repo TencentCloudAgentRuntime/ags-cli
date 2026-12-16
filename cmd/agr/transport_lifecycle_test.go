@@ -254,3 +254,35 @@ func TestTransportLifecycleFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestPauseRejectsMalformedStatus(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if action := r.Header.Get("X-TC-Action"); action != "PauseSandboxInstance" {
+			t.Errorf("unexpected action %q", action)
+		}
+		_, _ = io.WriteString(w, `{"Response":{"InstanceStatus":123}}`)
+	}))
+	defer server.Close()
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			out, stderr, err := runSnapshotCLIWithOutput(t, server, nil, format, "instance", "pause", "ins-unit")
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("expected exit 1, got %v stdout=%s stderr=%s", err, out, stderr)
+			}
+			if format == "text" {
+				if len(out) != 0 || !strings.Contains(stderr, "Code: INTERNAL_ERROR") {
+					t.Fatalf("stdout=%s stderr=%s", out, stderr)
+				}
+				return
+			}
+			var env struct {
+				Status  string
+				Failure struct{ Code string }
+			}
+			if json.Unmarshal(out, &env) != nil || env.Status != "failed" || env.Failure.Code != "INTERNAL_ERROR" || stderr != "" {
+				t.Fatalf("stdout=%s stderr=%s", out, stderr)
+			}
+		})
+	}
+}

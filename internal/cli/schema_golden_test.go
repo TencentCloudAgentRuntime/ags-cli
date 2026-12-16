@@ -8,13 +8,18 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // TestSchemaJSONGoldenSnapshot pins the whole `agr schema -o json` contract for
-// the channel this test binary was built for, so any drift in Args, Flags,
+// both runtime channels, so any drift in Args, Flags,
 // Failures or SupportsDryRun shows up as a reviewable file diff instead of a
 // silent agent-facing contract change. Refresh with UPDATE_GOLDEN=1.
 func TestSchemaJSONGoldenSnapshot(t *testing.T) {
+	testchannel.Both(t, testSchemaJSONGoldenSnapshot)
+}
+
+func testSchemaJSONGoldenSnapshot(t *testing.T) {
 	result := runSchemaCLI(t, "schema", "-o", "json")
 	if result.exitCode != 0 {
 		t.Fatalf("agr schema -o json: exit=%d stderr=%s", result.exitCode, result.stderr)
@@ -27,7 +32,7 @@ func TestSchemaJSONGoldenSnapshot(t *testing.T) {
 		t.Fatal("golden snapshot must not contain absolute local paths")
 	}
 
-	path := filepath.Join("testdata", "schema_"+string(apimeta.BuildChannel)+".golden.json")
+	path := filepath.Join("testdata", "schema_"+string(apimeta.ActiveChannel())+".golden.json")
 	if os.Getenv(updateGoldenEnv) == "1" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("create testdata: %v", err)
@@ -48,8 +53,8 @@ func TestSchemaJSONGoldenSnapshot(t *testing.T) {
 
 	// A copy/paste between channels would leave both files plausible but wrong.
 	hasHarness := bytes.Contains(got, []byte(`"Name": "harness.create"`))
-	if wantHarness := apimeta.BuildChannel == apimeta.Preview; hasHarness != wantHarness {
-		t.Fatalf("golden snapshot contains preview-only harness.create=%t for channel %s", hasHarness, apimeta.BuildChannel)
+	if wantHarness := apimeta.ActiveChannel() == apimeta.Preview; hasHarness != wantHarness {
+		t.Fatalf("golden snapshot contains preview-only harness.create=%t for channel %s", hasHarness, apimeta.ActiveChannel())
 	}
 	if !strings.Contains(string(got), `"SchemaVersion": "agr.v1"`) {
 		t.Fatal("golden snapshot is not a standard agr.v1 envelope")

@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func previewObject(t *testing.T, raw string) apivalue.Object {
@@ -19,9 +20,13 @@ func previewObject(t *testing.T, raw string) apivalue.Object {
 }
 
 func TestDetailsFollowsTheResponse(t *testing.T) {
-	if apimeta.BuildChannel != apimeta.Preview {
+	testchannel.Both(t, testDetailsFollowsTheResponse)
+}
+
+func testDetailsFollowsTheResponse(t *testing.T) {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		if Details(apivalue.Object{"AutoPause": false}, true) != nil {
-			t.Fatal("stable build must not render keepalive details")
+			t.Fatal("stable mode must not render keepalive details")
 		}
 		return
 	}
@@ -65,9 +70,13 @@ func TestDetailsFollowsTheResponse(t *testing.T) {
 }
 
 func TestHeadersAndValuesStayAligned(t *testing.T) {
-	if apimeta.BuildChannel != apimeta.Preview {
+	testchannel.Both(t, testHeadersAndValuesStayAligned)
+}
+
+func testHeadersAndValuesStayAligned(t *testing.T) {
+	if apimeta.ActiveChannel() != apimeta.Preview {
 		if Headers(true) != nil || Values(apivalue.Object{}, true) != nil {
-			t.Fatal("stable build must not add columns")
+			t.Fatal("stable mode must not add columns")
 		}
 		return
 	}

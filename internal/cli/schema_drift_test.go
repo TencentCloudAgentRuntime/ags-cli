@@ -7,8 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+	"github.com/spf13/cobra"
 )
 
 // These tests pin the five schema/runtime drift categories tracked in issue
@@ -42,6 +46,10 @@ func TestSchemaLeafCommandsDeclareUsageFailures(t *testing.T) {
 }
 
 func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
+	testchannel.Isolated(t, testSchemaSupportsDryRunMatchesFlagPresence)
+}
+
+func testSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	catalog := schemaCatalog(t)
 	for name, schema := range catalog {
 		if hasFlag := schema.hasFlag("dry-run"); schema.SupportsDryRun != hasFlag {
@@ -50,7 +58,7 @@ func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	}
 
 	expected := []string{"instance.delete", "tool.delete"}
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		expected = append(expected,
 			"harness.create", "harness.update", "harness.delete",
 			"model-provider.create", "model-provider.update",
@@ -132,6 +140,10 @@ func TestSchemaArgMetadataMatchesRuntime(t *testing.T) {
 }
 
 func TestMissingRequiredArgRuntimeAndSchema(t *testing.T) {
+	testchannel.Isolated(t, testMissingRequiredArgRuntimeAndSchema)
+}
+
+func testMissingRequiredArgRuntimeAndSchema(t *testing.T) {
 	catalog := schemaCatalog(t)
 	cases := []struct {
 		command     string
@@ -162,10 +174,11 @@ func TestMissingRequiredArgRuntimeAndSchema(t *testing.T) {
 		{command: "harness.revision.get", args: []string{"harness", "revision", "get"}, previewOnly: true},
 	}
 	for _, tc := range cases {
-		if tc.previewOnly && apimeta.BuildChannel != apimeta.Preview {
+		if tc.previewOnly && apimeta.ActiveChannel() != apimeta.Preview {
 			continue
 		}
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
 			if !commandSchemaFor(t, catalog, tc.command).declares("MISSING_REQUIRED_ARG") {
 				t.Errorf("%s does not declare MISSING_REQUIRED_ARG", tc.command)
 			}
@@ -204,6 +217,7 @@ func TestInvalidUsageStaysForMalformedArguments(t *testing.T) {
 		{command: "gpu.group.delete", args: []string{"gpu", "group", "delete", "gpu-a", "gpu-b"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
 			if !commandSchemaFor(t, catalog, tc.command).declares("INVALID_USAGE") {
 				t.Errorf("%s does not declare INVALID_USAGE", tc.command)
 			}
@@ -304,6 +318,7 @@ func TestInstanceExecSeparatorContract(t *testing.T) {
 		{"instance", "exec", "ins-a", "--"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
 			result := runSchemaCLI(t, jsonArgs(args...)...)
 			if result.exitCode != 2 {
 				t.Fatalf("exit = %d, want 2; stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
@@ -337,6 +352,7 @@ func TestInstanceExecSeparatorContract(t *testing.T) {
 		{args: []string{"instance", "mobile", "adb", "ins-a", "extra", "--", "devices"}, code: "MISSING_SEPARATOR"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
 			result := runSchemaCLI(t, jsonArgs(tc.args...)...)
 			if result.exitCode != 2 {
 				t.Fatalf("exit = %d, want 2; stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
@@ -490,11 +506,20 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 			continue
 		}
 		t.Run(code, func(t *testing.T) {
-			got := explainAffectedCommands(t, code)
+			got := readExplainData(t, code).AffectedCommands
 			if len(got) == 0 {
 				t.Fatalf("AffectedCommands is empty for a code %d command(s) declare", len(declarers[code]))
 			}
-			if code == "NDJSON_REQUIRES_STREAM" || code == "REQUEST_ARG_CONFLICT" {
+			// Channel selection happens before dispatch. Its scope supplements
+			// handler declarations without changing the public command schemas.
+			if code == "INVALID_CONFIG" {
+				for name, schema := range catalog {
+					if schema.Kind == "command" && !cli.ChannelIndependentForTest(name) {
+						declarers[code][name] = true
+					}
+				}
+			}
+			if code == "NDJSON_REQUIRES_STREAM" || code == "REQUEST_ARG_CONFLICT" || code == "INVALID_CONFIG" {
 				if want := slices.Sorted(maps.Keys(declarers[code])); !slices.Equal(got, want) {
 					t.Errorf("AffectedCommands = %v, want %v", got, want)
 				}
@@ -513,24 +538,6 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 	if checked < 40 {
 		t.Fatalf("checked only %d codes", checked)
 	}
-}
-
-// explainAffectedCommands reads AffectedCommands from the assembled CLI.
-func explainAffectedCommands(t *testing.T, code string) []string {
-	t.Helper()
-	result := runSchemaCLI(t, "explain", code, "-o", "json")
-	if result.exitCode != 0 {
-		t.Fatalf("explain %s failed: exit=%d stderr=%s", code, result.exitCode, result.stderr)
-	}
-	var envelope struct {
-		Data struct {
-			AffectedCommands []string `json:"AffectedCommands"`
-		} `json:"Data"`
-	}
-	if err := decodeEnvelope(t, result, &envelope); err != nil {
-		t.Fatal(err)
-	}
-	return envelope.Data.AffectedCommands
 }
 
 // sortedCodes returns the map keys in sorted order.
@@ -567,6 +574,10 @@ func TestSchemaHelperIgnoresParentAGRAndCloudEnv(t *testing.T) {
 // unknown server-side error, which misleads users and agents. Assertions run
 // over the whole catalog so built-in and registry commands are both covered.
 func TestSchemaFailureCodesAreExplained(t *testing.T) {
+	testchannel.Isolated(t, testSchemaFailureCodesAreExplained)
+}
+
+func testSchemaFailureCodesAreExplained(t *testing.T) {
 	catalog := schemaCatalog(t)
 	checkedCommands := 0
 	checkedCodes := make(map[string]bool)
@@ -576,29 +587,80 @@ func TestSchemaFailureCodesAreExplained(t *testing.T) {
 		}
 		checkedCommands++
 		for _, code := range schema.Failures {
-			checkedCodes[code] = true
-			meaning, kind, exitCode := cli.ExplainCodeForTest(code)
-			if strings.Contains(meaning, "is not registered") {
-				t.Errorf("%s declares %s, but agr explain cannot describe it", name, code)
+			if checkedCodes[code] {
+				continue
 			}
+			checkedCodes[code] = true
+			data := readExplainData(t, code)
+			kind, exitCode := data.Kind, data.ExitCode
 			if kind == "" || exitCode == 0 {
 				t.Errorf("%s declares %s, but explain has no kind or exit code: kind=%q exit=%d", name, code, kind, exitCode)
 			}
 		}
 	}
-	if checkedCommands < 100 {
-		t.Fatalf("only %d commands declared failure codes, want at least 100", checkedCommands)
+	if checkedCommands == 0 || checkedCommands != len(catalog) {
+		t.Fatalf("only %d of %d commands declare failure codes", checkedCommands, len(catalog))
 	}
 
 	// Registry-owned codes fail if schema derivation ever stops flowing through
 	// the catalog, which is what the built-in-only version could not catch.
 	sentinels := []string{"PARTIAL_DELETE_FAILED", "MISSING_COMMAND_SEPARATOR", "NO_ACTIVE_TUNNEL", "CLIENT_TOKEN_CONFLICT"}
-	if apimeta.BuildChannel == apimeta.Preview {
+	if apimeta.ActiveChannel() == apimeta.Preview {
 		sentinels = append(sentinels, "INVALID_IDLE_TTL")
 	}
 	for _, code := range sentinels {
 		if !checkedCodes[code] {
 			t.Errorf("%s is not declared by any command in the schema catalog", code)
+		}
+	}
+}
+
+func TestLiveOutputCapabilities(t *testing.T) {
+	catalog := schemaCatalog(t)
+	if err := attachExplainRegistry(); err != nil {
+		t.Fatal(err)
+	}
+	root := cli.RootCmd()
+	root.InitDefaultHelpCmd()
+	seen := make(map[string]bool, len(catalog))
+	var walk func(*cobra.Command)
+	walk = func(parent *cobra.Command) {
+		for _, cmd := range parent.Commands() {
+			id := cli.CanonicalCommandIDForTest(cmd)
+			if schema, ok := catalog[id]; ok {
+				seen[id] = true
+				if got := cli.IsNDJSONAllowedCommandForTest(cmd); got != schema.SupportsNdjson {
+					t.Errorf("%s runtime NDJSON support = %t, schema SupportsNdjson = %t", id, got, schema.SupportsNdjson)
+				}
+				if got := cli.CommandSupportsJSONForTest(id); got != schema.SupportsJson {
+					t.Errorf("%s runtime JSON support = %t, schema SupportsJson = %t", id, got, schema.SupportsJson)
+				}
+			}
+			walk(cmd)
+		}
+	}
+	walk(root)
+	for id := range catalog {
+		if !seen[id] {
+			t.Errorf("%s is published in schema but absent from the live Cobra tree", id)
+		}
+	}
+}
+
+func TestFieldParserBindings(t *testing.T) {
+	const jsonParser = "common.default_json"
+	if _, exists := parsers.FieldParsers[jsonParser]; !exists {
+		t.Fatalf("missing %s parser", jsonParser)
+	}
+	inputs := parsers.FieldInputs{ByFlag: map[string]parsers.FlagInput{
+		"probe": {Changed: true, Values: []string{"probe"}},
+	}}
+	for name, parser := range parsers.FieldParsers {
+		_, _, err := parser.Parse(parsers.FieldContext{Field: "Probe"}, inputs)
+		cliErr := output.ClassifyError(err)
+		invalidJSON := cliErr != nil && cliErr.Failure.Code == "INVALID_JSON_FLAG"
+		if want := name == jsonParser; invalidJSON != want {
+			t.Errorf("%s reports INVALID_JSON_FLAG for plain text = %t, want %t (err=%v)", name, invalidJSON, want, err)
 		}
 	}
 }

@@ -2,8 +2,10 @@
 
 [English](HARNESS.md)
 
-这些命令需要 **preview 构建**。在已审查的源码中运行
-`go build -tags preview -o agr ./cmd/agr`，再将下文 `agr` 换成 `./agr`。
+稳定模式将 Harness 命令视为未知命令。预览功能不提供稳定性 SLA。
+运行下文示例前，请先执行 `export AGR_UNSTABLE_PREVIEW=1`，结束后执行
+`unset AGR_UNSTABLE_PREVIEW`。单次调用可用 `AGR_UNSTABLE_PREVIEW=1 agr harness engine list`。
+预览提示和请求头见 [README](README-zh.md#启用预览命令和字段)。
 凭证、地域和数据面域名配置见主 README。
 
 ModelProvider 注册模型和凭证来源。Harness 包含可编辑草稿和不可变修订，发布后

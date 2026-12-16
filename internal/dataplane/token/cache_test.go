@@ -116,3 +116,35 @@ func TestCacheConcurrentSetAndGetIsRaceFree(t *testing.T) {
 		t.Fatalf("List() = %v, want 8 entries", final)
 	}
 }
+
+func TestInspectReadOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, CacheDir)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, CacheFile)
+	for _, tc := range []struct {
+		data    string
+		count   int
+		corrupt bool
+	}{
+		{`{"version":1,"tokens":{"ins-1":{"access_token":"tok-1"}}}`, 1, false},
+		{"{", 0, true},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := InspectReadOnly(); count != tc.count || (err != nil) != tc.corrupt {
+			t.Errorf("count=%d err=%v", count, err)
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != CacheFile {
+			t.Fatalf("directory changed: %v, %v", files, err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != tc.data {
+			t.Fatal("cache changed")
+		}
+	}
+}
