@@ -140,7 +140,7 @@ func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	data := map[string]any{
 		"Commands": catalog.Ordered, "ExitCodes": exitCodeTable(),
 		"GlobalFlags":   globalFlagSchemas(cmd.Root()),
-		"FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
+		"FailuresScope": "Commands[].Failures lists command-specific CLI-owned codes. Global runtime and startup/config codes (such as CANCELED, INTERNAL_ERROR, NETWORK_ERROR, TIMEOUT, and INVALID_CONFIG) and pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) are not repeated on every command. Run 'agr explain <CODE> -o json' for affected commands and guidance.",
 		"FailureDetails": map[string]any{
 			"InstanceId": map[string]string{"Type": "string", "Description": "Sandbox instance involved in a failed remote connection or invocation."},
 			"Operation":  map[string]string{"Type": "string", "Description": "Observed operation or API action, without command arguments or payloads."},

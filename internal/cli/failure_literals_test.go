@@ -88,7 +88,8 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		fset: cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
 		writes: map[*types.Var][]codeExpr{}, unsafe: map[*types.Var]bool{},
 		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
-		visited: map[codeParam]bool{}, resolved: map[*types.Var]bool{},
+		concreteTypes: map[types.Type]bool{},
+		visited:       map[codeParam]bool{}, resolved: map[*types.Var]bool{},
 	}
 	for _, src := range allow {
 		a.allowed[src] = false
@@ -113,6 +114,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		t.Fatal("missing output.Failure.Code")
 	}
 	for _, p := range pkgs {
+		a.collectConcreteTypes(p)
 		a.files = append(a.files, p.GoFiles...)
 		a.ignored = append(a.ignored, p.IgnoredFiles...)
 		for _, file := range p.Syntax {
@@ -155,6 +157,7 @@ type failureAudit struct {
 	field          *types.Var
 	index          int
 	files, ignored []string
+	concreteTypes  map[types.Type]bool
 	sinks          []codeExpr
 	writes         map[*types.Var][]codeExpr
 	unsafe         map[*types.Var]bool
@@ -165,6 +168,36 @@ type failureAudit struct {
 	allowed        map[codeSource]bool
 	counts         map[string]int
 	errors         []error
+}
+
+// A method can be promoted by a named wrapper or by an anonymous struct
+// used only in an expression. Keep instantiations, and test both method sets
+// of each base type when resolving interface calls.
+func (a *failureAudit) collectConcreteTypes(pkg *packages.Package) {
+	add := func(t types.Type) {
+		t = types.Unalias(t)
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		switch t.(type) {
+		case *types.Named, *types.Struct:
+			if !types.IsInterface(t) {
+				a.concreteTypes[t] = true
+			}
+		}
+	}
+	scope := pkg.Types.Scope()
+	for _, name := range scope.Names() {
+		add(scope.Lookup(name).Type())
+	}
+	for _, obj := range pkg.TypesInfo.Defs {
+		if obj != nil {
+			add(obj.Type())
+		}
+	}
+	for _, tv := range pkg.TypesInfo.Types {
+		add(tv.Type)
+	}
 }
 
 func (a *failureAudit) reject(n ast.Node) {
@@ -203,10 +236,10 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 			if ptr, ok := typ.(*types.Pointer); ok {
 				typ = ptr.Elem()
 			}
-			if types.Identical(typ, a.failure) {
+			if types.Identical(typ, a.failure) || types.Identical(typ.Underlying(), a.failure.Underlying()) {
 				for i, e := range x.Elts {
 					if kv, ok := e.(*ast.KeyValueExpr); ok {
-						if info.ObjectOf(kv.Key.(*ast.Ident)) == a.field {
+						if kv.Key.(*ast.Ident).Name == a.field.Name() {
 							a.sinks = append(a.sinks, at(kv.Value))
 						}
 					} else if i == a.index {
@@ -309,26 +342,39 @@ func (a *failureAudit) reference(obj types.Object, e codeExpr, stack []ast.Node)
 	}
 }
 
+func (a *failureAudit) implements(fn, method *types.Func, iface *types.Interface) bool {
+	matches := func(t types.Type) bool {
+		impl, _, _ := types.LookupFieldOrMethod(t, true, method.Pkg(), method.Name())
+		// An instantiated method has its own object, just as at a direct call.
+		f, ok := impl.(*types.Func)
+		return ok && f.Origin() == fn && (types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface))
+	}
+	if matches(fn.Signature().Recv().Type()) {
+		return true
+	}
+	for t := range a.concreteTypes {
+		if matches(t) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *failureAudit) follow(p codeParam) {
 	if a.visited[p] {
 		return
 	}
 	a.visited[p] = true
 	// An interface call selects a different *types.Func. Follow the matching
-	// interface slot too whenever this receiver can implement it.
+	// interface slot for direct and promoted implementations.
 	if fn, ok := p.fn.(*types.Func); ok && fn.Signature().Recv() != nil {
-		recv := fn.Signature().Recv().Type()
 		for obj := range a.uses {
 			method, ok := obj.(*types.Func)
-			if !ok || method.Signature().Recv() == nil {
+			if !ok || method.Name() != fn.Name() || method.Signature().Recv() == nil {
 				continue
 			}
 			iface, ok := method.Signature().Recv().Type().Underlying().(*types.Interface)
-			if !ok {
-				continue
-			}
-			impl, _, _ := types.LookupFieldOrMethod(recv, true, method.Pkg(), method.Name())
-			if impl == fn && (types.Implements(recv, iface) || types.Implements(types.NewPointer(recv), iface)) {
+			if ok && a.implements(fn, method, iface) {
 				a.follow(codeParam{method, p.index})
 			}
 		}
@@ -472,6 +518,7 @@ func TestFailureCodeAudit(t *testing.T) {
 		{"address taken", `code:="INVALID_USAGE"; _=&code;out.NewUsageError(code,"","")`, unresolved},
 		{"dynamic assignment", `code:="INVALID_USAGE"; if ok {code=dynamic()}; var f out.Failure; f.Code=code`, unresolved},
 		{"escaped constructor", `f:=[]func(string,string,string)*out.CLIError{out.NewUsageError};f[0](global,"","")`, unresolved},
+		{"defined failure", `type F out.Failure; _=out.Failure(F{Code:"PR211_DEFINED"})`, `unregistered CLI failure "PR211_DEFINED"`},
 		{"unrelated field", `data.Code=dynamic(); _=struct{Code string}{Code:global}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -509,6 +556,57 @@ func TestFailureCodeAuditPositionalLiteralAndStaleException(t *testing.T) {
 	a := fixtureAudit(t, map[string]string{"internal/output/extra.go": `package output
  var f=Failure{"ignored",ProbeCode}`}, sdkPassthrough)
 	if len(a.errors) != 2 || a.counts["UNREGISTERED"] != 1 || !strings.Contains(a.errors[1].Error(), "stale failure code exception") {
+		t.Fatalf("audit errors: %v", a.errors)
+	}
+}
+
+func TestFailureCodeAuditPromotedMethods(t *testing.T) {
+	// Isolate each implementer. A second wrapper in the same package could
+	// otherwise make the interface reachable and mask a missed promotion.
+	for _, tc := range []struct{ name, declarations, value string }{
+		{"embedded", `type wrapper struct{ base }
+func (wrapper) Other() {}`, "wrapper{}"},
+		{"embedded pointer", `type ptrWrapper struct{ *base }
+func (ptrWrapper) Other() {}`, "ptrWrapper{}"},
+		{"pointer receiver", `type wrapper struct{ base }
+func (*wrapper) Other() {}`, "&wrapper{}"},
+		{"multiple levels", `type wrapper struct{ base }
+type outer struct{ wrapper }
+func (outer) Other() {}`, "outer{}"},
+		{"anonymous", `type extra struct{}
+func (extra) Other() {}`, "struct{ base; extra }{}"},
+		{"instantiated", `type extra[T any] struct{}
+func (extra[T]) Other() {}`, "struct{ base; extra[int] }{}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`package sample
+import "%s/internal/output"
+type base struct{}
+func (base) Emit(code string) error { return output.NewUsageError(code, "", "") }
+%s
+type emitter interface { Emit(string) error; Other() }
+func probe() error { var e emitter = %s; return e.Emit("PR211_EMBEDDED") }
+`, cliModule, tc.declarations, tc.value)
+			a := fixtureAudit(t, map[string]string{"sample.go": src})
+			if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `unregistered CLI failure "PR211_EMBEDDED"`) {
+				t.Fatalf("audit errors: %v", a.errors)
+			}
+		})
+	}
+}
+
+func TestFailureCodeAuditInstantiatedMethod(t *testing.T) {
+	src := `package sample
+import "` + cliModule + `/internal/output"
+type base[T any] struct{}
+func (base[T]) Emit(code string) error { return output.NewUsageError(code, "", "") }
+type wrapper[T any] struct{ base[T] }
+func (wrapper[T]) Other(T) {}
+type emitter interface { Emit(string) error; Other(int) }
+func probe() error { return emitter(wrapper[int]{}).Emit("PR211_GENERIC") }
+`
+	a := fixtureAudit(t, map[string]string{"sample.go": src})
+	if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `unregistered CLI failure "PR211_GENERIC"`) {
 		t.Fatalf("audit errors: %v", a.errors)
 	}
 }

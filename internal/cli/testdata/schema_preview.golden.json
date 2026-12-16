@@ -13531,7 +13531,7 @@
         "Type": "integer"
       }
     },
-    "FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
+    "FailuresScope": "Commands[].Failures lists command-specific CLI-owned codes. Global runtime and startup/config codes (such as CANCELED, INTERNAL_ERROR, NETWORK_ERROR, TIMEOUT, and INVALID_CONFIG) and pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) are not repeated on every command. Run 'agr explain \u003cCODE\u003e -o json' for affected commands and guidance.",
     "GlobalFlags": [
       {
         "Description": "Control-plane API endpoint (default: ags.tencentcloudapi.com)",
