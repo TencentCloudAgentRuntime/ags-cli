@@ -15,7 +15,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -165,6 +167,7 @@ type envelope struct {
 		Kind    string `json:"Kind"`
 		Message string `json:"Message"`
 		Fix     string `json:"Fix"`
+		Hint    string `json:"Hint"`
 	} `json:"Failure"`
 }
 
@@ -694,5 +697,40 @@ func TestSchema_PreCacheImageRegistryTypeIncludesCustom(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInvalidPreviewRecovery(t *testing.T) {
+	clean := credentialFreeEnv(t.TempDir())
+	invalid := append(slices.Clone(clean), "AGR_UNSTABLE_PREVIEW=invalid")
+	invoke := func(env []string, exit int, args ...string) envelope {
+		t.Helper()
+		r := execAgr(t, env, append([]string{"-o", "json"}, args...)...)
+		if r.exitCode != exit || r.stderr != "" || !json.Valid([]byte(r.stdout)) {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		return parseEnvelope(t, r.stdout)
+	}
+	for _, args := range [][]string{
+		{"instance", "list"}, {"--version"}, {"-v"}, {"--help"}, {"config.show"},
+		{"config", "show", "--help"}, {"-h", "config", "show"},
+		{"--version", "config", "show"}, {"explain", "-v"},
+	} {
+		e := invoke(invalid, 2, args...)
+		if e.Failure == nil || e.Failure.Code != "INVALID_CONFIG" || !strings.Contains(e.Failure.Hint, "AGR_UNSTABLE_PREVIEW") {
+			t.Fatalf("%v: %+v", args, e.Failure)
+		}
+	}
+	data := invoke(invalid, 0, "explain", "INVALID_CONFIG").Data
+	affected, _ := data["AffectedCommands"].([]any)
+	fix, _ := data["Fix"].([]any)
+	if !slices.Contains(affected, any("instance.list")) || len(fix) == 0 || !strings.Contains(fix[0].(string), "AGR_UNSTABLE_PREVIEW") {
+		t.Fatalf("unexpected recovery guidance: %v", data)
+	}
+	invoke(invalid, 0, "config", "show")
+	invoke(invalid, 0, "--region", "--help", "config", "path", "--help=false")
+	invoke(invalid, 0, "explain", "--", "--version")
+	if !reflect.DeepEqual(data, invoke(clean, 0, "explain", "INVALID_CONFIG").Data) {
+		t.Fatal("invalid channel changed stable explanation")
 	}
 }

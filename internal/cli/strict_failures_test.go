@@ -66,3 +66,27 @@ func TestStrictFailureRejectsMismatchedSDKCode(t *testing.T) {
 	}()
 	output.CheckFailure("instance.mobile.connect", failure)
 }
+
+func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
+	old := previewEnvErr
+	t.Cleanup(func() { SetPreviewError(old) })
+	_, err := ResolveChannel(func(string) string { return "invalid" })
+	SetPreviewError(err)
+	genuine := ClassifyCLIError(err).Failure
+	output.CheckFailure("instance.list", genuine)
+	for id, failure := range map[string]*output.Failure{
+		"instance.list": output.NewUsageError("INVALID_CONFIG", "forged", "").Failure,
+		"explain":       genuine,
+		"config.show":   genuine,
+		"config.set":    genuine,
+	} {
+		t.Run(id, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); !strings.Contains(got, "undeclared failure INVALID_CONFIG") {
+					t.Fatalf("unexpected strict check result: %s", got)
+				}
+			}()
+			output.CheckFailure(id, failure)
+		})
+	}
+}

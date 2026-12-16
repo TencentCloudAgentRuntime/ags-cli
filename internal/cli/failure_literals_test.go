@@ -3,27 +3,57 @@ package cli
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
+	"go/constant"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
-	"strconv"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
-// This guard checks registration even in unexecuted branches of either
-// channel. Command ownership is checked at emission and by the trigger ledger.
+const cliModule = "github.com/TencentCloudAgentRuntime/ags-cli"
+
+// The only dynamic code source is the original SDK code. ClassifyCloudError
+// records its provenance for strict checks. Its translations are still audited.
+var sdkPassthrough = codeSource{
+	cliModule + "/internal/client.ClassifyCloudError",
+	"(*github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors.TencentCloudSDKError).GetCode",
+}
+
+type codeSource struct{ caller, callee string }
+
 func TestFailureLiteralsRegistered(t *testing.T) {
-	counts := countEmissionSites(t, loadProductionSources(t))
-	for _, code := range []string{"INVALID_USAGE", "TUNNEL_START_FAILED", "WAIT_TIMEOUT", "ACP_UNAVAILABLE"} {
-		if counts[code] == 0 {
-			t.Errorf("no production emitter found for %s", code)
+	// Type-check a complementary build, including the strict-only startup code.
+	// A new build constraint must never silently remove a file from this guard.
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	covered := map[string]bool{}
+	var ignored []string
+	for _, target := range []string{"", other} {
+		audit := auditFailureCodes(t, "../..", target, []codeSource{sdkPassthrough})
+		for _, err := range audit.errors {
+			t.Error(err)
+		}
+		for _, code := range []string{"INVALID_USAGE", "TUNNEL_START_FAILED", "WAIT_TIMEOUT", "ACP_UNAVAILABLE"} {
+			if audit.counts[code] == 0 {
+				t.Errorf("no production emitter found for %s", code)
+			}
+		}
+		ignored = append(ignored, audit.ignored...)
+		for _, file := range audit.files {
+			covered[file] = true
 		}
 	}
-	for code := range counts {
-		if err := checkFailureLiteral(code); err != nil {
-			t.Error(err)
+	for _, file := range ignored {
+		if !covered[file] && strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") {
+			t.Errorf("failure code audit missed build-constrained file %s", file)
 		}
 	}
 }
@@ -39,374 +69,446 @@ func checkFailureLiteral(code string) error {
 	return nil
 }
 
-// Scan both channels, independent of the current build tags and package layout.
-func loadProductionSources(t *testing.T) map[string]string {
+// Use one type universe for the entire module. In particular, imports and
+// methods in different packages must refer to the same objects.
+func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *failureAudit {
 	t.Helper()
-	sources := map[string]string{}
-	err := filepath.WalkDir("../..", func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() && (entry.Name() == ".git" || entry.Name() == "testdata" || entry.Name() == "node_modules") {
-			return filepath.SkipDir
-		}
-		if !entry.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			sources[path] = string(data)
-		}
-		return nil
-	})
+	// Load dependency source too, so the guard does not depend on x/tools
+	// decoding export data from a newer Go compiler.
+	cfg := &packages.Config{Dir: dir, Mode: packages.LoadAllSyntax, Fset: token.NewFileSet(), Env: append(os.Environ(), "GOWORK=off")}
+	if target != "" {
+		cfg.Env = append(cfg.Env, "GOOS="+target, "GOARCH=amd64", "CGO_ENABLED=0")
+		cfg.BuildFlags = []string{"-tags=agr_strict_failures"}
+	}
+	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sources
+	a := &failureAudit{
+		fset: cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
+		writes: map[*types.Var][]codeExpr{}, unsafe: map[*types.Var]bool{},
+		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
+		visited: map[codeParam]bool{}, resolved: map[*types.Var]bool{},
+	}
+	for _, src := range allow {
+		a.allowed[src] = false
+	}
+	for _, p := range pkgs {
+		if len(p.Errors) > 0 || p.IllTyped {
+			t.Fatalf("load %s: %v", p.PkgPath, p.Errors)
+		}
+		if p.PkgPath == cliModule+"/internal/output" {
+			a.failure = p.Types.Scope().Lookup("Failure").Type()
+			st := a.failure.Underlying().(*types.Struct)
+			for i := 0; i < st.NumFields(); i++ {
+				f := st.Field(i)
+				if f.Name() == "Code" {
+					a.field = f
+					a.index = i
+				}
+			}
+		}
+	}
+	if a.field == nil {
+		t.Fatal("missing output.Failure.Code")
+	}
+	for _, p := range pkgs {
+		a.files = append(a.files, p.GoFiles...)
+		a.ignored = append(a.ignored, p.IgnoredFiles...)
+		for _, file := range p.Syntax {
+			a.indexFile(p.TypesInfo, file)
+		}
+	}
+	// Starting at the field itself discovers every constructor (including new
+	// ones), then follows only parameters that actually feed that field.
+	for _, expr := range a.sinks {
+		a.resolve(expr)
+	}
+	for src, used := range a.allowed {
+		if !used {
+			a.errors = append(a.errors, fmt.Errorf("stale failure code exception: %v", src))
+		}
+	}
+	return a
 }
 
-// countEmissionSites counts failure constructions, code assignments, and calls
-// that pass a code to an error constructor. The AST keeps declaration lists,
-// comments, and comparisons outside those positions.
-func countEmissionSites(t *testing.T, sources map[string]string) map[string]int {
-	t.Helper()
-	type packageInfo struct {
-		bindings emissionBindings
-	}
-	packages := map[string]*packageInfo{}
-	files := make(map[string]*ast.File, len(sources))
+type codeExpr struct {
+	ast.Expr
+	info   *types.Info
+	caller *types.Func
+}
 
-	for path, content := range sources {
-		file, err := parser.ParseFile(token.NewFileSet(), path, content, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		files[path] = file
-		dir := filepath.Dir(path)
-		if packages[dir] == nil {
-			packages[dir] = &packageInfo{
-				bindings: emissionBindings{
-					values:    map[emissionSymbol][]ast.Expr{},
-					constants: map[string]emissionSymbol{},
-					funcs:     map[string]*ast.FuncDecl{},
-					methods:   map[string][]*ast.FuncDecl{},
-					visiting:  map[emissionSymbol]bool{},
-				},
-			}
-		}
-		pkg := packages[dir]
-		pkg.bindings.collect(file)
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok {
-				continue
-			}
-			if fn.Recv == nil {
-				pkg.bindings.funcs[fn.Name.Name] = fn
-			} else {
-				methods := pkg.bindings.methods
-				methods[fn.Name.Name] = append(methods[fn.Name.Name], fn)
-			}
-		}
-		for name, object := range file.Scope.Objects {
-			if object.Kind == ast.Con {
-				pkg.bindings.constants[name] = emissionSymbol{object.Decl.(*ast.ValueSpec), name}
-			}
-		}
-	}
-	for _, pkg := range packages {
-		pkg.bindings.bindCalls()
-	}
+type codeParam struct {
+	fn    types.Object // function, synthetic closure, or local function alias
+	index int
+}
 
-	counts := map[string]int{}
-	for path, file := range files {
-		dir := filepath.Dir(path)
-		pkg := packages[dir]
-		outputName := ""
-		for _, imp := range file.Imports {
-			if strings.Trim(imp.Path.Value, "\"`") == "github.com/TencentCloudAgentRuntime/ags-cli/internal/output" {
-				outputName = "output"
-				if imp.Name != nil {
-					outputName = imp.Name.Name
+type funcUse struct {
+	codeExpr
+	parent ast.Node
+	offset int // explicit receiver in a method expression
+}
+
+type failureAudit struct {
+	fset           *token.FileSet
+	failure        types.Type
+	field          *types.Var
+	index          int
+	files, ignored []string
+	sinks          []codeExpr
+	writes         map[*types.Var][]codeExpr
+	unsafe         map[*types.Var]bool
+	params         map[*types.Var]codeParam
+	uses           map[types.Object][]funcUse
+	visited        map[codeParam]bool
+	resolved       map[*types.Var]bool
+	allowed        map[codeSource]bool
+	counts         map[string]int
+	errors         []error
+}
+
+func (a *failureAudit) reject(n ast.Node) {
+	a.errors = append(a.errors, fmt.Errorf("%s: failure code not statically resolvable", a.fset.Position(n.Pos())))
+}
+
+func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
+	ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
+		at := func(e ast.Expr) codeExpr {
+			var caller *types.Func
+			if len(stack) > 1 {
+				if decl, ok := stack[1].(*ast.FuncDecl); ok {
+					caller, _ = info.Defs[decl.Name].(*types.Func)
 				}
-				break
 			}
+			return codeExpr{e, info, caller}
 		}
-		unqualifiedOutput := strings.HasSuffix(filepath.ToSlash(dir), "internal/output") || outputName == "."
-		count := func(expr ast.Expr) {
-			for _, code := range pkg.bindings.codes(expr) {
-				counts[code]++
+		switch x := n.(type) {
+		case *ast.FuncDecl:
+			a.parameters(info.Defs[x.Name].(*types.Func))
+		case *ast.FuncLit:
+			fn := types.NewFunc(x.Pos(), nil, "closure", info.TypeOf(x).(*types.Signature))
+			a.parameters(fn)
+			a.reference(fn, at(x), stack)
+		case *ast.Ident:
+			switch obj := info.Uses[x].(type) {
+			case *types.Func:
+				a.reference(obj.Origin(), at(x), stack)
+			case *types.Var:
+				if _, ok := obj.Type().Underlying().(*types.Signature); ok {
+					a.reference(obj, at(x), stack)
+				}
 			}
-		}
-		for n := range ast.Preorder(file) {
-			switch node := n.(type) {
-			case *ast.CallExpr:
-				pkg.bindings.each(node.Fun, func(fun ast.Expr) {
-					name := emissionOutputMember(fun, outputName, unqualifiedOutput)
-					if strings.HasPrefix(name, "New") && strings.HasSuffix(name, "Error") && len(node.Args) > 0 {
-						count(node.Args[0])
+		case *ast.CompositeLit:
+			typ := info.TypeOf(x)
+			if ptr, ok := typ.(*types.Pointer); ok {
+				typ = ptr.Elem()
+			}
+			if types.Identical(typ, a.failure) {
+				for i, e := range x.Elts {
+					if kv, ok := e.(*ast.KeyValueExpr); ok {
+						if info.ObjectOf(kv.Key.(*ast.Ident)) == a.field {
+							a.sinks = append(a.sinks, at(kv.Value))
+						}
+					} else if i == a.index {
+						a.sinks = append(a.sinks, at(e))
 					}
-				})
-			case *ast.CompositeLit:
-				if emissionOutputMember(node.Type, outputName, unqualifiedOutput) != "Failure" {
-					break
-				}
-				for i, element := range node.Elts {
-					field, keyed := element.(*ast.KeyValueExpr)
-					if !keyed && i == 0 {
-						count(element)
-					}
-					if keyed && fmt.Sprint(field.Key) == "Code" {
-						count(field.Value)
-					}
-				}
-			case *ast.AssignStmt:
-				if len(node.Lhs) != len(node.Rhs) {
-					break
-				}
-				for i, lhs := range node.Lhs {
-					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Code" {
-						count(node.Rhs[i])
-					}
 				}
 			}
-		}
-	}
-	return counts
-}
-
-// emissionOutputMember recognizes qualified output members and members used
-// without a qualifier inside the output package.
-func emissionOutputMember(expr ast.Expr, outputName string, unqualified bool) string {
-	switch node := ast.Unparen(expr).(type) {
-	case *ast.SelectorExpr:
-		if qualifier, ok := node.X.(*ast.Ident); ok && qualifier.Obj == nil && qualifier.Name == outputName {
-			return node.Sel.Name
-		}
-	case *ast.Ident:
-		if unqualified {
-			return node.Name
-		}
-	}
-	return ""
-}
-
-// A single declaration can introduce several names. Its node also distinguishes
-// shadowed locals and files parsed with independent token positions.
-type emissionSymbol struct {
-	decl ast.Node
-	name string
-}
-
-func (b *emissionBindings) symbol(id *ast.Ident) emissionSymbol {
-	if id.Obj == nil {
-		return b.constants[id.Name]
-	}
-	decl, _ := id.Obj.Decl.(ast.Node)
-	return emissionSymbol{decl, id.Name}
-}
-
-// Follow every possible assignment to a declaration, including conditional
-// writes. Only values that reach a failure code position are checked.
-type emissionBindings struct {
-	values    map[emissionSymbol][]ast.Expr
-	constants map[string]emissionSymbol
-	funcs     map[string]*ast.FuncDecl
-	methods   map[string][]*ast.FuncDecl
-	calls     []*ast.CallExpr
-	visiting  map[emissionSymbol]bool
-}
-
-func (b *emissionBindings) bind(id *ast.Ident, value ast.Expr) {
-	if id != nil && id.Obj != nil {
-		symbol := b.symbol(id)
-		b.values[symbol] = append(b.values[symbol], value)
-	}
-}
-
-func (b *emissionBindings) collect(file *ast.File) {
-	for node := range ast.Preorder(file) {
-		switch n := node.(type) {
-		case *ast.GenDecl:
-			if n.Tok != token.CONST && n.Tok != token.VAR {
-				continue
-			}
-			var values []ast.Expr
-			for _, spec := range n.Specs {
-				v := spec.(*ast.ValueSpec)
-				// Grouped constants can inherit the preceding initializer.
-				if n.Tok != token.CONST || len(v.Values) > 0 {
-					values = v.Values
-				}
-				if len(v.Names) == len(values) {
-					for i, id := range v.Names {
-						b.bind(id, values[i])
-					}
+		case *ast.ValueSpec:
+			for i, id := range x.Names {
+				if _, ok := info.Defs[id].(*types.Var); ok {
+					a.write(at(id), i, len(x.Names), x.Values)
 				}
 			}
 		case *ast.AssignStmt:
-			if len(n.Lhs) == len(n.Rhs) {
-				for i, lhs := range n.Lhs {
-					id, _ := ast.Unparen(lhs).(*ast.Ident)
-					b.bind(id, n.Rhs[i])
+			for i, lhs := range x.Lhs {
+				rhs := x.Rhs
+				if x.Tok != token.ASSIGN && x.Tok != token.DEFINE {
+					rhs = nil
+				}
+				a.write(at(ast.Unparen(lhs)), i, len(x.Lhs), rhs)
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{x.Key, x.Value} {
+				if e != nil {
+					a.write(at(ast.Unparen(e)), 0, 1, nil)
 				}
 			}
-		case *ast.CallExpr:
-			b.calls = append(b.calls, n)
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				a.write(at(ast.Unparen(x.X)), 0, 1, nil)
+			}
+		}
+		return true
+	})
+}
+
+func (a *failureAudit) write(lhs codeExpr, i, n int, rhs []ast.Expr) {
+	value := lhs
+	if len(rhs) == n {
+		value.Expr = rhs[i]
+	}
+	switch x := lhs.Expr.(type) {
+	case *ast.Ident:
+		if v, ok := lhs.info.ObjectOf(x).(*types.Var); ok {
+			if len(rhs) != n {
+				a.unsafe[v] = true
+			} else {
+				a.writes[v] = append(a.writes[v], value)
+			}
+		}
+	case *ast.SelectorExpr:
+		if s := lhs.info.Selections[x]; s != nil && s.Obj() == a.field {
+			if len(rhs) != n {
+				a.reject(x)
+			} else {
+				a.sinks = append(a.sinks, value)
+			}
 		}
 	}
 }
 
-// bindCalls resolves arguments passed to closures and same-package named
-// helpers after every file in the package has been collected. Parameter names
-// do not matter: only values that actually reach a failure-code position are
-// counted later.
-func (b *emissionBindings) bindCalls() {
-	bindParams := func(params *ast.FieldList, args []ast.Expr) {
-		if params == nil {
-			return
-		}
-		pos := 0
-		for _, field := range params.List {
-			if len(field.Names) == 0 {
-				pos++
+func (a *failureAudit) parameters(fn *types.Func) {
+	params := fn.Signature().Params()
+	for i := 0; i < params.Len(); i++ {
+		v := params.At(i)
+		a.params[v] = codeParam{fn, i}
+	}
+}
+
+// Record how each function value is consumed. Reject escapes of code-taking
+// functions instead of losing the connection to an indirect call.
+func (a *failureAudit) reference(obj types.Object, e codeExpr, stack []ast.Node) {
+	offset := 0
+	for _, n := range slices.Backward(stack) {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			if x.Sel == e.Expr {
+				if s := e.info.Selections[x]; s != nil && s.Kind() == types.MethodExpr {
+					offset = 1
+				}
+				e.Expr = x
 				continue
 			}
-			for _, id := range field.Names {
-				if pos < len(args) {
-					b.bind(id, args[pos])
-				}
-				pos++
+		case *ast.ParenExpr:
+			e.Expr = x
+			continue
+		case *ast.IndexExpr:
+			if x.X == e.Expr {
+				e.Expr = x
+				continue
+			}
+		case *ast.IndexListExpr:
+			if x.X == e.Expr {
+				e.Expr = x
+				continue
 			}
 		}
-	}
-	for _, call := range b.calls {
-		b.each(call.Fun, func(fun ast.Expr) {
-			switch target := fun.(type) {
-			case *ast.FuncLit:
-				bindParams(target.Type.Params, call.Args)
-			case *ast.SelectorExpr:
-				// The syntax-only scan covers all build tags. Conservatively
-				// follow each same-package method with this selector name.
-				for _, method := range b.methods[target.Sel.Name] {
-					bindParams(method.Type.Params, call.Args)
-				}
-			case *ast.Ident:
-				if fn := b.funcs[target.Name]; fn != nil {
-					bindParams(fn.Type.Params, call.Args)
-				}
-			}
-		})
+		a.uses[obj] = append(a.uses[obj], funcUse{e, n, offset})
+		return
 	}
 }
 
-func (b *emissionBindings) each(expr ast.Expr, visit func(ast.Expr)) {
-	expr = ast.Unparen(expr)
-	if id, ok := expr.(*ast.Ident); ok {
-		obj := b.symbol(id)
-		if b.visiting[obj] {
+func (a *failureAudit) follow(p codeParam) {
+	if a.visited[p] {
+		return
+	}
+	a.visited[p] = true
+	// An interface call selects a different *types.Func. Follow the matching
+	// interface slot too whenever this receiver can implement it.
+	if fn, ok := p.fn.(*types.Func); ok && fn.Signature().Recv() != nil {
+		recv := fn.Signature().Recv().Type()
+		for obj := range a.uses {
+			method, ok := obj.(*types.Func)
+			if !ok || method.Signature().Recv() == nil {
+				continue
+			}
+			iface, ok := method.Signature().Recv().Type().Underlying().(*types.Interface)
+			if !ok {
+				continue
+			}
+			impl, _, _ := types.LookupFieldOrMethod(recv, true, method.Pkg(), method.Name())
+			if impl == fn && (types.Implements(recv, iface) || types.Implements(types.NewPointer(recv), iface)) {
+				a.follow(codeParam{method, p.index})
+			}
+		}
+	}
+	for _, u := range a.uses[p.fn] {
+		i := p.index + u.offset
+		var alias ast.Expr
+		switch x := u.parent.(type) {
+		case *ast.CallExpr:
+			if x.Fun == u.Expr && i < len(x.Args) {
+				a.resolve(codeExpr{x.Args[i], u.info, u.caller})
+				continue
+			}
+		case *ast.AssignStmt:
+			if j := slices.Index(x.Rhs, u.Expr); j >= 0 && len(x.Lhs) == len(x.Rhs) {
+				alias = x.Lhs[j]
+			}
+		case *ast.ValueSpec:
+			if j := slices.Index(x.Values, u.Expr); j >= 0 && len(x.Names) == len(x.Values) {
+				alias = x.Names[j]
+			}
+		}
+		if id, ok := alias.(*ast.Ident); ok {
+			if v, ok := u.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] && len(a.writes[v]) == 1 {
+				a.follow(codeParam{v, i})
+				continue
+			}
+		}
+		a.reject(u)
+	}
+}
+
+func local(v *types.Var) bool { return v.Pkg() != nil && v.Parent() != v.Pkg().Scope() }
+
+func (a *failureAudit) resolve(e codeExpr) {
+	e.Expr = ast.Unparen(e.Expr)
+	if v := e.info.Types[e.Expr].Value; v != nil && v.Kind() == constant.String {
+		code := constant.StringVal(v)
+		a.counts[code]++
+		if err := checkFailureLiteral(code); err != nil {
+			a.errors = append(a.errors, fmt.Errorf("%s: %w", a.fset.Position(e.Pos()), err))
+		}
+		return
+	}
+	if id, ok := e.Expr.(*ast.Ident); ok {
+		if v, ok := e.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] {
+			if done, seen := a.resolved[v]; seen {
+				if !done {
+					a.reject(e)
+				}
+				return
+			}
+			a.resolved[v] = false
+			param, isParam := a.params[v]
+			if isParam {
+				a.follow(param)
+			}
+			if !isParam && len(a.writes[v]) == 0 {
+				a.reject(e)
+			}
+			for _, w := range a.writes[v] {
+				a.resolve(w)
+			}
+			a.resolved[v] = true
 			return
 		}
-		if values := b.values[obj]; len(values) > 0 {
-			b.visiting[obj] = true
-			for _, value := range values {
-				b.each(value, visit)
-			}
-			delete(b.visiting, obj)
-			return
-		}
 	}
-	visit(expr)
-}
-
-func (b *emissionBindings) codes(expr ast.Expr) []string {
-	var codes []string
-	b.each(expr, func(value ast.Expr) {
-		switch v := value.(type) {
-		case *ast.BasicLit:
-			if v.Kind == token.STRING {
-				code, _ := strconv.Unquote(v.Value)
-				codes = append(codes, code)
-			}
-		case *ast.BinaryExpr:
-			if v.Op == token.ADD {
-				left, right := b.codes(v.X), b.codes(v.Y)
-				for _, prefix := range left {
-					for _, suffix := range right {
-						codes = append(codes, prefix+suffix)
-					}
+	if call, ok := e.Expr.(*ast.CallExpr); ok && e.caller != nil {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if fn, ok := e.info.ObjectOf(sel.Sel).(*types.Func); ok {
+				src := codeSource{e.caller.FullName(), fn.FullName()}
+				if _, allowed := a.allowed[src]; allowed {
+					a.allowed[src] = true
+					return
 				}
 			}
 		}
-	})
-	return codes
+	}
+	a.reject(e)
 }
 
-func TestFailureLiteralGuardRejectsIndirectCodes(t *testing.T) {
-	const source = `package sample
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-func emit(bad bool) { %s }`
-	for _, tc := range []struct{ code, body string }{
-		{"VARIABLE_PORT", `errCode := "VARIABLE_PORT"; _ = output.NewUsageError(errCode, "", "")`},
-		{"DECLARED_PORT", `var errCode = "DECLARED_PORT"; _ = output.Failure{Code: errCode}`},
-		{"ASSIGNED_PORT", `errCode := "INVALID_USAGE"; if bad { errCode = "ASSIGNED_PORT" }; _ = output.Failure{Code: errCode}`},
-		{"ALIAS_PORT", `fail := output.NewUsageError; _ = fail("ALIAS_PORT", "", "")`},
-		{"CLOSURE_PORT", `fail := func(code string) error { return output.NewUsageError(code, "", "") }; _ = fail("CLOSURE_PORT")`},
-		{"FORWARDED_PORT", `fail := func(msg, reason string) error { return output.NewUsageError(reason, msg, "") }; _ = fail("message", "FORWARDED_PORT")`},
+func fixtureAudit(t *testing.T, sources map[string]string, allow ...codeSource) *failureAudit {
+	t.Helper()
+	dir := t.TempDir()
+	sources["go.mod"] = "module " + cliModule + "\n\ngo 1.25.0\n"
+	sources["internal/output/output.go"] = `package output
+ type Failure struct{ sdkCode string; Code string }
+ type CLIError struct{}
+ func (*CLIError) Error() string { return "" }
+ func NewCLIError(f *Failure) *CLIError { return &CLIError{} }
+ func NewUsageError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
+ func NewAuthError(code,msg,hint string) *CLIError { return NewUsageError(code,msg,hint) }
+ const ProbeCode = "UNREGISTERED"
+ const Suffix = "REGISTERED"
+ `
+	for name, src := range sources {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return auditFailureCodes(t, dir, "", allow)
+}
+
+func TestFailureCodeAudit(t *testing.T) {
+	const outputPath = cliModule + "/internal/output"
+	const helper = `package helper
+ import out "` + outputPath + `"
+ func Forward(msg,code string) { out.NewUsageError(code,msg,"") }
+ type Service struct{}
+ func (*Service) Send(msg,code string) { Forward(msg,code) }
+ `
+	const unregistered = `unregistered CLI failure "UNREGISTERED"`
+	const unresolved = "failure code not statically resolvable"
+	for _, tc := range []struct{ name, body, want string }{
+		{"literal", `out.NewUsageError("UNREGISTERED","","")`, unregistered},
+		{"cross package", `output.NewUsageError(output.ProbeCode,"","")`, unregistered},
+		{"import alias", `out.NewUsageError(out.ProbeCode,"","")`, unregistered},
+		{"local constant", `const c=out.ProbeCode; out.NewUsageError(c,"","")`, unregistered},
+		{"dot import", `NewUsageError(ProbeCode,"","")`, unregistered},
+		{"typed conversion", `type Code string; const c Code=out.ProbeCode; out.NewUsageError(string(c),"","")`, unregistered},
+		{"concatenation", `out.NewUsageError("UN"+out.ProbeCode[2:],"","")`, unresolved},
+		{"constant concatenation", `out.NewUsageError("UN"+out.Suffix,"","")`, unregistered},
+		{"cross package forwarding", `helper.Forward("message",out.ProbeCode)`, unregistered},
+		{"closure", `fail:=func(msg,reason string){ c:=reason;helper.Forward(msg,c) };fail("message",out.ProbeCode)`, unregistered},
+		{"captured variable", `code:="INVALID_USAGE";func(){code=out.ProbeCode}(); _=out.Failure{Code:code}`, unregistered},
+		{"constructor alias", `fail:=out.NewUsageError;fail(out.ProbeCode,"","")`, unregistered},
+		{"helper alias", `fail:=helper.Forward;fail("message",out.ProbeCode)`, unregistered},
+		{"method", `s:=new(helper.Service);s.Send("message",out.ProbeCode)`, unregistered},
+		{"method alias", `fail:=new(helper.Service).Send;fail("message",out.ProbeCode)`, unregistered},
+		{"interface dispatch", `var s interface{Send(string,string)}=new(helper.Service);s.Send("message",out.ProbeCode)`, unregistered},
+		{"method expression", `(*helper.Service).Send(nil,"message",out.ProbeCode)`, unregistered},
+		{"package var", `out.NewUsageError(global,"","")`, unresolved},
+		{"struct field", `out.NewUsageError(data.Code,"","")`, unresolved},
+		{"function return", `out.NewUsageError(dynamic(),"","")`, unresolved},
+		{"map lookup", `out.NewUsageError(m["code"],"","")`, unresolved},
+		{"implicit zero", `var c string; if ok {c="INVALID_USAGE"}; out.NewUsageError(c,"","")`, unresolved},
+		{"address taken", `code:="INVALID_USAGE"; _=&code;out.NewUsageError(code,"","")`, unresolved},
+		{"dynamic assignment", `code:="INVALID_USAGE"; if ok {code=dynamic()}; var f out.Failure; f.Code=code`, unresolved},
+		{"escaped constructor", `f:=[]func(string,string,string)*out.CLIError{out.NewUsageError};f[0](global,"","")`, unresolved},
+		{"unrelated field", `data.Code=dynamic(); _=struct{Code string}{Code:global}`, ""},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
-			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
-			if counts[tc.code] == 0 || checkFailureLiteral(tc.code) == nil {
-				t.Fatalf("guard missed unregistered %s: %v", tc.code, counts)
+		t.Run(tc.name, func(t *testing.T) {
+			alias := "out"
+			switch tc.name {
+			case "dot import":
+				alias = "."
+			case "cross package":
+				alias = ""
+			case "unrelated field":
+				alias = "_"
 			}
-			if counts["message"] != 0 {
-				t.Fatalf("counted a message as a code: %v", counts)
+			src := fmt.Sprintf(`package sample
+ import %s "%s"
+ import "%s/helper"
+ var global="INVALID_USAGE"
+ func dynamic()string{return global}
+ func emit(ok bool,data struct{Code string},m map[string]string){
+ _=helper.Service{}
+ %s
+ }
+ `, alias, outputPath, cliModule, tc.body)
+			audit := fixtureAudit(t, map[string]string{"sample.go": src, "helper/helper.go": helper})
+			if tc.want == "" && len(audit.errors) == 0 {
+				return
+			}
+			if tc.want == "" || len(audit.errors) != 1 || !strings.Contains(audit.errors[0].Error(), tc.want) {
+				t.Fatalf("got %v, want %q", audit.errors, tc.want)
 			}
 		})
 	}
-	t.Run("NAMED_HELPER_ARBITRARY_PARAM", func(t *testing.T) {
-		counts := countEmissionSites(t, map[string]string{
-			"dir/helper.go": `package sample
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-func validateIDs(ids []string, errCode, msg string) error {
-	return output.NewUsageError(errCode, msg, "")
-}`,
-			"dir/caller.go": `package sample
-func emit() {
-	_ = validateIDs(nil, "EMPTY_INSTANCE_IN_BATCH", "message")
-	alias := validateIDs
-	_ = alias(nil, "ALIASED_HELPER_CODE", "message")
-}`,
-		})
-		for _, code := range []string{"EMPTY_INSTANCE_IN_BATCH", "ALIASED_HELPER_CODE"} {
-			if counts[code] == 0 || checkFailureLiteral(code) == nil {
-				t.Fatalf("guard missed unregistered %s: %v", code, counts)
-			}
-		}
-		if counts["message"] != 0 {
-			t.Fatalf("counted a message as a code: %v", counts)
-		}
-	})
 }
 
-func TestFailureLiteralGuardRejectsMethodCodes(t *testing.T) {
-	counts := countEmissionSites(t, map[string]string{
-		"dir/helper.go": `package sample
-import "github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-type service struct{}
-func (s *service) helper(code string) error {
-	return output.NewNotFoundError(code, "missing", "")
-}`,
-		"dir/caller.go": `package sample
-func emit(s *service) {
-	_ = s.helper("UNREGISTERED_CODE")
-	alias := s.helper
-	_ = alias("ALIASED_METHOD_CODE")
-}`,
-	})
-	for _, code := range []string{"UNREGISTERED_CODE", "ALIASED_METHOD_CODE"} {
-		if counts[code] == 0 || checkFailureLiteral(code) == nil {
-			t.Fatalf("guard missed unregistered %s: %v", code, counts)
-		}
+func TestFailureCodeAuditPositionalLiteralAndStaleException(t *testing.T) {
+	a := fixtureAudit(t, map[string]string{"internal/output/extra.go": `package output
+ var f=Failure{"ignored",ProbeCode}`}, sdkPassthrough)
+	if len(a.errors) != 2 || a.counts["UNREGISTERED"] != 1 || !strings.Contains(a.errors[1].Error(), "stale failure code exception") {
+		t.Fatalf("audit errors: %v", a.errors)
 	}
 }

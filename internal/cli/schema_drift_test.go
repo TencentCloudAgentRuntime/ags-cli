@@ -510,7 +510,16 @@ func TestExplainAffectedCommandsStayScoped(t *testing.T) {
 			if len(got) == 0 {
 				t.Fatalf("AffectedCommands is empty for a code %d command(s) declare", len(declarers[code]))
 			}
-			if code == "NDJSON_REQUIRES_STREAM" || code == "REQUEST_ARG_CONFLICT" {
+			// Channel selection happens before dispatch. Its scope supplements
+			// handler declarations without changing the public command schemas.
+			if code == "INVALID_CONFIG" {
+				for name, schema := range catalog {
+					if schema.Kind == "command" && !cli.ChannelIndependentForTest(name) {
+						declarers[code][name] = true
+					}
+				}
+			}
+			if code == "NDJSON_REQUIRES_STREAM" || code == "REQUEST_ARG_CONFLICT" || code == "INVALID_CONFIG" {
 				if want := slices.Sorted(maps.Keys(declarers[code])); !slices.Equal(got, want) {
 					t.Errorf("AffectedCommands = %v, want %v", got, want)
 				}

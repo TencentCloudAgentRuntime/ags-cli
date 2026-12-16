@@ -21,7 +21,7 @@ func TestFailureLiteralGuardRejectsUnregisteredCode(t *testing.T) {
 		`_ = helper("bad",code)`,
 		`var failure out.Failure; failure.Code=code`,
 	} {
-		counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(src, body)})
+		counts := fixtureAudit(t, map[string]string{"sample.go": fmt.Sprintf(src, body)}).counts
 		if counts[fake] != 1 {
 			t.Fatalf("%s: missed mutation: %v", body, counts)
 		}
@@ -42,7 +42,7 @@ const (
 
 var failure = output.Failure{Code: authCode}
 `
-	counts := countEmissionSites(t, map[string]string{"sample.go": source})
+	counts := fixtureAudit(t, map[string]string{"sample.go": source}).counts
 	if got := counts["AUTH_FAILED"]; got != 1 {
 		t.Fatalf("grouped const authCode produced %d emissions, want 1", got)
 	}
@@ -75,14 +75,14 @@ func emit() {
 		{"earlier alias", `const c = b; const b = "OTHER"; _ = out.Failure{Code: c}`, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			counts := countEmissionSites(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)})
+			counts := fixtureAudit(t, map[string]string{"sample.go": fmt.Sprintf(source, tc.body)}).counts
 			if got := counts["AUTH_FAILED"]; got != tc.count {
 				t.Fatalf("AUTH_FAILED emissions = %d, want %d", got, tc.count)
 			}
 		})
 	}
 	t.Run("cross-file package const", func(t *testing.T) {
-		counts := countEmissionSites(t, map[string]string{
+		counts := fixtureAudit(t, map[string]string{
 			"sample/codes.go": `package sample
 const a = "AUTH_FAILED"
 `,
@@ -108,7 +108,7 @@ func emitLocalVariable() {
 			"elsewhere/codes.go": `package sample
 const a = "WRONG_PACKAGE"
 `,
-		})
+		}).counts
 		if counts["AUTH_FAILED"] != 1 || counts["OTHER"] != 1 || counts["RUNTIME_CODE"] != 1 || len(counts) != 3 {
 			t.Fatalf("emissions = %v, want one each for AUTH_FAILED, OTHER and RUNTIME_CODE", counts)
 		}

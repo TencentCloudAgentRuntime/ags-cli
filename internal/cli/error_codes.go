@@ -8,6 +8,7 @@ const (
 	declaredCommands commandScope = iota
 	declaredArray                 // COMMAND_FAILED historically renders [] instead of null.
 	allCommands
+	startupConfigCommands
 	authenticatedCommands
 	remoteCommands
 	tunnelParent
@@ -318,10 +319,11 @@ var errorDefinitions = map[string]errorDefinition{
 		Fix:     []string{"Use one of: always, success, never."},
 	},
 	"INVALID_CONFIG": {
-		Kind: output.KindUsage, ExitCode: output.ExitUsage,
-		Meaning: "The local CLI configuration is invalid or could not be updated.",
+		Kind: output.KindUsage, ExitCode: output.ExitUsage, Scope: startupConfigCommands,
+		Meaning: "A local CLI configuration value or startup environment variable (such as AGR_UNSTABLE_PREVIEW) is invalid, or the local configuration could not be updated. When AGR_UNSTABLE_PREVIEW is invalid, explain runs against the stable command tree.",
 		Fix: []string{
-			"agr config show -o json",
+			"Check Failure.Hint and fix or unset any invalid startup environment variable (for example, unset AGR_UNSTABLE_PREVIEW or set AGR_UNSTABLE_PREVIEW=0 or AGR_UNSTABLE_PREVIEW=1).",
+			"Run: agr config show -o json",
 			"Review the config key, value, and local file permissions before retrying.",
 		},
 	},

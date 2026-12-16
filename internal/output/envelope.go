@@ -23,12 +23,12 @@ func (env *Envelope) markPreview() {
 }
 
 // FailureCheckForTest is installed once at test startup, before any writes.
-var FailureCheckForTest func(commandID, code string)
+var FailureCheckForTest func(commandID string, failure *Failure)
 
 // CheckFailure checks the unfiltered command failure in strict test processes.
 func CheckFailure(commandID string, failure *Failure) {
 	if failure != nil && FailureCheckForTest != nil && (failure.sdkCode == "" || failure.sdkCode != failure.Code) {
-		FailureCheckForTest(commandID, failure.Code)
+		FailureCheckForTest(commandID, failure)
 	}
 }
 
@@ -47,6 +47,7 @@ type Envelope struct {
 // Failure describes a CLI-level failure.
 type Failure struct {
 	sdkCode   string         // Original pass-through code, excluded from public envelopes.
+	preflight *string        // Unique code snapshot shared by sanitizing copies.
 	Code      string         `json:"Code"`
 	Kind      string         `json:"Kind"`
 	Message   string         `json:"Message"`
@@ -54,6 +55,21 @@ type Failure struct {
 	Fix       string         `json:"Fix,omitempty"`
 	Retryable bool           `json:"Retryable"`
 	Details   map[string]any `json:"Details,omitempty"`
+}
+
+// MarkPreflight records the origin of a startup error for strict checks.
+func (f *Failure) MarkPreflight() {
+	code := f.Code
+	f.preflight = &code
+}
+
+// IsPreflight reports whether the failure was raised during startup.
+func (f *Failure) IsPreflight() bool { return f.preflight != nil && f.Code == *f.preflight }
+
+// IsPreflightFrom also checks the specific startup error across sanitizing copies.
+func (f *Failure) IsPreflightFrom(err error) bool {
+	original, ok := err.(*CLIError)
+	return ok && original != nil && original.Failure != nil && f.IsPreflight() && f.preflight == original.Failure.preflight
 }
 
 // SDKCode returns the original SDK code for private subprocess handoffs.

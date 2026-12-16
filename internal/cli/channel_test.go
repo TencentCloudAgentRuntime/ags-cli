@@ -1,9 +1,16 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestResolveChannel(t *testing.T) {
@@ -37,6 +44,41 @@ func TestRejectRegistryChannelSwitch(t *testing.T) {
 		apimeta.UseChannel(t, apimeta.Preview)
 		if err := AttachCommandRegistry(commandRegistry); err == nil {
 			t.Fatal("accepted a second channel on the same root")
+		}
+	})
+}
+
+func TestInvalidPreviewConfigScope(t *testing.T) {
+	withFreshCLI(t, func() {
+		t.Setenv("AGR_UNSTABLE_PREVIEW", "invalid")
+		_, err := ResolveChannel(os.Getenv)
+		SetPreviewError(err)
+		var stdout, stderr bytes.Buffer
+		SetIOStreams(&iostreams.IOStreams{In: strings.NewReader(""), Out: &stdout, ErrOut: &stderr})
+		rootCmd.SetOut(&stdout)
+		rootCmd.SetErr(&stderr)
+		data, _ := explainCodeData("INVALID_CONFIG")
+		ids := buildSchemaCatalog(rootCmd).allCommands
+		if !slices.Contains(ids, "instance.list") || !slices.Contains(ids, "config.set") {
+			t.Fatal("incomplete command catalog")
+		}
+		for _, id := range ids {
+			stdout.Reset()
+			stderr.Reset()
+			os.Args = append([]string{"agr", "-o", "json"}, strings.Split(id, ".")...)
+			if id == "explain" {
+				os.Args = append(os.Args, "INVALID_CONFIG")
+			}
+			exit := execute()
+			var env output.Envelope
+			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+				t.Fatalf("%s: %v, stderr %s", id, err, &stderr)
+			}
+			emitted := env.Failure != nil && env.Failure.Code == "INVALID_CONFIG"
+			listed := slices.Contains(data.AffectedCommands, id)
+			if (emitted && exit != 2) || listed != (emitted || id == "config.set") || (id == "config.set" && emitted) {
+				t.Errorf("%s: exit=%d emitted=%t listed=%t", id, exit, emitted, listed)
+			}
 		}
 	})
 }

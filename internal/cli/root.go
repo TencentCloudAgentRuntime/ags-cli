@@ -151,12 +151,17 @@ func init() {
 	})
 }
 
+func preflight(err *output.CLIError) *output.CLIError {
+	err.Failure.MarkPreflight()
+	return err
+}
+
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
-		return output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'.")
+		return preflight(output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'."))
 	}
 	if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
-		return output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
+		return preflight(output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json"))
 	}
 	if effectiveOutput() == "ndjson" && !isNDJSONAllowedCommand(cmd) {
 		return invalidNDJSONOutputError(cmd)
@@ -295,7 +300,10 @@ func execute() int {
 	startDebugLog()
 	defer closeDebugLog()
 	if previewEnvErr != nil {
-		return renderCommandError(raw.target, commandIDForJSONError(raw.target, raw), previewEnvErr, nil)
+		id := raw.startupCommandID()
+		if !channelIndependent(id) {
+			return renderCommandError(raw.target, id, previewEnvErr, nil)
+		}
 	}
 	// Emit once before Cobra branches into help, errors or RunE.
 	if preview && !isJSON() && !isNDJSON() && !suppressPreviewWatermark(raw) {
@@ -565,6 +573,27 @@ func commandIDForJSONError(cmd *cobra.Command, raw rawArgs) string {
 	return raw.inferRequestedCommandID()
 }
 
+func (raw rawArgs) startupCommandID() string {
+	// Help and version describe the selected channel, including when
+	// Cobra found a recovery command on the path.
+	if raw.hasEnabledHelpFlag() {
+		return "help"
+	}
+	if version, _ := strconv.ParseBool(raw.flagValue("version")); version {
+		return "version"
+	}
+	if id := canonicalCommandID(raw.target); id != "" {
+		return id
+	}
+	// Only a resolved command can opt in to recovery. Preserve the
+	// requested label for preview-only commands and shell completion.
+	id := raw.inferRequestedCommandID()
+	if channelIndependent(id) {
+		return "agr"
+	}
+	return id
+}
+
 func (raw rawArgs) inferRequestedCommandID() string {
 	if id := canonicalCommandID(raw.target); raw.findErr == nil && id != "" {
 		return id
@@ -660,14 +689,20 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 	target.InitDefaultHelpFlag()
 	flags := pflag.NewFlagSet("raw", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	target.Flags().VisitAll(func(flag *pflag.Flag) {
+	addFlag := func(flag *pflag.Flag) {
 		flags.AddFlag(&pflag.Flag{
 			Name:        flag.Name,
 			Shorthand:   flag.Shorthand,
 			NoOptDefVal: flag.NoOptDefVal,
 			Value:       rawFlagValue{name: flag.Name, flags: &raw.flags},
 		})
-	})
+	}
+	target.Flags().VisitAll(addFlag)
+	// --version is local to the root. Recognize it for startup diagnostics
+	// on subcommand paths too, without changing Cobra's flag set.
+	if previewEnvErr != nil && flags.Lookup("version") == nil {
+		addFlag(rootCmd.Flags().Lookup("version"))
+	}
 	raw.parseErr = flags.Parse(remaining)
 	if allowUnknown && raw.parseErr != nil {
 		raw.recoverFlagArgs(flags, remaining)
@@ -899,7 +934,7 @@ func initConfig() {
 	// ~/.agr/config.toml, so they do not read it at all.
 	if !execConfigSkipDiskRead {
 		if err := configInitLoader(); err != nil {
-			configInitErr = output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err)
+			configInitErr = preflight(output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err))
 		}
 	}
 
@@ -923,16 +958,16 @@ func initConfig() {
 	}
 	configuredOutput = config.GetOutput()
 	if outputFmt == "" && configuredOutput == "ndjson" {
-		configCommandErr = output.NewUsageError(
+		configCommandErr = preflight(output.NewUsageError(
 			"INVALID_CONFIG",
 			"ndjson is only supported for streaming when passed explicitly with -o ndjson",
 			"Set output to 'text' or 'json' in config/env, or use explicit -o ndjson with 'instance code run --stream' or 'instance exec --stream'.",
-		)
+		))
 	}
 	if configInitErr == nil {
 		if outputFmt != "" {
 			if outputFmt != "text" && outputFmt != "json" && outputFmt != "ndjson" {
-				configBasicsErr = newConfigUsageError(fmt.Errorf("invalid output format: %s (must be 'text', 'json', or 'ndjson')", outputFmt))
+				configBasicsErr = preflight(newConfigUsageError(fmt.Errorf("invalid output format: %s (must be 'text', 'json', or 'ndjson')", outputFmt)))
 			} else {
 				config.SetOutput(outputFmt)
 				configuredOutput = outputFmt
@@ -940,7 +975,7 @@ func initConfig() {
 		}
 		if configBasicsErr == nil {
 			if err := config.ValidateBasics(); err != nil {
-				configBasicsErr = newConfigUsageError(err)
+				configBasicsErr = preflight(newConfigUsageError(err))
 			}
 		}
 	}

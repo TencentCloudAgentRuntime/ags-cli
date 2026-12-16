@@ -185,6 +185,14 @@ func (scope commandScope) commands(code string) []string {
 	switch scope {
 	case allCommands:
 		return slices.Clone(buildSchemaCatalog(rootCmd).allCommands)
+	case startupConfigCommands:
+		ids := affectedCommands(code)
+		for _, id := range buildSchemaCatalog(rootCmd).allCommands {
+			if !channelIndependent(id) {
+				ids = append(ids, id)
+			}
+		}
+		return uniqueSorted(ids)
 	case authenticatedCommands:
 		return affectedCommands("AUTH_FAILED")
 	case remoteCommands:

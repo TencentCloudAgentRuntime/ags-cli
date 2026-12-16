@@ -8,6 +8,7 @@ import (
 // Test-only access to schema derivation and explain for external CLI tests.
 var (
 	CanonicalCommandIDForTest        = canonicalCommandID
+	ChannelIndependentForTest        = channelIndependent
 	CommandSupportsJSONForTest       = commandSupportsJSON
 	GetAllSchemasForTest             = getAllSchemas
 	IsNDJSONAllowedCommandForTest    = isNDJSONAllowedCommand
