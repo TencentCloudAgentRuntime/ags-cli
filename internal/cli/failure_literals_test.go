@@ -88,8 +88,9 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		fset: cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
 		writes: map[*types.Var][]codeExpr{}, unsafe: map[*types.Var]bool{},
 		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
-		concreteTypes: map[types.Type]bool{},
-		visited:       map[codeParam]bool{}, resolved: map[*types.Var]bool{},
+		concreteTypes:      map[types.Type]bool{},
+		instantiatedIfaces: map[*types.TypeName][]*types.Interface{},
+		visited:            map[codeParam]bool{}, resolved: map[*types.Var]bool{},
 	}
 	for _, src := range allow {
 		a.allowed[src] = false
@@ -114,7 +115,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		t.Fatal("missing output.Failure.Code")
 	}
 	for _, p := range pkgs {
-		a.collectConcreteTypes(p)
+		a.collectDispatchTypes(p)
 		a.files = append(a.files, p.GoFiles...)
 		a.ignored = append(a.ignored, p.IgnoredFiles...)
 		for _, file := range p.Syntax {
@@ -152,39 +153,159 @@ type funcUse struct {
 }
 
 type failureAudit struct {
-	fset           *token.FileSet
-	failure        types.Type
-	field          *types.Var
-	index          int
-	files, ignored []string
-	concreteTypes  map[types.Type]bool
-	sinks          []codeExpr
-	writes         map[*types.Var][]codeExpr
-	unsafe         map[*types.Var]bool
-	params         map[*types.Var]codeParam
-	uses           map[types.Object][]funcUse
-	visited        map[codeParam]bool
-	resolved       map[*types.Var]bool
-	allowed        map[codeSource]bool
-	counts         map[string]int
-	errors         []error
+	fset               *token.FileSet
+	failure            types.Type
+	field              *types.Var
+	index              int
+	files, ignored     []string
+	concreteTypes      map[types.Type]bool
+	instantiatedIfaces map[*types.TypeName][]*types.Interface
+	sinks              []codeExpr
+	writes             map[*types.Var][]codeExpr
+	unsafe             map[*types.Var]bool
+	params             map[*types.Var]codeParam
+	uses               map[types.Object][]funcUse
+	visited            map[codeParam]bool
+	resolved           map[*types.Var]bool
+	allowed            map[codeSource]bool
+	counts             map[string]int
+	errors             []error
+}
+
+// Visit the types that make up t. Named types are defined by their arguments
+// for substitution purposes. Dispatch collection also visits their definitions.
+func visitTypeParts(t types.Type, visit func(types.Type)) {
+	switch t := t.(type) {
+	case *types.Named:
+		for arg := range t.TypeArgs().Types() {
+			visit(arg)
+		}
+	case *types.Pointer:
+		visit(t.Elem())
+	case *types.Slice:
+		visit(t.Elem())
+	case *types.Array:
+		visit(t.Elem())
+	case *types.Chan:
+		visit(t.Elem())
+	case *types.Map:
+		visit(t.Key())
+		visit(t.Elem())
+	case *types.Struct:
+		for field := range t.Fields() {
+			visit(field.Type())
+		}
+	case *types.Signature:
+		if recv := t.Recv(); recv != nil {
+			visit(recv.Type())
+		}
+		for param := range t.Params().Variables() {
+			visit(param.Type())
+		}
+		for result := range t.Results().Variables() {
+			visit(result.Type())
+		}
+	case *types.Interface:
+		for embedded := range t.EmbeddedTypes() {
+			visit(embedded)
+		}
+		for method := range t.ExplicitMethods() {
+			visit(method.Signature())
+		}
+	}
+}
+
+func hasTypeParam(t types.Type) bool {
+	seen := make(map[types.Type]bool)
+	found := false
+	var visit func(types.Type)
+	visit = func(t types.Type) {
+		t = types.Unalias(t)
+		if found || seen[t] {
+			return
+		}
+		seen[t] = true
+		if _, ok := t.(*types.TypeParam); ok {
+			found = true
+			return
+		}
+		visitTypeParts(t, visit)
+	}
+	visit(t)
+	return found
+}
+
+// Instantiation drops function type parameters from the resulting signature.
+// Recover constraints such as E emitter[T] using the declaration's parameter
+// identities, since the constraint may use only a subset in a different order.
+func addInstanceConstraints(origin types.Object, inst types.Instance, add func(types.Type)) {
+	var params *types.TypeParamList
+	switch t := origin.Type().(type) {
+	case *types.Signature:
+		params = t.TypeParams()
+	case *types.Named:
+		params = t.TypeParams()
+	default:
+		return
+	}
+	if params.Len() != inst.TypeArgs.Len() {
+		return
+	}
+	bindings := make(map[types.Type]types.Type, params.Len())
+	for i := range params.Len() {
+		bindings[params.At(i)] = inst.TypeArgs.At(i)
+	}
+	for param := range params.TypeParams() {
+		named, ok := types.Unalias(param.Constraint()).(*types.Named)
+		if !ok || named.TypeArgs().Len() == 0 || !types.IsInterface(named) {
+			continue
+		}
+		args := slices.Collect(named.TypeArgs().Types())
+		for i, arg := range args {
+			if bound, ok := bindings[types.Unalias(arg)]; ok {
+				args[i] = bound
+			}
+		}
+		if constraint, err := types.Instantiate(nil, named.Origin(), args, false); err == nil {
+			add(constraint)
+		}
+	}
 }
 
 // A method can be promoted by a named wrapper or by an anonymous struct
 // used only in an expression. Keep instantiations, and test both method sets
 // of each base type when resolving interface calls.
-func (a *failureAudit) collectConcreteTypes(pkg *packages.Package) {
-	add := func(t types.Type) {
+func (a *failureAudit) collectDispatchTypes(pkg *packages.Package) {
+	seen := make(map[types.Type]bool)
+	var add func(types.Type)
+	add = func(t types.Type) {
 		t = types.Unalias(t)
-		if ptr, ok := t.(*types.Pointer); ok {
-			t = types.Unalias(ptr.Elem())
+		if seen[t] {
+			return
 		}
-		switch t.(type) {
-		case *types.Named, *types.Struct:
-			if !types.IsInterface(t) {
+		seen[t] = true
+		visitTypeParts(t, add)
+		switch t := t.(type) {
+		case *types.Struct:
+			a.concreteTypes[t] = true
+		case *types.Named:
+			add(t.Underlying())
+			if iface, ok := t.Underlying().(*types.Interface); !ok {
 				a.concreteTypes[t] = true
+			} else if t.TypeArgs().Len() > 0 {
+				origin := t.Origin().Obj()
+				a.instantiatedIfaces[origin] = append(a.instantiatedIfaces[origin], iface)
+			}
+			if t.TypeArgs().Len() > 0 {
+				for method := range t.Methods() {
+					add(method.Signature())
+				}
 			}
 		}
+	}
+	for id, inst := range pkg.TypesInfo.Instances {
+		add(inst.Type)
+		addInstanceConstraints(pkg.TypesInfo.ObjectOf(id), inst, add)
 	}
 	scope := pkg.Types.Scope()
 	for _, name := range scope.Names() {
@@ -225,7 +346,11 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 		case *ast.Ident:
 			switch obj := info.Uses[x].(type) {
 			case *types.Func:
-				a.reference(obj.Origin(), at(x), stack)
+				// Preserve interface type arguments, but bind concrete calls to their declarations.
+				if recv := obj.Signature().Recv(); recv == nil || !types.IsInterface(recv.Type()) {
+					obj = obj.Origin()
+				}
+				a.reference(obj, at(x), stack)
 			case *types.Var:
 				if _, ok := obj.Type().Underlying().(*types.Signature); ok {
 					a.reference(obj, at(x), stack)
@@ -343,11 +468,23 @@ func (a *failureAudit) reference(obj types.Object, e codeExpr, stack []ast.Node)
 }
 
 func (a *failureAudit) implements(fn, method *types.Func, iface *types.Interface) bool {
+	var instances []*types.Interface
+	if named, ok := method.Signature().Recv().Type().(*types.Named); ok && named.TypeParams().Len() > 0 &&
+		(named.TypeArgs().Len() == 0 || hasTypeParam(named)) {
+		instances = a.instantiatedIfaces[named.Origin().Obj()]
+	}
 	matches := func(t types.Type) bool {
 		impl, _, _ := types.LookupFieldOrMethod(t, true, method.Pkg(), method.Name())
 		// An instantiated method has its own object, just as at a direct call.
 		f, ok := impl.(*types.Func)
-		return ok && f.Origin() == fn && (types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface))
+		if !ok || f.Origin() != fn {
+			return false
+		}
+		ptr := types.NewPointer(t)
+		implements := func(candidate *types.Interface) bool {
+			return types.Implements(t, candidate) || types.Implements(ptr, candidate)
+		}
+		return implements(iface) || slices.ContainsFunc(instances, implements)
 	}
 	if matches(fn.Signature().Recv().Type()) {
 		return true
@@ -607,6 +744,81 @@ func probe() error { return emitter(wrapper[int]{}).Emit("PR211_GENERIC") }
 `
 	a := fixtureAudit(t, map[string]string{"sample.go": src})
 	if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `unregistered CLI failure "PR211_GENERIC"`) {
+		t.Fatalf("audit errors: %v", a.errors)
+	}
+}
+
+func TestFailureCodeAuditGenericInterfaces(t *testing.T) {
+	const concrete = `type impl struct{}
+func (impl) Emit(code string) error { return output.NewUsageError(code, "", "") }
+func (impl) Other(int) {}`
+	for _, tc := range []struct{ code, declarations string }{
+		{"PR211_GENERIC_IFACE", concrete + `
+func probe() error { var e emitter[int] = impl{}; return e.Emit(%q) }`},
+		{"PR211_GENERIC_PROMOTED", `type base struct{}
+func (base) Emit(code string) error { return output.NewUsageError(code, "", "") }
+type wrapper struct{ base }
+func (wrapper) Other(int) {}
+func probe() error { var e emitter[int] = wrapper{}; return e.Emit(%q) }`},
+		{"PR211_GENERIC_PARAM", concrete + `
+func run[T any](e emitter[T]) error { return e.Emit(%q) }
+func probe() error { return run(impl{}) }`},
+		{"PR211_VARIADIC", concrete + `
+func run[T any](es ...emitter[T]) error { return es[0].Emit(%q) }
+func probe() error { return run(impl{}) }`},
+		{"PR211_METH_PARAM", concrete + `
+type svc[T any] struct{}
+func (svc[T]) Run(e emitter[T]) error { return e.Emit(%q) }
+func probe() error { return svc[int]{}.Run(impl{}) }`},
+		{"PR211_METH_RESULT", concrete + `
+type factory[T any] struct{}
+func (factory[T]) Get() emitter[T] { return nil }
+func probe() error { return factory[int]{}.Get().Emit(%q) }`},
+		{"PR211_STRUCT_FIELD", concrete + `
+type holder[T any] struct{ e emitter[T] }
+func (h holder[T]) Fire() error { return h.e.Emit(%q) }
+func probe() error { return holder[int]{e: impl{}}.Fire() }`},
+		{"PR211_CONSTRAINT", concrete + `
+func run[T any, E emitter[T]](e E) error { return e.Emit(%q) }
+func probe() error { return run[int](impl{}) }`},
+		{"PR211_GENERIC_EMBEDDED", concrete + `
+func (impl) Extra() {}
+type subEmitter[T any] interface { emitter[T]; Extra() }
+func run[T any](e subEmitter[T]) error { return e.Emit(%q) }
+func probe() error { return run[int](impl{}) }`},
+		{"PR211_GENERIC_BOTH", `type box[T any] struct{}
+func (box[T]) Emit(code string) error { return output.NewUsageError(code, "", "") }
+func (box[T]) Other(T) {}
+func probe() error { var e emitter[int] = box[int]{}; return e.Emit(%q) }`},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			src := `package sample
+import "` + cliModule + `/internal/output"
+type emitter[T any] interface { Emit(string) error; Other(T) }
+` + fmt.Sprintf(tc.declarations, tc.code)
+			a := fixtureAudit(t, map[string]string{"sample.go": src})
+			if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), fmt.Sprintf("unregistered CLI failure %q", tc.code)) {
+				t.Fatalf("audit errors: %v", a.errors)
+			}
+		})
+	}
+}
+
+func TestFailureCodeAuditDistinctGenericInterfaces(t *testing.T) {
+	const src = `package sample
+import "` + cliModule + `/internal/output"
+type emitter[T any] interface { Emit(string) error; Other(T) }
+type implInt struct{}
+func (implInt) Emit(code string) error { return output.NewUsageError(code, "", "") }
+func (implInt) Other(int) {}
+var _ emitter[int] = implInt{}
+type implStr struct{}
+func (implStr) Emit(string) error { return nil }
+func (implStr) Other(string) {}
+var dynamicMsg string
+func probe() error { var e emitter[string] = implStr{}; return e.Emit(dynamicMsg) }`
+	a := fixtureAudit(t, map[string]string{"sample.go": src})
+	if len(a.errors) != 0 {
 		t.Fatalf("audit errors: %v", a.errors)
 	}
 }
