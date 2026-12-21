@@ -825,6 +825,57 @@ func TestCreateRejectsInvalidComputerConfigurationLocally(t *testing.T) {
 	}
 }
 
+func TestCreateBuildsCustomConfigurationLivenessFromSupportedInputs(t *testing.T) {
+	const payload = `{"LivenessProbe":{"HttpGet":{"Path":"/health","Port":8080,"Scheme":"HTTP"}},"RestartPolicy":"Never","RestartConfig":{"MaxRestarts":0}}`
+	requestPayload := `{"ToolId":"sdt-unit","CustomConfiguration":` + payload + `}`
+	filePath := filepath.Join(t.TempDir(), "custom-configuration.json")
+	if err := os.WriteFile(filePath, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		flags map[string]command.FlagValue
+		stdin string
+	}{
+		{"direct JSON", withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "custom-configuration", payload), ""},
+		{"file", withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "custom-configuration", "@"+filePath), ""},
+		{"stdin", withChanged(withChanged(allInstanceCreateFlags(), "tool-id", "sdt-unit"), "custom-configuration", "-"), payload},
+		{"request", withChanged(allInstanceCreateFlags(), "request", requestPayload), ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := &fakeCreateMixedControlPlane{resp: createdInstanceResponse("ins-unit")}
+			runtime, err := createDef().Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := command.Request{Flags: tc.flags}
+			if tc.stdin != "" {
+				req.Stdin = strings.NewReader(tc.stdin)
+			}
+			if _, err := runtime.Handler.Run(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			custom, ok := cp.request["CustomConfiguration"].(map[string]any)
+			if !ok || custom["RestartPolicy"] != "Never" {
+				t.Fatalf("CustomConfiguration = %#v", cp.request["CustomConfiguration"])
+			}
+			probe, ok := custom["LivenessProbe"].(map[string]any)
+			if !ok {
+				t.Fatalf("LivenessProbe = %#v", custom["LivenessProbe"])
+			}
+			httpGet, ok := probe["HttpGet"].(map[string]any)
+			if !ok || httpGet["Path"] != "/health" || httpGet["Port"] != json.Number("8080") || httpGet["Scheme"] != "HTTP" {
+				t.Fatalf("LivenessProbe.HttpGet = %#v", probe["HttpGet"])
+			}
+			restart, ok := custom["RestartConfig"].(map[string]any)
+			if !ok || restart["MaxRestarts"] != json.Number("0") {
+				t.Fatalf("RestartConfig = %#v", custom["RestartConfig"])
+			}
+		})
+	}
+}
+
 func createdInstanceResponse(id string) apivalue.Object {
 	status := "RUNNING"
 	return apivalue.Object{

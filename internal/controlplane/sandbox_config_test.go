@@ -194,18 +194,29 @@ func TestSandboxPreviewTransportOmitsMissingConfiguration(t *testing.T) {
 }
 
 func TestSandboxPreviewTransportAppliesToolUpdateReadback(t *testing.T) {
-	sdk, sent, _ := sandboxPreviewSDK(t, func(string, map[string]any) string {
+	sdk, sent, calls := sandboxPreviewSDK(t, func(string, map[string]any) string {
 		return `{"Response":{"RequestId":"req-3"}}`
 	})
+	logConfiguration := map[string]any{
+		"CLSConfig":  map[string]any{"TopicId": "topic"},
+		"LogSources": map[string]any{"Files": []any{"/logs/app.log"}},
+	}
 	if _, err := sdk.Call(t.Context(), "UpdateSandboxTool", map[string]any{
 		"ToolId":                 "sdt-1",
-		"LogConfiguration":       nil,
+		"LogConfiguration":       logConfiguration,
 		"KeepaliveConfiguration": map[string]any{"KeepaliveMode": "NONE"},
-	}); err == nil {
-		t.Fatal("UpdateSandboxTool accepted LogConfiguration although the contract has no such request member")
+	}); err != nil {
+		t.Fatalf("UpdateSandboxTool with LogConfiguration: %v", err)
 	}
-	if len(*sent) != 0 {
-		t.Fatalf("invalid request reached the sender: %s", *sent)
+	if *calls != 1 {
+		t.Fatalf("calls = %d, want 1", *calls)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(*sent, &body); err != nil {
+		t.Fatalf("sent body: %v", err)
+	}
+	if got, _ := body["LogConfiguration"].(map[string]any); len(got) == 0 {
+		t.Fatalf("LogConfiguration lost in transport: %s", *sent)
 	}
 }
 

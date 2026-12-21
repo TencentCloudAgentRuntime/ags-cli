@@ -187,7 +187,6 @@ func TestSandboxPreviewContractExcludesOutOfScopeMembers(t *testing.T) {
 		requireNoMember(t, preview, object, "MaxKeepaliveDuration")
 		requireNoMember(t, preview, object, "KeepaliveMode")
 	}
-	requireNoMember(t, preview, "UpdateSandboxToolRequest", "LogConfiguration")
 	requireNoMember(t, preview, "StartSandboxInstanceRequest", "LogConfiguration")
 }
 

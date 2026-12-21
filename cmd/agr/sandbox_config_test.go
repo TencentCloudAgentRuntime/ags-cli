@@ -42,7 +42,13 @@ func TestSandboxConfigStableLogHelpOmitsContentFormat(t *testing.T) {
 			t.Errorf("stable --log-configuration mentions ContentFormat: %q", text)
 		}
 	}
-	if _, ok := schemaForCommand(t, "tool.update").Flags["log-configuration"]; ok {
-		t.Error("tool.update must not accept --log-configuration")
+	updateFlag, ok := schemaForCommand(t, "tool.update").Flags["log-configuration"]
+	if !ok {
+		t.Fatal("tool.update is missing --log-configuration")
+	}
+	for _, text := range append([]string{updateFlag.Description, updateFlag.Format}, updateFlag.Examples...) {
+		if strings.Contains(text, "ContentFormat") {
+			t.Errorf("stable tool.update --log-configuration mentions ContentFormat: %q", text)
+		}
 	}
 }

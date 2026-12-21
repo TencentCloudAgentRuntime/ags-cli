@@ -66,6 +66,59 @@ func TestListRequestAndPresentationPreserveWireData(t *testing.T) {
 	}
 }
 
+func TestListPreCacheImageUpstreamFieldsPreserved(t *testing.T) {
+	response := map[string]any{
+		"PreCacheImageList": []any{
+			map[string]any{
+				"PreCacheImageId":           "cache-rich",
+				"Image":                     "example:latest",
+				"Status":                    "Success",
+				"IdleTTL":                   "10m",
+				"ExpireTime":                "2026-11-17T15:30:00+08:00",
+				"PreCacheImageRepositoryId": "pcir-puifbz7k",
+			},
+			map[string]any{
+				"PreCacheImageId": "cache-sparse",
+				"Image":           "other:latest",
+				"Status":          "Pending",
+			},
+		},
+		"NextToken": "next-205", "TotalCount": json.Number("2"),
+	}
+	cp := &fakeListControlPlane{response: response}
+	runtime, err := listDef().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Handler.Run(t.Context(), command.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Data, apivalue.Object(response)) {
+		t.Fatalf("wire data changed: %v", result.Data)
+	}
+	items, err := result.Data.(apivalue.Object).ReadObjects("PreCacheImageList")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items[0].String("IdleTTL") != "10m" || items[0].String("ExpireTime") != "2026-11-17T15:30:00+08:00" || items[0].String("PreCacheImageRepositoryId") != "pcir-puifbz7k" {
+		t.Fatalf("first item fields = %#v", items[0])
+	}
+	for _, key := range []string{"IdleTTL", "ExpireTime", "PreCacheImageRepositoryId"} {
+		if _, ok := items[1][key]; ok {
+			t.Fatalf("second item must not synthesize %s: %#v", key, items[1])
+		}
+	}
+	var text bytes.Buffer
+	result.Text(&text)
+	out := text.String()
+	for _, value := range []string{"cache-rich", "cache-sparse", "Total: 2", "Next token: next-205"} {
+		if !strings.Contains(out, value) {
+			t.Errorf("text missing %q: %s", value, out)
+		}
+	}
+}
+
 func TestListEmptyAndFailureResponses(t *testing.T) {
 	cause := errors.New("service unavailable")
 	for _, tc := range []struct {

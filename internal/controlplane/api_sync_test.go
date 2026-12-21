@@ -36,6 +36,10 @@ func TestSignedRequestFidelity(t *testing.T) {
 		{"clear tags", "ModifyDeployment", `{"DeploymentId":"dpl-a1b2c3d4","Tags":[]}`},
 		{"security context", "CreateSandboxTool", `{"CustomConfiguration":{"SecurityContext":{"Privileged":false,"Capabilities":{"Add":["NET_BIND_SERVICE"],"Drop":["ALL"]}}}}`},
 		{"computer configurations", "UpdateSandboxTool", `{"ComputerConfiguration":{"WAAConfiguration":{"ImageId":"img-unit"},"OSWorldConfiguration":{"Version":"osworld2"}}}`},
+		{"update log configuration", "UpdateSandboxTool", `{"ToolId":"sdt-test","LogConfiguration":{"CLSConfig":{"TopicId":"topic"},"LogSources":{"Files":["/logs/app.log"]}}}`},
+		{"liveness probe create tool", "CreateSandboxTool", `{"ToolName":"probe-tool","ToolType":"custom","NetworkConfiguration":{"NetworkMode":"SANDBOX"},"CustomConfiguration":{"LivenessProbe":{"HttpGet":{"Path":"/health","Port":8080}},"RestartPolicy":"Always"}}`},
+		{"liveness probe update tool", "UpdateSandboxTool", `{"ToolId":"sdt-test","CustomConfiguration":{"RestartPolicy":"Never","RestartConfig":{"MaxRestarts":0}}}`},
+		{"liveness probe start instance", "StartSandboxInstance", `{"ToolId":"sdt-test","CustomConfiguration":{"LivenessProbe":{"HttpGet":{"Path":"/ready","Port":9090,"Scheme":"HTTP"}},"RestartPolicy":"Always","RestartConfig":{"MaxRestarts":0}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var want map[string]any

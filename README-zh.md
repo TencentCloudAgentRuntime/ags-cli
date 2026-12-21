@@ -295,8 +295,9 @@ Tool 请用 `PUBLIC` 或其它有出向的模式；只需要沙箱网络时继�
 `raw` 保留原始日志行；`auto` 提取第一层 JSON 对象或完整的 logfmt 行，无法完整提取时整条
 回退为原始内容。取值大小写不敏感、存储为小写；省略该成员或传空字符串都保持 `raw`，
 `auto` 需要有效的 `CLSConfig.TopicId`。日志正文处理由服务端完成，CLI 不解析日志。
-`tool update` 不接受 `--log-configuration`，请新建或 fork 一个 Tool；`tool fork` 会复制
-该配置并支持同样的三个覆盖 flag。
+稳定版与预览版均可用 `agr tool update <tool-id> --log-configuration ...` 更新
+`CLSConfig` 与 `LogSources`；`LogConfiguration.ContentFormat` 仅在
+`AGR_UNSTABLE_PREVIEW=1` 时可在 update 中设置。`tool fork` 会复制该配置并支持同样的覆盖 flag。
 
 ## 按 ID 点查实例
 

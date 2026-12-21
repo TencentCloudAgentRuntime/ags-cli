@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
@@ -35,7 +36,7 @@ func updateDef() command.Def {
 			return nil, err
 		}
 		if !rawRequest && len(apiReq) <= 1 {
-			return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "at least one of --description, --network-configuration, --storage-mounts, --tags, --custom-configuration, --computer-configuration, or --request must be specified", "Provide at least one field to update.")
+			return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", toolUpdateRequiredFlagMessage(api), "Provide at least one field to update.")
 		}
 		result, err := call.Executor.Execute(ctx, apiReq)
 		if err != nil {
@@ -120,4 +121,21 @@ func validateStorageMounts(request map[string]any, rawRequest bool) error {
 		}
 	}
 	return nil
+}
+
+func toolUpdateRequiredFlagMessage(api command.APIBinding) string {
+	var flags []string
+	for _, field := range api.Fields {
+		if field.Required {
+			continue
+		}
+		for _, input := range field.Inputs {
+			if input.Positional || input.Flag == "" {
+				continue
+			}
+			flags = append(flags, "--"+input.Flag)
+			break
+		}
+	}
+	return fmt.Sprintf("at least one of %s or --request must be specified", strings.Join(flags, ", "))
 }

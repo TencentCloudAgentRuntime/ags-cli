@@ -3136,16 +3136,22 @@
             "Description": "CustomConfiguration JSON object, @file, or - for stdin",
             "Examples": [
               "agr instance create --tool-id sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"hello\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",
-              "agr instance create --tool-id sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text"
+              "agr instance create --tool-id sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+              "agr instance create --tool-id sdt-xxxx --custom-configuration '{\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080,\"Scheme\":\"HTTP\"}},\"RestartPolicy\":\"Never\",\"RestartConfig\":{\"MaxRestarts\":0}}' -o text"
             ],
             "Fields": [
-              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."
+              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+              "LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+              "RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+              "RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+              "Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances"
             ],
             "Format": "{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Ports\":[{\"Name\":\"app\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
             "Name": "custom-configuration",
             "Type": "json",
             "Values": [
-              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"
+              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+              "RestartPolicy: Always or Never"
             ]
           },
           {
@@ -8971,16 +8977,22 @@
             "Description": "CustomConfiguration JSON object, @file, or - for stdin",
             "Examples": [
               "agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"}}'",
-              "agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"SANDBOX\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text"
+              "agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"SANDBOX\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+              "agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --role-arn qcs::cam::uin/100000:roleName/my-role --custom-configuration '{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"ImageRegistryType\":\"personal\",\"Command\":[\"\u003centrypoint\u003e\"],\"Ports\":[{\"Name\":\"http\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080}},\"RestartPolicy\":\"Always\",\"RestartConfig\":{\"MaxRestarts\":3,\"StableDurationSeconds\":300,\"MaxIntervalSeconds\":60}}' -o text"
             ],
             "Fields": [
-              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."
+              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+              "LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+              "RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+              "RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+              "Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances"
             ],
             "Format": "{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"ImageRegistryType\":\"personal\",\"Command\":[\"/bin/sh\"],\"Args\":[\"-c\",\"sleep 3600\"],\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Ports\":[{\"Name\":\"app\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
             "Name": "custom-configuration",
             "Type": "json",
             "Values": [
-              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"
+              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+              "RestartPolicy: Always or Never"
             ]
           },
           {
@@ -9007,9 +9019,13 @@
           {
             "Description": "LogConfiguration JSON object, @file, or - for stdin",
             "Examples": [
-              "agr tool create -n my-tool -t code-interpreter --network-configuration '{\"NetworkMode\":\"SANDBOX\"}' --log-configuration '{\"CLSConfig\":{\"TopicId\":\"xxxxx-xxxx-xxxx\"}}'"
+              "agr tool create -n logs-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"ImageRegistryType\":\"personal\",\"Command\":[\"\u003centrypoint\u003e\"]}' --role-arn '\u003crole-arn\u003e' --log-configuration '{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]}}' -o text"
             ],
-            "Format": "{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"}}",
+            "Fields": [
+              "CLSConfig.TopicId: CLS log topic ID",
+              "LogSources.Files: log file paths under /logs/ (no subdirectories; at most 10 files)"
+            ],
+            "Format": "{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]}}",
             "Name": "log-configuration",
             "Type": "json"
           },
@@ -9317,13 +9333,18 @@
               "agr tool fork sdt-xxxx -n my-copy --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"Resources\":{\"CPU\":\"4\",\"Memory\":\"8Gi\",\"Storage\":\"16Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text"
             ],
             "Fields": [
-              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."
+              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+              "LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+              "RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+              "RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+              "Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances"
             ],
             "Format": "{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"ImageRegistryType\":\"personal\",\"Command\":[\"/bin/sh\"],\"Args\":[\"-c\",\"sleep 3600\"],\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Ports\":[{\"Name\":\"app\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
             "Name": "custom-configuration",
             "Type": "json",
             "Values": [
-              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"
+              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+              "RestartPolicy: Always or Never"
             ]
           },
           {
@@ -9351,7 +9372,11 @@
             "Examples": [
               "agr tool fork sdt-xxxx -n my-copy --log-configuration '{\"CLSConfig\":{\"TopicId\":\"xxxxx-xxxx-xxxx\"}}' -o text"
             ],
-            "Format": "{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"}}",
+            "Fields": [
+              "CLSConfig.TopicId: CLS log topic ID",
+              "LogSources.Files: log file paths under /logs/ (no subdirectories; at most 10 files)"
+            ],
+            "Format": "{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]}}",
             "Name": "log-configuration",
             "Type": "json"
           },
@@ -9650,16 +9675,22 @@
             "Description": "CustomConfiguration JSON object, @file, or - for stdin",
             "Examples": [
               "agr tool update sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"new-value\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",
-              "agr tool update sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text"
+              "agr tool update sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+              "agr tool update sdt-xxxx --custom-configuration '{\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080,\"Scheme\":\"HTTP\"}},\"RestartPolicy\":\"Always\",\"RestartConfig\":{\"MaxRestarts\":0,\"StableDurationSeconds\":300}}' -o text"
             ],
             "Fields": [
-              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."
+              "Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+              "LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+              "RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+              "RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+              "Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances"
             ],
             "Format": "{\"Image\":\"\u003cregistry\u003e/\u003cimage\u003e:\u003ctag\u003e\",\"ImageRegistryType\":\"personal\",\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
             "Name": "custom-configuration",
             "Type": "json",
             "Values": [
-              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"
+              "SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+              "RestartPolicy: Always or Never"
             ]
           },
           {
@@ -9706,6 +9737,20 @@
             ]
           },
           {
+            "Description": "LogConfiguration JSON object, @file, or - for stdin",
+            "Examples": [
+              "agr tool update sdt-xxxx --log-configuration '{\"CLSConfig\":{\"TopicId\":\"xxxxx-xxxx-xxxx\"}}'",
+              "agr tool update sdt-xxxx --log-configuration '{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]}}' -o text"
+            ],
+            "Fields": [
+              "CLSConfig.TopicId: CLS log topic ID",
+              "LogSources.Files: log file paths under /logs/ (no subdirectories; at most 10 files)"
+            ],
+            "Format": "{\"CLSConfig\":{\"TopicId\":\"\u003ccls-topic-id\u003e\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]}}",
+            "Name": "log-configuration",
+            "Type": "json"
+          },
+          {
             "Description": "Complete request body as JSON, @file, or - for stdin",
             "Name": "request",
             "Type": "string"
@@ -9740,6 +9785,10 @@
             "Description": {
               "CliFlag": "description",
               "Type": "string"
+            },
+            "LogConfiguration": {
+              "CliFlag": "log-configuration",
+              "Type": "object"
             },
             "NetworkConfiguration": {
               "CliFlag": "network-configuration",
