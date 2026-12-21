@@ -24,7 +24,7 @@ func init() {
 	updateCmd.Flags().Bool("check", false, "Explicitly check for updates (default behavior)")
 	updateCmd.RunE = Wrap("update", updateFn)
 	rootCmd.AddCommand(updateCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "update",
 			Path:         []string{"update"},

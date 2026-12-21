@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -9,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func diagnosticMCP(value string) []any {
@@ -24,6 +25,7 @@ func diagnosticMCP(value string) []any {
 }
 
 func TestHarnessMCPDiagnosticRedaction(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, format := range []string{"json", "text"} {
 		for _, command := range []string{"status", "diff"} {
 			t.Run(command+"/"+format, func(t *testing.T) {
@@ -89,6 +91,7 @@ func TestHarnessMCPDiagnosticRedaction(t *testing.T) {
 }
 
 func TestHarnessPlaintextMCPHeaderWarning(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	const secret = "warning-secret-value"
 	for _, command := range []string{"create", "update"} {
 		for _, format := range []string{"json", "text"} {
@@ -112,12 +115,16 @@ func TestHarnessPlaintextMCPHeaderWarning(t *testing.T) {
 				if !strings.Contains(stderr, "Warning:") || !strings.Contains(stderr, "X-SeCrEt-Key") || strings.Contains(stderr, secret) {
 					t.Errorf("missing or unsafe plaintext-header warning: %s", stderr)
 				}
+				if format == "text" && !strings.Contains(stderr, "[PREVIEW] "+output.PreviewNotice) {
+					t.Errorf("missing preview notice in text stderr: %s", stderr)
+				}
 				if format == "json" {
 					var envelope struct{ Warnings []string }
 					if err := json.Unmarshal(out, &envelope); err != nil {
 						t.Fatal(err)
 					}
-					if len(envelope.Warnings) != 1 || strings.Contains(envelope.Warnings[0], secret) {
+					if strings.Contains(stderr, "[PREVIEW]") || len(envelope.Warnings) != 2 || envelope.Warnings[1] != output.PreviewNotice ||
+						!strings.Contains(envelope.Warnings[0], "X-SeCrEt-Key") || strings.Contains(envelope.Warnings[0], secret) {
 						t.Error("JSON warning was missing or exposed the value")
 					}
 				}
@@ -132,6 +139,7 @@ func TestHarnessPlaintextMCPHeaderWarning(t *testing.T) {
 }
 
 func TestHarnessMCPHeaderWarningInputSources(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	const secret = "input-source-secret"
 	for _, flag := range []string{"mcp-servers", "request"} {
 		for _, source := range []string{"inline", "file", "stdin", "dry-run"} {
@@ -178,7 +186,8 @@ func TestHarnessMCPHeaderWarningInputSources(t *testing.T) {
 				if err := json.Unmarshal(out, &result); err != nil {
 					t.Fatal(err)
 				}
-				if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "Authorization") || strings.Contains(result.Warnings[0], secret) || strings.Contains(stderr, secret) {
+				if strings.Contains(stderr, "[PREVIEW]") || strings.Contains(stderr, secret) || len(result.Warnings) != 2 || result.Warnings[1] != output.PreviewNotice ||
+					!strings.Contains(result.Warnings[0], "Authorization") || strings.Contains(result.Warnings[0], secret) {
 					t.Fatal("missing or unsafe warning for assembled request")
 				}
 				got := fake.last("ModifyHarness")

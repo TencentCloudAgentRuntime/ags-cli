@@ -1,4 +1,4 @@
-package credential_test
+package credential
 
 import (
 	"context"
@@ -8,28 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	credoauth2acquire "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/oauth2/acquire"
-	credoauth2complete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/oauth2/complete"
-	credprovidercreate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/create"
-	credproviderdelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/delete"
-	credproviderget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/get"
-	credproviderlist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/list"
-	credproviderupdate "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/provider/update"
-	credsecretdelete "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/delete"
-	credsecretget "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/get"
-	credsecretlist "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/list"
-	credsecretset "github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/credential/secret/set"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 type fakeCP struct {
 	action  string
 	request map[string]any
-	resp    any
+	resp    apivalue.Object
 }
 
-func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (any, error) {
+func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) (apivalue.Object, error) {
 	f.action = action
 	f.request = request
 	return f.resp, nil
@@ -38,8 +28,8 @@ func (f *fakeCP) Call(_ context.Context, action string, request map[string]any) 
 // --- provider create ---
 func TestProviderCreate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ProviderId": "agc-123"}}
-	rt, _ := credprovidercreate.Module().Build(command.Deps{ControlPlane: fake})
-	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
+	rt, _ := providerCreateDef().Build(command.Deps{ControlPlane: fake})
+	result, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"name": {String: "my-p", Changed: true}, "type": {String: "OAuth2", Changed: true},
 		"description":     {String: "desc", Changed: true},
 		"provider-config": {String: `[{"Key":"client_id","Value":"x"}]`, Changed: true},
@@ -48,6 +38,10 @@ func TestProviderCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Data.(apivalue.Object).String("ProviderId") != "agc-123" || len(result.Effects) != 1 || result.Effects[0].Id != "agc-123" {
+		t.Fatalf("unexpected create result: %#v", result)
+	}
+
 	assertEqual(t, "action", fake.action, "CreateCredentialProvider")
 	assertEqual(t, "Name", fake.request["Name"], "my-p")
 	assertEqual(t, "Type", fake.request["Type"], "OAuth2")
@@ -56,7 +50,7 @@ func TestProviderCreate(t *testing.T) {
 // --- provider list ---
 func TestProviderList(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ProviderSet": []any{}, "TotalCount": 0}}
-	rt, _ := credproviderlist.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerListDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"provider-ids": {String: "agc-1", Changed: true},
 		"filter":       {Strings: []string{"type=OAuth2"}, Changed: true},
@@ -73,7 +67,7 @@ func TestProviderList(t *testing.T) {
 // --- provider get ---
 func TestProviderGet(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ProviderSet": []any{map[string]any{"ProviderId": "agc-x", "Name": "test"}}, "TotalCount": 1}}
-	rt, _ := credproviderget.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerGetDef().Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{Args: []string{"agc-x"}, Flags: map[string]command.FlagValue{}})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +78,7 @@ func TestProviderGet(t *testing.T) {
 
 func TestProviderGetNotFound(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ProviderSet": []any{}}}
-	rt, _ := credproviderget.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerGetDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Args: []string{"agc-nope"}, Flags: map[string]command.FlagValue{}})
 	if err == nil {
 		t.Fatal("expected not found error")
@@ -94,7 +88,7 @@ func TestProviderGetNotFound(t *testing.T) {
 // --- provider update ---
 func TestProviderUpdate(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credproviderupdate.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerUpdateDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Args: []string{"agc-upd"}, Flags: map[string]command.FlagValue{
 		"name": {String: "new", Changed: true}, "description": {}, "provider-config": {}, "tags": {}, "status": {},
 	}})
@@ -107,7 +101,7 @@ func TestProviderUpdate(t *testing.T) {
 
 func TestProviderUpdateNoFields(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credproviderupdate.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerUpdateDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Args: []string{"agc-x"}, Flags: map[string]command.FlagValue{
 		"name": {}, "description": {}, "provider-config": {}, "tags": {}, "status": {},
 	}})
@@ -119,7 +113,7 @@ func TestProviderUpdateNoFields(t *testing.T) {
 // --- provider delete ---
 func TestProviderDelete(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credproviderdelete.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := providerDeleteDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Args: []string{"agc-del"}, Flags: map[string]command.FlagValue{}})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +125,7 @@ func TestProviderDelete(t *testing.T) {
 // --- secret set ---
 func TestSecretSet(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-s", Changed: true},
 		"user-id":                {String: "u1", Changed: true},
@@ -151,7 +145,7 @@ func TestSecretSet(t *testing.T) {
 
 func TestSecretSetFromStdin(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{
 		Stdin: strings.NewReader("stdin-pw"),
 		Flags: map[string]command.FlagValue{
@@ -168,7 +162,7 @@ func TestSecretSetFromStdin(t *testing.T) {
 
 func TestSecretSetFromStdinRejectsOversize(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	// 65537 bytes — one byte past the 65536-byte cap. Must not be silently
 	// truncated and submitted; the command should return a usage error.
 	oversize := strings.Repeat("x", 65537)
@@ -188,7 +182,7 @@ func TestSecretSetFromStdinRejectsOversize(t *testing.T) {
 
 func TestSecretSetFromStdinAtLimit(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	// Exactly 65536 bytes — the boundary; must be accepted, not rejected.
 	atLimit := strings.Repeat("x", 65536)
 	_, err := rt.Handler.Run(context.Background(), command.Request{
@@ -209,7 +203,7 @@ func TestSecretSetFromStdinAtLimit(t *testing.T) {
 
 func TestSecretSetConflict(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{
 		Stdin: strings.NewReader("stdin-pw"),
 		Flags: map[string]command.FlagValue{
@@ -227,7 +221,7 @@ func TestSecretSetConflict(t *testing.T) {
 
 func TestSecretSetMissing(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretset.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretSetDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-s", Changed: true},
 		"user-id":                {String: "u1", Changed: true},
@@ -240,7 +234,7 @@ func TestSecretSetMissing(t *testing.T) {
 // --- secret list ---
 func TestSecretList(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"ManagedSecretSet": []any{}, "TotalCount": 0}}
-	rt, _ := credsecretlist.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretListDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-s", Changed: true},
 		"user-ids":               {String: "u1,u2", Changed: true},
@@ -258,7 +252,7 @@ func TestSecretList(t *testing.T) {
 // --- secret get ---
 func TestSecretGet(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{"Secret": "real-secret", "Metadata": []any{}}}
-	rt, _ := credsecretget.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretGetDef().Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id":  {String: "agc-g", Changed: true},
 		"workload-identity-token": {String: "eyJ-token", Changed: true},
@@ -270,14 +264,14 @@ func TestSecretGet(t *testing.T) {
 	assertEqual(t, "action", fake.action, "GetManagedSecret")
 	assertEqual(t, "WorkloadIdentityToken", fake.request["WorkloadIdentityToken"], "eyJ-token")
 	assertEqual(t, "Scope", fake.request["Scope"], "read:user")
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	assertEqual(t, "Secret", data["Secret"], "real-secret")
 }
 
 // --- secret delete ---
 func TestSecretDelete(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretdelete.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretDeleteDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-d", Changed: true},
 		"user-id":                {String: "u1", Changed: true},
@@ -292,7 +286,7 @@ func TestSecretDelete(t *testing.T) {
 
 func TestSecretDeleteAllScopes(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credsecretdelete.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := secretDeleteDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"credential-provider-id": {String: "agc-d", Changed: true},
 		"user-id":                {String: "u1", Changed: true},
@@ -313,7 +307,7 @@ func TestOAuth2Acquire(t *testing.T) {
 		"SessionUri":       "urn:ietf:params:oauth:request_uri:xxx",
 		"SessionStatus":    "IN_PROGRESS",
 	}}
-	rt, _ := credoauth2acquire.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := oauth2AcquireDef().Build(command.Deps{ControlPlane: fake})
 	result, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"workload-identity-token": {String: "eyJ-tok", Changed: true},
 		"credential-provider-id":  {String: "agc-oauth", Changed: true},
@@ -334,14 +328,14 @@ func TestOAuth2Acquire(t *testing.T) {
 	if got, want := fake.request["CustomParameters"], []map[string]string{{"Key": "prompt", "Value": "consent"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("CustomParameters = %#v, want %#v", got, want)
 	}
-	data := result.Data.(map[string]any)
+	data := result.Data.(apivalue.Object)
 	assertEqual(t, "SessionStatus", data["SessionStatus"], "IN_PROGRESS")
 }
 
 // --- oauth2 complete ---
 func TestOAuth2Complete(t *testing.T) {
 	fake := &fakeCP{resp: map[string]any{}}
-	rt, _ := credoauth2complete.Module().Build(command.Deps{ControlPlane: fake})
+	rt, _ := oauth2CompleteDef().Build(command.Deps{ControlPlane: fake})
 	_, err := rt.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{
 		"session-uri": {String: "urn:ietf:xxx", Changed: true},
 		"user-id":     {String: "user-1", Changed: true},
@@ -356,13 +350,13 @@ func TestOAuth2Complete(t *testing.T) {
 
 func TestCredentialObjectArrayFlags(t *testing.T) {
 	for _, tc := range []struct {
-		module                           command.Module
+		module                           command.Def
 		flag, property, fieldKey, sample string
 	}{
-		{credoauth2acquire.Module(), "custom-parameters", "CustomParameters", "Key", "prompt"},
-		{credsecretset.Module(), "metadata", "Metadata", "Name", "k"},
-		{credprovidercreate.Module(), "provider-config", "Config", "Key", "description"},
-		{credproviderupdate.Module(), "provider-config", "Config", "Key", "description"},
+		{oauth2AcquireDef(), "custom-parameters", "CustomParameters", "Key", "prompt"},
+		{secretSetDef(), "metadata", "Metadata", "Name", "k"},
+		{providerCreateDef(), "provider-config", "Config", "Key", "description"},
+		{providerUpdateDef(), "provider-config", "Config", "Key", "description"},
 	} {
 		for _, input := range []struct {
 			name, value string
@@ -380,18 +374,20 @@ func TestCredentialObjectArrayFlags(t *testing.T) {
 			{"boolean key", fmt.Sprintf(`[{%q:true,"Value":"v"}]`, tc.fieldKey), nil},
 			{"object value", fmt.Sprintf(`[{%q:%q,"Value":{}}]`, tc.fieldKey, tc.sample), nil},
 			{"array value", fmt.Sprintf(`[{%q:%q,"Value":[]}]`, tc.fieldKey, tc.sample), nil},
+			{"stdin", "-", []map[string]string{{tc.fieldKey: tc.sample, "Value": "from stdin"}}},
 			{"empty array", `[]`, []map[string]string{}},
 			{"empty strings", fmt.Sprintf(`[{%q:%q,"Value":""},{%q:"","Value":"v"}]`, tc.fieldKey, tc.sample, tc.fieldKey),
 				[]map[string]string{{tc.fieldKey: tc.sample, "Value": ""}, {tc.fieldKey: "", "Value": "v"}}},
 		} {
-			t.Run(tc.module.Descriptor.Spec.ID+"/"+input.name, func(t *testing.T) {
+			t.Run(tc.module.Spec.ID+"/"+input.name, func(t *testing.T) {
 				fake := &fakeCP{}
 				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
 				if err != nil {
 					t.Fatal(err)
 				}
 				_, err = rt.Handler.Run(t.Context(), command.Request{
-					Args: []string{"agc-1"},
+					Args:  []string{"agc-1"},
+					Stdin: strings.NewReader(fmt.Sprintf(`[{%q:%q,"Value":"from stdin"}]`, tc.fieldKey, tc.sample)),
 					Flags: map[string]command.FlagValue{
 						"scope":  {String: "read:user", Changed: true},
 						"secret": {String: "example", Changed: true},
@@ -422,17 +418,17 @@ func TestCredentialObjectArrayFlags(t *testing.T) {
 
 func TestCredentialRejectsExplicitBlankFlagsBeforeCallingAPI(t *testing.T) {
 	for _, tc := range []struct {
-		module command.Module
+		module command.Def
 		flag   string
 	}{
-		{credsecretset.Module(), "scope"},
-		{credsecretget.Module(), "scope"},
-		{credsecretdelete.Module(), "scope"},
-		{credoauth2complete.Module(), "session-uri"},
-		{credoauth2complete.Module(), "user-id"},
+		{secretSetDef(), "scope"},
+		{secretGetDef(), "scope"},
+		{secretDeleteDef(), "scope"},
+		{oauth2CompleteDef(), "session-uri"},
+		{oauth2CompleteDef(), "user-id"},
 	} {
 		for _, input := range []struct{ name, value string }{{"empty", ""}, {"spaces", "   "}} {
-			t.Run(tc.module.Descriptor.Spec.ID+"/"+tc.flag+"/"+input.name, func(t *testing.T) {
+			t.Run(tc.module.Spec.ID+"/"+tc.flag+"/"+input.name, func(t *testing.T) {
 				fake := &fakeCP{}
 				rt, err := tc.module.Build(command.Deps{ControlPlane: fake})
 				if err != nil {

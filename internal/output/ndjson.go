@@ -61,5 +61,6 @@ func (w *NDJSONWriter) WriteCompleted(data any) error { return w.writeEvent("com
 
 // WriteFailed emits the terminal failure event.
 func (w *NDJSONWriter) WriteFailed(data any, f *Failure) error {
+	CheckFailure(w.command, f)
 	return w.writeEvent("failed", data, f)
 }

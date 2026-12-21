@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,16 +9,16 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 func init() {
 	doctorCmd.RunE = Wrap("doctor", doctorFn)
 	rootCmd.AddCommand(doctorCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "doctor",
 			Path:         []string{"doctor"},
@@ -103,10 +104,10 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		checks = append(checks, DoctorCheck{Name: "Token", Status: "ok", Message: "Session token is configured (using STS credentials)"})
 	}
 
-	if _, err := token.NewCache(); err != nil {
-		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "warning", Message: fmt.Sprintf("Token cache initialization failed: %v", err), Hint: "Run: mkdir -p ~/.agr && chmod 700 ~/.agr"})
+	if count, err := token.InspectReadOnly(); err != nil {
+		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "warning", Message: fmt.Sprintf("Token cache inspection failed: %v", err), Hint: "Check the contents and permissions of ~/.agr/tokens.json."})
 	} else {
-		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "ok", Message: "Token cache is accessible"})
+		checks = append(checks, DoctorCheck{Name: "TokenCache", Status: "ok", Message: fmt.Sprintf("%d cached tokens", count)})
 	}
 	if permWarn := config.CheckConfigFilePermissions(); permWarn != "" {
 		checks = append(checks, DoctorCheck{Name: "ConfigFilePermission", Status: "warning", Message: permWarn, Hint: "Run: chmod 600 ~/.agr/config.toml"})
@@ -114,10 +115,11 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		checks = append(checks, DoctorCheck{Name: "ConfigFilePermission", Status: "ok", Message: "config file permissions are secure"})
 	}
 	if hasSecretID && hasSecretKey {
-		cloud, err := newCloudClient()
-		if err != nil {
-			checks = append(checks, doctorErrorCheck("Connectivity", fmt.Sprintf("failed to initialize cloud client: %v", err), "Run: agr status", err))
-		} else if _, err := cloudDescribeSandboxInstanceList(cmd.Context(), cloud, &ags.DescribeSandboxInstanceListRequest{Limit: int64Ptr(1)}); err != nil {
+		_, err := (&controlplane.SDK{}).Call(cmd.Context(), "DescribeSandboxInstanceList", map[string]any{"Limit": 1})
+		var initErr *controlplane.InitializationError
+		if errors.As(err, &initErr) {
+			checks = append(checks, doctorErrorCheck("Connectivity", fmt.Sprintf("failed to initialize cloud client: %v", initErr), "Run: agr status", initErr))
+		} else if err != nil {
 			checks = append(checks, doctorErrorCheck("Connectivity", fmt.Sprintf("API probe failed: %v", err), "Run: agr doctor --debug", err))
 		} else {
 			checks = append(checks, DoctorCheck{Name: "Connectivity", Status: "ok", Message: "API reachable, credentials valid"})

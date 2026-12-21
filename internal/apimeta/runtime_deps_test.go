@@ -3,6 +3,7 @@ package apimeta_test
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,11 +12,17 @@ import (
 // binary. Build-time metadata transforms belong to internal/apimeta/patch; the
 // runtime metadata package itself may only depend on the standard library.
 const (
+	cloudSDK   = "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud"
+	agentSDK   = "github.com/TencentCloudAgentRuntime/ags-go-sdk"
 	runtimePkg = "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	cliCmd     = "github.com/TencentCloudAgentRuntime/ags-cli/cmd/agr"
 )
 
 var runtimeForbidden = []string{
+	"testing",
+	cloudSDK + "/ags",
+	agentSDK + "/sandbox/core",
+	agentSDK + "/sandbox/code",
 	"github.com/evanphx/json-patch/v5",
 	"go.yaml.in/yaml/v3",
 	"github.com/spf13/viper",
@@ -60,11 +67,9 @@ func envForGoList(target releaseTarget) []string {
 	)
 }
 
-func goListDeps(t *testing.T, target releaseTarget, tags, format, importPath string) []string {
+func goListDeps(t *testing.T, target releaseTarget, format, importPath string) []string {
 	t.Helper()
-	// Always pass -tags (empty string for stable) and pin release build env
-	// vars so every shipped OS/arch/channel combination is verified reliably.
-	args := []string{"list", "-tags", tags, "-deps"}
+	args := []string{"list", "-deps"}
 	if format != "" {
 		args = append(args, "-f", format)
 	}
@@ -90,68 +95,78 @@ func matchesForbidden(dep, forbidden string) bool {
 // YAML decoding, and all non-stdlib dependencies out of internal/apimeta.
 func TestRuntimeMetadataPackageStaysLean(t *testing.T) {
 	for _, target := range releaseTargets {
-		for _, tc := range []struct {
-			name string
-			tags string
-		}{
-			{name: "stable", tags: ""},
-			{name: "preview", tags: "preview"},
-		} {
-			label := target.goos + "/" + target.goarch + "/" + tc.name
-			t.Run(label, func(t *testing.T) {
-				lines := goListDeps(t, target, tc.tags, "{{.ImportPath}} {{.Standard}}", runtimePkg)
-				seenSelf := false
-				for _, line := range lines {
-					pkg, std, ok := strings.Cut(line, " ")
-					if !ok {
-						t.Fatalf("unexpected go list line %q", line)
-					}
-					if pkg == runtimePkg {
-						seenSelf = true
-						continue
-					}
-					if std != "true" {
-						t.Errorf("%s (%s) depends on non-stdlib package %s", runtimePkg, label, pkg)
-					}
+		label := target.goos + "/" + target.goarch
+		t.Run(label, func(t *testing.T) {
+			lines := goListDeps(t, target, "{{.ImportPath}} {{.Standard}}", runtimePkg)
+			seenSelf := false
+			for _, line := range lines {
+				pkg, std, ok := strings.Cut(line, " ")
+				if !ok {
+					t.Fatalf("unexpected go list line %q", line)
 				}
-				if !seenSelf {
-					t.Fatalf("go list output for %s (%s) did not include %s", runtimePkg, label, runtimePkg)
+				if pkg == runtimePkg {
+					seenSelf = true
+					continue
 				}
-			})
-		}
+				if std != "true" {
+					t.Errorf("%s (%s) depends on non-stdlib package %s", runtimePkg, label, pkg)
+				}
+			}
+			if !seenSelf {
+				t.Fatalf("go list output for %s (%s) did not include %s", runtimePkg, label, runtimePkg)
+			}
+		})
 	}
 }
 
 // TestCLIBinaryStaysLean asserts the forbidden-dependency boundary at cmd/agr,
 // matching both exact paths and slash-delimited subpackages across all release
-// OS/arch/channel builds.
+// OS/arch builds.
 func TestCLIBinaryStaysLean(t *testing.T) {
 	for _, target := range releaseTargets {
-		for _, tc := range []struct {
-			name string
-			tags string
-		}{
-			{name: "stable", tags: ""},
-			{name: "preview", tags: "preview"},
-		} {
-			label := target.goos + "/" + target.goarch + "/" + tc.name
-			t.Run(label, func(t *testing.T) {
-				deps := goListDeps(t, target, tc.tags, "", cliCmd)
-				seenSelf := false
-				for _, dep := range deps {
-					if dep == cliCmd {
-						seenSelf = true
-					}
-					for _, forbidden := range runtimeForbidden {
-						if matchesForbidden(dep, forbidden) {
-							t.Errorf("%s (%s) depends on forbidden package %s (matched %s)", cliCmd, label, dep, forbidden)
-						}
+		label := target.goos + "/" + target.goarch
+		t.Run(label, func(t *testing.T) {
+			deps := goListDeps(t, target, "", cliCmd)
+			if !slices.Contains(deps, "github.com/coder/acp-go-sdk") {
+				t.Errorf("%s missing preview ACP dependency", label)
+			}
+			seenSelf := false
+			for _, dep := range deps {
+				if dep == cliCmd {
+					seenSelf = true
+				}
+				for _, forbidden := range runtimeForbidden {
+					if matchesForbidden(dep, forbidden) {
+						t.Errorf("%s (%s) depends on forbidden package %s (matched %s)", cliCmd, label, dep, forbidden)
 					}
 				}
-				if !seenSelf {
-					t.Fatalf("go list output for %s (%s) did not include %s", cliCmd, label, cliCmd)
-				}
-			})
+			}
+			if !seenSelf {
+				t.Fatalf("go list output for %s (%s) did not include %s", cliCmd, label, cliCmd)
+			}
+		})
+	}
+}
+
+// Include test variants so a fixture cannot reintroduce the CLI through a helper.
+func TestCommandsDoNotDependOnCLI(t *testing.T) {
+	const base = "github.com/TencentCloudAgentRuntime/ags-cli/internal/"
+	cmd := exec.Command("go", "list", "-deps", "-test", "../commands/...")
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, out)
+	}
+	seenRoot := false
+	for _, dep := range strings.Fields(string(out)) {
+		if matchesForbidden(dep, base+"cli") {
+			t.Errorf("commands depend on %s", dep)
 		}
+		if dep == base+"commands" {
+			seenRoot = true
+		}
+	}
+	if !seenRoot {
+		t.Fatal("go list did not include the commands package")
 	}
 }

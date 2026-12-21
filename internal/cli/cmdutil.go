@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -21,9 +20,6 @@ import (
 // ═══════════════════════════════════════════════════════════════════════════
 
 var ios *iostreams.IOStreams
-
-// cloud SDK factory; production returns a thin Tencent Cloud SDK holder.
-var newCloudClient = client.NewCloudClient
 
 func initIOStreams() {
 	if ios == nil {
@@ -153,9 +149,9 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		dm := time.Since(start).Milliseconds()
 
 		if err != nil {
-			cliErr := classifyCLIError(err)
+			cliErr := ClassifyCLIError(err)
 			if isJSON() {
-				if jqErr := writeEnvelope(ios.Out, commandID, "failed", nil, cliErr.Failure, nil, nil, dm, nil); jqErr != nil {
+				if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
 					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 				}
 				return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
@@ -174,27 +170,8 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
-		// Ensure Fix field is populated for result-path failures too.
-		if result.Failure != nil {
-			result.Failure = sanitizeFailure(result.Failure)
-			client.AttachFix(result.Failure)
-		}
-
-		status := "succeeded"
-		// The subprocess can return 1, which is also AGR's partial-success exit code.
-		if result.Failure != nil && result.Failure.Kind == output.KindRemoteExecFailed {
-			status = "failed"
-		} else if result.ExitCode == output.ExitPartialSuccess || (result.Failure != nil && result.Failure.Kind == output.KindPartialSuccess) {
-			status = "partial"
-		} else if result.Failure != nil {
-			status = "failed"
-		} else if result.ExitCode != 0 {
-			status = "failed"
-		}
-
 		if isJSON() {
-			if jqErr := writeEnvelope(ios.Out, commandID, status, result.Data, result.Failure,
-				result.Warnings, result.Effects, dm, result.MetaExtra); jqErr != nil {
+			if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
 				return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 			}
 			if result.ExitCode != 0 {
@@ -203,6 +180,8 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
+		prepareResultFailure(result)
+		output.CheckFailure(commandID, result.Failure)
 		if result.RenderText != nil {
 			result.RenderText(ios.Out)
 		}
@@ -255,39 +234,41 @@ func resultFailureError(result *CmdResult) error {
 	return &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode, Cause: result.Cause}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// writeEnvelope — writes to the given writer (ios.Out or test buffer)
-// ═══════════════════════════════════════════════════════════════════════════
+func prepareResultFailure(result *CmdResult) {
+	if result.Failure != nil {
+		result.Failure = sanitizeFailure(result.Failure)
+		client.AttachFix(result.Failure)
+	}
+}
 
-func writeEnvelope(
-	w io.Writer,
-	commandID, status string,
-	data any, failure *output.Failure,
-	warnings []string, effects []output.Effect,
-	dm int64, extra map[string]any,
-) error {
-	failure = withIdempotencyHint(commandID, failure)
-	if warnings == nil {
-		warnings = []string{}
+func resultStatus(result *CmdResult) string {
+	switch {
+	// Generic errors and subprocess exits can share the partial-success code.
+	case result.Failure != nil && result.Failure.Kind != output.KindPartialSuccess:
+		return "failed"
+	case result.ExitCode == output.ExitPartialSuccess || result.Failure != nil:
+		return "partial"
+	case result.ExitCode != 0:
+		return "failed"
+	default:
+		return "succeeded"
 	}
-	env := &output.Envelope{
-		SchemaVersion: "agr.v1",
-		Command:       commandID,
-		Status:        status,
-		Data:          data,
-		Failure:       failure,
-		Warnings:      warnings,
-		Meta: &output.Meta{
-			Backend:    config.GetBackend(),
-			DurationMs: dm,
-			Effects:    effects,
-			Extra:      extra,
-		},
+}
+
+func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
+	prepareResultFailure(result)
+	env := output.NewSuccessEnvelope(commandID, result.Data, config.GetBackend(), durationMs)
+	env.Status = resultStatus(result)
+	env.Failure = withIdempotencyHint(commandID, result.Failure)
+	if result.Warnings != nil {
+		env.Warnings = result.Warnings
 	}
+	env.Meta.Effects = result.Effects
+	env.Meta.Extra = result.MetaExtra
 	if commandID == "schema" {
 		env.ExitCodes = exitCodeTable()
 	}
-	return output.RenderEnvelope(w, env, jqExpr)
+	return env
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -298,35 +279,21 @@ func withIdempotencyHint(commandID string, failure *output.Failure) *output.Fail
 	if failure == nil || !failure.Retryable {
 		return failure
 	}
-	for _, s := range getAllSchemas() {
-		if s.Name == commandID && strings.Contains(s.Idempotency, "client_token") {
-			copyFailure := *failure
-			if !strings.Contains(copyFailure.Hint, "--client-token") {
-				if copyFailure.Hint != "" {
-					copyFailure.Hint += " "
-				}
-				copyFailure.Hint += "Safe to retry with --client-token <stable-uuid> for duplicate creation protection."
+	if def, ok := lookupDef(commandID); ok && strings.Contains(schemaFromDef(def).Idempotency, "client_token") {
+		copyFailure := *failure
+		if !strings.Contains(copyFailure.Hint, "--client-token") {
+			if copyFailure.Hint != "" {
+				copyFailure.Hint += " "
 			}
-			return &copyFailure
+			copyFailure.Hint += "Safe to retry with --client-token <stable-uuid> for duplicate creation protection."
 		}
+		return &copyFailure
 	}
 	return failure
 }
 
 func isJSON() bool   { return effectiveOutput() == "json" }
 func isNDJSON() bool { return effectiveOutput() == "ndjson" }
-
-func remoteCodeFailure() *output.Failure {
-	return &output.Failure{Code: "REMOTE_CODE_FAILED", Kind: output.KindRemoteExecFailed, Message: "remote code execution failed", Hint: "Inspect Data.Error in -o json output.", Retryable: false}
-}
-
-func remoteCommandFailure() *output.Failure {
-	return &output.Failure{Code: "REMOTE_COMMAND_FAILED", Kind: output.KindRemoteExecFailed, Message: "remote command failed", Hint: "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in -o json output.", Retryable: false}
-}
-
-func stderr(format string, args ...any) {
-	fmt.Fprintf(ios.ErrOut, format, args...)
-}
 
 func debugf(format string, args ...any) {
 	if !debugFlag {
@@ -348,27 +315,6 @@ func debugCommand(commandID string) {
 	)
 }
 
-func requireTTY() error {
-	if !ios.IsStdinTTY() {
-		return output.NewUsageError("TTY_REQUIRED", "this command requires a TTY", "Run the command from an interactive terminal.")
-	}
-	return nil
-}
-
-func validateNDJSONOnlyForStream(hasStream bool) error {
-	if isNDJSON() && !hasStream {
-		return output.NewUsageError("NDJSON_REQUIRES_STREAM", "-o ndjson can only be used with --stream", "Add --stream, or use -o json for a single envelope.")
-	}
-	return nil
-}
-
-func validateStreamNotJSON() error {
-	if isJSON() {
-		return output.NewUsageError("STREAM_JSON_CONFLICT", "--stream cannot be used with -o json", "Use -o ndjson for machine-readable stream events, or remove --stream to get a JSON envelope.")
-	}
-	return nil
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Text rendering helpers — receive io.Writer from Wrap
 // ═══════════════════════════════════════════════════════════════════════════
@@ -379,48 +325,4 @@ func printKV(w io.Writer, pairs []KeyValue) {
 		rows[i] = textview.KeyValue(pair)
 	}
 	textview.PrintKV(w, rows)
-}
-
-func printTable(w io.Writer, headers []string, rows [][]string) {
-	textview.PrintTable(w, headers, rows)
-}
-
-func printTableWithPagination(w io.Writer, headers []string, rows [][]string, shown, total int) {
-	textview.PrintTableWithPagination(w, headers, rows, shown, total)
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PascalCase converters
-// ═══════════════════════════════════════════════════════════════════════════
-
-func int64Ptr(i int64) *int64 { return &i }
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-func derefInt64(i *int64) int {
-	if i == nil {
-		return 0
-	}
-	return int(*i)
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// --request flag parser
-// ═══════════════════════════════════════════════════════════════════════════
-
-func readRequestFlag(value string) ([]byte, error) {
-	return requestio.ReadFlag(value)
-}
-
-func parseRequestFlag(value string) (map[string]any, error) {
-	return requestio.ParseFlag(value)
-}
-
-func parseJSONFlagValue(flagName, value string, target any) error {
-	return requestio.ParseJSONFlagValue(flagName, value, target)
 }

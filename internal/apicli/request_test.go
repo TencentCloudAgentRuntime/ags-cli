@@ -11,9 +11,9 @@ import (
 )
 
 func TestRequestBuilderBuildsFlagRequest(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.list"},
-		API:  APISpec{Action: "DescribeSandboxToolList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.list"},
+		Action: "DescribeSandboxToolList",
 		Fields: []FieldSpec{
 			{
 				Name:   "Limit",
@@ -47,9 +47,9 @@ func TestRequestBuilderBuildsFlagRequest(t *testing.T) {
 }
 
 func TestRequestBuilderBuildsStringArrayWithoutControlPlane(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.list"},
-		API:  APISpec{Action: "DescribeSandboxToolList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.list"},
+		Action: "DescribeSandboxToolList",
 		Fields: []FieldSpec{
 			{
 				Name:   "ToolIds",
@@ -76,9 +76,9 @@ func TestRequestBuilderBuildsStringArrayWithoutControlPlane(t *testing.T) {
 }
 
 func TestRequestBuilderSendsDefaultWhenRequested(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.list"},
-		API:  APISpec{Action: "DescribeSandboxToolList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.list"},
+		Action: "DescribeSandboxToolList",
 		Fields: []FieldSpec{
 			{
 				Name:   "Limit",
@@ -105,9 +105,9 @@ func TestRequestBuilderReadsJSONFlagFromFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`[{"Name":"Status","Values":["RUNNING"]}]`), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "instance.list"},
-		API:  APISpec{Action: "DescribeSandboxInstanceList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "instance.list"},
+		Action: "DescribeSandboxInstanceList",
 		Fields: []FieldSpec{
 			{
 				Name:   "Filters",
@@ -135,9 +135,9 @@ func TestRequestBuilderReadsJSONFlagFromFile(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsRequestFlagConflict(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.list"},
-		API:  APISpec{Action: "DescribeSandboxToolList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.list"},
+		Action: "DescribeSandboxToolList",
 	})
 	_, err := builder.Build(command.Request{Flags: map[string]command.FlagValue{
 		"request": {Name: "request", Type: command.FlagString, String: `{"Limit":1}`, Changed: true},
@@ -152,9 +152,9 @@ func TestRequestBuilderRejectsRequestFlagConflict(t *testing.T) {
 }
 
 func TestRequestBuilderMergesPositionalIntoRequestFlag(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "apikey.delete"},
-		API:  APISpec{Action: "DeleteAPIKey"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "apikey.delete"},
+		Action: "DeleteAPIKey",
 		Fields: []FieldSpec{
 			{
 				Name: "KeyId",
@@ -179,9 +179,9 @@ func TestRequestBuilderMergesPositionalIntoRequestFlag(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsPositionalRequestMismatch(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "apikey.delete"},
-		API:  APISpec{Action: "DeleteAPIKey"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "apikey.delete"},
+		Action: "DeleteAPIKey",
 		Fields: []FieldSpec{
 			{
 				Name: "KeyId",
@@ -203,9 +203,9 @@ func TestRequestBuilderRejectsPositionalRequestMismatch(t *testing.T) {
 }
 
 func TestRequestBuilderMergesIntegerPositionalIntoRequest(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "harness.revision.publish"},
-		API:  APISpec{Action: "PublishHarnessRevision"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "harness.revision.publish"},
+		Action: "PublishHarnessRevision",
 		Fields: []FieldSpec{{
 			Name:     "Revision",
 			Required: true,
@@ -246,9 +246,9 @@ func TestRequestBuilderMergesIntegerPositionalIntoRequest(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsMissingRequiredFlagField(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "pre-cache-image-task.create"},
-		API:  APISpec{Action: "CreatePreCacheImageTask"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "pre-cache-image-task.create"},
+		Action: "CreatePreCacheImageTask",
 		Fields: []FieldSpec{
 			{
 				Name:     "Image",
@@ -270,9 +270,9 @@ func TestRequestBuilderRejectsMissingRequiredFlagField(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsMissingRequiredFieldInRawRequest(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "pre-cache-image-task.create"},
-		API:  APISpec{Action: "CreatePreCacheImageTask"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "pre-cache-image-task.create"},
+		Action: "CreatePreCacheImageTask",
 		Fields: []FieldSpec{
 			{
 				Name:     "Image",
@@ -296,9 +296,9 @@ func TestRequestBuilderRejectsMissingRequiredFieldInRawRequest(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsEmptyRequiredStringInRawRequest(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "pre-cache-image-task.create"},
-		API:  APISpec{Action: "CreatePreCacheImageTask"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "pre-cache-image-task.create"},
+		Action: "CreatePreCacheImageTask",
 		Fields: []FieldSpec{
 			{
 				Name:     "Image",
@@ -324,9 +324,9 @@ func TestRequestBuilderRejectsEmptyRequiredStringInRawRequest(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsMissingRequiredPositionalField(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "pre-cache-image-task.get"},
-		API:  APISpec{Action: "DescribePreCacheImageTask"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "pre-cache-image-task.get"},
+		Action: "DescribePreCacheImageTask",
 		Fields: []FieldSpec{
 			{
 				Name:     "ImageDigest",
@@ -347,9 +347,9 @@ func TestRequestBuilderRejectsMissingRequiredPositionalField(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsInvalidRequestJSON(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.create"},
-		API:  APISpec{Action: "CreateSandboxTool"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.create"},
+		Action: "CreateSandboxTool",
 	})
 	_, err := builder.Build(command.Request{Flags: map[string]command.FlagValue{
 		"request": {Name: "request", Type: command.FlagString, String: `[]`, Changed: true},
@@ -363,9 +363,9 @@ func TestRequestBuilderRejectsInvalidRequestJSON(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsMissingRequestFile(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.list"},
-		API:  APISpec{Action: "DescribeSandboxToolList"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.list"},
+		Action: "DescribeSandboxToolList",
 	})
 	_, err := builder.Build(command.Request{Flags: map[string]command.FlagValue{
 		"request": {Name: "request", Type: command.FlagString, String: `@/no/such/file`, Changed: true},
@@ -379,9 +379,9 @@ func TestRequestBuilderRejectsMissingRequestFile(t *testing.T) {
 }
 
 func TestRequestBuilderRejectsInvalidJSONFlag(t *testing.T) {
-	builder := NewRequestBuilder(APIDescriptor{
-		Spec: command.Spec{ID: "tool.create"},
-		API:  APISpec{Action: "CreateSandboxTool"},
+	builder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "tool.create"},
+		Action: "CreateSandboxTool",
 		Fields: []FieldSpec{
 			{
 				Name:   "NetworkConfiguration",
@@ -406,7 +406,7 @@ func TestRequestBuilderRejectsInvalidJSONFlag(t *testing.T) {
 func TestRequiredStringAllowEmptyIsExplicit(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		for _, raw := range []bool{false, true} {
-			builder := NewRequestBuilder(APIDescriptor{Fields: []FieldSpec{{Name: "Description", Required: true, AllowEmpty: allow, Parser: "common.default_string", Inputs: []InputSpec{{Name: "description", Flag: "description", Type: command.FlagString}}}}})
+			builder := NewRequestBuilder(command.APIBinding{Fields: []FieldSpec{{Name: "Description", Required: true, AllowEmpty: allow, Parser: "common.default_string", Inputs: []InputSpec{{Name: "description", Flag: "description", Type: command.FlagString}}}}})
 			flags := map[string]command.FlagValue{"description": {Type: command.FlagString, Changed: true, String: ""}}
 			if raw {
 				flags = map[string]command.FlagValue{"request": {Type: command.FlagString, Changed: true, String: `{"Description":""}`}}
@@ -440,7 +440,7 @@ func TestRequestBuilderPreservesStringPresence(t *testing.T) {
 		{"empty-default", false, true, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			builder := NewRequestBuilder(APIDescriptor{
+			builder := NewRequestBuilder(command.APIBinding{
 				Spec:   command.Spec{ID: "test.update"},
 				Fields: []FieldSpec{{Name: "Value", Parser: "common.default_string", Inputs: []InputSpec{{Name: "value", Flag: "value", Type: command.FlagString, SendDefault: tc.sendDefault}}}},
 			})

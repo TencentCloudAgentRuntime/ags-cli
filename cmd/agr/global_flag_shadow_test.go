@@ -7,12 +7,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
 func TestContract_NoGlobalFlagShadows(t *testing.T) {
-	if err := validateGlobalFlagShadows(contractRoot()); err != nil {
+	testchannel.Isolated(t, testContract_NoGlobalFlagShadows)
+}
+
+func testContract_NoGlobalFlagShadows(t *testing.T) {
+	root := contractRoot()
+	wantPreview := apimeta.ActiveChannel() == apimeta.Preview
+	for _, previewID := range []string{"harness.web", "model-provider.list", "volume.list"} {
+		if _, ok := findCobraCommand(root, previewID); ok != wantPreview {
+			t.Fatalf("command %q presence = %t, want %t for channel %s", previewID, ok, wantPreview, apimeta.ActiveChannel())
+		}
+	}
+	if err := validateGlobalFlagShadows(root); err != nil {
 		t.Fatal(err)
 	}
 }

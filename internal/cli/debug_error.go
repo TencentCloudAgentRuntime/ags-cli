@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -33,27 +32,10 @@ func redactSensitive(text string) string {
 	return maskSecrets(text, knownSecrets())
 }
 
-var runtimeSecrets struct {
-	sync.Mutex
-	values []string
-}
-
-// MaskSecret registers a credential obtained at runtime, such as a data-plane
-// access token, so diagnostics and debug logs replace it.
-func MaskSecret(secret string) {
-	runtimeSecrets.Lock()
-	defer runtimeSecrets.Unlock()
-	if secret != "" && !slices.Contains(runtimeSecrets.values, secret) {
-		runtimeSecrets.values = append(runtimeSecrets.values, secret)
-	}
-}
-
 // knownSecrets returns the non-empty raw and URL-encoded credential values.
 func knownSecrets() []string {
 	ensureSecretsLoadedForRedaction()
-	runtimeSecrets.Lock()
-	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, runtimeSecrets.values...)
-	runtimeSecrets.Unlock()
+	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, output.RuntimeSecrets()...)
 	var secrets []string
 	for _, value := range values {
 		for _, form := range []string{value, url.QueryEscape(value)} {

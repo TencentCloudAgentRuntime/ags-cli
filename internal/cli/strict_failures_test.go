@@ -1,0 +1,92 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+)
+
+func TestMain(m *testing.M) {
+	EnableStrictFailureCodeCheck()
+	m.Run()
+}
+
+func TestStrictFailureRejectsUndeclaredCode(t *testing.T) {
+	for _, tc := range []struct{ code, reason string }{
+		{"PORT_IN_USE", "undeclared"},
+		{"UNIMPLEMENTED_COMMAND", "undeclared"},
+		{"COMMAND_FAILED", "undeclared"},
+		{"JQ_REQUIRES_JSON", "undeclared"},
+		{"SKELETON_UNSUPPORTED", "undeclared"},
+		{"CONFIG_INIT_FAILED", "undeclared"},
+		{"FAKE_UNDECLARED_CODE", "unregistered"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			defer func() {
+				got := fmt.Sprint(recover())
+				if !strings.Contains(got, "config.path emitted "+tc.reason) || !strings.Contains(got, tc.code) {
+					t.Fatalf("unexpected strict check result: %s", got)
+				}
+			}()
+			env := output.NewFailedEnvelope("config.path", &output.Failure{Code: tc.code}, "cloud", 0)
+			_ = output.RenderEnvelope(io.Discard, env, ".Data")
+		})
+	}
+}
+
+func TestStrictFailureAllowsOriginalSDKCodeOnly(t *testing.T) {
+	for _, code := range []string{"AuthFailure.SignatureFailure", "ResourceNotFound", "SOME_CLOUD_CODE"} {
+		classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "denied", ""))
+		output.CheckFailure("config.path", classified.Failure)
+	}
+	classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError("DuplicatedClientToken", "conflict", ""))
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, "undeclared failure CLIENT_TOKEN_CONFLICT") {
+			t.Fatalf("translated SDK code escaped strict mode: %s", got)
+		}
+	}()
+	output.CheckFailure("config.path", classified.Failure)
+}
+
+func TestStrictFailureRejectsMismatchedSDKCode(t *testing.T) {
+	failure := &output.Failure{Code: "UNREGISTERED_CHILD_FAILURE"}
+	failure.RecordSDKCode("AuthFailure.SignatureFailure")
+	if failure.SDKCode() != "" {
+		t.Fatalf("accepted mismatched SDK code %q", failure.SDKCode())
+	}
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, `unregistered failure "UNREGISTERED_CHILD_FAILURE"`) {
+			t.Fatalf("mismatched child failure escaped strict mode: %s", got)
+		}
+	}()
+	output.CheckFailure("instance.mobile.connect", failure)
+}
+
+func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
+	old := previewEnvErr
+	t.Cleanup(func() { SetPreviewError(old) })
+	_, err := ResolveChannel(func(string) string { return "invalid" })
+	SetPreviewError(err)
+	genuine := ClassifyCLIError(err).Failure
+	output.CheckFailure("instance.list", genuine)
+	for id, failure := range map[string]*output.Failure{
+		"instance.list": output.NewUsageError("INVALID_CONFIG", "forged", "").Failure,
+		"explain":       genuine,
+		"config.show":   genuine,
+		"config.set":    genuine,
+	} {
+		t.Run(id, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); !strings.Contains(got, "undeclared failure INVALID_CONFIG") {
+					t.Fatalf("unexpected strict check result: %s", got)
+				}
+			}()
+			output.CheckFailure(id, failure)
+		})
+	}
+}

@@ -66,7 +66,7 @@ func TestBuildSchemaCatalogUsesRenderedCommandExamples(t *testing.T) {
 		),
 	})
 
-	schema, ok := buildSchemaCatalog(root).Lookup(root, "show")
+	schema, ok := lookupSchema(root, "show")
 	if !ok {
 		t.Fatal("show schema not found")
 	}
@@ -82,7 +82,7 @@ func TestBuildSchemaCatalogUsesRenderedCommandExamples(t *testing.T) {
 func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 	root := RootCmd()
 	catalog := buildSchemaCatalog(root)
-	helpSchema, ok := catalog.Lookup(root, "help")
+	helpSchema, ok := catalog.byName["help"]
 	if !ok {
 		t.Fatal("help schema not found")
 	}
@@ -96,7 +96,7 @@ func TestSchemaCatalogLeafExamplesMatchHelp(t *testing.T) {
 			return
 		}
 		commandID := canonicalCommandID(cmd)
-		schema, ok := catalog.Lookup(root, commandID)
+		schema, ok := catalog.byName[commandID]
 		if !ok {
 			t.Errorf("schema for %s not found", commandID)
 			return
@@ -131,10 +131,11 @@ func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 	}
 	root := RootCmd()
 	root.AddCommand(synthetic)
-	t.Cleanup(func() { root.RemoveCommand(synthetic) })
+	invalidateSchemaCatalog()
+	t.Cleanup(func() { root.RemoveCommand(synthetic); invalidateSchemaCatalog() })
 
 	catalog := buildSchemaCatalog(root)
-	schema, ok := catalog.Lookup(root, commandID)
+	schema, ok := catalog.byName[commandID]
 	if !ok {
 		t.Fatalf("%s is missing from the catalog", commandID)
 	}
@@ -177,7 +178,7 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 		name            string
 		effects         []string
 		source          string
-		api             any
+		api             *command.APIBinding
 		mutation        bool
 		createsResource bool
 		requiresAuth    bool
@@ -221,14 +222,14 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 			// even though they declare no effects.
 			name:         "api metadata without effects",
 			source:       command.SourceAPICli,
-			api:          struct{}{},
+			api:          &command.APIBinding{},
 			requiresAuth: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			schema := schemaFromDescriptor(command.Descriptor{
+			schema := schemaFromDef(command.Def{
 				Source: tt.source,
 				API:    tt.api,
 				Spec: command.Spec{

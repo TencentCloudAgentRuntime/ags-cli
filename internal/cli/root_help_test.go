@@ -112,6 +112,28 @@ func TestParseRawArgsResolvesNestedMidPathHelp(t *testing.T) {
 	}
 }
 
+func TestParseRawArgsVersionShorthandCollision(t *testing.T) {
+	withFreshCLI(t, func() {
+		_, err := ResolveChannel(func(string) string { return "invalid" })
+		SetPreviewError(err)
+		cmd := &cobra.Command{Use: "raw-version"}
+		cmd.Flags().StringP("value", "v", "", "")
+		rootCmd.AddCommand(cmd)
+
+		raw := parseRawArgs([]string{"raw-version", "-v", "local"}, false)
+		if raw.parseErr != nil || raw.flagValue("value") != "local" || raw.flagValue("version") != "" {
+			t.Fatalf("-v did not select the local flag: %+v", raw)
+		}
+		raw = parseRawArgs([]string{"raw-version", "--version"}, false)
+		if raw.parseErr != nil || raw.flagValue("version") != "true" || raw.flagValue("value") != "" {
+			t.Fatalf("--version not recognized: %+v", raw)
+		}
+		if rootCmd.Flags().Lookup("version").Shorthand != "v" || cmd.Flags().Lookup("version") != nil {
+			t.Fatal("raw parsing changed the live flags")
+		}
+	})
+}
+
 func TestRawFlagsUseTargetCommandFlags(t *testing.T) {
 	group := &cobra.Command{Use: "raw-scan"}
 	leaf := &cobra.Command{Use: "leaf", Aliases: []string{"alias"}}

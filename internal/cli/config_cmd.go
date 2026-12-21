@@ -44,7 +44,7 @@ func init() {
 	configPathCmd.RunE = Wrap("config.path", configPathFn)
 	configCmd.AddCommand(configShowCmd, configSetCmd, configPathCmd)
 	rootCmd.AddCommand(configCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "config.path",
 			Path:         []string{"config", "path"},
@@ -56,7 +56,7 @@ func init() {
 		},
 		Source: command.SourceBuiltin,
 	})
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "config.show",
 			Path:         []string{"config", "show"},
@@ -68,7 +68,7 @@ func init() {
 		},
 		Source: command.SourceBuiltin,
 	})
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:   "config.set",
 			Path: []string{"config", "set"},

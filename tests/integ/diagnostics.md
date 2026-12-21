@@ -67,7 +67,7 @@ Business stderr is still forwarded immediately and unchanged.
 ## `errors.Is` / `errors.As` audit
 
 Classifiers now give an existing CLIError priority over its SDK cause, including
-the direct cloud classifier and dynamic control-plane route. Session classification
+the direct cloud classifier and signed JSON control-plane route. Session classification
 also preserves an existing CLIError before looking for a Connect error. Matching
 timeout/cancellation causes is newly possible without changing their public
 classification. Resource not-found checks continue to inspect the first CLIError's
@@ -150,9 +150,10 @@ TimeoutMs and RequestId are missing.
   operation/instance. Connection preparation carries remote_connect. PTY uses
   local_terminal, remote_start and remote_stream based on observed progress.
   Existing remote program stdout/stderr and nonzero-exit semantics are unchanged.
-- Typed and raw Cloud API routes retain target/action and known caller deadline
-  budgets. The SDK does not expose HTTP status/headers at this error boundary:
-  those fields are omitted, while original SDK Code/Message/RequestId survive.
+- Resource commands and raw Cloud API calls retain the target, action and
+  known caller deadline budget on transport errors. The common client does
+  not expose HTTP status or headers at this boundary. Service errors retain
+  the original Code, Message and RequestId.
 - Real loopback TLS HTTP and WebSocket rejections exercise the shared instance/
   deployment proxy. Logs contain observed status and allowlisted request ID,
   never response bodies, arbitrary headers, credentials or URL queries. HTTP
@@ -177,22 +178,21 @@ are not converted into new failure envelopes by this change.
 
 ## Reviewer regression guards
 
-Typed Cloud API wrappers use the generic `client.CallCloud` helper to capture
-context before invocation and preserve classification. AST tests recursively scan
-repository Go production sources, including anonymous functions and files excluded
-by platform/channel build tags. They reject SDK Action calls/method references
-outside the helper and require the Action to match its SDK method. Action names
-are derived from the installed SDK, including context-free variants, rather than
-from a maintained list or a general `WithContext` suffix. This is a conservative
-name-based guard, not full Go type analysis; unrelated methods with the exact same
-Action name can still fail loudly. Locally declared receiver function fields are
-recognized as injection hooks. Test files, the `tests/` harness, testdata, hidden
-directories and vendor dependencies are excluded. In-memory mutations
-remove a real helper invocation in each file; negative fixtures cover new direct
-calls, context-free calls, method aliases and mismatched Actions. A new third file
-in a new command directory is injected into a filesystem fixture to prove that
-file discovery catches direct calls and aliases even without an SDK import or an
-active build tag.
+`controlplane.SDK` validates resource requests against the active contract.
+It shares `sendSignedJSON` with `RawAPIClient.RawCall` for `agr api call`.
+The `cloudapi` package signs and sends the JSON payload through the Tencent
+Cloud common client. Both paths capture context with `client.CloudCallContext`
+before dispatch. Credential validation and client initialization failures
+omit HTTP request details. The SDK preserves `InitializationError` so
+`agr doctor` can distinguish setup failures from failed API probes.
+
+`TestEveryActionUsesSignedJSON` exercises the signer against a local TLS server
+for every action in the active and workflow catalogs. Transport tests also
+cover service errors, cancellation and missing credentials. In
+`internal/apimeta/runtime_deps_test.go`, `TestCLIBinaryStaysLean` checks
+`go list -deps` against `runtimeForbidden` for the single CLI binary shipped
+for each release target. Stable and preview share this binary, which excludes
+`testing`, the typed AGS SDK and the sandbox core and code packages.
 
 HTTP proxy business responses (4xx) use `[HTTP]` only in verbose mode; 5xx always
 use `[ERROR]`. Both retain

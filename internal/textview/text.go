@@ -42,3 +42,11 @@ func PrintTableWithPagination(w io.Writer, headers []string, rows [][]string, sh
 		fmt.Fprintf(w, "\nShowing %d of %d items (use --offset and --limit for pagination)\n", shown, total)
 	}
 }
+
+// Field formats a present response field and leaves an absent field blank.
+func Field(data map[string]any, key string) string {
+	if value, ok := data[key]; ok {
+		return fmt.Sprint(value)
+	}
+	return ""
+}

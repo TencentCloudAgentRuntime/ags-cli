@@ -23,6 +23,9 @@ func init() {
 		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
 	}
 	completionCmd.RunE = WrapNoJSON(func(cmd *cobra.Command, args []string) error {
+		if err := MaterializeAll(); err != nil {
+			return err
+		}
 		switch args[0] {
 		case "bash":
 			return rootCmd.GenBashCompletion(ios.Out)
@@ -38,7 +41,7 @@ func init() {
 		}
 	})
 	rootCmd.AddCommand(completionCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "completion",
 			Path:         []string{"completion"},

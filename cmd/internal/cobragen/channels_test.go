@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func TestGenerationSeparatesPreviewFields(t *testing.T) {
@@ -37,7 +35,11 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(stable, []byte("PreviewProbe")) {
+	index, err := os.ReadFile("internal/apimeta/generated_model_stable.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stable, []byte("PreviewProbe")) || bytes.Contains(index, []byte("PreviewProbe")) {
 		t.Fatal("preview field leaked into stable catalog")
 	}
 	preview, err := os.ReadFile("internal/apimeta/generated_model_preview.go")
@@ -46,6 +48,10 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 	}
 	if !bytes.Contains(preview, []byte("PreviewProbe")) {
 		t.Fatal("preview catalog omitted preview field")
+	}
+	sharedHelp := []byte("List purchased GPU resource groups")
+	if !bytes.Contains(stable, sharedHelp) || bytes.Contains(index, sharedHelp) || bytes.Contains(preview, sharedHelp) {
+		t.Fatal("unchanged help should occur only in the shared table")
 	}
 	if err := run(apiDir, true); err != nil {
 		t.Fatal(err)
@@ -59,8 +65,11 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 	if err := run(apiDir, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat("internal/apimeta/generated_model_preview.go"); !os.IsNotExist(err) {
-		t.Fatalf("stale preview catalog retained: %v", err)
+	for _, channel := range []string{"stable", "preview"} {
+		data, err := os.ReadFile("internal/apimeta/generated_model_" + channel + ".go")
+		if err != nil || !bytes.Contains(data, []byte("var "+channel+"Catalog = Catalog{")) || bytes.Contains(data, []byte("go:build")) || bytes.Contains(data, []byte("PreviewProbe")) {
+			t.Fatalf("missing or stale %s index: %v", channel, err)
+		}
 	}
 	stable, err = os.ReadFile("internal/apimeta/generated_model.go")
 	if err != nil {
@@ -71,37 +80,24 @@ func TestGenerationSeparatesPreviewFields(t *testing.T) {
 	}
 }
 
-func TestHandwrittenModuleBuildConstraints(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, source string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0644); err != nil {
-			t.Fatal(err)
-		}
+func TestObsoleteOutputsMatchesNativePathsToSlashKeys(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const key = "internal/apimeta/generated_model.go"
+	// WalkDir returns backslashes on Windows, but renderTables always uses slashes.
+	path := filepath.FromSlash(key)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
 	}
-	write("command_preview.go", "//go:build preview\n\npackage fixture\nfunc Module() {}\n")
-	for _, tc := range []struct {
-		channel apimeta.Channel
-		symbol  string
-	}{{apimeta.Stable, "GeneratedModule"}, {apimeta.Preview, "Module"}} {
-		got, err := registrySymbolForCommandDir(dir, tc.channel)
-		if err != nil || got != tc.symbol {
-			t.Fatalf("%s: %s %v", tc.channel, got, err)
-		}
+	data := []byte(generatedMarker)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
 	}
-	write("command.go", "//go:build !preview\n\npackage fixture\n// Module() in a comment is not a declaration.\nfunc Module() {}\n")
-	for _, channel := range []apimeta.Channel{apimeta.Stable, apimeta.Preview} {
-		if got, err := registrySymbolForCommandDir(dir, channel); err != nil || got != "Module" {
-			t.Fatal(got, err)
-		}
+	obsolete, err := obsoleteOutputs(map[string][]byte{key: data})
+	if err != nil {
+		t.Fatal(err)
 	}
-	write("duplicate_preview.go", "//go:build preview\n\npackage fixture\nfunc Module() {}\n")
-	if _, err := registrySymbolForCommandDir(dir, apimeta.Preview); err == nil {
-		t.Fatal("duplicate active Module accepted")
-	}
-	write("command.go", "package fixture\n// func Module() {}\n")
-	if _, err := registrySymbolForCommandDir(dir, apimeta.Stable); err == nil {
-		t.Fatal("comment mistaken for Module declaration")
+	if len(obsolete) != 0 {
+		t.Fatalf("expected generated file marked obsolete: %v", obsolete)
 	}
 }
 
@@ -129,7 +125,7 @@ func TestGeneratorIgnoresPatchSubpackage(t *testing.T) {
 	if err := os.MkdirAll("internal/apimeta/patch", 0755); err != nil {
 		t.Fatal(err)
 	}
-	path := "internal/apimeta/patch/contract.go"
+	path := "internal/apimeta/patch/generated_model.go"
 	if err := os.WriteFile(path, []byte("package patch\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

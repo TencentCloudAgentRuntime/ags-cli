@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -28,9 +29,6 @@ type Options struct {
 	// AllowMissingGroupMetadata lets transitional callers synthesize group
 	// commands when a module path references an undeclared parent.
 	AllowMissingGroupMetadata bool
-	// ModuleCommandBuilder overrides leaf command construction for tests and
-	// migration adapters. Production uses BuildModuleCommand.
-	ModuleCommandBuilder func(command.Module, command.Deps) (*cobra.Command, error)
 }
 
 // Build creates a root Cobra command and attaches every registered command.
@@ -59,7 +57,6 @@ func AddTo(root *cobra.Command, registry *command.Registry, deps command.Deps, o
 	if registry == nil {
 		return fmt.Errorf("cmdtree registry is nil")
 	}
-	deps = deps.WithDefaults()
 	nodes := map[string]*cobra.Command{"": root}
 	siblings := map[string]map[string]string{}
 
@@ -68,12 +65,67 @@ func AddTo(root *cobra.Command, registry *command.Registry, deps command.Deps, o
 			return err
 		}
 	}
-	for _, module := range registry.Modules() {
+	for module := range registry.All() {
 		if err := addModule(root, nodes, siblings, module, deps, opts); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func groupCommand(group command.GroupSpec) *cobra.Command {
+	return &cobra.Command{
+		Use:     defaultString(group.Use, group.Path[len(group.Path)-1]),
+		Short:   group.Short,
+		Long:    group.Long,
+		Example: formatExampleBlocks(group.Examples),
+		Aliases: group.Aliases,
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmd.Help()
+		},
+	}
+}
+
+// AddSkeletons attaches only the metadata Cobra needs for routing, suggestions
+// and parent help. Build exercises the full collision checks in tree tests.
+func AddSkeletons(root *cobra.Command, registry *command.Registry) error {
+	if registry == nil {
+		return fmt.Errorf("cmdtree registry is nil")
+	}
+	groups := map[string]*cobra.Command{"": root}
+	for _, group := range registry.Groups() {
+		parent := groups[key(group.Path[:len(group.Path)-1])]
+		if parent == nil {
+			return fmt.Errorf("missing parent group for %q", group.Path)
+		}
+		cmd := groupCommand(group)
+		parent.AddCommand(cmd)
+		groups[key(group.Path)] = cmd
+	}
+	for def := range registry.All() {
+		path := def.Spec.Path
+		parent := groups[key(path[:len(path)-1])]
+		if parent == nil {
+			return fmt.Errorf("missing parent group for %q", path)
+		}
+		parent.AddCommand(skeleton(def.Spec))
+	}
+	return nil
+}
+
+func skeleton(spec command.Spec) *cobra.Command {
+	return &cobra.Command{
+		Use:   defaultString(spec.Use, spec.Path[len(spec.Path)-1]),
+		Short: spec.Short, Aliases: spec.Aliases, Hidden: spec.Hidden,
+		// Cobra hides non-runnable leaves from help and suggestions. This shared
+		// guard is replaced before parsing, without allocating a handler per leaf.
+		Run: unmaterialized,
+	}
+}
+
+func unmaterialized(cmd *cobra.Command, _ []string) {
+	panic("unmaterialized command: " + cmd.CommandPath())
 }
 
 func addGroup(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, group command.GroupSpec, opts Options) error {
@@ -85,17 +137,7 @@ func addGroup(root *cobra.Command, nodes map[string]*cobra.Command, siblings map
 	if _, exists := nodes[key]; exists {
 		return nil
 	}
-	cmd := &cobra.Command{
-		Use:     defaultString(group.Use, group.Path[len(group.Path)-1]),
-		Short:   group.Short,
-		Long:    group.Long,
-		Example: formatExampleBlocks(group.Examples),
-		Aliases: group.Aliases,
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
-	}
+	cmd := groupCommand(group)
 	if err := attachChild(parent, cmd, siblings, group.Path); err != nil {
 		return err
 	}
@@ -103,18 +145,14 @@ func addGroup(root *cobra.Command, nodes map[string]*cobra.Command, siblings map
 	return nil
 }
 
-func addModule(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, module command.Module, deps command.Deps, opts Options) error {
-	spec := module.Descriptor.Spec
+func addModule(root *cobra.Command, nodes map[string]*cobra.Command, siblings map[string]map[string]string, module command.Def, deps command.Deps, opts Options) error {
+	spec := module.Spec
 	parentPath := spec.Path[:len(spec.Path)-1]
-	parent, err := ensureParent(root, nodes, siblings, parentPath, module.Descriptor.Groups, opts)
+	parent, err := ensureParent(root, nodes, siblings, parentPath, module.Groups, opts)
 	if err != nil {
 		return err
 	}
-	builder := opts.ModuleCommandBuilder
-	if builder == nil {
-		builder = BuildModuleCommand
-	}
-	cmd, err := builder(module, deps)
+	cmd, err := buildLeaf(module, deps)
 	if err != nil {
 		return err
 	}
@@ -148,17 +186,7 @@ func ensureParent(root *cobra.Command, nodes map[string]*cobra.Command, siblings
 				Short: fmt.Sprintf("%s commands", prefixKey),
 			}
 		}
-		cmd := &cobra.Command{
-			Use:     defaultString(group.Use, prefix[len(prefix)-1]),
-			Short:   group.Short,
-			Long:    group.Long,
-			Example: formatExampleBlocks(group.Examples),
-			Aliases: group.Aliases,
-			Args:    cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return cmd.Help()
-			},
-		}
+		cmd := groupCommand(group)
 		if err := attachChild(current, cmd, siblings, prefix); err != nil {
 			return nil, err
 		}
@@ -194,7 +222,7 @@ func attachChild(parent *cobra.Command, child *cobra.Command, siblings map[strin
 	return nil
 }
 
-func validateDescriptor(desc command.Descriptor) error {
+func validateDef(desc command.Def) error {
 	if err := validateSpec(desc.Spec); err != nil {
 		return err
 	}
@@ -210,77 +238,96 @@ func validateDescriptor(desc command.Descriptor) error {
 	return nil
 }
 
-// BuildModuleCommand builds a standalone Cobra leaf for one command module.
-// Transitional adapters can attach the returned command under an existing
-// hand-built group while still sharing cmdtree's validation, flag wiring,
-// request normalization, rendering, and exit-code propagation.
-func BuildModuleCommand(module command.Module, deps command.Deps) (*cobra.Command, error) {
-	spec := module.Descriptor.Spec
-	if err := validateDescriptor(module.Descriptor); err != nil {
-		return nil, err
-	}
-	use := defaultString(spec.Use, spec.Path[len(spec.Path)-1])
-	long, examples := commandHelpText(spec)
-	annotations := map[string]string{"agr.command.id": spec.ID, "agr.command.source": module.Descriptor.Source}
-	if spec.SupportsNDJSON {
-		annotations[NDJSONAnnotation] = "true"
-	}
-	cmd := &cobra.Command{
-		Use:         use,
-		Short:       spec.Short,
-		Long:        long,
-		Example:     formatExampleBlocks(examples),
-		Aliases:     spec.Aliases,
-		Hidden:      spec.Hidden,
-		Args:        argsValidator(spec),
-		Annotations: annotations,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			runtime, err := module.Build(deps)
-			if err != nil {
-				return err
-			}
-			if runtime.Handler == nil {
-				return fmt.Errorf("command %q runtime missing handler", spec.ID)
-			}
-			req, err := BuildRequest(cmd, spec, args, deps)
-			if err != nil {
-				return err
-			}
-			result, err := runtime.Handler.Run(cmd.Context(), req)
-			if err != nil {
-				return err
-			}
-			if result == nil {
-				return nil
-			}
-			if result.StreamDone {
-				return exitError(result.ExitCode, result.Cause)
-			}
-			if runtime.Renderer != nil {
-				if err := runtime.Renderer.Render(cmd.Context(), result); err != nil {
-					return err
-				}
-			} else if err := defaultRender(deps, result); err != nil {
-				return err
-			}
-			if result.Failure != nil {
-				code := result.ExitCode
-				if code == 0 {
-					code = output.ExitCodeForKind(result.Failure.Kind)
-				}
-				return &output.CLIError{Failure: result.Failure, ExitCode: code, Cause: result.Cause}
-			}
-			return exitError(result.ExitCode, result.Cause)
-		},
-	}
-	if spec.PreserveFlagOrder {
-		cmd.Flags().SortFlags = false
-	}
-	if err := registerFlags(cmd.Flags(), spec.Flags); err != nil {
+// BuildCommand projects a definition into a standalone Cobra leaf.
+func BuildCommand(module command.Def, deps command.Deps) (*cobra.Command, error) {
+	cmd, err := buildLeaf(module, deps)
+	if err != nil {
 		return nil, err
 	}
 	ApplyUsageTemplate(cmd)
 	return cmd, nil
+}
+
+func buildLeaf(module command.Def, deps command.Deps) (*cobra.Command, error) {
+	spec := module.Spec
+	if len(spec.Path) == 0 {
+		return nil, validateSpec(spec)
+	}
+	cmd := skeleton(spec)
+	if err := ConfigureLeaf(cmd, module); err != nil {
+		return nil, err
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		deps := deps.WithDefaults()
+		runtime, err := module.Build(deps)
+		if err != nil {
+			return err
+		}
+		if runtime.Handler == nil {
+			return fmt.Errorf("command %q runtime missing handler", spec.ID)
+		}
+		req, err := BuildRequest(cmd, spec, args, deps)
+		if err != nil {
+			return err
+		}
+		result, err := runtime.Handler.Run(cmd.Context(), req)
+		if err != nil {
+			return err
+		}
+		if result == nil {
+			return nil
+		}
+		if result.StreamDone {
+			return exitError(result.ExitCode, result.Cause)
+		}
+		if runtime.Renderer != nil {
+			if err := runtime.Renderer.Render(cmd.Context(), result); err != nil {
+				return err
+			}
+		} else if err := defaultRender(deps, result); err != nil {
+			return err
+		}
+		if result.Failure != nil {
+			code := result.ExitCode
+			if code == 0 {
+				code = output.ExitCodeForKind(result.Failure.Kind)
+			}
+			return &output.CLIError{Failure: result.Failure, ExitCode: code, Cause: result.Cause}
+		}
+		return exitError(result.ExitCode, result.Cause)
+	}
+	return cmd, nil
+}
+
+// ConfigureLeaf installs the local flags and validation on a selected node.
+// The caller supplies its execution handler.
+func ConfigureLeaf(cmd *cobra.Command, module command.Def) error {
+	if err := validateDef(module); err != nil {
+		return err
+	}
+	spec := module.Spec
+	cmd.Run = nil
+	cmd.Long, cmd.Example = HelpText(spec)
+	cmd.Args = argsValidator(spec)
+	cmd.Annotations = map[string]string{"agr.command.id": spec.ID, "agr.command.source": module.Source}
+	if spec.SupportsNDJSON {
+		cmd.Annotations[NDJSONAnnotation] = "true"
+	}
+	return RegisterLeafFlags(cmd, spec)
+}
+
+// RegisterLeafFlags initializes a fresh flag set from read-only metadata.
+func RegisterLeafFlags(cmd *cobra.Command, spec command.Spec) error {
+	if spec.PreserveFlagOrder {
+		cmd.Flags().SortFlags = false
+	}
+	return registerFlags(cmd.Flags(), spec.Flags)
+}
+
+// HelpText renders the same examples for schema and Cobra help.
+func HelpText(spec command.Spec) (string, string) {
+	long, examples := commandHelpText(spec)
+	return long, formatExampleBlocks(examples)
 }
 
 func commandHelpText(spec command.Spec) (string, []string) {
@@ -426,14 +473,14 @@ func validateSpec(spec command.Spec) error {
 	return nil
 }
 
-func validateGeneratedAPIMetadata(desc command.Descriptor) error {
-	if desc.Generated == nil {
-		if desc.Source == command.SourceMixedAPI && desc.API != nil {
-			return fmt.Errorf("mixed API command %q missing generated descriptor snapshot", desc.Spec.ID)
-		}
+func validateGeneratedAPIMetadata(desc command.Def) error {
+	if desc.Source != command.SourceMixedAPI {
 		return nil
 	}
-	generated := desc.Generated.Spec
+	if desc.API == nil {
+		return fmt.Errorf("mixed API command %q missing generated API binding", desc.Spec.ID)
+	}
+	generated := desc.API.Spec
 	final := desc.Spec
 	// Mixed modules are allowed to replace runtime behavior, but should not
 	// silently drift away from the generated API identity they claim to wrap.
@@ -443,15 +490,13 @@ func validateGeneratedAPIMetadata(desc command.Descriptor) error {
 	if len(generated.Path) > 0 && key(final.Path) != key(generated.Path) {
 		return fmt.Errorf("mixed API command %q changed generated path from %q to %q", final.ID, key(generated.Path), key(final.Path))
 	}
-	generatedAction := apiAction(desc.Generated.API)
-	finalAction := apiAction(desc.API)
-	if generatedAction != "" && finalAction != generatedAction {
-		return fmt.Errorf("mixed API command %q changed generated API action from %q to %q", final.ID, generatedAction, finalAction)
+	if action, ok := apimeta.ActionForCommand(generated.ID); ok && action != desc.API.Action {
+		return fmt.Errorf("mixed API command %q changed generated API action from %q to %q", final.ID, action, desc.API.Action)
 	}
 	return nil
 }
 
-func validateMixedOutput(desc command.Descriptor) error {
+func validateMixedOutput(desc command.Def) error {
 	if desc.API == nil {
 		return nil
 	}
@@ -509,27 +554,6 @@ func generatedFlagName(a, b command.FlagSpec) string {
 		return a.Name
 	}
 	return b.Name
-}
-
-func apiAction(api any) string {
-	switch v := api.(type) {
-	case apicli.APIDescriptor:
-		return v.API.Action
-	case *apicli.APIDescriptor:
-		if v == nil {
-			return ""
-		}
-		return v.API.Action
-	case apicli.APISpec:
-		return v.Action
-	case *apicli.APISpec:
-		if v == nil {
-			return ""
-		}
-		return v.Action
-	default:
-		return ""
-	}
 }
 
 func registerFlags(flags *pflag.FlagSet, specs []command.FlagSpec) error {

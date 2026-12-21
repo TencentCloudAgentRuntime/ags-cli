@@ -13,35 +13,13 @@ import (
 // Object retains the complete wire object, including fields unknown to the SDK.
 type Object map[string]any
 
-// Project is only for existing presentation adapters. The original Object must
-// remain the authoritative result; never return the projection as wire data.
+// Project decodes a JSON-compatible value into a concrete destination.
 func Project(value, target any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(raw, target)
-}
-
-// Extend retains existing scalar normalization and preserves new or structured
-// wire fields, including nested members missing from a presentation SDK model.
-func Extend(normalized map[string]any, value any) map[string]any {
-	raw, err := Decode(value)
-	if err != nil {
-		return normalized
-	}
-	for name, value := range raw {
-		_, exists := normalized[name]
-		switch value.(type) {
-		case map[string]any, []any:
-			normalized[name] = value
-		default:
-			if !exists {
-				normalized[name] = value
-			}
-		}
-	}
-	return normalized
 }
 
 func Decode(value any) (Object, error) {

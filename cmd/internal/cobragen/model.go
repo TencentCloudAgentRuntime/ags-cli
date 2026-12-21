@@ -2,75 +2,10 @@ package main
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
-
-func inputsFor(m apimeta.Member, fm *apimeta.FieldMapping) []apimeta.InputMapping {
-	return apimeta.FieldInputs(m, fm)
-}
-
-func inputHelp(h *apimeta.Help, commandID, fieldName, flagName, fallback string) apimeta.InputHelp {
-	if h != nil {
-		if ch, ok := h.Commands[commandID]; ok {
-			if fh, ok := ch.Fields[fieldName]; ok {
-				if ih, ok := fh.Inputs[flagName]; ok {
-					if ih.Usage == "" {
-						ih.Usage = fh.Description
-					}
-					if ih.Usage == "" {
-						ih.Usage = fallback
-					}
-					return ih
-				}
-				if fh.Description != "" {
-					return apimeta.InputHelp{Usage: fh.Description}
-				}
-			}
-		}
-	}
-	return apimeta.InputHelp{Usage: fallback}
-}
-
-func commandShortFromHelp(help *apimeta.Help, commandID string) string {
-	if help != nil {
-		if h := help.Commands[commandID]; h.Short != "" {
-			return h.Short
-		}
-	}
-	if help == nil {
-		if h := apimeta.CommandHelpFor(commandID); h.Short != "" {
-			return h.Short
-		}
-	}
-	return "Run " + commandID
-}
-
-func commandLongFromHelp(help *apimeta.Help, commandID string) string {
-	h := apimeta.CommandHelpFor(commandID)
-	if help != nil {
-		h = help.Commands[commandID]
-	}
-	return h.Long
-}
-
-func commandPreserveFlagOrderFromHelp(help *apimeta.Help, commandID string) bool {
-	h := apimeta.CommandHelpFor(commandID)
-	if help != nil {
-		h = help.Commands[commandID]
-	}
-	return h.PreserveFlagOrder
-}
-
-func commandExamplesFromHelp(help *apimeta.Help, commandID string) []string {
-	h := apimeta.CommandHelpFor(commandID)
-	if help != nil {
-		h = help.Commands[commandID]
-	}
-	return append([]string(nil), h.Examples...)
-}
 
 func groupShort(group string) string {
 	switch group {
@@ -276,19 +211,6 @@ func aliasesForCommand(commandID string) []string {
 	return nil
 }
 
-func argsForCommand(commandID string) string {
-	switch commandID {
-	case "instance.update", "instance.pause", "instance.resume", "tool.update":
-		return "cli.ArgsExactUnlessSkeleton(1)"
-	case "apikey.delete", "pre-cache-image-task.get", "deployment.get", "deployment.update", "deployment.delete":
-		return "cli.ArgsExactUnlessSkeleton(1)"
-	case "instance.delete", "tool.delete":
-		return "func(cmd *cobra.Command, args []string) error { if cli.GenerateSkeletonEnabled() { return nil }; return cobra.MinimumNArgs(1)(cmd, args) }"
-	default:
-		return "cobra.NoArgs"
-	}
-}
-
 func useForCommand(commandID string) string {
 	switch commandID {
 	case "gpu.group.rename":
@@ -344,55 +266,6 @@ func useForCommand(commandID string) string {
 	return parts[len(parts)-1]
 }
 
-func hookForCommand(commandID string) string {
-	switch commandID {
-	case "instance.create":
-		return "instanceCreateFn"
-	case "instance.list":
-		return "instanceListFn"
-	case "instance.update":
-		return "instanceUpdateFn"
-	case "instance.pause":
-		return "instancePauseFn"
-	case "instance.resume":
-		return "instanceResumeFn"
-	case "instance.delete":
-		return "instanceDeleteFn"
-	case "tool.create":
-		return "toolCreateFn"
-	case "tool.list":
-		return "toolListFn"
-	case "tool.update":
-		return "toolUpdateFn"
-	case "tool.delete":
-		return "toolDeleteFn"
-	case "apikey.create":
-		return "apikeyCreateFn"
-	case "apikey.list":
-		return "apikeyListFn"
-	case "apikey.delete":
-		return "apikeyDeleteFn"
-	case "pre-cache-image-task.create":
-		return "imagePrecacheCreateFn"
-	case "pre-cache-image-task.get":
-		return "imagePrecacheGetFn"
-	}
-	return "cli.UnsupportedGeneratedCommand(" + quote(commandID) + ")"
-}
-
-func goTypeForInput(t string) string {
-	switch t {
-	case "string_array":
-		return "[]string"
-	case "bool":
-		return "bool"
-	case "int", "int64", "integer":
-		return "int"
-	default:
-		return "string"
-	}
-}
-
 func cobraTypeForInput(t string) string {
 	switch t {
 	case "string_array":
@@ -404,18 +277,6 @@ func cobraTypeForInput(t string) string {
 	default:
 		return "string"
 	}
-}
-
-func packageForCommand(parts []string) string {
-	return strings.ReplaceAll(parts[len(parts)-1], "-", "")
-}
-
-func dirForCommand(parts []string) string {
-	cleaned := make([]string, len(parts)-1)
-	for i, p := range parts[:len(parts)-1] {
-		cleaned[i] = strings.ReplaceAll(p, "-", "")
-	}
-	return strings.Join(cleaned, "/")
 }
 
 func exported(s string) string {
@@ -432,24 +293,3 @@ func exported(s string) string {
 	}
 	return b.String()
 }
-
-func boolDefault(s string) string {
-	if s == "true" {
-		return "true"
-	}
-	return "false"
-}
-
-func intDefault(s string) string {
-	if s == "" {
-		return "0"
-	}
-	return s
-}
-
-func strip(s string) string {
-	r := strings.NewReplacer("<p>", "", "</p>", "", "<ul>", "", "</ul>", "", "<li>", "", "</li>", "")
-	return r.Replace(s)
-}
-
-func quote(s string) string { return strconv.Quote(s) }

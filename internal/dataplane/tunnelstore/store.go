@@ -9,6 +9,7 @@ package tunnelstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -284,7 +285,11 @@ func (s *Store) loadLocked() (map[string]TunnelEntry, error) {
 	}
 
 	entries := make(map[string]TunnelEntry)
-	if err := json.Unmarshal(data, &entries); err != nil {
+	err = json.Unmarshal(data, &entries)
+	if err == nil && entries == nil {
+		err = errors.New("expected a tunnel registry object, got null")
+	}
+	if err != nil {
 		backupPath := s.path + fmt.Sprintf(".corrupt-%d", time.Now().Unix())
 		if renameErr := os.Rename(s.path, backupPath); renameErr != nil {
 			return nil, fmt.Errorf("tunnel state is corrupted and could not be backed up: %w", err)

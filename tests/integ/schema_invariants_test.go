@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 type schemaCatalogSnapshot struct {
@@ -70,18 +71,17 @@ const clientTokenProperty = "ClientToken"
 // reported Idempotency must agree. withIdempotencyHint reads Idempotency, so a
 // drifting command silently drops the "retry with --client-token" hint.
 func TestSchema_ClientTokenIdempotency(t *testing.T) {
-	apiCatalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatalf("load API metadata: %v", err)
-	}
+	testchannel.Both(t, testSchemaClientTokenIdempotency)
+}
+
+func testSchemaClientTokenIdempotency(t *testing.T) {
+	apiCatalog := apimeta.Get()
 	contractAccepts := map[string]bool{}
-	for _, action := range apiCatalog.Mapping.MappedActionNames() {
-		mapped := apiCatalog.Mapping.Actions[action]
-		request, ok := apiCatalog.Object(mapped.Request)
-		if !ok {
+	for mapped := range apiCatalog.Actions() {
+		if mapped.Status != apimeta.StatusMapped {
 			continue
 		}
-		for _, member := range request.Members {
+		for member := range apiCatalog.Members(mapped.Request) {
 			if member.Name == clientTokenProperty {
 				contractAccepts[mapped.Command] = true
 			}
@@ -91,7 +91,7 @@ func TestSchema_ClientTokenIdempotency(t *testing.T) {
 		t.Fatal("no mapped command accepts ClientToken; the invariant would be vacuous")
 	}
 
-	r := run(t, "schema", "-o", "json")
+	r := execAgr(t, append(credentialFreeEnv(t.TempDir()), testchannel.Env()), "schema", "-o", "json")
 	if r.exitCode != 0 {
 		t.Fatalf("exit code = %d\nstderr: %s\nstdout: %s", r.exitCode, r.stderr, r.stdout)
 	}
@@ -154,7 +154,7 @@ func hasRequestProperty(request *schemaRequestSnapshot, name string) bool {
 }
 
 func TestAPIFieldCoverageIssues(t *testing.T) {
-	members := []apimeta.CatalogMember{{Name: "A"}, {Name: "B"}}
+	members := []apimeta.Member{{Name: "A"}, {Name: "B"}}
 	tests := []struct {
 		name       string
 		fields     []apicli.FieldSpec
@@ -218,7 +218,7 @@ func TestAPIFieldExclusionCommandIssues(t *testing.T) {
 	}
 }
 
-func apiFieldCoverageIssues(fields []apicli.FieldSpec, members []apimeta.CatalogMember, exclusions map[string]string) []string {
+func apiFieldCoverageIssues(fields []apicli.FieldSpec, members []apimeta.Member, exclusions map[string]string) []string {
 	membersByName := make(map[string]bool, len(members))
 	for _, member := range members {
 		membersByName[member.Name] = true
@@ -270,13 +270,17 @@ func apiFieldExclusionCommandIssues(seenAPICommands map[string]bool, exclusions 
 }
 
 func TestSchema_RegistryInvariants(t *testing.T) {
+	testchannel.Both(t, testSchemaRegistryInvariants)
+}
+
+func testSchemaRegistryInvariants(t *testing.T) {
 	registry, err := commands.Registry()
 	if err != nil {
 		t.Fatalf("build command registry: %v", err)
 	}
-	descriptors := registry.Descriptors()
+	descriptors := registry.Defs()
 
-	r := run(t, "schema", "-o", "json")
+	r := execAgr(t, append(credentialFreeEnv(t.TempDir()), testchannel.Env()), "schema", "-o", "json")
 	if r.exitCode != 0 {
 		t.Fatalf("exit code = %d\nstderr: %s\nstdout: %s", r.exitCode, r.stderr, r.stdout)
 	}
@@ -306,10 +310,7 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 		command.SourceWorkflow: {},
 		command.SourceMixedAPI: {},
 	}
-	apiCatalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatalf("load API metadata: %v", err)
-	}
+	apiCatalog := apimeta.Get()
 
 	var updateEffectCount, updateNameCount, workflowCount int
 	var apiDescriptorCount, descriptorFlagCount, jsonFlagCount, requestPropertyCount, wrapperAPICommandCount int
@@ -333,8 +334,8 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 				if descriptor.Source != command.SourceWorkflow {
 					t.Errorf("workflow API contract %q belongs to source %q, want %q", descriptor.Spec.ID, descriptor.Source, command.SourceWorkflow)
 				}
-				if api.API.Action != expectedAction {
-					t.Errorf("API-backed workflow %q: action = %q, want %q", descriptor.Spec.ID, api.API.Action, expectedAction)
+				if api.Action != expectedAction {
+					t.Errorf("API-backed workflow %q: action = %q, want %q", descriptor.Spec.ID, api.Action, expectedAction)
 				}
 			}
 			checkAPIFieldCoverageInvariants(t, descriptor, api, apiCatalog)
@@ -443,27 +444,16 @@ func TestSchema_RegistryInvariants(t *testing.T) {
 	}
 }
 
-func apiDescriptorFrom(t *testing.T, descriptor command.Descriptor) (apicli.APIDescriptor, bool) {
+func apiDescriptorFrom(t *testing.T, descriptor command.Def) (command.APIBinding, bool) {
 	t.Helper()
 
-	switch api := descriptor.API.(type) {
-	case apicli.APIDescriptor:
-		return api, true
-	case *apicli.APIDescriptor:
-		if api == nil {
-			t.Errorf("descriptor %q: API metadata is a nil *apicli.APIDescriptor", descriptor.Spec.ID)
-			return apicli.APIDescriptor{}, false
-		}
-		return *api, true
-	default:
-		if descriptor.API != nil {
-			t.Errorf("descriptor %q: unsupported API metadata type %T", descriptor.Spec.ID, descriptor.API)
-		}
-		return apicli.APIDescriptor{}, false
+	if descriptor.API == nil {
+		return command.APIBinding{}, false
 	}
+	return *descriptor.API, true
 }
 
-func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Descriptor, schema schemaCommandSnapshot, api apicli.APIDescriptor, hasAPI bool) (int, int) {
+func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Def, schema schemaCommandSnapshot, api command.APIBinding, hasAPI bool) (int, int) {
 	t.Helper()
 
 	flagsByName := make(map[string]schemaFlagSnapshot, len(schema.Flags))
@@ -519,50 +509,48 @@ func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Descriptor, 
 	return checkedCount, jsonFlagCount
 }
 
-func checkAPIFieldCoverageInvariants(t *testing.T, descriptor command.Descriptor, api apicli.APIDescriptor, catalog *apimeta.Catalog) {
+func checkAPIFieldCoverageInvariants(t *testing.T, descriptor command.Def, api command.APIBinding, catalog *apimeta.Catalog) {
 	t.Helper()
 
-	action, ok := catalog.Action(api.API.Action)
+	action, ok := catalog.Action(api.Action)
 	if !ok {
-		t.Errorf("descriptor %q: API action %q not found in metadata", descriptor.Spec.ID, api.API.Action)
+		t.Errorf("descriptor %q: API action %q not found in metadata", descriptor.Spec.ID, api.Action)
 		return
 	}
-	if api.API.RequestType != action.Request {
-		t.Errorf("descriptor %q: RequestType = %q, want %q from API action %q", descriptor.Spec.ID, api.API.RequestType, action.Request, api.API.Action)
+	if api.RequestType != action.Request {
+		t.Errorf("descriptor %q: RequestType = %q, want %q from API action %q", descriptor.Spec.ID, api.RequestType, action.Request, api.Action)
 	}
-	if api.API.ResponseType != action.Response {
-		t.Errorf("descriptor %q: ResponseType = %q, want %q from API action %q", descriptor.Spec.ID, api.API.ResponseType, action.Response, api.API.Action)
+	if api.ResponseType != action.Response {
+		t.Errorf("descriptor %q: ResponseType = %q, want %q from API action %q", descriptor.Spec.ID, api.ResponseType, action.Response, api.Action)
 	}
 
-	requestObject, ok := catalog.Object(action.Request)
-	if !ok {
+	requestObject := slices.Collect(catalog.Members(action.Request))
+	if !catalog.HasObject(action.Request) {
 		t.Errorf("descriptor %q: API request type %q not found in metadata", descriptor.Spec.ID, action.Request)
 		return
 	}
 	exclusions := map[string]string{}
 	maps.Copy(exclusions, apiDescriptorFieldExclusions[descriptor.Spec.ID])
-	if mapping, ok := catalog.Mapping.Action(api.API.Action); ok {
-		for name, field := range mapping.Fields {
-			if field.Excluded {
-				exclusions[name] = "mapping.excluded suppresses the flag"
-			}
+	if binding, ok := catalog.Binding(action.Command); ok {
+		for _, name := range binding.Excluded {
+			exclusions[name] = "mapping.excluded suppresses the flag"
 		}
 	}
-	for _, issue := range apiFieldCoverageIssues(api.Fields, requestObject.Members, exclusions) {
-		t.Errorf("descriptor %q action %q: %s", descriptor.Spec.ID, api.API.Action, issue)
+	for _, issue := range apiFieldCoverageIssues(api.Fields, requestObject, exclusions) {
+		t.Errorf("descriptor %q action %q: %s", descriptor.Spec.ID, api.Action, issue)
 	}
 }
 
-func checkAPISchemaInvariants(t *testing.T, descriptor command.Descriptor, api apicli.APIDescriptor, schema schemaCommandSnapshot, catalog *apimeta.Catalog) int {
+func checkAPISchemaInvariants(t *testing.T, descriptor command.Def, api command.APIBinding, schema schemaCommandSnapshot, catalog *apimeta.Catalog) int {
 	t.Helper()
 
-	requestObject, ok := catalog.Object(api.API.RequestType)
-	if !ok {
-		t.Errorf("descriptor %q: API request type %q not found in metadata", descriptor.Spec.ID, api.API.RequestType)
+	requestObject := slices.Collect(catalog.Members(api.RequestType))
+	if !catalog.HasObject(api.RequestType) {
+		t.Errorf("descriptor %q: API request type %q not found in metadata", descriptor.Spec.ID, api.RequestType)
 		return 0
 	}
-	membersByName := make(map[string]apimeta.CatalogMember, len(requestObject.Members))
-	for _, member := range requestObject.Members {
+	membersByName := make(map[string]apimeta.Member, len(requestObject))
+	for _, member := range requestObject {
 		membersByName[member.Name] = member
 	}
 
@@ -602,7 +590,7 @@ func checkAPISchemaInvariants(t *testing.T, descriptor command.Descriptor, api a
 		}
 	}
 	if !api.DisableRequestFlag {
-		for _, member := range requestObject.Members {
+		for _, member := range requestObject {
 			if schema.RequestSchema == nil {
 				t.Errorf("schema %q: missing raw request schema", descriptor.Spec.ID)
 				break

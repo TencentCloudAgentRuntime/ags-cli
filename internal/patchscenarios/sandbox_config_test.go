@@ -62,7 +62,7 @@ func sandboxEnv(t *testing.T, serverURL string) []string {
 		"TENCENTCLOUD_SECRET_ID=fake",
 		"TENCENTCLOUD_SECRET_KEY=fake",
 		"TENCENTCLOUD_TOKEN=fake-session",
-		"AGR_REGION=ap-guangzhou",
+		"AGR_UNSTABLE_PREVIEW=1", "AGR_REGION=ap-guangzhou",
 		"AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(serverURL, "https://"),
 		// The fixture certificate is in no trust store, so it is accepted only
 		// through the loopback override the raw pass-through honours. Installing
@@ -85,7 +85,7 @@ func sandboxBuildCandidate(t *testing.T) string {
 	t.Helper()
 	root := filepath.Clean("../..")
 	binary := filepath.Join(t.TempDir(), "agr-preview")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags=preview", "-o", binary, "./cmd/agr")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./cmd/agr")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -103,13 +103,14 @@ type sandboxFixtureInstance struct {
 }
 
 type sandboxFixture struct {
-	t         *testing.T
-	mu        sync.Mutex
-	fault     string
-	calls     int
-	sequence  int
-	tools     map[string]map[string]any
-	instances map[string]*sandboxFixtureInstance
+	t                 *testing.T
+	mu                sync.Mutex
+	fault             string
+	calls             int
+	keepaliveTimeouts []string
+	sequence          int
+	tools             map[string]map[string]any
+	instances         map[string]*sandboxFixtureInstance
 	// deferred holds the configuration members of a tool the service has not
 	// published yet; pending counts the observations left before publication.
 	deferred map[string]map[string]any
@@ -455,6 +456,7 @@ func (f *sandboxFixture) validatedKeepalive(value any, present bool) (map[string
 		if !ok {
 			return invalid("KeepaliveTimeout must be a string with a unit")
 		}
+		f.keepaliveTimeouts = append(f.keepaliveTimeouts, text)
 		match := sandboxTimeoutPattern.FindStringSubmatch(text)
 		if match == nil {
 			return invalid("KeepaliveTimeout must be an integer with a unit")
@@ -470,8 +472,8 @@ func (f *sandboxFixture) validatedKeepalive(value any, present bool) (map[string
 		case "h":
 			seconds *= 3600
 		}
-		if seconds < 300 || seconds > 1800 {
-			return invalid("KeepaliveTimeout must be between 300s and 1800s")
+		if seconds < 120 || seconds > 1800 {
+			return invalid("KeepaliveTimeout must be between 120s and 1800s")
 		}
 		if f.fault == "normalize-timeout" {
 			text = strconv.Itoa(seconds)
@@ -727,6 +729,11 @@ func TestSandboxKeepaliveCandidate(t *testing.T) {
 			// creates the full set. Every other run must still leave nothing
 			// running and no tool behind.
 			if fault == "" {
+				for _, timeout := range []string{"119s", "120s", "2m", "299s", "1800s", "1801s"} {
+					if !slices.Contains(fixture.keepaliveTimeouts, timeout) {
+						t.Errorf("candidate did not send KeepaliveTimeout %q", timeout)
+					}
+				}
 				if len(fixture.instances) != 7 {
 					t.Fatalf("fixture instances=%d, want the 7 created by the scenario", len(fixture.instances))
 				}
@@ -1311,11 +1318,9 @@ func TestSandboxFixtureNeedsNoPlatformTrustStore(t *testing.T) {
 }
 
 // TestSandboxCleanupNeedsNoTypedChannel pins the cleanup commands to the raw
-// pass-through. The typed SDK client verifies TLS against the platform trust
-// store, which a fixture certificate cannot join on macOS, so a cleanup that
-// ran `tool delete` or `instance delete` would fail on one platform only. Both
-// deletions still happen server-side and are confirmed by an independent list
-// query; the typed delete commands are covered by the live suites.
+// pass-through for compatibility with older candidates whose typed clients
+// cannot use the loopback certificate override on macOS. Independent list
+// queries confirm both deletions.
 func TestSandboxCleanupNeedsNoTypedChannel(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "calls.log")
 	binary := filepath.Join(t.TempDir(), "fake-agr")

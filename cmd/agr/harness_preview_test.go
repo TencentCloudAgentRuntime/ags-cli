@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -10,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 // harnessFake is a stateful control plane for the Harness and ModelProvider
@@ -243,6 +243,7 @@ func failureCode(r harnessRun) string {
 }
 
 func TestHarnessCreateWaitsForRevisionOne(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -263,6 +264,7 @@ func TestHarnessCreateWaitsForRevisionOne(t *testing.T) {
 }
 
 func TestHarnessCreateValidationFailsBeforeAnyWrite(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -303,6 +305,7 @@ func TestHarnessCreateValidationFailsBeforeAnyWrite(t *testing.T) {
 }
 
 func TestHarnessCreateDryRunSendsNothing(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -316,6 +319,7 @@ func TestHarnessCreateDryRunSendsNothing(t *testing.T) {
 }
 
 func TestHarnessPublishSemantics(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	t.Run("already published is a no-op", func(t *testing.T) {
 		fake := newHarnessFake(t)
 		fake.seedHarness("PUBLISHED")
@@ -401,6 +405,7 @@ func TestHarnessPublishSemantics(t *testing.T) {
 }
 
 func TestHarnessDelete(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	t.Run("non-interactive delete requires --yes", func(t *testing.T) {
 		fake := newHarnessFake(t)
 		fake.seedHarness("PUBLISHED")
@@ -445,6 +450,7 @@ func TestHarnessDelete(t *testing.T) {
 }
 
 func TestHarnessUpdateStatusAndDiff(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	fake.seedHarness("PUBLISHED")
 	server := httptest.NewTLSServer(fake)
@@ -483,6 +489,7 @@ func TestHarnessUpdateStatusAndDiff(t *testing.T) {
 }
 
 func TestModelProviderShortcuts(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -530,6 +537,7 @@ func marketPlugin() map[string]any {
 }
 
 func TestHarnessToolMarket(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	fake.seedHarness("PUBLISHED")
 	server := httptest.NewTLSServer(fake)
@@ -570,6 +578,7 @@ func TestHarnessToolMarket(t *testing.T) {
 }
 
 func TestHarnessCreateWithMCPShortcuts(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -591,6 +600,7 @@ func TestHarnessCreateWithMCPShortcuts(t *testing.T) {
 }
 
 func TestHarnessProxyJSONContract(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()

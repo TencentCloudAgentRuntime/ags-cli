@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/itchyny/gojq"
 )
@@ -13,6 +16,8 @@ import (
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
+	env.markPreview()
+	CheckFailure(env.Command, env.Failure)
 	encoder := json.NewEncoder(w)
 
 	if jqExpr == "" {
@@ -34,11 +39,13 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 	}
 
 	var input any
-	if err := json.Unmarshal(data, &input); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&input); err != nil {
 		return fmt.Errorf("failed to parse JSON for --jq: %w", err)
 	}
 
-	iter := query.Run(input)
+	iter := query.Run(normalizeJQNumbers(input))
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 
@@ -67,6 +74,30 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 // RenderEnvelopeToStdout is a convenience for error paths (e.g. root.go)
 // that need to write a failed envelope without going through Wrap.
 func RenderEnvelopeToStdout(env *Envelope) error {
-	encoder := json.NewEncoder(os.Stdout)
-	return encoder.Encode(env)
+	return RenderEnvelope(os.Stdout, env, "")
+}
+
+// Normalize the decoded tree in place. Keep integers exact even on 32-bit hosts.
+func normalizeJQNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if strings.ContainsAny(v.String(), ".eE") {
+			f, _ := v.Float64()
+			return f
+		}
+		if i, err := strconv.Atoi(v.String()); err == nil {
+			return i
+		}
+		n, _ := new(big.Int).SetString(v.String(), 10)
+		return n
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeJQNumbers(item)
+		}
+	case map[string]any:
+		for k, item := range v {
+			v[k] = normalizeJQNumbers(item)
+		}
+	}
+	return value
 }

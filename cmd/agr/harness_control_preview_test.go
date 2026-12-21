@@ -1,5 +1,3 @@
-//go:build preview
-
 package main
 
 import (
@@ -7,9 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
 func TestHarnessCreateRejectsMalformedInitialization(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	fake := newHarnessFake(t)
 	server := httptest.NewTLSServer(fake)
 	defer server.Close()
@@ -48,6 +49,7 @@ func TestHarnessCreateRejectsMalformedInitialization(t *testing.T) {
 }
 
 func TestHarnessStatusRecommendsProgressOfExistingAction(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
 	for _, tc := range []struct {
 		name, state, next string
 		revisions         []string

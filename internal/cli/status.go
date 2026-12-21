@@ -14,7 +14,7 @@ import (
 func init() {
 	statusCmd.RunE = Wrap("status", statusFn)
 	rootCmd.AddCommand(statusCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "status",
 			Path:         []string{"status"},

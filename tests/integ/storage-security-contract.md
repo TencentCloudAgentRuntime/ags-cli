@@ -47,9 +47,10 @@ runs in both channels after promotion. Invalid nested values must fail locally
 without an API call; affected help/schema must retain their existing flag types
 and describe the new nested fields.
 
-Run both normal and `-tags preview` full suites, `apipatch check-all`,
+Run the full suite once. Then run `apipatch check-all`,
 `apipatch rebase --upstream <downloaded-api.json>`, `apipatch coverage` and
-`cobragen check`. Check the affected help/schema in both channel binaries.
+`cobragen check`. Unset `AGR_UNSTABLE_PREVIEW` and check the affected help and schema
+again with `AGR_UNSTABLE_PREVIEW=1` on the same binary.
 
 Dated results and exact source/candidate identities are recorded in the
 [PR #157 verification report](https://github.com/TencentCloudAgentRuntime/ags-cli/pull/157#user-content-verification-report).
@@ -58,9 +59,9 @@ behavior and mounted data are not established by the loopback fixture.
 
 ## Real-service acceptance after promotion
 
-Build the stable and preview candidates from the exact committed source being
+Build one candidate from the exact committed source being
 reviewed, with an isolated CLI home and explicitly supplied cloud credentials.
-Record the source commit/tree, both binary SHA-256 values, region/environment
+Record the source commit/tree, binary SHA-256, runtime mode, region/environment
 alias, executed assertions, timestamps and confirmed cleanup. Keep credentials,
 private fixture identifiers and raw responses out of the public report.
 
@@ -76,20 +77,20 @@ For a private NFS endpoint, supply its reachable test network as a JSON object i
 
 ```bash
 # Credentials and fixture variables come from the reviewed test environment.
-AGR_REGION=<region> \
-AGR_VOLUME_MOUNT_E2E_BINARY=/absolute/path/to/agr-preview \
-go test -tags preview ./internal/patchscenarios -run '^TestVolumeMountLive$' -count=1 -v -timeout=30m
+AGR_REGION="<region>" \
+AGR_UNSTABLE_PREVIEW=1 AGR_VOLUME_MOUNT_E2E_BINARY=/absolute/path/to/agr \
+go test ./internal/patchscenarios -run '^TestVolumeMountLive$' -count=1 -v -timeout=30m
 ```
 
 This explicit entry point runs all 12 required mount assertions: Volume
 name/ID and template readback, real data read/write, read-only enforcement,
 template reuse/isolation, fork, invalid references, Delete/Retain reclaim
-policies and cleanup. It uses the preview candidate because fixture management
-commands remain preview-only. For stable acceptance, prepare references with the
-preview candidate and separately exercise stable tool create/fork and instance
-create/readback/exec against those references; record each candidate's results.
+policies and cleanup. Fixture management requires preview mode.
+For stable acceptance, prepare references with `AGR_UNSTABLE_PREVIEW=1`, then use
+`AGR_UNSTABLE_PREVIEW=0` for tool create/fork and instance create/readback/exec
+against those references. Record each mode's results.
 
-In both candidates, verify `SecurityContext` through tool create/update/readback,
+In both modes, verify `SecurityContext` through tool create/update/readback,
 fork inheritance/override and instance configuration, then inspect the running
 container's capabilities to establish the runtime effect of explicit
 `Privileged:false` and Add/Drop settings. Check debug inheritance/override through

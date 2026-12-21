@@ -3,6 +3,9 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -83,3 +86,18 @@ var _ = Describe("Envelope", func() {
 		})
 	})
 })
+
+func TestPreviewPartialEnvelope(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	env := NewPartialEnvelope("test", nil, []string{"existing"}, "cloud", 1)
+	for range 2 {
+		var buf bytes.Buffer
+		if err := RenderEnvelope(&buf, env, ".Warnings"); err != nil {
+			t.Fatal(err)
+		}
+		var warnings []string
+		if err := json.Unmarshal(buf.Bytes(), &warnings); err != nil || len(warnings) != 2 || warnings[0] != "existing" || warnings[1] != PreviewNotice {
+			t.Fatalf("unexpected warnings: %s", buf.String())
+		}
+	}
+}

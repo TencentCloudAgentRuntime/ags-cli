@@ -18,17 +18,14 @@ import (
 // A normal create/list/get workflow must remain discoverable through resource
 // commands. A reasoned raw-only mapping alone does not satisfy this contract.
 func TestPrecacheWorkflowHasResourceCommands(t *testing.T) {
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := apimeta.Get()
 	for action, id := range map[string]string{
 		"CreatePreCacheImageTask":   "pre-cache-image-task.create",
 		"DescribePreCacheImageList": "pre-cache-image-task.list",
 		"DescribePreCacheImageTask": "pre-cache-image-task.get",
 	} {
-		mapped := catalog.Mapping.Actions[action]
-		if mapped == nil || mapped.Status != "mapped" || mapped.Command != id {
+		mapped, found := catalog.Action(action)
+		if !found || mapped.Status != "mapped" || mapped.Command != id {
 			t.Fatalf("workflow action %s must expose %s, got %+v", action, id, mapped)
 		}
 		cmd, ok := findCobraCommand(contractRoot(), id)

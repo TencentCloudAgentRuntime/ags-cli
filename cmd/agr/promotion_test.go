@@ -19,6 +19,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 // Exercise the real CLI, signed transport and JSON envelope. Canonical fields
@@ -159,7 +160,11 @@ func TestPrecachePromotedContract(t *testing.T) {
 // Deleting a generated field/schema property or adding a canonical member must
 // fail until the command, help and schema expose it consistently.
 func TestPromotedRequestCoverage(t *testing.T) {
-	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.BuildChannel)
+	testchannel.Isolated(t, testPromotedRequestCoverage)
+}
+
+func testPromotedRequestCoverage(t *testing.T) {
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +223,11 @@ func TestPromotedRequestCoverage(t *testing.T) {
 }
 
 func TestSessionSpaceNamespace(t *testing.T) {
-	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.BuildChannel)
+	testchannel.Isolated(t, testSessionSpaceNamespace)
+}
+
+func testSessionSpaceNamespace(t *testing.T) {
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,8 +298,12 @@ func TestSessionMissingSpaceHint(t *testing.T) {
 }
 
 func TestSessionHelpMatchesPublishedResponse(t *testing.T) {
+	testchannel.Isolated(t, testSessionHelpMatchesPublishedResponse)
+}
+
+func testSessionHelpMatchesPublishedResponse(t *testing.T) {
 	root := contractRoot()
-	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.BuildChannel)
+	contract, err := apimetapatch.LoadContract("../../api/ags/v20250920", apimeta.ActiveChannel())
 	if err != nil {
 		t.Fatal(err)
 	}

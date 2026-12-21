@@ -28,10 +28,6 @@ const (
 	// DefaultProgressDelay postpones the first progress line so fast waits
 	// finish without writing to stderr at all.
 	DefaultProgressDelay = 400 * time.Millisecond
-
-	// OptionsKey allows focused tests to replace the default timing through
-	// command.Deps.Values without exposing timing flags to CLI users.
-	OptionsKey = "resourcewait.options"
 )
 
 // Operation identifies the command whose outcome a waiter is evaluating.
@@ -77,30 +73,7 @@ type Policy struct {
 	FailureHint func(string) string
 }
 
-// Options controls one wait operation.
-type Options struct {
-	// InitialInterval is the first polling delay; backoff doubles it up to
-	// Interval. Zero selects DefaultInitialInterval in production defaults and
-	// Interval when only Interval is set.
-	InitialInterval time.Duration
-	Interval        time.Duration
-	Timeout         time.Duration
-	IsNotFound      func(error) bool
-	// JitterFraction is the maximum relative variation in each polling delay.
-	JitterFraction float64
-	// NewSpinner builds the progress spinner; nil keeps waiting silent.
-	NewSpinner func() *progress.Spinner
-}
-
-// InstanceGetter is the control-plane capability needed by Instance waiters.
-type InstanceGetter interface {
-	GetInstance(context.Context, string) (apivalue.Object, error)
-}
-
-// ToolGetter is the control-plane capability needed by Tool waiters.
-type ToolGetter interface {
-	GetTool(context.Context, string) (apivalue.Object, error)
-}
+type Options = command.WaitOptions
 
 // Flag returns the shared workflow flag used by supported commands.
 func Flag() command.FlagSpec {
@@ -145,7 +118,7 @@ func OptionsFromDeps(deps command.Deps) Options {
 		JitterFraction:  DefaultJitterFraction,
 		NewSpinner:      deps.Spinner,
 	}
-	if configured, ok := deps.Values[OptionsKey].(Options); ok {
+	if configured := deps.Wait; configured != nil {
 		if configured.NewSpinner != nil {
 			options.NewSpinner = configured.NewSpinner
 		}

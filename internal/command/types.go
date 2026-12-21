@@ -5,42 +5,24 @@ package command
 import (
 	"context"
 	"io"
+	"strings"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
-// Module is the concrete command unit registered by generated and hand-written
-// command packages. Descriptor is metadata-only and can be inspected without
-// credentials or config; Build receives runtime dependencies only when Cobra
-// executes the command.
-type Module struct {
-	Descriptor Descriptor
-	Build      func(Deps) (Runtime, error)
-}
-
-// Descriptor is safe to read without config, credentials, SDK clients, or
-// dataplane clients. API holds descriptor data owned by packages such as apicli.
-type Descriptor struct {
-	// Spec describes the final public command surface after any hand-written
-	// workflow overrides have been applied.
-	Spec Spec
-	// Generated is an optional metadata snapshot for mixed modules. It records
-	// the generated API command before hand-written workflow code adjusts the
-	// final Spec.
-	Generated *Descriptor
-	// Groups contains metadata for each intermediate command path required to
-	// attach Spec.Path into the Cobra tree.
+// Def describes one command. Cobra and schema use the same public Spec.
+// Only execution calls Build. API is the original binding for API-backed commands.
+type Def struct {
+	Spec   Spec
 	Groups []GroupSpec
-	// API carries generator-owned metadata such as apicli.APIDescriptor. The
-	// core command package keeps it opaque to avoid importing generator layers.
-	API any
-	// Source identifies the module family ("apicli", "workflow", "mixed-api")
-	// for diagnostics and schema output.
+	API    *APIBinding
 	Source string
+	Build  func(Deps) (Runtime, error)
 }
 
 // Spec describes the public Cobra surface for one leaf command.
@@ -94,30 +76,10 @@ type Spec struct {
 	RequestPropertyEnums map[string][]string
 }
 
-// GroupSpec describes an intermediate command group in the command tree.
-type GroupSpec struct {
-	Path     []string
-	Use      string
-	Short    string
-	Long     string
-	Aliases  []string
-	Examples []string
-}
-
-// ArgSpec describes one positional argument accepted by a command.
-type ArgSpec struct {
-	Name        string
-	Description string
-	Required    bool
-	Repeatable  bool
-	// AfterDash marks a positional forwarded after "--". Cobra's positional
-	// validator only sees pre-dash slots; the command handler validates the
-	// forwarded tail itself and reports a separator-specific failure code.
-	AfterDash bool
-}
-
-// FlagType identifies the supported flag value kinds for generated wiring.
-type FlagType string
+// These value types are shared with the static API bindings.
+type GroupSpec = apimeta.GroupSpec
+type ArgSpec = apimeta.ArgSpec
+type FlagType = apimeta.FlagType
 
 const (
 	// FlagString represents a single string flag.
@@ -273,25 +235,6 @@ type Runtime struct {
 	Renderer Renderer
 }
 
-// Deps is the runtime injection point. ControlPlane and DataPlane are explicit
-// dependency slots; command modules decide which small interfaces they require.
-type Deps struct {
-	Config *config.Config
-	IO     *iostreams.IOStreams
-	// ControlPlane is intentionally untyped; command modules assert the small
-	// interface they need so tests can inject focused fakes.
-	ControlPlane any
-	// DataPlane is the equivalent dependency slot for tunnels, adb, proxy, file
-	// transfer, and remote execution workflows.
-	DataPlane  any
-	Stdin      io.Reader
-	Now        func() time.Time
-	NewSpinner func() *progress.Spinner
-	// Values is a small escape hatch for feature-specific dependencies that do
-	// not justify a shared field on Deps.
-	Values map[string]any
-}
-
 // Spinner returns a spinner from the runtime factory, or a no-op spinner.
 func (d Deps) Spinner() *progress.Spinner {
 	if d.NewSpinner != nil {
@@ -317,4 +260,10 @@ func (d Deps) WithDefaults() Deps {
 		d.Now = time.Now
 	}
 	return d
+}
+
+// HasRequest reports whether the caller supplied a non-empty raw request.
+func (r Request) HasRequest() bool {
+	flag := r.Flags["request"]
+	return flag.Changed && strings.TrimSpace(flag.String) != ""
 }

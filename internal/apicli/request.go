@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // ParserDispatcher resolves and invokes field parsers by parser ID. Tests use
@@ -73,13 +73,13 @@ func (JSONRequestSource) Read(req command.Request) (map[string]any, bool, error)
 // It supports two mutually exclusive modes: raw --request JSON with positional
 // resource IDs merged in, or field-by-field assembly through FieldSpec parsers.
 type RequestBuilder struct {
-	desc       APIDescriptor
+	desc       command.APIBinding
 	parsers    ParserDispatcher
 	rawRequest RequestSource
 }
 
 // NewRequestBuilder creates a builder for one generated API descriptor.
-func NewRequestBuilder(desc APIDescriptor) *RequestBuilder {
+func NewRequestBuilder(desc command.APIBinding) *RequestBuilder {
 	return &RequestBuilder{
 		desc:       desc,
 		parsers:    DefaultParserDispatcher{},
@@ -139,7 +139,7 @@ func (b *RequestBuilder) Build(req command.Request) (map[string]any, error) {
 		}
 		value, ok, err := b.parsers.Parse(parserID, parsers.FieldContext{
 			Command: b.desc.Spec.ID,
-			Action:  b.desc.API.Action,
+			Action:  b.desc.Action,
 			Field:   field.Name,
 			Stdin:   req.Stdin,
 		}, inputs)

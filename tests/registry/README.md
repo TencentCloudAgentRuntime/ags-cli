@@ -1,8 +1,8 @@
 # Registry verification
 
-`go test ./tests/registry` builds stable and preview binaries, checks every
-Registry request member against its flag and schema, and exercises serialization
-through a signed local HTTPS server. It is not cloud-service evidence.
+`go test ./tests/registry` builds one binary and tests both modes. It checks
+every Registry request member against its flag and schema and exercises
+serialization through a signed local HTTPS server. It is not cloud-service evidence.
 
 ## Authorized live tests
 
@@ -11,8 +11,8 @@ explicitly authorized account and region. They use an isolated CLI home and
 confirm deletion with a fresh cleanup context; do not point them at production
 resources.
 
-Build the stable candidate with `go build -o /tmp/agr-registry ./cmd/agr`.
-To verify the preview channel, add `-tags=preview` to the same build command.
+Build the candidate with `go build -o /tmp/agr-registry ./cmd/agr`.
+To verify preview mode, set `AGR_UNSTABLE_PREVIEW=1` when running the test below.
 Set `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, optional
 `TENCENTCLOUD_TOKEN`, and `AGR_REGION` using your credential provider. Then run:
 

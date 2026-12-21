@@ -30,19 +30,21 @@ var keepaliveMembers = []member{
 const logFormatName = "LogConfiguration.ContentFormat"
 
 // Details returns the keepalive configuration rows that the response actually
-// carried. tool adds the Tool log content format. Non-preview builds expose no
-// keepalive view, so stable text output stays unchanged.
+// carried. tool adds the Tool log content format. Only fields present in the active contract are shown.
 func Details(object apivalue.Object, tool bool) []Field {
-	if apimeta.BuildChannel != apimeta.Preview || object == nil {
+	if object == nil {
 		return nil
 	}
 	var fields []Field
 	for _, item := range keepaliveMembers {
+		if !supported(item.name, tool) {
+			continue
+		}
 		if value, ok := memberValue(object, item.name); ok && value != "" {
 			fields = append(fields, Field{Name: item.name, Value: value})
 		}
 	}
-	if tool {
+	if tool && apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		if value, ok := logFormatValue(object); ok && value != "" {
 			fields = append(fields, Field{Name: logFormatName, Value: value})
 		}
@@ -52,14 +54,14 @@ func Details(object apivalue.Object, tool bool) []Field {
 
 // Headers returns the text columns that preview table output appends.
 func Headers(tool bool) []string {
-	if apimeta.BuildChannel != apimeta.Preview {
-		return nil
-	}
-	headers := make([]string, 0, len(keepaliveMembers)+1)
+	var headers []string
 	for _, item := range keepaliveMembers {
+		if !supported(item.name, tool) {
+			continue
+		}
 		headers = append(headers, item.header)
 	}
-	if tool {
+	if tool && apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		headers = append(headers, "LOG FORMAT")
 	}
 	return headers
@@ -69,18 +71,18 @@ func Headers(tool bool) []string {
 // response omitted renders as "-"; an explicit false or an empty value is kept
 // as returned.
 func Values(object apivalue.Object, tool bool) []string {
-	if apimeta.BuildChannel != apimeta.Preview {
-		return nil
-	}
-	values := make([]string, 0, len(keepaliveMembers)+1)
+	var values []string
 	for _, item := range keepaliveMembers {
+		if !supported(item.name, tool) {
+			continue
+		}
 		value, ok := memberValue(object, item.name)
 		if !ok {
 			value = "-"
 		}
 		values = append(values, value)
 	}
-	if tool {
+	if tool && apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		value, ok := logFormatValue(object)
 		if !ok {
 			value = "-"
@@ -119,4 +121,16 @@ func logFormatValue(object apivalue.Object) (string, bool) {
 		return "", false
 	}
 	return logConfiguration.Display("ContentFormat"), true
+}
+
+func supported(name string, tool bool) bool {
+	request := "StartSandboxInstanceRequest"
+	if tool {
+		request = "CreateSandboxToolRequest"
+	}
+	cat := apimeta.Get()
+	if name == "AutoPause" || name == "AutoResume" {
+		return cat.HasMember(request, name)
+	}
+	return cat.HasMember(request, "KeepaliveConfiguration") && cat.HasMember("KeepaliveConfiguration", name)
 }

@@ -1,6 +1,6 @@
 package apimeta
 
-// Channel identifies a complete metadata projection, not a runtime feature flag.
+// Channel identifies a complete metadata projection.
 type Channel string
 
 const (

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,12 +30,9 @@ const operationalEventItem = `{"EventId":"event-one","Source":"Sandbox","ObjectT
 // Keep this task-level guard even if the Action has a reasoned raw-only route:
 // raw availability alone cannot satisfy the operational query workflow.
 func TestOperationalEventWorkflowHasResourceCommand(t *testing.T) {
-	catalog, err := apimeta.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mapped := catalog.Mapping.Actions["DescribeEventCenterEvents"]
-	if mapped == nil || mapped.Status != "mapped" || mapped.Command != "event.list" || mapped.Request != "DescribeEventCenterEventsRequest" || mapped.Response != "DescribeEventCenterEventsResponse" {
+	catalog := apimeta.Get()
+	mapped, found := catalog.Action("DescribeEventCenterEvents")
+	if !found || mapped.Status != "mapped" || mapped.Command != "event.list" || mapped.Request != "DescribeEventCenterEventsRequest" || mapped.Response != "DescribeEventCenterEventsResponse" {
 		t.Fatalf("operational event workflow must expose event.list: %+v", mapped)
 	}
 	root := contractRoot()
@@ -51,11 +49,11 @@ func TestOperationalEventWorkflowHasResourceCommand(t *testing.T) {
 	if !schema.RequiresAuth || !schema.SupportsRequest || !schema.SupportsJSON {
 		t.Fatalf("query schema capabilities: %+v", schema)
 	}
-	request, ok := catalog.Object(mapped.Request)
-	if !ok || len(schema.RequestSchema) != len(request.Members) {
+	request := slices.Collect(catalog.Members(mapped.Request))
+	if len(request) == 0 || len(schema.RequestSchema) != len(request) {
 		t.Fatal("query schema does not cover all API members")
 	}
-	for _, member := range request.Members {
+	for _, member := range request {
 		flag := apimeta.KebabCase(member.Name)
 		property, ok := schema.RequestSchema[member.Name]
 		if !ok || property.CliFlag == nil || *property.CliFlag != flag {

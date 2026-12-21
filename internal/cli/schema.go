@@ -5,11 +5,13 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/cli/request"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -19,9 +21,10 @@ import (
 const clientTokenProperty = "ClientToken"
 
 func init() {
+	rootCatalog.root = rootCmd
 	schemaCmd.RunE = Wrap("schema", schemaFn)
 	rootCmd.AddCommand(schemaCmd)
-	registerBuiltinSchemaDescriptor(command.Descriptor{
+	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
 			ID:           "schema",
 			Path:         []string{"schema"},
@@ -126,19 +129,18 @@ With a command name (dot-separated), shows that command's schema.`,
 }
 
 func schemaFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
-	catalog := buildSchemaCatalog(cmd.Root())
-
 	if len(args) == 1 {
-		if schema, ok := catalog.Lookup(cmd.Root(), args[0]); ok {
+		if schema, ok := lookupSchema(cmd.Root(), args[0]); ok {
 			return OK(schema, func(w io.Writer) { renderSchemaText(w, schema) }), nil
 		}
 		return nil, fmt.Errorf("unknown command: %s", args[0])
 	}
 
+	catalog := buildSchemaCatalog(cmd.Root())
 	data := map[string]any{
 		"Commands": catalog.Ordered, "ExitCodes": exitCodeTable(),
 		"GlobalFlags":   globalFlagSchemas(cmd.Root()),
-		"FailuresScope": "Commands[].Failures lists CLI-owned codes. The CLI classifies pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) at runtime. Run 'agr explain' for guidance by code prefix.",
+		"FailuresScope": "Commands[].Failures lists command-specific CLI-owned codes. Global runtime and startup/config codes (such as CANCELED, INTERNAL_ERROR, NETWORK_ERROR, TIMEOUT, and INVALID_CONFIG) and pass-through Tencent Cloud SDK codes (such as AuthFailure.*, ClientError.*, and ResourceNotFound.*) are not repeated on every command. Run 'agr explain <CODE> -o json' for affected commands and guidance.",
 		"FailureDetails": map[string]any{
 			"InstanceId": map[string]string{"Type": "string", "Description": "Sandbox instance involved in a failed remote connection or invocation."},
 			"Operation":  map[string]string{"Type": "string", "Description": "Observed operation or API action, without command arguments or payloads."},
@@ -247,25 +249,40 @@ func renderSchemaText(w io.Writer, s CommandSchema) {
 }
 
 type schemaCatalog struct {
-	Ordered []CommandSchema
-	byName  map[string]CommandSchema
+	Ordered                  []CommandSchema
+	byName                   map[string]CommandSchema
+	byFailure                map[string][]string
+	allCommands, withoutJSON []string
 }
 
-// Lookup resolves a command schema by canonical command ID or visible command
-// path, recording ResolvedFrom when the input was an alias.
-func (c schemaCatalog) Lookup(root *cobra.Command, name string) (CommandSchema, bool) {
-	if schema, ok := c.byName[name]; ok {
-		return schema, true
+// Cobra removes and reattaches help on every InitDefaultHelpCmd call.
+// Once the tree is assembled, simultaneous schema lookups must only read it.
+func ensureDefaultHelpCmd(root *cobra.Command) {
+	for _, child := range root.Commands() {
+		if child.Name() == "help" {
+			return
+		}
 	}
+	root.InitDefaultHelpCmd()
+}
+
+// lookupSchema resolves aliases against the lightweight tree without building
+// the catalog or loading any command's Cobra flags.
+func lookupSchema(root *cobra.Command, name string) (CommandSchema, bool) {
+	ensureDefaultHelpCmd(root)
 	cmd, ok := findPublicCommandByID(root, name)
+	if !ok && name == "help" {
+		cmd, _, _ = root.Find([]string{"help"})
+		ok = cmd != root
+	}
 	if !ok {
 		return CommandSchema{}, false
 	}
-	schema, ok := c.byName[canonicalCommandID(cmd)]
-	if ok && name != "" && name != schema.Name {
+	schema := schemaForCommand(cmd)
+	if name != schema.Name {
 		schema.ResolvedFrom = name
 	}
-	return schema, ok
+	return schema, true
 }
 
 func deriveCommandSchema(cmd *cobra.Command, commandID string) CommandSchema {
@@ -328,53 +345,38 @@ func containsString(items []string, target string) bool {
 
 func cliFlag(name string) *string { return &name }
 
-func getAllSchemas() []CommandSchema {
-	schemas := registeredSchemaSeeds()
-	schemas = append(schemas, builtinSchemaSeeds()...)
-	enrichAPISchemas(schemas)
-	for i := range schemas {
-		schemas[i] = finalizeSchema(schemas[i])
-	}
-	return schemas
+// Registration and tree assembly happen before execution. Cache only the
+// process root, keeping the catalog and its inverse index in one snapshot.
+var rootCatalog struct {
+	root *cobra.Command
+	sync.Mutex
+	snapshot *schemaCatalog
+}
+
+func invalidateSchemaCatalog() {
+	rootCatalog.Lock()
+	defer rootCatalog.Unlock()
+	rootCatalog.snapshot = nil
 }
 
 func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
-	root.InitDefaultHelpCmd()
-	schemas := getAllSchemas()
-	seededByName := map[string]CommandSchema{}
-	for _, schema := range schemas {
-		seededByName[schema.Name] = schema
+	if root != rootCatalog.root {
+		return newSchemaCatalog(root)
 	}
+	rootCatalog.Lock()
+	defer rootCatalog.Unlock()
+	if rootCatalog.snapshot == nil {
+		catalog := newSchemaCatalog(root)
+		rootCatalog.snapshot = &catalog
+	}
+	return *rootCatalog.snapshot
+}
 
+func newSchemaCatalog(root *cobra.Command) schemaCatalog {
+	ensureDefaultHelpCmd(root)
 	catalog := schemaCatalog{byName: map[string]CommandSchema{}}
-	seen := map[string]bool{}
 	addCommand := func(cmd *cobra.Command) {
-		commandID := canonicalCommandID(cmd)
-		if commandID == "" || seen[commandID] {
-			return
-		}
-		seen[commandID] = true
-
-		schema, ok := seededByName[commandID]
-		if !ok {
-			schema = deriveCommandSchema(cmd, commandID)
-		}
-		schema.Name = commandID
-		if cmd.Short != "" {
-			schema.Summary = cmd.Short
-		}
-		schema.Aliases = append([]string(nil), cmd.Aliases...)
-		if examples := exampleCommands(cmd.Example); len(examples) > 0 {
-			schema.Examples = examples
-		}
-		schema.Subcommands = publicSubcommandIDs(cmd)
-		if len(schema.Subcommands) > 0 {
-			schema.Kind = "group"
-			schema.Output = "CommandGroup"
-		} else if schema.Kind == "" {
-			schema.Kind = "command"
-		}
-		schema = finalizeSchema(schema)
+		schema := schemaForCommand(cmd)
 		catalog.Ordered = append(catalog.Ordered, schema)
 		catalog.byName[schema.Name] = schema
 	}
@@ -383,6 +385,31 @@ func buildSchemaCatalog(root *cobra.Command) schemaCatalog {
 		addCommand(helpCmd)
 	}
 
+	catalog.byFailure = make(map[string][]string)
+	for _, s := range catalog.Ordered {
+		if s.Kind == "command" {
+			catalog.allCommands = append(catalog.allCommands, s.Name)
+			if !s.SupportsJson {
+				catalog.withoutJSON = append(catalog.withoutJSON, s.Name)
+			}
+		}
+		for _, code := range s.Failures {
+			catalog.byFailure[code] = append(catalog.byFailure[code], s.Name)
+		}
+		// Compatibility attribution for explain only. These aliases must not
+		// become declarations for strict envelope checks.
+		if s.RequiresAuth {
+			catalog.byFailure["AUTH_FAILED"] = append(catalog.byFailure["AUTH_FAILED"], s.Name)
+		}
+		if slices.Contains(s.Failures, "MISSING_INSTANCE") {
+			catalog.byFailure["INSTANCE_NOT_FOUND"] = append(catalog.byFailure["INSTANCE_NOT_FOUND"], s.Name)
+		}
+	}
+	catalog.allCommands = uniqueSorted(catalog.allCommands)
+	catalog.withoutJSON = uniqueSorted(catalog.withoutJSON)
+	for code, names := range catalog.byFailure {
+		catalog.byFailure[code] = uniqueSorted(names)
+	}
 	return catalog
 }
 
@@ -473,54 +500,57 @@ func isPublicCommand(cmd *cobra.Command) bool {
 	return cmd != nil && cmd.IsAvailableCommand() && !cmd.Hidden
 }
 
-var (
-	registrySchemaSeedOrder  []string
-	registryAPIDescriptors   = map[string]apicli.APIDescriptor{}
-	registrySchemaSeedsByID  = map[string]CommandSchema{}
-	builtinSchemaDescriptors []command.Descriptor
-)
+var builtinSchemaDefs []command.Def
 
-func registerRegistrySchemaDescriptors(descriptors []command.Descriptor) {
-	registrySchemaSeedOrder = registrySchemaSeedOrder[:0]
-	registrySchemaSeedsByID = map[string]CommandSchema{}
-	registryAPIDescriptors = map[string]apicli.APIDescriptor{}
-	for _, desc := range descriptors {
-		if desc.Spec.Hidden {
-			continue
-		}
-		if api, ok := desc.API.(apicli.APIDescriptor); ok {
-			registryAPIDescriptors[desc.Spec.ID] = api
-		}
-		schema := schemaFromDescriptor(desc)
-		registrySchemaSeedOrder = append(registrySchemaSeedOrder, schema.Name)
-		registrySchemaSeedsByID[schema.Name] = schema
+func lookupDef(id string) (command.Def, bool) {
+	if def, ok := commandRegistry.Lookup(id); ok {
+		return def, !def.Spec.Hidden
 	}
+	for _, def := range builtinSchemaDefs {
+		if def.Spec.ID == id {
+			return def, true
+		}
+	}
+	return command.Def{}, false
 }
 
-func registeredSchemaSeeds() []CommandSchema {
-	out := make([]CommandSchema, 0, len(registrySchemaSeedOrder))
-	for _, id := range registrySchemaSeedOrder {
-		out = append(out, cloneCommandSchema(registrySchemaSeedsByID[id]))
+func schemaForCommand(cmd *cobra.Command) CommandSchema {
+	id := canonicalCommandID(cmd)
+	def, ok := lookupDef(id)
+	var schema CommandSchema
+	examples := cmd.Example
+	if ok {
+		schema = schemaFromDef(def)
+		if examples == "" && def.Source != command.SourceBuiltin {
+			_, examples = cmdtree.HelpText(def.Spec)
+		}
+	} else {
+		schema = deriveCommandSchema(cmd, id)
 	}
-	return out
+	if cmd.Short != "" {
+		schema.Summary = cmd.Short
+	}
+	schema.Aliases = slices.Clone(cmd.Aliases)
+	if rendered := exampleCommands(examples); len(rendered) > 0 {
+		schema.Examples = rendered
+	}
+	schema.Subcommands = publicSubcommandIDs(cmd)
+	if len(schema.Subcommands) > 0 {
+		schema.Kind = "group"
+		schema.Output = "CommandGroup"
+	}
+	return finalizeSchema(schema)
 }
 
-// registerBuiltinSchemaDescriptor registers schema metadata for a command that
+// registerBuiltinSchemaDef registers schema metadata for a command that
 // internal/cli builds by hand, so built-in commands and registry commands flow
-// through the same schemaFromDescriptor derivation.
-func registerBuiltinSchemaDescriptor(desc command.Descriptor) {
-	builtinSchemaDescriptors = append(builtinSchemaDescriptors, desc)
+// through the same schemaFromDef derivation.
+func registerBuiltinSchemaDef(desc command.Def) {
+	defer invalidateSchemaCatalog()
+	builtinSchemaDefs = append(builtinSchemaDefs, desc)
 }
 
-func builtinSchemaSeeds() []CommandSchema {
-	out := make([]CommandSchema, 0, len(builtinSchemaDescriptors))
-	for _, desc := range builtinSchemaDescriptors {
-		out = append(out, schemaFromDescriptor(desc))
-	}
-	return out
-}
-
-func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
+func schemaFromDef(desc command.Def) CommandSchema {
 	spec := desc.Spec
 	mutation, createsResource, requiresAuth := schemaEffects(spec.Output.Effects)
 	// Workflow and API-backed commands call the authenticated cloud control
@@ -528,7 +558,7 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 	if desc.Source == command.SourceWorkflow || desc.API != nil {
 		requiresAuth = true
 	}
-	return CommandSchema{
+	schema := CommandSchema{
 		Name:            spec.ID,
 		Kind:            "command",
 		Summary:         spec.Short,
@@ -552,6 +582,13 @@ func schemaFromDescriptor(desc command.Descriptor) CommandSchema {
 
 		aggregatesCloudFailures: spec.AggregatesCloudFailures,
 	}
+	if api := desc.API; api != nil {
+		applyAPIRequest(&schema, *api)
+	}
+	if schema.Idempotency == "" && requestAcceptsClientToken(schema.RequestSchema) {
+		schema.Idempotency = "client_token"
+	}
+	return schema
 }
 
 // schemaInteractive mirrors the output contract: a command that cannot emit
@@ -561,8 +598,7 @@ func schemaInteractive(spec command.Spec) bool {
 }
 
 // descriptorRequestSchema carries the --request members a descriptor declares
-// on its own. Generator- and API-owned properties are filled in later by
-// enrichAPISchemas.
+// on its own. API members are added from the active binding by applyAPIRequest.
 func descriptorRequestSchema(spec command.Spec) *RequestSchema {
 	if len(spec.RequestAnyOf) == 0 && len(spec.RequestPropertyEnums) == 0 {
 		return nil
@@ -670,298 +706,74 @@ func schemaFlagType(flagType command.FlagType) string {
 	}
 }
 
-func cloneCommandSchema(in CommandSchema) CommandSchema {
-	out := in
-	out.Aliases = append([]string(nil), in.Aliases...)
-	out.Subcommands = append([]string(nil), in.Subcommands...)
-	out.Args = cloneArgSchemas(in.Args)
-	out.Flags = append([]FlagSchema(nil), in.Flags...)
-	for i := range out.Flags {
-		out.Flags[i].Fields = append([]string(nil), in.Flags[i].Fields...)
-		out.Flags[i].Examples = append([]string(nil), in.Flags[i].Examples...)
-		out.Flags[i].Values = append([]string(nil), in.Flags[i].Values...)
-		out.Flags[i].IncompatibleWith = append([]string(nil), in.Flags[i].IncompatibleWith...)
-		out.Flags[i].AllowsOutput = append([]string(nil), in.Flags[i].AllowsOutput...)
-	}
-	out.Examples = append([]string(nil), in.Examples...)
-	out.Failures = append([]string(nil), in.Failures...)
-	out.RequestSchema = cloneRequestSchema(in.RequestSchema)
-	return out
-}
-
-func cloneArgSchemas(in []ArgSchema) []ArgSchema {
-	out := make([]ArgSchema, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneRequestSchema(in *RequestSchema) *RequestSchema {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	out.Required = append([]string(nil), in.Required...)
-	if in.AnyOf != nil {
-		out.AnyOf = make([]RequirementSchema, len(in.AnyOf))
-		for i, req := range in.AnyOf {
-			out.AnyOf[i] = RequirementSchema{Required: append([]string(nil), req.Required...)}
-		}
-	}
-	if in.Properties != nil {
-		out.Properties = map[string]PropertySchema{}
-		for key, prop := range in.Properties {
-			copied := prop
-			copied.Values = append([]string(nil), prop.Values...)
-			copied.Aliases = append([]string(nil), prop.Aliases...)
-			out.Properties[key] = copied
-		}
-	}
-	return &out
-}
-
-// enrichAPISchemas overlays the API-derived half of every seeded schema: the
-// flags mapping.yaml generates plus the --request contract of the active API
-// descriptor. Descriptor declarations stay authoritative for summaries,
-// failures, enums, anyOf and idempotency, while the generator owns flag
-// names, documentation and required members, so `agr schema` cannot drift
-// from mapping.yaml + api.json.
-func enrichAPISchemas(schemas []CommandSchema) {
-	cat, err := apimeta.Get()
-	if err != nil {
+// applyAPIRequest uses the final descriptor for exposed inputs, including
+// wrapper overrides, and the wire contract for request-only properties.
+func applyAPIRequest(schema *CommandSchema, api command.APIBinding) {
+	catalog := apimeta.Get()
+	if !catalog.HasObject(api.RequestType) {
 		return
 	}
-	flags := apimeta.BuildFlags(cat.Spec, cat.Mapping)
-	flagsByCommand := map[string][]apimeta.FieldFlag{}
-	for _, f := range flags.Flags {
-		flagsByCommand[f.Command] = append(flagsByCommand[f.Command], f)
+	schema.SupportsRequest = !api.DisableRequestFlag
+	if schema.SupportsRequest {
+		if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
+			ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
+		}
 	}
-	requiredByCommand := map[string][]string{}
-	for _, action := range cat.Mapping.MappedActionNames() {
-		a := cat.Mapping.Actions[action]
-		obj := cat.Spec.Object(a.Request)
-		if obj == nil {
+	fields := map[string]apicli.FieldSpec{}
+	for _, field := range api.Fields {
+		fields[field.Name] = field
+	}
+	if schema.RequestSchema == nil {
+		schema.RequestSchema = &RequestSchema{Type: "object"}
+	}
+	properties := map[string]PropertySchema{}
+	required := []string{}
+	for member := range catalog.Members(api.RequestType) {
+		field, hasField := fields[member.Name]
+		if api.DisableRequestFlag && !hasField {
 			continue
 		}
-		var req []string
-		for _, m := range obj.Members {
-			if m.Disabled {
+		property := schema.RequestSchema.Properties[member.Name]
+		kind := requestPropertyType(member.Type)
+		if property.Type != "enum" || kind != "string" {
+			property.Type = kind
+		}
+		for _, input := range field.Inputs {
+			if input.Positional || input.Flag == "" {
 				continue
 			}
-			if m.Required {
-				req = append(req, m.Name)
+			if property.CliFlag == nil {
+				property.CliFlag = cliFlag(input.Flag)
+				property.Aliases = slices.Clone(input.Aliases)
 			}
-		}
-		requiredByCommand[a.Command] = req
-	}
-	for i := range schemas {
-		schema := &schemas[i]
-
-		// Mapped commands get the generator's flag surface and request
-		// members so a newly generated field shows up without an edit here.
-		generated, ok := flagsByCommand[schema.Name]
-		if ok {
-			existing := map[string]int{}
-			for j, fl := range schema.Flags {
-				existing[fl.Name] = j
-			}
-			for _, gf := range generated {
-				// Excluded fields per NextPlan §8: still accepted via
-				// --request, but not registered as a cobra flag and not
-				// surfaced in `agr schema`.
-				if gf.Excluded || gf.Positional {
+			for i := range schema.Flags {
+				flag := &schema.Flags[i]
+				if flag.Name != input.Flag {
 					continue
 				}
-				idx, found := existing[gf.Flag]
-				fl := FlagSchema{
-					Name:        gf.Flag,
-					Shorthand:   gf.Shorthand,
-					Type:        gf.Type,
-					Description: gf.Description,
-					Format:      gf.Format,
-					Fields:      append([]string(nil), gf.Fields...),
-					Examples:    append([]string(nil), gf.Examples...),
-					Values:      append([]string(nil), gf.Values...),
+				if field.Parser == "common.default_json" {
+					flag.Type = "json"
 				}
-				if found {
-					prev := schema.Flags[idx]
-					if fl.Description == "" {
-						fl.Description = prev.Description
-					}
-					if fl.Shorthand == "" {
-						fl.Shorthand = prev.Shorthand
-					}
-					fl.Default = prev.Default
-					if len(fl.Examples) == 0 {
-						fl.Examples = prev.Examples
-					}
-					if len(fl.Values) == 0 {
-						fl.Values = prev.Values
-					}
-					fl.IncompatibleWith = prev.IncompatibleWith
-					fl.AllowsOutput = prev.AllowsOutput
-					if fl.Format == "" {
-						fl.Format = prev.Format
-					}
-					schema.Flags[idx] = fl
-					continue
+				if input.SchemaType == "enum" && flag.Type == "string" {
+					flag.Type = "enum"
 				}
-				schema.Flags = append(schema.Flags, fl)
+				if input.SchemaUsage != "" && flag.Description == input.Usage {
+					flag.Description = input.SchemaUsage
+				}
+				break
 			}
 		}
-		// Mark every mapped command with a non-empty request object as
-		// `SupportsRequest=true` and synthesise a RequestSchema from
-		// the apimeta. Declared properties still win when present.
-		for _, action := range cat.Mapping.MappedActionNames() {
-			a := cat.Mapping.Actions[action]
-			if a.Command != schema.Name {
-				continue
-			}
-			obj := cat.Spec.Object(a.Request)
-			if obj == nil {
-				continue
-			}
-			hasField := false
-			for _, m := range obj.Members {
-				if !m.Disabled {
-					hasField = true
-					break
-				}
-			}
-			if !hasField {
-				continue
-			}
-			schema.SupportsRequest = true
-			if schema.RequestSchema == nil {
-				schema.RequestSchema = &RequestSchema{Type: "object", AdditionalProperties: false}
-			}
-			if schema.RequestSchema.Properties == nil {
-				schema.RequestSchema.Properties = map[string]PropertySchema{}
-			}
-			for _, m := range obj.Members {
-				if m.Disabled {
-					continue
-				}
-				prop, exists := schema.RequestSchema.Properties[m.Name]
-				if !exists {
-					prop = PropertySchema{Type: requestPropertyType(m.Type)}
-				}
-				if prop.Type == "" {
-					prop.Type = requestPropertyType(m.Type)
-				}
-				flagName := propertyCLIFlag(m.Name, a.Fields[m.Name])
-				if flagName != "" {
-					prop.CliFlag = cliFlag(flagName)
-				}
-				if fm, ok := a.Fields[m.Name]; ok {
-					prop.Aliases = append([]string(nil), fm.Aliases...)
-					if fm.Flag != "" && fm.Flag != flagName && !containsString(prop.Aliases, fm.Flag) {
-						prop.Aliases = append(prop.Aliases, fm.Flag)
-					}
-				}
-				schema.RequestSchema.Properties[m.Name] = prop
-			}
+		properties[member.Name] = property
+		isRequired := member.Required
+		if api.DisableRequestFlag {
+			isRequired = field.Required
 		}
-		if req, ok := requiredByCommand[schema.Name]; ok && schema.RequestSchema != nil {
-			schema.RequestSchema.Required = req
-		}
-		if schema.SupportsRequest {
-			ensureSchemaFlag(schema, FlagSchema{Name: "request", Type: "string"})
-			if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
-				ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
-			}
-		}
-
-		// API-backed wrappers are refreshed from their own descriptor last, so
-		// wrapper flags, channel exclusions and the request contract all match
-		// the API this binary was generated against.
-		if api, isAPICommand := registryAPIDescriptors[schema.Name]; isAPICommand {
-			if object := cat.Spec.Object(api.API.RequestType); object != nil {
-				// Channel exclusions cannot be resurrected by wrapper or editor flags.
-				if seed, ok := registrySchemaSeedsByID[schema.Name]; ok {
-					flags := make([]FlagSchema, 0, len(seed.Flags))
-					for _, current := range seed.Flags {
-						for _, editorial := range schema.Flags {
-							if editorial.Name == current.Name {
-								typ := current.Type
-								if editorial.Type == "enum" && typ == "string" {
-									typ = "enum"
-								}
-								editorial.Type = typ
-								editorial.Shorthand = current.Shorthand
-								editorial.Default = current.Default
-								current = editorial
-								break
-							}
-						}
-						flags = append(flags, current)
-					}
-					schema.Flags = flags
-					if !api.DisableRequestFlag {
-						if supports, ok := requestio.SupportsGeneratedSkeleton(schema.Name); !ok || supports {
-							ensureSchemaFlag(schema, FlagSchema{Name: "generate-skeleton", Type: "bool"})
-						}
-					}
-				}
-				schema.SupportsRequest = !api.DisableRequestFlag
-				fields := map[string]apicli.FieldSpec{}
-				for _, field := range api.Fields {
-					fields[field.Name] = field
-				}
-				if schema.RequestSchema == nil {
-					schema.RequestSchema = &RequestSchema{Type: "object"}
-				}
-				properties := map[string]PropertySchema{}
-				required := []string{}
-				for _, member := range object.Members {
-					field, hasField := fields[member.Name]
-					if member.Disabled || (api.DisableRequestFlag && !hasField) {
-						continue
-					}
-					// JSON is carried by string Cobra flags, including inherited wrapper inputs.
-					if field.Parser == "common.default_json" {
-						for _, input := range field.Inputs {
-							for j := range schema.Flags {
-								if !input.Positional && schema.Flags[j].Name == input.Flag {
-									schema.Flags[j].Type = "json"
-								}
-							}
-						}
-					}
-					property := schema.RequestSchema.Properties[member.Name]
-					kind := requestPropertyType(member.Type)
-					if property.Type != "enum" || kind != "string" {
-						property.Type = kind
-					}
-					property.CliFlag = nil
-					property.Aliases = nil
-					for _, input := range field.Inputs {
-						if !input.Positional && input.Flag != "" {
-							property.CliFlag = cliFlag(input.Flag)
-							property.Aliases = append([]string(nil), input.Aliases...)
-							break
-						}
-					}
-					properties[member.Name] = property
-					isRequired := member.Required
-					if api.DisableRequestFlag {
-						isRequired = field.Required
-					}
-					if isRequired {
-						required = append(required, member.Name)
-					}
-				}
-				schema.RequestSchema.Properties = properties
-				schema.RequestSchema.Required = required
-			}
-		}
-
-		// Derive default client-token idempotency only for commands that did not
-		// declare one, after the final request properties are settled, so even
-		// unmapped API-backed wrappers inherit it. An explicit declaration wins.
-		if schema.Idempotency == "" && requestAcceptsClientToken(schema.RequestSchema) {
-			schema.Idempotency = "client_token"
+		if isRequired {
+			required = append(required, member.Name)
 		}
 	}
+	schema.RequestSchema.Properties = properties
+	schema.RequestSchema.Required = required
 }
 
 // requestAcceptsClientToken keeps the reported idempotency derived from the
@@ -1024,18 +836,6 @@ func ensureSchemaFlag(schema *CommandSchema, flag FlagSchema) {
 	schema.Flags = append(schema.Flags, flag)
 }
 
-func propertyCLIFlag(memberName string, fm *apimeta.FieldMapping) string {
-	if fm != nil {
-		if fm.Positional || fm.Excluded {
-			return ""
-		}
-		if fm.Flag != "" {
-			return fm.Flag
-		}
-	}
-	return apimeta.KebabCase(memberName)
-}
-
 func hasFlagType(flags []FlagSchema, typ string) bool {
 	for _, flag := range flags {
 		if flag.Type == typ {
@@ -1060,8 +860,8 @@ func requestBindsPositional(schema CommandSchema) bool {
 	if schema.RequestSchema == nil {
 		return false
 	}
-	if api, ok := registryAPIDescriptors[schema.Name]; ok {
-		for _, field := range api.Fields {
+	if def, ok := commandRegistry.Lookup(schema.Name); ok && def.API != nil {
+		for _, field := range def.API.Fields {
 			for _, input := range field.Inputs {
 				if input.Positional && hasArgName(schema.Args, commandArgSchemaName(input.Name)) {
 					return true

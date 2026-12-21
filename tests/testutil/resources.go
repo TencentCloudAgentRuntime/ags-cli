@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
-	ags "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ags/v20250920"
 )
 
 // ResourceTracker records live instances created by a spec so they can be
@@ -86,25 +86,7 @@ func DeleteInstance(ctx context.Context, cli *CLI, tracker *ResourceTracker, ins
 // WaitForInstanceStatus polls the Cloud API until the instance reaches one of
 // the expected statuses.
 func WaitForInstanceStatus(ctx context.Context, instanceID string, statuses ...string) {
-	allowed := map[string]bool{}
-	for _, status := range statuses {
-		allowed[status] = true
-	}
-	gomega.EventuallyWithOffset(1, func(g gomega.Gomega) string {
-		req := ags.NewDescribeSandboxInstanceListRequest()
-		req.InstanceIds = []*string{&instanceID}
-		resp, err := State().sdk.DescribeSandboxInstanceListWithContext(ctx, req)
-		g.Expect(err).NotTo(gomega.HaveOccurred())
-		g.Expect(resp.Response).NotTo(gomega.BeNil())
-		g.Expect(resp.Response.InstanceSet).NotTo(gomega.BeEmpty())
-		status := ""
-		if resp.Response.InstanceSet[0].Status != nil {
-			status = *resp.Response.InstanceSet[0].Status
-		}
-		return status
-	}, State().Config.EventuallyTimeout, 10*time.Second).Should(gomega.Satisfy(func(status string) bool {
-		return allowed[status]
-	}))
+	State().waitForStatus(ctx, "DescribeSandboxInstanceList", apivalue.Object{"InstanceIds": []string{instanceID}}, "InstanceSet", statuses)
 }
 
 // TempFile writes contents to a spec-scoped temporary file and returns its path.
