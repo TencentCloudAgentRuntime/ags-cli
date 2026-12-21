@@ -900,7 +900,7 @@ var previewCatalog = Catalog{
 							"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
 							"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
 							"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
-							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
 						},
 						Examples: []string{
 							"agr instance create --tool-id sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"hello\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",
@@ -1210,7 +1210,7 @@ var previewCatalog = Catalog{
 							"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
 							"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
 							"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
-							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
 						},
 						Examples: []string{
 							"agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"}}'",
@@ -1298,7 +1298,7 @@ var previewCatalog = Catalog{
 						"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1, FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
 						"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
 						"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
-						"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field; when the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+						"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
 					},
 					Examples: []string{
 						"agr tool update sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"new-value\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",

@@ -2951,34 +2951,34 @@ coverage:
     assertions: [keepalive.inheritance, keepalive.boundaries]
   - entry: /objects/LogConfiguration/members/ContentFormat/@exists
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/disabled
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/document
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/example
     scenario: sandbox.log-format
     assertions: [log.raw-default, log.normalization]
   - entry: /objects/LogConfiguration/members/ContentFormat/member
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.fork]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.fork, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/name
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/output_required
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/required
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/type
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/LogConfiguration/members/ContentFormat/value_allowed_null
     scenario: sandbox.log-format
-    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback]
+    assertions: [log.raw-default, log.auto, log.normalization, log.invalid, log.readback, log.update]
   - entry: /objects/SandboxInstance/members/AutoPause/@exists
     scenario: sandbox.keepalive
     assertions: [keepalive.readback, keepalive.inheritance]

@@ -36,7 +36,7 @@ var sandboxKeepaliveFaults = []string{
 
 var sandboxLogFaults = []string{
 	"",
-	"ignore-log-format", "drop-raw-default", "log-case", "accept-invalid-log",
+	"ignore-log-format", "ignore-log-update-format", "drop-raw-default", "log-case", "accept-invalid-log",
 	"retain-tool", "fail-tool-provision",
 }
 
@@ -108,6 +108,11 @@ type sandboxFixture struct {
 	fault             string
 	calls             int
 	keepaliveTimeouts []string
+	logDefaultID      string
+	logAutoID         string
+	logDefaultReads   int
+	updateIDs         []string
+	logUpdateReads    int
 	sequence          int
 	tools             map[string]map[string]any
 	instances         map[string]*sandboxFixtureInstance
@@ -164,6 +169,33 @@ func (f *sandboxFixture) observeTool(id string) {
 	delete(f.pending, id)
 }
 
+func (f *sandboxFixture) toolReadback(id string) map[string]any {
+	row := f.tools[id]
+	if id != f.logDefaultID {
+		return row
+	}
+	if len(f.updateIDs) == 0 {
+		f.logDefaultReads++
+		// The readiness list succeeds before the candidate's tool get.
+		if f.fault == "wrong-log-create-id" && f.logDefaultReads == 2 {
+			row = maps.Clone(row)
+			row["ToolId"] = "tool-outside"
+		}
+		return row
+	}
+	f.logUpdateReads++
+	switch f.fault {
+	case "wrong-log-update-id":
+		return f.tools[f.logAutoID]
+	case "stale-log-topic":
+		if f.logUpdateReads == 1 {
+			row = maps.Clone(row)
+			row["LogConfiguration"] = map[string]any{"ContentFormat": "auto", "CLSConfig": map[string]any{"TopicId": "old-topic"}}
+		}
+	}
+	return row
+}
+
 func (f *sandboxFixture) nextID(prefix string) string {
 	f.sequence++
 	return fmt.Sprintf("%s-fixture%d", prefix, f.sequence)
@@ -205,6 +237,13 @@ func (f *sandboxFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		f.tools[id] = stored
+		name := sandboxString(stored, "ToolName")
+		switch {
+		case strings.HasPrefix(name, "agr-log-default-"):
+			f.logDefaultID = id
+		case strings.HasPrefix(name, "agr-log-auto-"):
+			f.logAutoID = id
+		}
 		if f.fault == "fail-tool-provision" {
 			// The service can accept a create and then fail provisioning, for
 			// example when it cannot assume the role that delivers the logs.
@@ -221,11 +260,12 @@ func (f *sandboxFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			f.observeTool(id)
-			set = append(set, f.tools[id])
+			set = append(set, f.toolReadback(id))
 		}
 		response["SandboxToolSet"], response["TotalCount"] = set, len(set)
 	case "UpdateSandboxTool":
 		id, _ := req["ToolId"].(string)
+		f.updateIDs = append(f.updateIDs, id)
 		stored, ok := f.tools[id]
 		if !ok {
 			fail("ResourceNotFound.ToolNotExist", "missing fixture tool")
@@ -240,6 +280,35 @@ func (f *sandboxFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if failure := f.copyToolFields(stored, req, f.fault != "drop-keepalive-tool-update", f.fault != "drop-auto-flags"); failure != nil {
 			response["Error"] = failure
 			break
+		}
+		if _, present := req["LogConfiguration"]; present {
+			mergeReq := maps.Clone(stored)
+			for key, value := range req {
+				mergeReq[key] = value
+			}
+			oldLog := stored["LogConfiguration"]
+			if failure := f.storeLogConfiguration(stored, mergeReq); failure != nil {
+				response["Error"] = failure
+				break
+			}
+			switch f.fault {
+			case "ignore-log-update-format", "wrong-log-update-id":
+				stored["LogConfiguration"] = oldLog
+			case "failed-log-update":
+				stored["Status"], stored["StatusReason"] = "FAILED", "fixture: log update failed"
+			case "deleting-log-update":
+				stored["Status"], stored["StatusReason"] = "DELETING", "fixture: deletion started"
+			case "pending-log-update", "stale-log-update":
+				f.deferred[id] = map[string]any{"LogConfiguration": stored["LogConfiguration"]}
+				f.pending[id] = 2
+				stored["LogConfiguration"] = oldLog
+				if f.fault == "pending-log-update" {
+					stored["Status"] = "CREATING"
+				}
+			case "updating-log-auto":
+				stored["Status"] = "UPDATING"
+				f.pending[id] = 2
+			}
 		}
 		response["ToolId"] = id
 	case "DeleteSandboxTool":
@@ -1050,7 +1119,7 @@ func TestSandboxLogFormatCandidate(t *testing.T) {
 				t.Fatalf("owned tools leaked: %d", len(fixture.tools))
 			}
 			if fault == "" {
-				if len(results) != 1 || results[0].Cleanup != "pass" || results[0].Calls < 15 {
+				if len(results) != 1 || results[0].Cleanup != "pass" || results[0].Calls < 16 {
 					t.Fatalf("insufficient execution: %+v", results)
 				}
 			}
@@ -1073,6 +1142,97 @@ func TestSandboxLogFormatCandidate(t *testing.T) {
 			defer fixture.mu.Unlock()
 			if fixture.calls != 0 {
 				t.Fatalf("scenario contacted the service without %s: %d calls", missing, fixture.calls)
+			}
+		})
+	}
+}
+
+func TestSandboxLogFormatRejectsIgnoredLogUpdate(t *testing.T) {
+	binary := sandboxBuildCandidate(t)
+	sandboxShortenWaits(t)
+	sandboxLogEnv(t)
+	plan := patchcoverage.Plan{Bindings: []patchcoverage.Binding{
+		{Scenario: "sandbox.log-format", Assertions: sandboxLogAssertions},
+	}}
+	fixture := newSandboxFixture(t, "ignore-log-update-format")
+	server := sandboxTLSServer(t, fixture)
+	defer server.Close()
+	var results []patchtest.Result
+	var err error
+	logged := sandboxCapturedStderr(t, func() {
+		results, err = patchtest.Run(t.Context(), plan, Registry, binary, sandboxEnv(t, server.URL))
+	})
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	wantPassed := []string{"log.auto", "log.fork", "log.invalid", "log.normalization", "log.raw-default"}
+	if err == nil || len(results) != 1 || results[0].Status != "fail" ||
+		results[0].Cleanup != "pass" || !slices.Equal(results[0].Assertions, wantPassed) ||
+		!slices.Equal(fixture.updateIDs, []string{fixture.logDefaultID}) || fixture.logUpdateReads < 2 ||
+		!strings.Contains(logged, `contentFormat="raw"`) {
+		t.Fatalf("ignore-log-update-format must fail at log.update: err=%v results=%+v updates=%v reads=%d log=%s",
+			err, results, fixture.updateIDs, fixture.logUpdateReads, logged)
+	}
+}
+
+func TestSandboxLogFormatUpdateReadback(t *testing.T) {
+	binary := sandboxBuildCandidate(t)
+	sandboxShortenWaits(t)
+	sandboxLogEnv(t)
+	plan := patchcoverage.Plan{Bindings: []patchcoverage.Binding{
+		{Scenario: "sandbox.log-format", Assertions: sandboxLogAssertions},
+	}}
+	beforeUpdate := []string{"log.auto", "log.fork", "log.invalid", "log.normalization", "log.raw-default"}
+	for _, tc := range []struct {
+		fault          string
+		wantReads      int
+		wantDiagnostic string
+	}{
+		{"wrong-log-create-id", 0, "tool-outside"},
+		{"wrong-log-update-id", 1, "ToolId"},
+		{"failed-log-update", 1, "reached FAILED after log update: reason=fixture: log update failed"},
+		{"deleting-log-update", 1, "reached DELETING after log update: reason=fixture: deletion started"},
+		{"stale-log-topic", 2, ""},
+		{"pending-log-update", 2, ""},
+		{"stale-log-update", 2, ""},
+		{"updating-log-auto", 2, ""},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			fixture := newSandboxFixture(t, tc.fault)
+			server := sandboxTLSServer(t, fixture)
+			defer server.Close()
+			var results []patchtest.Result
+			var err error
+			logged := sandboxCapturedStderr(t, func() {
+				results, err = patchtest.Run(t.Context(), plan, Registry, binary, sandboxEnv(t, server.URL))
+			})
+			fixture.mu.Lock()
+			defer fixture.mu.Unlock()
+			if len(results) != 1 || results[0].Cleanup != "pass" || len(fixture.tools) != 0 {
+				t.Fatalf("cleanup failed: err=%v results=%+v tools=%d", err, results, len(fixture.tools))
+			}
+			if tc.fault == "wrong-log-create-id" {
+				if len(fixture.updateIDs) != 0 {
+					t.Fatalf("updated tools after mismatched create readback: %v", fixture.updateIDs)
+				}
+			} else if !slices.Equal(fixture.updateIDs, []string{fixture.logDefaultID}) {
+				t.Fatalf("updates=%v, want exactly one update of %s", fixture.updateIDs, fixture.logDefaultID)
+			}
+			if fixture.logUpdateReads != tc.wantReads {
+				t.Fatalf("got %d update reads, want %d: %s", fixture.logUpdateReads, tc.wantReads, logged)
+			}
+			if tc.wantDiagnostic == "" {
+				if err != nil || results[0].Status != "pass" {
+					t.Fatalf("update did not converge: err=%v results=%+v log=%s", err, results, logged)
+				}
+				return
+			}
+			wantPassed := beforeUpdate
+			if tc.fault == "wrong-log-create-id" {
+				wantPassed = []string{"log.auto"}
+			}
+			if err == nil || results[0].Status != "fail" || !slices.Equal(results[0].Assertions, wantPassed) ||
+				!strings.Contains(logged, tc.wantDiagnostic) {
+				t.Fatalf("unexpected failure evidence: err=%v results=%+v log=%s", err, results, logged)
 			}
 		})
 	}
