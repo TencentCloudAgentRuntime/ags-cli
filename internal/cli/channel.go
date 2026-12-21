@@ -13,8 +13,7 @@ var previewEnvErr error
 // channelIndependent identifies recovery commands available on the stable
 // tree even when the startup channel cannot be selected.
 func channelIndependent(commandID string) bool {
-	first, _, _ := strings.Cut(commandID, ".")
-	return first == "config" || first == "explain" || first == "init"
+	return commandID == "explain" || commandID == "init" || strings.HasPrefix(commandID, "config.")
 }
 
 // ResolveChannel selects the command tree before Cobra parses any arguments.

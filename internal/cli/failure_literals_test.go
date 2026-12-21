@@ -88,6 +88,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		fset: cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
 		writes: map[*types.Var][]codeExpr{}, unsafe: map[*types.Var]bool{},
 		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
+		seenTypes:          map[types.Type]bool{},
 		concreteTypes:      map[types.Type]bool{},
 		instantiatedIfaces: map[*types.TypeName][]*types.Interface{},
 		instances:          map[types.Object][][]types.Type{},
@@ -162,6 +163,7 @@ type failureAudit struct {
 	field              *types.Var
 	index              int
 	files, ignored     []string
+	seenTypes          map[types.Type]bool
 	concreteTypes      map[types.Type]bool
 	instantiatedIfaces map[*types.TypeName][]*types.Interface
 	instances          map[types.Object][][]types.Type
@@ -319,10 +321,26 @@ func genericOwner(fn *types.Func) (types.Object, *types.TypeParamList) {
 	return fn, sig.TypeParams()
 }
 
+func enclosingGeneric(info *types.Info, stack []ast.Node) (types.Object, *types.TypeParamList) {
+	for _, parent := range slices.Backward(stack) {
+		switch x := parent.(type) {
+		case *ast.TypeSpec:
+			if x.TypeParams != nil {
+				name := info.Defs[x.Name].(*types.TypeName)
+				return name, name.Type().(interface{ TypeParams() *types.TypeParamList }).TypeParams()
+			}
+		case *ast.FuncDecl:
+			return genericOwner(info.Defs[x.Name].(*types.Func))
+		}
+	}
+	return nil, nil
+}
+
 type genericUse struct {
-	params *types.TypeParamList
-	target types.Object
-	args   []types.Type
+	params    *types.TypeParamList
+	target    types.Object
+	args      []types.Type
+	structure *types.Struct // anonymous struct with no named instance to queue
 }
 
 func typeBindings(params *types.TypeParamList, args []types.Type) map[*types.TypeParam]types.Type {
@@ -356,6 +374,10 @@ func (a *failureAudit) propagateInstances() {
 		}
 		for _, use := range a.genericUses[inst.target] {
 			b := typeBindings(use.params, inst.args)
+			if use.structure != nil {
+				a.addDispatchType(substituteType(use.structure, b))
+				continue
+			}
 			args := slices.Clone(use.args)
 			for i, arg := range args {
 				args[i] = substituteType(arg, b)
@@ -365,54 +387,48 @@ func (a *failureAudit) propagateInstances() {
 	}
 }
 
-// Resolve aliases to the named receiver that owns the methods. Keep concrete
-// interfaces for calls whose enclosing declaration has no known instances.
+// Types used only inside generic bodies need the same dispatch walk as
+// instances reported directly by the type checker, including through aliases.
 func (a *failureAudit) propagateTypeInstance(name *types.TypeName, args []types.Type) {
-	if !name.IsAlias() && !types.IsInterface(name.Type()) {
-		return
-	}
 	t, err := types.Instantiate(nil, name.Type(), args, false)
 	if err != nil {
 		return
 	}
-	if name.IsAlias() {
-		if named, ok := types.Unalias(t).(*types.Named); ok {
-			a.recordInstance(named.Origin().Obj(), slices.Collect(named.TypeArgs().Types()))
-		}
-		return
+	a.addDispatchType(t)
+	if iface, ok := t.Underlying().(*types.Interface); ok && !name.IsAlias() {
+		a.instantiatedIfaces[name] = append(a.instantiatedIfaces[name], iface)
 	}
-	a.instantiatedIfaces[name] = append(a.instantiatedIfaces[name], t.Underlying().(*types.Interface))
 }
 
 // A method can be promoted by a named wrapper or by an anonymous struct
 // used only in an expression. Keep instantiations, and test both method sets
 // of each base type when resolving interface calls.
-func (a *failureAudit) collectDispatchTypes(pkg *packages.Package) {
-	seen := make(map[types.Type]bool)
-	var add func(types.Type)
-	add = func(t types.Type) {
-		t = types.Unalias(t)
-		if seen[t] {
-			return
-		}
-		seen[t] = true
-		visitTypeParts(t, add)
-		switch t := t.(type) {
-		case *types.Struct:
+func (a *failureAudit) addDispatchType(t types.Type) {
+	t = types.Unalias(t)
+	if a.seenTypes[t] {
+		return
+	}
+	a.seenTypes[t] = true
+	visitTypeParts(t, a.addDispatchType)
+	switch t := t.(type) {
+	case *types.Struct:
+		a.concreteTypes[t] = true
+	case *types.Named:
+		a.addDispatchType(t.Underlying())
+		if !types.IsInterface(t) {
 			a.concreteTypes[t] = true
-		case *types.Named:
-			add(t.Underlying())
-			if !types.IsInterface(t) {
-				a.concreteTypes[t] = true
-			}
-			if t.TypeArgs().Len() > 0 {
-				a.recordInstance(t.Origin().Obj(), slices.Collect(t.TypeArgs().Types()))
-				for method := range t.Methods() {
-					add(method.Signature())
-				}
+		}
+		if t.TypeArgs().Len() > 0 {
+			a.recordInstance(t.Origin().Obj(), slices.Collect(t.TypeArgs().Types()))
+			for method := range t.Methods() {
+				a.addDispatchType(method.Signature())
 			}
 		}
 	}
+}
+
+func (a *failureAudit) collectDispatchTypes(pkg *packages.Package) {
+	add := a.addDispatchType
 	for _, inst := range pkg.TypesInfo.Instances {
 		add(inst.Type)
 	}
@@ -446,6 +462,15 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 			return codeExpr{e, info, caller}
 		}
 		switch x := n.(type) {
+		case *ast.StructType:
+			// A generic type's own definition is already walked by propagateTypeInstance.
+			if spec, ok := stack[len(stack)-1].(*ast.TypeSpec); ok && spec.TypeParams != nil {
+				break
+			}
+			if owner, params := enclosingGeneric(info, stack); params.Len() > 0 && hasTypeParam(info.TypeOf(x)) {
+				st := info.TypeOf(x).(*types.Struct)
+				a.genericUses[owner] = append(a.genericUses[owner], genericUse{params: params, structure: st})
+			}
 		case *ast.FuncDecl:
 			a.parameters(info.Defs[x.Name].(*types.Func))
 		case *ast.FuncLit:
@@ -456,17 +481,9 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 			if inst, ok := info.Instances[x]; ok {
 				target := info.ObjectOf(x)
 				args := slices.Collect(inst.TypeArgs.Types())
-				owner, params := genericOwner(at(x).caller)
-				for _, parent := range slices.Backward(stack) {
-					if spec, ok := parent.(*ast.TypeSpec); ok && spec.TypeParams != nil {
-						name := info.Defs[spec.Name].(*types.TypeName)
-						owner = name
-						params = name.Type().(interface{ TypeParams() *types.TypeParamList }).TypeParams()
-						break
-					}
-				}
+				owner, params := enclosingGeneric(info, stack)
 				if params.Len() > 0 && slices.ContainsFunc(args, hasTypeParam) {
-					a.genericUses[owner] = append(a.genericUses[owner], genericUse{params, target, args})
+					a.genericUses[owner] = append(a.genericUses[owner], genericUse{params: params, target: target, args: args})
 				} else {
 					a.recordInstance(target, args)
 				}
@@ -484,9 +501,9 @@ func (a *failureAudit) indexFile(info *types.Info, file *ast.File) {
 				}
 			}
 		case *ast.CompositeLit:
-			typ := info.TypeOf(x)
-			if ptr, ok := typ.(*types.Pointer); ok {
-				typ = ptr.Elem()
+			typ := types.Unalias(info.TypeOf(x))
+			if ptr, ok := typ.Underlying().(*types.Pointer); ok {
+				typ = types.Unalias(ptr.Elem())
 			}
 			if types.Identical(typ, a.failure) || types.Identical(typ.Underlying(), a.failure.Underlying()) {
 				for i, e := range x.Elts {
@@ -554,6 +571,12 @@ func (a *failureAudit) write(lhs codeExpr, i, n int, rhs []ast.Expr) {
 }
 
 func (a *failureAudit) parameters(fn *types.Func) {
+	// Named results start at the zero value, even when later writes are constant.
+	for result := range fn.Signature().Results().Variables() {
+		if result.Name() != "" {
+			a.unsafe[result] = true
+		}
+	}
 	params := fn.Signature().Params()
 	for i := 0; i < params.Len(); i++ {
 		v := params.At(i)
@@ -803,6 +826,11 @@ func TestFailureCodeAudit(t *testing.T) {
 		{"function return", `out.NewUsageError(dynamic(),"","")`, unresolved},
 		{"map lookup", `out.NewUsageError(m["code"],"","")`, unresolved},
 		{"implicit zero", `var c string; if ok {c="INVALID_USAGE"}; out.NewUsageError(c,"","")`, unresolved},
+		{"conditional named result", `func() (code string) { if ok { code="INVALID_USAGE" }; out.NewUsageError(code,"",""); return }()`, unresolved},
+		{"pointer alias", `type FP = *out.Failure; _=[]FP{{Code:out.ProbeCode}}`, unregistered},
+		{"defined pointer", `type DP *out.Failure; _=[]DP{{Code:out.ProbeCode}}`, unregistered},
+		{"defined pointer alias", `type defined out.Failure; type F = defined; type FP = *F; _=[]FP{{Code:out.ProbeCode}}`, unregistered},
+		{"valid pointer alias", `type FP = *out.Failure; _=[]FP{{Code:"INVALID_USAGE"}}`, ""},
 		{"address taken", `code:="INVALID_USAGE"; _=&code;out.NewUsageError(code,"","")`, unresolved},
 		{"dynamic assignment", `code:="INVALID_USAGE"; if ok {code=dynamic()}; var f out.Failure; f.Code=code`, unresolved},
 		{"escaped constructor", `f:=[]func(string,string,string)*out.CLIError{out.NewUsageError};f[0](global,"","")`, unresolved},
@@ -1013,5 +1041,52 @@ func probe() error { var e emitter[string] = implStr{}; return e.Emit(dynamicMsg
 	a := fixtureAudit(t, map[string]string{"sample.go": src})
 	if len(a.errors) != 0 {
 		t.Fatalf("audit errors: %v", a.errors)
+	}
+}
+
+func TestFailureCodeAuditGenericDispatchTypes(t *testing.T) {
+	// Each fixture has exactly one type that can implement emitter[int].
+	const src = `package sample
+import "` + cliModule + `/internal/output"
+type emitter[T any] interface { Emit(string) error; Other(T) }
+type box[T any] struct{}
+func (box[T]) Emit(code string) error { return output.NewUsageError(code, "", "") }
+type extra[T any] struct{}
+func (extra[T]) Other(T) {}
+%s
+func probe() error { return run[int]().Emit(%q) }
+`
+	for _, tc := range []struct{ name, decl string }{
+		{"named", `func (box[T]) Other(T) {}
+func run[T any]() emitter[T] { return box[T]{} }`},
+		{"anonymous alias", `type wrap[T any] = struct{ box[T]; extra[T] }
+func run[T any]() emitter[T] { return wrap[T]{} }`},
+		{"composite alias", `type wrappers[T any] = []struct{ box[T]; extra[T] }
+func run[T any]() emitter[T] { return wrappers[T]{{}}[0] }`},
+		{"anonymous local", `func run[T any]() emitter[T] {
+	var s struct{ box[T]; extra[T] }
+	return s
+}`},
+		{"anonymous receiver", `type factory[T any] struct{}
+func (factory[U]) make() emitter[U] { return struct{ box[U]; extra[U] }{} }
+func run[T any]() emitter[T] { return factory[T]{}.make() }`},
+		{"recursive", `type node[T any] struct{ next *node[T]; value struct{ box[T]; extra[T] } }
+func run[T any]() emitter[T] { var n node[T]; if n.next != nil { return run[T]() }; return n.value }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, code := range []string{"UNREGISTERED", "INVALID_USAGE"} {
+				a := fixtureAudit(t, map[string]string{"sample.go": fmt.Sprintf(src, tc.decl, code)})
+				if a.counts[code] != 1 {
+					t.Fatalf("expected one dispatch for %q, got %v", code, a.counts)
+				}
+				if code == "INVALID_USAGE" {
+					if len(a.errors) != 0 {
+						t.Fatalf("valid dispatch rejected: %v", a.errors)
+					}
+				} else if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `unregistered CLI failure "UNREGISTERED"`) {
+					t.Fatalf("audit errors: %v", a.errors)
+				}
+			}
+		})
 	}
 }

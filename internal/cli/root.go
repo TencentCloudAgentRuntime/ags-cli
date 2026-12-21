@@ -701,7 +701,13 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 	// --version is local to the root. Recognize it for startup diagnostics
 	// on subcommand paths too, without changing Cobra's flag set.
 	if previewEnvErr != nil && flags.Lookup("version") == nil {
-		addFlag(rootCmd.Flags().Lookup("version"))
+		if version := rootCmd.Flags().Lookup("version"); version != nil {
+			flag := *version
+			if flag.Shorthand != "" && flags.ShorthandLookup(flag.Shorthand) != nil {
+				flag.Shorthand = ""
+			}
+			addFlag(&flag)
+		}
 	}
 	raw.parseErr = flags.Parse(remaining)
 	if allowUnknown && raw.parseErr != nil {

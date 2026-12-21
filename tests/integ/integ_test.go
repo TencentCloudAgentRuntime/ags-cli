@@ -713,6 +713,7 @@ func TestInvalidPreviewRecovery(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"instance", "list"}, {"--version"}, {"-v"}, {"--help"}, {"config.show"},
+		{"config"}, {"config", "get"}, {"config", "--help"}, {"help", "config"}, {"init", "--help"},
 		{"config", "show", "--help"}, {"-h", "config", "show"},
 		{"--version", "config", "show"}, {"explain", "-v"},
 	} {
@@ -727,7 +728,12 @@ func TestInvalidPreviewRecovery(t *testing.T) {
 	if !slices.Contains(affected, any("instance.list")) || len(fix) == 0 || !strings.Contains(fix[0].(string), "AGR_UNSTABLE_PREVIEW") {
 		t.Fatalf("unexpected recovery guidance: %v", data)
 	}
-	invoke(invalid, 0, "config", "show")
+	for _, leaf := range []string{"show", "path"} {
+		got := invoke(invalid, 0, "config", leaf)
+		if got.Command != "config."+leaf || got.Failure != nil || !reflect.DeepEqual(got.Data, invoke(clean, 0, "config", leaf).Data) {
+			t.Fatalf("invalid channel changed config %s: %+v", leaf, got)
+		}
+	}
 	invoke(invalid, 0, "--region", "--help", "config", "path", "--help=false")
 	invoke(invalid, 0, "explain", "--", "--version")
 	if !reflect.DeepEqual(data, invoke(clean, 0, "explain", "INVALID_CONFIG").Data) {
