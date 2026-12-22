@@ -6,6 +6,10 @@ AGR CLI manages Tencent Cloud Agent Runtime deployments, instances, tools, API k
 
 ## Installation
 
+All installation methods ship one `agr` binary per platform. It defaults to
+`stable` mode; see [Enable preview commands and fields](#enable-preview-commands-and-fields)
+to enable preview features.
+
 ### Homebrew (macOS / Linux)
 
 ```bash
@@ -32,7 +36,7 @@ curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | INSTALL_DIR="$H
 To install a specific version:
 
 ```bash
-curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.8.0 sh
+curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v1.0.0 sh
 ```
 
 To use GitHub Releases as a fallback source:
@@ -45,12 +49,12 @@ curl -fsSL https://github.com/TencentCloudAgentRuntime/ags-cli/releases/latest/d
 
 Download the latest release from [GitHub Releases](https://github.com/TencentCloudAgentRuntime/ags-cli/releases) and install manually.
 
-Set `VERSION` to the release you want (e.g. `0.8.0`):
+Set `VERSION` to the release you want (e.g. `1.0.0`):
 
 **macOS (Apple Silicon)**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-arm64.tar.gz
 tar xzf agr-${VERSION}-darwin-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -60,7 +64,7 @@ rm agr-${VERSION}-darwin-arm64.tar.gz
 **macOS (Intel)**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-amd64.tar.gz
 tar xzf agr-${VERSION}-darwin-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -70,7 +74,7 @@ rm agr-${VERSION}-darwin-amd64.tar.gz
 **Linux (x86_64)**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-amd64.tar.gz
 tar xzf agr-${VERSION}-linux-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -80,7 +84,7 @@ rm agr-${VERSION}-linux-amd64.tar.gz
 **Linux (ARM64)**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-arm64.tar.gz
 tar xzf agr-${VERSION}-linux-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -90,7 +94,7 @@ rm agr-${VERSION}-linux-arm64.tar.gz
 **Windows (x86_64) — PowerShell**
 
 ```powershell
-$VERSION = "0.8.0"
+$VERSION = "1.0.0"
 Invoke-WebRequest -Uri "https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-windows-amd64.zip" -OutFile "agr-${VERSION}-windows-amd64.zip"
 Expand-Archive "agr-${VERSION}-windows-amd64.zip" -DestinationPath .
 Move-Item agr.exe "$env:USERPROFILE\bin\agr.exe"
@@ -102,7 +106,7 @@ Remove-Item "agr-${VERSION}-windows-amd64.zip"
 ### Verify checksums
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
@@ -144,22 +148,78 @@ The installed command name is `agr`.
 
 ## Enable preview commands and fields
 
-Each platform has one `agr` binary. It starts in `stable` mode, even if you
-installed a GitHub prerelease. Stable mode omits experimental commands and
-fields from help, schema and completions. It rejects them as unknown without
-suggesting how to enable them.
+### Single binary, stable by default
 
-To try a feature for one invocation, run
-`AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json`. Only the environment
-variable enables preview. To enable it for the current shell and its child
-processes, use `export AGR_UNSTABLE_PREVIEW=1`. Run `agr version -o json` to check
-`Data.Channel`. Unset the variable or set it to `0` to return to stable mode.
+Starting with `v1.0.0`, stable and preview share one `agr` binary per platform.
+You do not download or build a separate preview binary. The binary always starts
+in `stable` mode by default—even if you installed a GitHub prerelease such as
+`vX.Y.Z-preview.N`. Stable mode omits experimental commands and fields from
+`--help`, `agr schema`, and shell completions, and rejects them as unknown
+without suggesting how to enable them.
 
-Preview features have no stability SLA. While enabled, even stable commands
-print one `[PREVIEW]` notice to stderr in text mode, except for shell
-completion. JSON envelopes include `Meta.Channel` set to `preview` and a notice
-in `Warnings` before any `--jq` filtering. JSON and NDJSON receive no text
-notice. Control-plane requests use `User-Agent: agr-cli/<version> (preview)`.
+### How to enable, verify, and disable
+
+Preview mode is enabled **only** through the `AGR_UNSTABLE_PREVIEW` environment
+variable: set it to `1` to enable preview, or `0`/empty (`""`)/unset to return to
+`stable` (unset or empty defaults to `stable`). Other boolean strings parsed by
+Go's `strconv.ParseBool` are accepted. Invalid values fail with `INVALID_CONFIG`
+(exit code 2). While `AGR_UNSTABLE_PREVIEW` is invalid, direct invocations of
+recovery commands (`agr explain`, `agr init`, `agr config ...`) remain runnable
+on the stable command tree, whereas other commands—including `agr version` and
+`--help` (even on recovery commands)—still fail with `INVALID_CONFIG` (exit code 2).
+
+One-off invocation (macOS / Linux):
+
+```bash
+AGR_UNSTABLE_PREVIEW=1 agr --help
+AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json
+```
+
+Current shell session (macOS / Linux):
+
+```bash
+export AGR_UNSTABLE_PREVIEW=1
+agr version -o json --jq '.Data.Channel'
+# Return to stable mode:
+unset AGR_UNSTABLE_PREVIEW   # or export AGR_UNSTABLE_PREVIEW=0
+```
+
+Windows PowerShell:
+
+```powershell
+$env:AGR_UNSTABLE_PREVIEW = "1"
+agr version -o json --jq '.Data.Channel'
+# Return to stable mode:
+Remove-Item Env:AGR_UNSTABLE_PREVIEW   # or $env:AGR_UNSTABLE_PREVIEW = "0"
+```
+
+### What preview mode includes
+
+Preview-only command groups:
+
+- **Managed Harness & Model Providers:** `agr harness ...`, `agr model-provider ...`
+  — see the [Harness walkthrough](HARNESS.md).
+- **Volumes & Volume Templates:** `agr volume ...`, `agr volume-template ...`.
+
+Preview-only flags and fields on existing stable commands:
+
+- Sandbox keepalive / auto-pause / auto-resume (`--keepalive-configuration`
+  with nested `KeepaliveConfiguration.KeepaliveMode` and
+  `KeepaliveConfiguration.KeepaliveTimeout`, plus `--auto-pause` and
+  `--auto-resume` on `tool create|update|fork` and `instance create|update`).
+- CLS log format (`LogConfiguration.ContentFormat` on `tool create|update|fork`).
+
+Run `AGR_UNSTABLE_PREVIEW=1 agr --help` to list top-level command groups, and
+`AGR_UNSTABLE_PREVIEW=1 agr <command> --help` or `AGR_UNSTABLE_PREVIEW=1 agr schema -o json`
+to inspect subcommands, flags, and fields.
+
+### Runtime notices and stability
+
+Preview features have no stability SLA. While preview is enabled, even stable
+commands print one `[PREVIEW]` notice to stderr in text mode, except for shell
+completion. JSON envelopes set `Meta.Channel` to `"preview"` and include a notice
+in `Warnings` before any `--jq` filtering; JSON and NDJSON emit no stderr text
+notice. Control-plane requests send `User-Agent: agr-cli/<version> (preview)`.
 
 ## Prerequisites
 
@@ -778,6 +838,11 @@ agr pre-cache-image-task create|list|get
 agr event list
 agr completion bash|zsh|fish|powershell
 ```
+
+Preview-only commands (`agr harness`, `agr model-provider`, `agr volume`,
+`agr volume-template`) are hidden in default `stable` mode. List them with
+`AGR_UNSTABLE_PREVIEW=1 agr --help`; see
+[Enable preview commands and fields](#enable-preview-commands-and-fields).
 
 Omit `--pre-cache-type` on `agr pre-cache-image-task create` to use the service
 default (`image`). The service applies `--idle-ttl` only to ordinary `image`

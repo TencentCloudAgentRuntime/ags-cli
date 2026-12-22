@@ -2,59 +2,118 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [1.0.0] - 2026-12-22
+
+Starting with `v1.0.0`, `stable` and `preview` share a single `agr` binary per
+platform. The binary defaults to `stable` mode; enable preview with
+`AGR_UNSTABLE_PREVIEW=1`. Entries below cover both modes relative to `v0.8.0`
+(stable) and `v0.9.0-preview.1` (preview); preview-only items or extensions are
+marked `[Preview]`. See the [v0.8.0 release notes](https://github.com/TencentCloudAgentRuntime/ags-cli/releases/tag/v0.8.0)
+for the full `v0.8.0` changelog. Users upgrading from `v0.9.0-preview.1` also
+inherit all shared changes and breaking changes from `v0.8.0` (such as required
+credential `--scope`, `~/.agr/config.toml`-only config discovery, rejecting
+`ndjson` as the default output, and updated error codes) and should review those
+release notes.
 
 ### Breaking Changes
-- The `-tags=preview` build switch was removed. Go silently ignores unknown
-  build tags. Even `vX.Y.Z-preview.N` prerelease binaries default to `stable`
-  unless you set `AGR_UNSTABLE_PREVIEW=1`.
-- The unified signed JSON transport now sends explicit `null` values for
-  optional request fields such as `UpdateSandboxInstance.Metadata` and
-  `ModifyDeployment.Tags` in both channels. The typed SDK omitted these
-  fields when set to `null`. Explicit empty arrays (`[]`) still pass through.
+- Single-binary runtime preview: the `-tags=preview` build switch was removed
+  (Go silently ignores unknown build tags). Even `vX.Y.Z-preview.N` prerelease
+  binaries default to `stable` mode unless `AGR_UNSTABLE_PREVIEW=1` is set
+  (empty/unset defaults to `stable`). Invalid `AGR_UNSTABLE_PREVIEW` values
+  return `INVALID_CONFIG` (exit 2); direct recovery commands (`explain`, `init`,
+  `config.*`) remain runnable on the stable tree, while `version` and `--help`
+  (including on recovery commands) still fail with exit 2.
+- Explicit `null` handling in unified signed JSON transport: the unified signed
+  JSON transport now sends explicit `null` values for optional request fields
+  instead of omitting them—for example, `ModifyDeployment.Tags` in both modes
+  and `UpdateSandboxInstance.Metadata` in `stable` mode (preview already passed
+  `UpdateSandboxInstance.Metadata: null` through). Explicit empty arrays (`[]`)
+  still pass through; omit optional fields to preserve previous omission behavior.
+- Strict integer range validation: mapped API request inputs now validate and
+  reject out-of-range signed/unsigned integers (including nested object fields)
+  locally with exit code 2 instead of forwarding invalid values.
 - `agr doctor -o json` now reports `Status: "failed"` for non-partial failures
-  previously reported as `"partial"`. If the connectivity probe returns
-  `InternalError`, `Failure.Code` remains `DOCTOR_CHECKS_FAILED` and the exit
-  code remains 1.
+  previously reported as `"partial"` (for example, when the connectivity probe
+  returns `InternalError`, `Failure.Code` remains `DOCTOR_CHECKS_FAILED` and
+  exit code remains 1).
 
 ### Features
-- Preview lowers the minimum `KeepaliveConfiguration.KeepaliveTimeout` from 300s to 120s (#210).
-- Ship one binary per platform, defaulting to `stable`. Stable mode treats
-  experimental commands and fields as unknown without suggesting activation.
-  Enable them only with `AGR_UNSTABLE_PREVIEW=1`. Preview has no stability SLA.
-  Text output adds a notice on stderr except during completion. JSON envelopes
-  include `Meta.Channel` and a warning without adding a stderr notice.
-  Control-plane requests identify as `agr-cli/<version>` and append `(preview)`
-  when preview is enabled.
+- **Single unified binary & runtime preview**: ship one `agr` binary per
+  platform, defaulting to `stable` mode; experimental commands and fields are
+  unknown without suggesting activation. Enable preview only via
+  `AGR_UNSTABLE_PREVIEW=1` (no stability SLA): text mode prints one `[PREVIEW]`
+  notice to stderr (except shell completion), JSON envelopes include
+  `Meta.Channel: "preview"` and a warning before `--jq` without a stderr text
+  notice, and control-plane requests use `User-Agent: agr-cli/<version>` with
+  `(preview)` appended when preview is enabled.
+- **`agr tool update --log-configuration`**: update `CLSConfig` and `LogSources`;
+  **[Preview]** also supports setting `LogConfiguration.ContentFormat`
+  (`raw`/`auto`) on `tool update` when `AGR_UNSTABLE_PREVIEW=1`.
+- **`CustomConfiguration` liveness probe and auto-restart**: support
+  `LivenessProbe`, `RestartPolicy`, and `RestartConfig` on `tool create`,
+  `tool update`, `tool fork`, and `instance create` (with instance-over-tool
+  inheritance precedence); `agr instance debug` strips inherited liveness/restart
+  settings when creating temporary debug tools while preserving explicit user
+  `--custom-configuration`.
+- **`APIKeyInfo.LastUsedAt`**: preserve `LastUsedAt` in `agr apikey list -o json`
+  when returned by the service.
+- **[Preview] Keepalive timeout minimum**: lower the minimum
+  `KeepaliveConfiguration.KeepaliveTimeout` from `300s` to `120s`.
+- **[Preview] Concurrent pagination for Harness & Model Provider lists**: add
+  concurrent `--all` pagination with rate-limit retries, deduplication, and
+  interactive stderr progress to `agr harness list`, `agr harness tool list`, and
+  `agr model-provider list`.
+- **Faster CLI startup & unified control-plane transport**: load commands lazily
+  from static API metadata tables (~2× faster fresh-process startup for
+  `--version` and `instance list --help`, zero median GCs in Linux amd64
+  benchmarks) and unify all control-plane calls in both modes onto the signed JSON
+  transport (removing `tencentcloud/ags` and `ags-go-sdk/sandbox/{core,code}`
+  dependencies).
 
 ### Bug Fixes
-- Stable and preview now use one signed JSON transport for all control-plane
-  calls and no longer depend on `tencentcloud/ags` or `ags-go-sdk/sandbox/{core,code}`.
-  After the migration, `agr instance pause` still prints `Instance paused: <id>`
-  when the server returns `InstanceStatus=PAUSED`. (#193)
-- **JSON compatibility (stable and preview)** — For the 15 formerly SDK-typed
-  actions in stable and 14 in preview (`UpdateSandboxInstance` changed only
-  in stable), `-o json` sorts response object keys alphabetically and preserves
-  server-supplied `null`, empty arrays, extension fields and exact integers
-  beyond the `int64` range. Parse fields by name and allow additional keys.
-  Command-specific projections and the envelope structure are unchanged. Transport
-  errors now follow the shared sender's rules without the SDK's regional
-  circuit breaker. (#193)
-- Drive `agr explain` from a shared error-code table and cache the lookup
-  index. The A3 audit checks code literals, verifies that failures emitted in
-  tests are declared, and tracks triggers by command and code. Under #193
-  Option B, the #188 audit no longer statically checks command declarations
-  for failures in branches that tests never reach.
-- Replace 97 generated command files with static API metadata tables compiled
-  without `init` functions. The two-layer `command.Def` model separates public
-  specifications from runtime construction. Grouping commands by domain
-  reduces 151 packages to 19. Typed `Deps` and `Globals` remove all imports of
-  `internal/cli` from command packages. (#195)
-- Build a skeleton Cobra tree and load full definitions only for the selected
-  commands. In Linux amd64 benchmarks for both channels, fresh processes for
-  `--version` and `instance list --help` started about twice as fast with zero
-  median garbage collections. The `internal/cli` tests ran roughly 10× faster.
-  (#194, #195)
+- **JSON compatibility (stable and preview)**: relative to the previous releases,
+  15 formerly SDK-typed actions in `stable` (from `v0.8.0`) and 16 in `preview`
+  (from `v0.9.0-preview.1`, where `CreatePreCacheImageTask` and
+  `DescribePreCacheImageTask` also moved from SDK-typed handling, while
+  `UpdateSandboxInstance` changed only in `stable`) now use the unified signed
+  JSON transport: `-o json` sorts response object keys alphabetically and
+  preserves server-supplied `null`, empty arrays, extension fields, and exact
+  integers beyond `int64` while keeping command projections and envelope structure
+  unchanged; `agr instance pause` preserves `Instance paused: <id>` on
+  `InstanceStatus=PAUSED`; transport errors follow the shared sender without the
+  SDK's regional circuit breaker.
+- **Large-integer precision in `--jq`**: preserve large integer precision when
+  filtering JSON output with `--jq` across commands.
+- **Temporary-instance cleanup on cancellation**: keep temporary-instance cleanup
+  running after context cancellation and preserve redacted cleanup diagnostics
+  alongside the primary failure.
+- **Read-only token cache inspection in `agr doctor`**: inspect the token cache
+  without creating its directory and report cached-token counts.
+- **Mobile tunnel JSON cleanliness and registry recovery**: keep auxiliary `adb`
+  output off JSON stdout in `agr instance mobile disconnect -o json` and recover
+  cleanly when the local tunnel registry file contains `null`.
+- **Error explanations and global schema scope**: drive `agr explain` from a shared
+  error-code table with cached lookups and document global runtime/startup failure
+  codes in top-level `agr schema -o json` `FailuresScope`.
+- **[Preview] Harness & Model Provider schema, failure declarations, and hints**:
+  correct `SupportsDryRun` in `agr schema` for `harness` (`create`, `delete`,
+  `update`) and `model-provider` (`create`, `update`), add command-specific failure
+  declarations across Harness and Model Provider commands (including create,
+  update, revisions, ACP, prompt, web, and list), and update `agr harness tool get`
+  secret-setup hints to include `--scope <scope>`.
+
+### Docs
+- Document single-binary runtime preview usage (`AGR_UNSTABLE_PREVIEW=1`),
+  available preview command groups and flags/fields, invalid-value recovery
+  exceptions, and runtime notices in `README.md`, `README-zh.md`, `HARNESS.md`,
+  `HARNESS-zh.md`, and contribution guides; update installation and download
+  examples to `v1.0.0`.
+- Document `agr tool update --log-configuration` (including preview
+  `ContentFormat`) in command help, schema, and README guides; document
+  `CustomConfiguration` liveness probe and auto-restart fields and
+  instance-over-tool inheritance in command help and schema; and sync upstream
+  `PreCacheImage` response metadata (`IdleTTL`, `ExpireTime`,
+  `PreCacheImageRepositoryId`) into the API contract.
 
 ## [0.8.0] - 2026-12-15
 

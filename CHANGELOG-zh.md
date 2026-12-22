@@ -2,45 +2,91 @@
 
 本项目的所有重要更改都将记录在此文件中。
 
-## Unreleased
+## [1.0.0] - 2026-12-22
+
+自 `v1.0.0` 起，`stable` 与 `preview` 共用每个平台的一个 `agr` 二进制，默认以
+`stable` 模式运行；通过 `AGR_UNSTABLE_PREVIEW=1` 启用预览。下列条目同时覆盖相对
+`v0.8.0`（stable）与 `v0.9.0-preview.1`（preview）的变更；仅预览可用或预览扩展项
+标注 `[Preview]`。完整 `v0.8.0` 变更见
+[v0.8.0 发布说明](https://github.com/TencentCloudAgentRuntime/ags-cli/releases/tag/v0.8.0)。
+从 `v0.9.0-preview.1` 升级的用户还会继承 `v0.8.0` 的全部共用变更与破坏性变更（如
+必需的凭据 `--scope`、`~/.agr/config.toml` 独占配置发现、拒绝将 `ndjson` 设为默认输出、
+以及更新的错误码等），应查阅该发布说明。
 
 ### 破坏性变更
-- 已移除 `-tags=preview` 构建开关。Go 会静默忽略未知的构建标签。
-  即使是 `vX.Y.Z-preview.N` 预发布版二进制文件也默认使用 `stable` 模式，
-  只有设置 `AGR_UNSTABLE_PREVIEW=1` 才会启用预览模式。
-- 统一的签名 JSON 传输现在会原样发送可选请求字段中显式传入的 `null`，例如两个渠道的
-  `UpdateSandboxInstance.Metadata` 和 `ModifyDeployment.Tags`。
-  旧版强类型 SDK 会省略值为 `null` 的字段。显式传入的空数组（`[]`）仍会原样发送。
-- `agr doctor -o json` 遇到非部分成功的错误时，`Status` 从 `"partial"` 改为
-  `"failed"`。例如，连通性探测返回 `InternalError` 时，`Failure.Code` 仍为
-  `DOCTOR_CHECKS_FAILED`，退出码仍为 1。
+- 单一二进制运行时预览：已移除 `-tags=preview` 构建开关（Go 会静默忽略未知构建标签）。
+  即使是 `vX.Y.Z-preview.N` 预发布版二进制也默认 `stable` 模式，除非设置
+  `AGR_UNSTABLE_PREVIEW=1`（未设置或为空默认为 `stable`）。无效的
+  `AGR_UNSTABLE_PREVIEW` 值返回 `INVALID_CONFIG`（退出码 2）；可直接调用的恢复类命令
+  （`explain`、`init`、`config.*`）仍在 stable 命令树上可用，而 `version` 与 `--help`
+  （含恢复类命令上的 `--help`）仍以退出码 2 失败。
+- 统一签名 JSON 传输中的显式 `null`：对可选请求字段现发送显式 `null` 而非省略——例如
+  两种模式下的 `ModifyDeployment.Tags`，以及 `stable` 模式下的
+  `UpdateSandboxInstance.Metadata`（preview 此前已透传
+  `UpdateSandboxInstance.Metadata: null`）。显式空数组（`[]`）仍透传；省略可选字段可
+  保持先前的省略行为。
+- 严格整数范围校验：已映射的 API 请求输入现会在本地校验并拒绝越界的有符号/无符号整数
+  （含嵌套对象字段），以退出码 2 失败，不再转发无效值。
+- `agr doctor -o json` 遇到原先报告为 `"partial"` 的非部分成功错误时，现报告
+  `Status: "failed"`（例如连通性探测返回 `InternalError` 时，`Failure.Code` 仍为
+  `DOCTOR_CHECKS_FAILED`，退出码仍为 1）。
 
 ### 新功能
-- 预览模式下，`KeepaliveConfiguration.KeepaliveTimeout` 下限从 300 秒降至 120 秒（#210）。
-- 每个平台统一发布一个二进制文件，默认使用 `stable` 模式。稳定模式将实验性命令和字段
-  视为未知项，不提示启用方式。仅通过环境变量 `AGR_UNSTABLE_PREVIEW=1` 启用预览，
-  不提供稳定性 SLA。文本模式向 stderr 输出一次提示（补全除外），JSON 输出包含
-  `Meta.Channel` 和警告且不额外打印文本提示，控制面 User-Agent 统一标识为
-  `agr-cli/<version>` 并在预览模式下追加 `(preview)` 后缀。
+- **单一统一二进制与运行时预览**：每个平台发布一个 `agr` 二进制，默认 `stable` 模式；
+  实验性命令与字段视为未知且不提示启用。仅通过 `AGR_UNSTABLE_PREVIEW=1` 启用预览（无
+  稳定性 SLA）：文本模式向 stderr 输出一次 `[PREVIEW]` 提示（Shell 补全除外），JSON
+  输出包含 `Meta.Channel: "preview"` 及 `--jq` 过滤前的警告且不额外向 stderr 打印文本
+  提示，控制面请求使用 `User-Agent: agr-cli/<version>`，启用预览时追加 `(preview)`。
+- **`agr tool update --log-configuration`**：更新 `CLSConfig` 与 `LogSources`；
+  **[Preview]** 在 `AGR_UNSTABLE_PREVIEW=1` 时还可以在 `tool update` 上设置
+  `LogConfiguration.ContentFormat`（`raw`/`auto`）。
+- **`CustomConfiguration` 存活探针与自动重启**：在 `tool create`、`tool update`、
+  `tool fork` 和 `instance create` 上支持 `LivenessProbe`、`RestartPolicy` 与
+  `RestartConfig`（实例优先于 Tool 继承）；`agr instance debug` 创建临时调试 Tool 时
+  会剥离继承的存活/重启设置，同时保留用户显式传入的 `--custom-configuration`。
+- **`APIKeyInfo.LastUsedAt`**：当服务端返回时，`agr apikey list -o json` 保留
+  `LastUsedAt`。
+- **[Preview] 保活超时下限**：`KeepaliveConfiguration.KeepaliveTimeout` 最小值从 `300s`
+  降至 `120s`。
+- **[Preview] Harness 与模型提供方列表并发分页**：为 `agr harness list`、
+  `agr harness tool list` 和 `agr model-provider list` 新增并发 `--all` 分页，含限流
+  重试、去重与交互式 stderr 进度。
+- **更快的 CLI 启动与统一控制面传输**：从静态 API 元数据表惰性加载命令（Linux amd64
+  基准下 `--version` 与 `instance list --help` 新进程启动约快 2 倍，GC 次数中位数为 0），
+  两种模式的控制面调用统一为签名 JSON 传输（移除对 `tencentcloud/ags` 与
+  `ags-go-sdk/sandbox/{core,code}` 的依赖）。
 
 ### Bug 修复
-- stable 和 preview 的所有控制面调用统一使用签名 JSON 传输，移除对
-  `tencentcloud/ags` 和 `ags-go-sdk/sandbox/{core,code}` 的依赖。迁移后，服务端返回
-  `InstanceStatus=PAUSED` 时，`agr instance pause` 仍输出 `Instance paused: <id>`。 (#193)
-- **JSON 兼容性提示（stable 和 preview）**：原先使用 SDK 类型的 Action 在 stable
-  有 15 个，在 preview 有 14 个（仅 stable 的 `UpdateSandboxInstance` 受此次变更影响）。
-  `-o json` 按字母顺序输出响应对象的键，保留服务端返回的 `null`、空数组、扩展字段及
-  超出 `int64` 范围的整数精度。脚本应按字段名读取并允许新增键。命令特有的字段转换
-  和输出外层结构保持不变。传输错误统一由签名请求层处理，不再使用 SDK 的地域熔断机制。 (#193)
-- `agr explain` 使用统一的错误码表并缓存查询索引。A3 审计检查错误码字面量，
-  验证测试中实际输出的失败码均已声明，并按命令和错误码记录触发用例。按 #193
-  选项 B 收窄 #188 的审计范围，测试未触达分支中的失败码不再逐命令静态核对声明。
-- 用编译期静态 API 元数据表替代 97 个生成的命令文件，无需 `init` 函数。
-  `command.Def` 双层模型将公开规格与运行时构建分离。按业务域将 151 个包合并为
-  19 个，使用强类型 `Deps` 和 `Globals`，消除命令包对 `internal/cli` 的所有反向导入。 (#195)
-- 先构建 Cobra 命令树骨架，再按需加载目标命令的完整定义。Linux amd64 双渠道实测中，
-  `--version` 和 `instance list --help` 的新进程启动速度约为原来的 2 倍，GC 次数
-  中位数均为 0，`internal/cli` 测试速度约为原来的 10 倍。 (#194, #195)
+- **JSON 兼容性（stable 与 preview）**：相对先前版本，`stable`（自 `v0.8.0`）中原先
+  SDK 类型的 15 个 Action 与 `preview`（自 `v0.9.0-preview.1`）中 16 个 Action（其中
+  `CreatePreCacheImageTask` 与 `DescribePreCacheImageTask` 也从 SDK 类型处理迁移，
+  `UpdateSandboxInstance` 仅在 `stable` 变更）现均使用统一签名 JSON 传输：`-o json`
+  按字母顺序输出响应对象键，保留服务端 `null`、空数组、扩展字段及超出 `int64` 的整数，
+  命令投影与 envelope 结构不变；`agr instance pause` 在 `InstanceStatus=PAUSED` 时仍
+  输出 `Instance paused: <id>`；传输错误由统一发送层处理，不再使用 SDK 地域熔断。
+- **`--jq` 大整数精度**：在各命令用 `--jq` 过滤 JSON 输出时保留大整数精度。
+- **取消时的临时实例清理**：上下文取消后继续执行临时实例清理，并在主失败旁保留脱敏的
+  清理诊断信息。
+- **`agr doctor` 只读令牌缓存检查**：在不创建目录的前提下检查令牌缓存并报告已缓存令牌
+  数量。
+- **移动端隧道 JSON 纯净度与注册表恢复**：`agr instance mobile disconnect -o json`
+  时避免辅助 `adb` 输出进入 JSON stdout；本地隧道注册表文件含 `null` 时可干净恢复。
+- **错误说明与全局 schema 范围**：`agr explain` 基于共享错误码表并缓存查询；顶层
+  `agr schema -o json` 的 `FailuresScope` 记录全局运行时/启动失败码。
+- **[Preview] Harness 与模型提供方 schema、失败声明与提示**：修正 `agr schema` 中
+  `harness`（`create`、`delete`、`update`）与 `model-provider`（`create`、`update`）的
+  `SupportsDryRun`；为 Harness 与 Model Provider 各命令（含 create、update、修订、ACP、
+  prompt、web 与 list）补充命令级失败声明；更新 `agr harness tool get` 密钥配置提示以
+  包含 `--scope <scope>`。
+
+### 文档
+- 在 `README.md`、`README-zh.md`、`HARNESS.md`、`HARNESS-zh.md` 及贡献指南中说明
+  单一二进制运行时预览（`AGR_UNSTABLE_PREVIEW=1`）、可用预览命令组与 flag/字段、
+  无效值恢复例外及运行时提示；安装与下载示例更新至 `v1.0.0`。
+- 在命令帮助、schema 与 README 指南中补充 `agr tool update --log-configuration`
+  （含预览 `ContentFormat`）；在命令帮助与 schema 中说明 `CustomConfiguration` 存活探针
+  与自动重启字段及实例优先于 Tool 的继承；将上游 `PreCacheImage` 响应元数据
+  （`IdleTTL`、`ExpireTime`、`PreCacheImageRepositoryId`）同步到 API 契约。
 
 ## [0.8.0] - 2026-12-15
 
