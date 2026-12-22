@@ -205,32 +205,8 @@ func forkLogConfigurationHelp() apicli.InputSpec {
 	if !apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		return help
 	}
-	createLog := logConfigurationInputHelp(apicli.BindingFor("tool.create"))
-	if createLog.Format != "" {
-		help.Format = createLog.Format
-	}
-	if len(createLog.Fields) > 0 {
-		help.Fields = createLog.Fields
-	}
-	if len(createLog.Values) > 0 {
-		help.Values = createLog.Values
-	}
 	help.Examples = []string{`agr tool fork sdt-xxxx -n my-copy --log-configuration '{"CLSConfig":{"TopicId":"xxxxx-xxxx-xxxx"},"LogSources":{"Files":["/logs/app.log"]},"ContentFormat":"auto"}' -o text`}
 	return help
-}
-
-func logConfigurationInputHelp(api command.APIBinding) apicli.InputSpec {
-	for _, field := range api.Fields {
-		if field.Name != "LogConfiguration" {
-			continue
-		}
-		for _, input := range field.Inputs {
-			if input.Flag == "log-configuration" {
-				return input
-			}
-		}
-	}
-	return apicli.InputSpec{}
 }
 
 func sourceToolID(req command.Request) string {

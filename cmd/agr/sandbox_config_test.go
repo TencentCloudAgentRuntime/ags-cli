@@ -32,23 +32,15 @@ func TestSandboxConfigStableHidesPreviewMembers(t *testing.T) {
 }
 
 func TestSandboxConfigStableLogHelpOmitsContentFormat(t *testing.T) {
-	schema := schemaForCommand(t, "tool.create")
-	flag, ok := schema.Flags["log-configuration"]
-	if !ok {
-		t.Fatal("tool.create lost its existing --log-configuration flag")
-	}
-	for _, text := range append([]string{flag.Description, flag.Format}, flag.Examples...) {
-		if strings.Contains(text, "ContentFormat") {
-			t.Errorf("stable --log-configuration mentions ContentFormat: %q", text)
+	for _, commandID := range []string{"tool.create", "tool.update", "tool.fork"} {
+		flag, ok := schemaForCommand(t, commandID).Flags["log-configuration"]
+		if !ok {
+			t.Fatalf("%s is missing --log-configuration", commandID)
 		}
-	}
-	updateFlag, ok := schemaForCommand(t, "tool.update").Flags["log-configuration"]
-	if !ok {
-		t.Fatal("tool.update is missing --log-configuration")
-	}
-	for _, text := range append([]string{updateFlag.Description, updateFlag.Format}, updateFlag.Examples...) {
-		if strings.Contains(text, "ContentFormat") {
-			t.Errorf("stable tool.update --log-configuration mentions ContentFormat: %q", text)
+		for _, text := range append([]string{flag.Description, flag.Format}, append(flag.Examples, append(flag.Fields, flag.Values...)...)...) {
+			if strings.Contains(text, "ContentFormat") {
+				t.Errorf("stable %s --log-configuration mentions ContentFormat: %q", commandID, text)
+			}
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -198,8 +199,9 @@ func TestSandboxPreviewTransportAppliesToolUpdateReadback(t *testing.T) {
 		return `{"Response":{"RequestId":"req-3"}}`
 	})
 	logConfiguration := map[string]any{
-		"CLSConfig":  map[string]any{"TopicId": "topic"},
-		"LogSources": map[string]any{"Files": []any{"/logs/app.log"}},
+		"CLSConfig":     map[string]any{"TopicId": "topic"},
+		"LogSources":    map[string]any{"Files": []any{"/logs/app.log"}},
+		"ContentFormat": "auto",
 	}
 	if _, err := sdk.Call(t.Context(), "UpdateSandboxTool", map[string]any{
 		"ToolId":                 "sdt-1",
@@ -215,8 +217,9 @@ func TestSandboxPreviewTransportAppliesToolUpdateReadback(t *testing.T) {
 	if err := json.Unmarshal(*sent, &body); err != nil {
 		t.Fatalf("sent body: %v", err)
 	}
-	if got, _ := body["LogConfiguration"].(map[string]any); len(got) == 0 {
-		t.Fatalf("LogConfiguration lost in transport: %s", *sent)
+	got, _ := body["LogConfiguration"].(map[string]any)
+	if !reflect.DeepEqual(got, logConfiguration) {
+		t.Fatalf("LogConfiguration = %#v, want %#v", got, logConfiguration)
 	}
 }
 

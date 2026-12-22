@@ -94,8 +94,11 @@ the backend behaved correctly. `TestRegistryAssertionsAreBoundInManifest` in
   `AGR_TEST_ROLE_ARN`. It creates disposable tools to check omitted, empty,
   `raw`/`RAW` and `auto`/`AuTo` values through `tool create`, `tool get/list`
   and `tool fork`, plus the two structured rejections (no topic with `auto`, an
-  unknown format). Missing or unusable fixtures fail the scenario instead of
-  skipping it. Every tool in this scenario uses a network mode with egress
+  unknown format). The scenario also reuses a `raw` tool to exercise
+  `tool update --log-configuration` (`log.update`), switching `ContentFormat` to
+  `auto`, with independent bounded read-only polling that waits for `ACTIVE` and
+  verifies `ToolId`, `ContentFormat`, and `CLSConfig.TopicId`. Missing or unusable
+  fixtures fail the scenario instead of skipping it. Every tool in this scenario uses a network mode with egress
   (`PUBLIC`), because the service rejects `LogConfiguration.CLSConfig` on
   `SANDBOX` with `InvalidParameterValue.CLSConfig`: the log sidecar cannot push
   to CLS from the sandbox network. Tools that carry the topic are also
@@ -116,10 +119,10 @@ the backend behaved correctly. `TestRegistryAssertionsAreBoundInManifest` in
   resources, never deletes the
   fixture topic or role, and does not read either value into metadata.
 
-Both scenarios wait (read-only, with a deadline) for a created or forked tool to
-report `ACTIVE` before reading the copied configuration back: create and fork are
-asynchronous, so an immediate readback observes a tool that has not published its
-members yet. A failure of that wait reports the observed status together with the
+Both scenarios wait (read-only, with a deadline) for a created, forked, or
+log-updated (`log.update`) tool to report `ACTIVE` before reading the copied
+configuration back: create, fork, and log updates are asynchronous, so an immediate
+readback observes a tool that has not published its members yet. A failure of that wait reports the observed status together with the
 service's `StatusReason` and the preconditions the scenario chose (tool type,
 network mode, log `ContentFormat`, image and command), because the report itself
 carries no raw response: a tool that stops at `FAILED` is then triaged from the
