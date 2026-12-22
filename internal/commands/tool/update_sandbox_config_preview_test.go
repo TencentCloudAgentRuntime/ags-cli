@@ -2,10 +2,13 @@ package tool
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func runPreviewToolUpdate(t *testing.T, flags map[string]command.FlagValue) (map[string]any, error) {
@@ -85,11 +88,44 @@ func TestPreviewToolUpdateKeepaliveFlags(t *testing.T) {
 	}
 }
 
+func TestPreviewToolUpdateLogConfigurationContentFormat(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	request, err := runPreviewToolUpdate(t, map[string]command.FlagValue{
+		"log-configuration": {Name: "log-configuration", Type: command.FlagString, String: `{"CLSConfig":{"TopicId":"topic"},"ContentFormat":"auto"}`, Changed: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logConfiguration, ok := request["LogConfiguration"].(map[string]any)
+	if !ok || logConfiguration["ContentFormat"] != "auto" {
+		t.Fatalf("LogConfiguration=%v", request["LogConfiguration"])
+	}
+}
+
 func TestPreviewToolUpdateRejectsInvalidKeepaliveJSON(t *testing.T) {
 	apimeta.UseChannel(t, apimeta.Preview)
 	if _, err := runPreviewToolUpdate(t, map[string]command.FlagValue{
 		"keepalive-configuration": {Name: "keepalive-configuration", Type: command.FlagString, String: `{invalid`, Changed: true},
 	}); err == nil {
 		t.Fatal("invalid keepalive JSON was accepted")
+	}
+}
+
+func TestPreviewUpdateMissingFieldMessageListsPreviewFlags(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	_, err := runPreviewToolUpdate(t, map[string]command.FlagValue{
+		"request": {Name: "request", Type: command.FlagString},
+	})
+	if err == nil {
+		t.Fatal("expected missing update field error")
+	}
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.Failure.Code != "MISSING_REQUIRED_FLAG" {
+		t.Fatalf("error = %v, want MISSING_REQUIRED_FLAG", err)
+	}
+	for _, flag := range []string{"--keepalive-configuration", "--auto-pause", "--auto-resume", "--log-configuration"} {
+		if !strings.Contains(cliErr.Failure.Message, flag) {
+			t.Fatalf("message = %q, want %s", cliErr.Failure.Message, flag)
+		}
 	}
 }

@@ -31,6 +31,7 @@ var sandboxLogAssertions = []string{
 	"log.invalid",
 	"log.readback",
 	"log.fork",
+	"log.update",
 }
 
 const (
@@ -82,8 +83,7 @@ var (
 	// readback never waits for the data plane.
 	sandboxRunningDeadline = 8 * time.Minute
 	sandboxGoneDeadline    = 90 * time.Second
-	// Tool creation and forking are asynchronous: the members are readable only
-	// after the copy is ACTIVE. The wait only reads.
+	// Creation, forking and log updates are asynchronous. The waits only read.
 	sandboxToolActiveDeadline = 5 * time.Minute
 	sandboxPollInterval       = 3 * time.Second
 )
@@ -1032,6 +1032,42 @@ func sandboxDiagnoseLog(label string, object map[string]any) {
 		label, sandboxLogFormat(object), sandboxToolLogTopic(object), sandboxString(object, "Status"))
 }
 
+func sandboxGetLogTool(s *patchtest.Session, ctx context.Context, toolID string) (map[string]any, error) {
+	tool, err := sandboxGetTool(s, ctx, toolID)
+	if err == nil && sandboxString(tool, "ToolId") != toolID {
+		return tool, fmt.Errorf("tool get %s returned ToolId %q", toolID, sandboxString(tool, "ToolId"))
+	}
+	return tool, err
+}
+
+// An ACTIVE tool can still expose the old configuration. Only retry the read,
+// keeping the last response for diagnostics if the deadline interrupts a get.
+func sandboxWaitLogUpdate(s *patchtest.Session, toolID, topicID string) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(s.Context, sandboxToolActiveDeadline)
+	defer cancel()
+	var last map[string]any
+	for {
+		tool, err := sandboxGetLogTool(s, ctx, toolID)
+		if tool != nil {
+			last = tool
+		}
+		if err != nil {
+			return last, err
+		}
+		switch status := sandboxString(tool, "Status"); status {
+		case "ACTIVE":
+			if sandboxLogFormat(tool) == "auto" && sandboxToolLogTopic(tool) == topicID {
+				return tool, nil
+			}
+		case "FAILED", "DELETING", "DELETED":
+			return tool, fmt.Errorf("tool %s reached %s after log update: reason=%s", toolID, status, sandboxToolStatusReason(tool))
+		}
+		if err := sandboxSleep(ctx); err != nil {
+			return last, err
+		}
+	}
+}
+
 func runSandboxLogFormat(s *patchtest.Session) error {
 	fixture, err := sandboxLogFixtureFromEnv()
 	if err != nil {
@@ -1039,16 +1075,17 @@ func runSandboxLogFormat(s *patchtest.Session) error {
 	}
 	ctx := s.Context
 
-	createLogged := func(name, logConfiguration string) (map[string]any, error) {
+	createLogged := func(name, logConfiguration string) (string, map[string]any, error) {
 		toolID, err := sandboxCreateTool(s, ctx, name, sandboxLogTool,
 			"--role-arn", fixture.roleArn, "--log-configuration", logConfiguration)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
-		return sandboxGetTool(s, ctx, toolID)
+		tool, err := sandboxGetLogTool(s, ctx, toolID)
+		return toolID, tool, err
 	}
 
-	autoTool, err := createLogged(sandboxUniqueName("log-auto"),
+	autoID, autoTool, err := createLogged(sandboxUniqueName("log-auto"),
 		sandboxLogConfigurationJSON(fixture, "auto", true))
 	if err != nil {
 		return err
@@ -1060,16 +1097,15 @@ func runSandboxLogFormat(s *patchtest.Session) error {
 		sandboxLogFormat(autoTool) == "auto" && sandboxToolLogTopic(autoTool) == fixture.topicID); err != nil {
 		return err
 	}
-	autoID := sandboxString(autoTool, "ToolId")
 
 	// Omitting ContentFormat keeps the server-side raw default.
-	omitted, err := createLogged(sandboxUniqueName("log-default"),
+	omittedID, omitted, err := createLogged(sandboxUniqueName("log-default"),
 		sandboxLogConfigurationJSON(fixture, "", false))
 	if err != nil {
 		return err
 	}
 	// An explicit empty string is normalized to raw as well.
-	emptyFormat, err := createLogged(sandboxUniqueName("log-empty"),
+	_, emptyFormat, err := createLogged(sandboxUniqueName("log-empty"),
 		sandboxLogConfigurationJSON(fixture, "", true))
 	if err != nil {
 		return err
@@ -1089,7 +1125,7 @@ func runSandboxLogFormat(s *patchtest.Session) error {
 		{"RAW", "raw"},
 		{"AuTo", "auto"},
 	} {
-		tool, err := createLogged(sandboxUniqueName("log-normalize"),
+		_, tool, err := createLogged(sandboxUniqueName("log-normalize"),
 			sandboxLogConfigurationJSON(fixture, tc.sent, true))
 		if err != nil {
 			return err
@@ -1148,6 +1184,19 @@ func runSandboxLogFormat(s *patchtest.Session) error {
 	}
 	if err := s.Assert("log.fork",
 		sandboxLogFormat(copied) == "auto" && sandboxLogFormat(replaced) == "raw"); err != nil {
+		return err
+	}
+
+	if _, err := sandboxRun(s, ctx, "tool", "update", omittedID,
+		"--log-configuration", sandboxLogConfigurationJSON(fixture, "auto", true)); err != nil {
+		return err
+	}
+	updated, err := sandboxWaitLogUpdate(s, omittedID, fixture.topicID)
+	if err != nil {
+		sandboxDiagnoseLog("log update tool", updated)
+		return fmt.Errorf("log.update for %s: %w", omittedID, err)
+	}
+	if err := s.Assert("log.update", true); err != nil {
 		return err
 	}
 

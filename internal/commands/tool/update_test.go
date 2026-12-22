@@ -215,6 +215,113 @@ func TestUpdateRejectsMissingUpdateField(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected missing update field error")
 	}
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.Failure.Code != "MISSING_REQUIRED_FLAG" {
+		t.Fatalf("error = %v, want MISSING_REQUIRED_FLAG", err)
+	}
+	if !strings.Contains(cliErr.Failure.Message, "--log-configuration") {
+		t.Fatalf("message = %q, want --log-configuration", cliErr.Failure.Message)
+	}
+}
+
+func TestUpdateOmitsLogConfigurationWhenUnset(t *testing.T) {
+	cp := &fakeUpdateControlPlane{}
+	runtime, err := updateDef().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runtime.Handler.Run(context.Background(), command.Request{
+		Args:      []string{"sdt-unit"},
+		ArgValues: map[string]string{"tool-id": "sdt-unit"},
+		Flags: map[string]command.FlagValue{
+			"description": {Name: "description", Type: command.FlagString, String: "updated", Changed: true},
+			"request":     {Name: "request", Type: command.FlagString},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cp.request["LogConfiguration"]; ok {
+		t.Fatalf("LogConfiguration sent although omitted: %#v", cp.request)
+	}
+}
+
+func TestUpdateLogConfigurationSatisfiesRequiredField(t *testing.T) {
+	const payload = `{"CLSConfig":{"TopicId":"topic-unit"},"LogSources":{"Files":["/logs/app.log"]}}`
+	cp := &fakeUpdateControlPlane{}
+	runtime, err := updateDef().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runtime.Handler.Run(context.Background(), command.Request{
+		Args:      []string{"sdt-unit"},
+		ArgValues: map[string]string{"tool-id": "sdt-unit"},
+		Flags: map[string]command.FlagValue{
+			"log-configuration": {Name: "log-configuration", Type: command.FlagString, String: payload, Changed: true},
+			"request":           {Name: "request", Type: command.FlagString},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logConfiguration, ok := cp.request["LogConfiguration"].(map[string]any)
+	if !ok {
+		t.Fatalf("LogConfiguration = %#v", cp.request["LogConfiguration"])
+	}
+	cls := logConfiguration["CLSConfig"].(map[string]any)
+	if cls["TopicId"] != "topic-unit" {
+		t.Fatalf("TopicId = %#v", cls["TopicId"])
+	}
+	files := logConfiguration["LogSources"].(map[string]any)["Files"].([]any)
+	if len(files) != 1 || files[0] != "/logs/app.log" {
+		t.Fatalf("Files = %#v", files)
+	}
+}
+
+func TestUpdateBuildsLogConfigurationFromSupportedInputs(t *testing.T) {
+	const payload = `{"CLSConfig":{"TopicId":"topic-unit"},"LogSources":{"Files":["/logs/app.log"]}}`
+	requestPayload := `{"LogConfiguration":` + payload + `}`
+	filePath := filepath.Join(t.TempDir(), "log-configuration.json")
+	if err := os.WriteFile(filePath, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		flag  command.FlagValue
+		stdin string
+	}{
+		{name: "direct JSON", flag: command.FlagValue{Name: "log-configuration", Type: command.FlagString, String: payload, Changed: true}},
+		{name: "file", flag: command.FlagValue{Name: "log-configuration", Type: command.FlagString, String: "@" + filePath, Changed: true}},
+		{name: "stdin", flag: command.FlagValue{Name: "log-configuration", Type: command.FlagString, String: "-", Changed: true}, stdin: payload},
+		{name: "request", flag: command.FlagValue{Name: "request", Type: command.FlagString, String: requestPayload, Changed: true}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := &fakeUpdateControlPlane{}
+			runtime, err := updateDef().Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := command.Request{
+				Args:      []string{"sdt-unit"},
+				ArgValues: map[string]string{"tool-id": "sdt-unit"},
+				Flags:     map[string]command.FlagValue{tc.flag.Name: tc.flag},
+			}
+			if tc.stdin != "" {
+				req.Stdin = strings.NewReader(tc.stdin)
+			}
+			if _, err := runtime.Handler.Run(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			logConfiguration, ok := cp.request["LogConfiguration"].(map[string]any)
+			if !ok {
+				t.Fatalf("LogConfiguration = %#v", cp.request["LogConfiguration"])
+			}
+			if logConfiguration["CLSConfig"] == nil || logConfiguration["LogSources"] == nil {
+				t.Fatalf("LogConfiguration = %#v", logConfiguration)
+			}
+		})
+	}
 }
 
 func TestUpdateMergesPositionalIntoRequest(t *testing.T) {

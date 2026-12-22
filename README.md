@@ -328,9 +328,10 @@ or a complete logfmt line and falls back to the whole entry when it cannot
 extract it fully. Values are case-insensitive and stored lower case; omitting
 the member or sending an empty string keeps `raw`, and `auto` requires a valid
 `CLSConfig.TopicId`. Log body processing happens on the server; the CLI does not
-parse logs. `tool update` does not accept `--log-configuration`; create a new
-tool or fork one instead. `tool fork` copies the configuration and accepts the
-same three override flags.
+parse logs. `agr tool update <tool-id> --log-configuration ...` updates
+`CLSConfig` and `LogSources` on stable and preview channels; set
+`LogConfiguration.ContentFormat` on update only when `AGR_UNSTABLE_PREVIEW=1`.
+`tool fork` copies the configuration and accepts the same override flags.
 
 ## Look up known instances
 

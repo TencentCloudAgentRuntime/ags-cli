@@ -59,6 +59,35 @@ func TestRenderEmptyAPIKeyList(t *testing.T) {
 	}
 }
 
+func TestAPIKeyListPreservesLastUsedAtVerbatim(t *testing.T) {
+	cp := &fakeListMixedControlPlane{response: apivalue.Object{
+		"APIKeySet": []any{
+			map[string]any{"KeyId": "ak-used", "Name": "used-key", "Status": "ACTIVE", "LastUsedAt": "2025-09-12T09:05:00Z"},
+			map[string]any{"KeyId": "ak-new", "Name": "fresh-key", "Status": "ACTIVE"},
+		},
+	}}
+	runtime, err := listDef().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Handler.Run(context.Background(), command.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := result.Data.(map[string]any)["Items"].([]map[string]any)
+	if items[0]["LastUsedAt"] != "2025-09-12T09:05:00Z" {
+		t.Fatalf("LastUsedAt = %#v", items[0]["LastUsedAt"])
+	}
+	if _, ok := items[1]["LastUsedAt"]; ok {
+		t.Fatalf("missing LastUsedAt was backfilled: %#v", items[1])
+	}
+	var text bytes.Buffer
+	result.Text(&text)
+	if !strings.Contains(text.String(), "ak-used") || !strings.Contains(text.String(), "ak-new") {
+		t.Fatalf("text = %q", text.String())
+	}
+}
+
 func TestAPIKeyListNormalizesItemsAndConsumesRequestID(t *testing.T) {
 	cp := &fakeListMixedControlPlane{response: apivalue.Object{
 		"APIKeySet": []any{map[string]any{"Name": nil, "Extra": true}},

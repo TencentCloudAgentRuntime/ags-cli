@@ -366,6 +366,9 @@ func customConfigurationRequest(source any) (map[string]any, error) {
 		custom = map[string]any{}
 	}
 	delete(custom, "ImageDigest")
+	delete(custom, "LivenessProbe")
+	delete(custom, "RestartPolicy")
+	delete(custom, "RestartConfig")
 	custom["Command"] = []string{envdMountPath}
 	custom["Args"] = []string{}
 	custom["Ports"] = debugPorts()

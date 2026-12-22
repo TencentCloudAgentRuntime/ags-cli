@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 type fakeDebugControlPlane struct {
@@ -197,6 +198,85 @@ func TestDebugRunsFullDebugWorkflow(t *testing.T) {
 	result.Text(&text)
 	if !strings.Contains(text.String(), "Debug instance ready: ins-debug") || !strings.Contains(text.String(), "agr instance login ins-debug --user") || !strings.Contains(text.String(), envdImageRef) {
 		t.Fatalf("text = %q", text.String())
+	}
+}
+
+func TestDebugStripsInheritedLivenessRestartFields(t *testing.T) {
+	testchannel.Both(t, testDebugStripsInheritedLivenessRestartFields)
+}
+
+func testDebugStripsInheritedLivenessRestartFields(t *testing.T) {
+	t.Helper()
+	tool := sourceTool()
+	custom, _ := tool["CustomConfiguration"].(apivalue.Object)
+	custom["LivenessProbe"] = apivalue.Object{
+		"HttpGet": apivalue.Object{"Path": "/app-health", "Port": 8080},
+	}
+	custom["RestartPolicy"] = "Always"
+	custom["RestartConfig"] = apivalue.Object{"MaxRestarts": 0}
+
+	cp := &fakeDebugControlPlane{sourceTool: tool}
+	runtime, err := debugDef().Build(debugDeps(cp))
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+	_, err = runtime.Handler.Run(context.Background(), command.Request{
+		Flags: map[string]command.FlagValue{
+			"tool-id": {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	createCustom := cp.requests[0]["CustomConfiguration"].(map[string]any)
+	for _, name := range []string{"LivenessProbe", "RestartPolicy", "RestartConfig"} {
+		if _, ok := createCustom[name]; ok {
+			t.Fatalf("debug tool CustomConfiguration must not inherit %s: %#v", name, createCustom)
+		}
+	}
+	if got := stringSlice(createCustom["Command"]); len(got) != 1 || got[0] != "/envd" {
+		t.Fatalf("Command = %#v", createCustom["Command"])
+	}
+	ports := createCustom["Ports"].([]map[string]any)
+	if len(ports) != 1 || ports[0]["Port"] != debugPort {
+		t.Fatalf("Ports = %#v", ports)
+	}
+	probe := createCustom["Probe"].(map[string]any)
+	httpGet := probe["HttpGet"].(map[string]any)
+	if httpGet["Port"] != debugPort || httpGet["Path"] != debugHealthPath {
+		t.Fatalf("Probe.HttpGet = %#v", httpGet)
+	}
+
+	userCustom := `{"LivenessProbe":{"HttpGet":{"Path":"/user","Port":9090}},"RestartPolicy":"Never","RestartConfig":{"MaxRestarts":0}}`
+	cp = &fakeDebugControlPlane{sourceTool: sourceTool()}
+	runtime, err = debugDef().Build(debugDeps(cp))
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+	_, err = runtime.Handler.Run(context.Background(), command.Request{
+		Flags: map[string]command.FlagValue{
+			"tool-id":              {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true},
+			"custom-configuration": {Name: "custom-configuration", Type: command.FlagString, String: userCustom, Changed: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run with instance custom-configuration returned error: %v", err)
+	}
+	startCustom, ok := cp.requests[1]["CustomConfiguration"].(map[string]any)
+	if !ok {
+		t.Fatalf("start CustomConfiguration = %#v", cp.requests[1]["CustomConfiguration"])
+	}
+	if startCustom["RestartPolicy"] != "Never" {
+		t.Fatalf("RestartPolicy = %#v, want Never", startCustom["RestartPolicy"])
+	}
+	liveness, _ := startCustom["LivenessProbe"].(map[string]any)
+	httpGet, _ = liveness["HttpGet"].(map[string]any)
+	if httpGet["Path"] != "/user" || httpGet["Port"] != float64(9090) {
+		t.Fatalf("user LivenessProbe = %#v", startCustom["LivenessProbe"])
+	}
+	restartConfig, _ := startCustom["RestartConfig"].(map[string]any)
+	if restartConfig["MaxRestarts"] != float64(0) {
+		t.Fatalf("RestartConfig = %#v", startCustom["RestartConfig"])
 	}
 }
 

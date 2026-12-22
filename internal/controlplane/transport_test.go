@@ -185,6 +185,8 @@ func TestStableValidationDoesNotAdvertisePreview(t *testing.T) {
 		{"UnknownAction", nil},
 		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"ContentFormat": "auto"}}},
 		{"CreateSandboxTool", map[string]any{"LogConfiguration": map[string]any{"NoSuchField": "auto"}}},
+		{"UpdateSandboxTool", map[string]any{"ToolId": "sdt-1", "LogConfiguration": map[string]any{"ContentFormat": "auto"}}},
+		{"UpdateSandboxTool", map[string]any{"ToolId": "sdt-1", "LogConfiguration": map[string]any{"NoSuchField": "auto"}}},
 	} {
 		_, err := sdk.Call(t.Context(), tc.action, tc.request)
 		var cliErr *output.CLIError

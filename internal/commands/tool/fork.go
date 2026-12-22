@@ -205,15 +205,7 @@ func forkLogConfigurationHelp() apicli.InputSpec {
 	if !apimeta.Get().HasMember("LogConfiguration", "ContentFormat") {
 		return help
 	}
-	help.Format = `{"CLSConfig":{"TopicId":"<cls-topic-id>"},"ContentFormat":"raw|auto"}`
-	help.Fields = []string{
-		"ContentFormat: raw keeps the original text; auto extracts the first JSON object level or a complete logfmt line and falls back to the whole entry in content when it cannot extract it fully. Values are case-insensitive and normalized to lower case by the server; omitting it or sending an empty string keeps raw. auto requires a valid CLSConfig.TopicId. Log body processing happens on the server; the CLI does not parse logs.",
-	}
-	help.Values = []string{
-		"raw: keep the log line exactly as written",
-		"auto: extract structured fields when the server can do so completely",
-	}
-	help.Examples = []string{`agr tool fork sdt-xxxx -n my-copy --log-configuration '{"CLSConfig":{"TopicId":"xxxxx-xxxx-xxxx"},"ContentFormat":"auto"}' -o text`}
+	help.Examples = []string{`agr tool fork sdt-xxxx -n my-copy --log-configuration '{"CLSConfig":{"TopicId":"xxxxx-xxxx-xxxx"},"LogSources":{"Files":["/logs/app.log"]},"ContentFormat":"auto"}' -o text`}
 	return help
 }
 

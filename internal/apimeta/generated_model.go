@@ -238,6 +238,9 @@ var sharedObject = [...]Object{
 		{Name: "Probe", Type: "object", Member: "ProbeConfiguration"},
 		{Name: "DNSConfig", Type: "object", Member: "DNSConfig"},
 		{Name: "SecurityContext", Type: "object", Member: "SecurityContext"},
+		{Name: "LivenessProbe", Type: "object", Member: "LivenessProbeConfiguration"},
+		{Name: "RestartPolicy", Type: "string", Member: "string"},
+		{Name: "RestartConfig", Type: "object", Member: "RestartConfiguration"},
 	}},
 	{Name: "DNSConfig", Members: []Member{
 		{Name: "Servers", Type: "list", Member: "string", Required: true},
@@ -518,6 +521,14 @@ var sharedObject = [...]Object{
 		{Name: "IdleTimeoutSeconds", Type: "int", Member: "int64"},
 		{Name: "IdleAction", Type: "string", Member: "string"},
 	}},
+	{Name: "LivenessProbeConfiguration", Members: []Member{
+		{Name: "HttpGet", Type: "object", Member: "HttpGetAction", Required: true},
+		{Name: "InitialDelaySeconds", Type: "int", Member: "int64"},
+		{Name: "TimeoutSeconds", Type: "int", Member: "int64"},
+		{Name: "PeriodSeconds", Type: "int", Member: "int64"},
+		{Name: "SuccessThreshold", Type: "int", Member: "int64"},
+		{Name: "FailureThreshold", Type: "int", Member: "int64"},
+	}},
 	{Name: "LogSources", Members: []Member{
 		{Name: "Files", Type: "list", Member: "string"},
 	}},
@@ -602,6 +613,11 @@ var sharedObject = [...]Object{
 		{Name: "Memory", Type: "string", Member: "string"},
 		{Name: "Storage", Type: "string", Member: "string"},
 		{Name: "GPUResourceGroupId", Type: "string", Member: "string"},
+	}},
+	{Name: "RestartConfiguration", Members: []Member{
+		{Name: "MaxRestarts", Type: "int", Member: "int64"},
+		{Name: "StableDurationSeconds", Type: "int", Member: "int64"},
+		{Name: "MaxIntervalSeconds", Type: "int", Member: "int64"},
 	}},
 	{Name: "ResumeSandboxInstanceRequest", Members: []Member{
 		{Name: "InstanceId", Type: "string", Member: "string", Required: true},

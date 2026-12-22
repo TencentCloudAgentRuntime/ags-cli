@@ -527,7 +527,12 @@ func sourceTool(id string) apivalue.Object {
 		"UpdateTime":            updateTime,
 		"RoleArn":               roleArn,
 		"StorageMounts":         []apivalue.Object{{"Name": mountName, "MountPath": mountPath, "ReadOnly": readOnly}},
-		"CustomConfiguration":   apivalue.Object{"Image": image, "ImageRegistryType": registryType, "ImageDigest": imageDigest, "Command": []string{commandValue}},
+		"CustomConfiguration": apivalue.Object{
+			"Image": image, "ImageRegistryType": registryType, "ImageDigest": imageDigest, "Command": []string{commandValue},
+			"LivenessProbe": apivalue.Object{"HttpGet": apivalue.Object{"Path": "/health", "Port": uint64(8080)}},
+			"RestartPolicy": "Always",
+			"RestartConfig": apivalue.Object{"MaxRestarts": uint64(0)},
+		},
 		"ComputerConfiguration": apivalue.Object{
 			"WAAConfiguration":     apivalue.Object{"ImageId": waaImageID},
 			"OSWorldConfiguration": apivalue.Object{"Version": osWorldVersion},
@@ -620,15 +625,20 @@ func forkCreateContractFields(t *testing.T) []string {
 // input, so a field the policy stops copying or starts rewriting fails loudly.
 func forkInheritedCreateRequest() map[string]any {
 	inherited := map[string]any{
-		"ToolType":              "code-interpreter",
-		"Description":           "source description",
-		"Persistent":            true,
-		"DefaultTimeout":        "300s",
-		"NetworkConfiguration":  map[string]any{"NetworkMode": "SANDBOX"},
-		"Tags":                  []any{map[string]any{"Key": "env", "Value": "unit"}},
-		"RoleArn":               "qcs::cam::uin/100000:roleName/source-role",
-		"StorageMounts":         []any{map[string]any{"Name": "data", "MountPath": "/data", "ReadOnly": true}},
-		"CustomConfiguration":   map[string]any{"Image": "repo/app:latest", "ImageRegistryType": "enterprise", "Command": []any{"serve"}},
+		"ToolType":             "code-interpreter",
+		"Description":          "source description",
+		"Persistent":           true,
+		"DefaultTimeout":       "300s",
+		"NetworkConfiguration": map[string]any{"NetworkMode": "SANDBOX"},
+		"Tags":                 []any{map[string]any{"Key": "env", "Value": "unit"}},
+		"RoleArn":              "qcs::cam::uin/100000:roleName/source-role",
+		"StorageMounts":        []any{map[string]any{"Name": "data", "MountPath": "/data", "ReadOnly": true}},
+		"CustomConfiguration": map[string]any{
+			"Image": "repo/app:latest", "ImageRegistryType": "enterprise", "Command": []any{"serve"},
+			"LivenessProbe": map[string]any{"HttpGet": map[string]any{"Path": "/health", "Port": float64(8080)}},
+			"RestartPolicy": "Always",
+			"RestartConfig": map[string]any{"MaxRestarts": float64(0)},
+		},
 		"ComputerConfiguration": map[string]any{"WAAConfiguration": map[string]any{"ImageId": "img-source"}, "OSWorldConfiguration": map[string]any{"Version": "osworld2"}},
 		"LogConfiguration":      map[string]any{"LogSources": map[string]any{"Files": []any{"/logs/app.log"}}},
 	}

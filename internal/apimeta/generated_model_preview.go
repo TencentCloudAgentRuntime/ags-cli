@@ -443,12 +443,13 @@ var previewCatalog = Catalog{
 			{Name: "KeepaliveTimeout", Type: "string", Member: "string"},
 		}},
 		&sharedObject[80],
+		&sharedObject[81],
 		{Name: "LogConfiguration", Members: []Member{
 			{Name: "CLSConfig", Type: "object", Member: "CLSConfig"},
 			{Name: "LogSources", Type: "object", Member: "LogSources"},
 			{Name: "ContentFormat", Type: "string", Member: "string"},
 		}},
-		&sharedObject[81],
+		&sharedObject[82],
 		{Name: "MCPConnectionInput", Members: []Member{
 			{Name: "Name", Type: "string", Member: "string"},
 			{Name: "Source", Type: "object", Member: "MCPSourceInput"},
@@ -462,8 +463,8 @@ var previewCatalog = Catalog{
 			{Name: "Registry", Type: "object", Member: "RegistryReference"},
 			{Name: "Remote", Type: "object", Member: "MCPRemoteSource"},
 		}},
-		&sharedObject[82],
 		&sharedObject[83],
+		&sharedObject[84],
 		{Name: "ModelProviderReferenceInput", Members: []Member{
 			{Name: "ModelProviderId", Type: "string", Member: "string"},
 			{Name: "Models", Type: "list", Member: "string"},
@@ -480,8 +481,8 @@ var previewCatalog = Catalog{
 			{Name: "ModelProviderId", Type: "string", Member: "string"},
 			{Name: "Model", Type: "string", Member: "string"},
 		}},
-		&sharedObject[84],
 		&sharedObject[85],
+		&sharedObject[86],
 		{Name: "ModifyHarnessRequest", Members: []Member{
 			{Name: "HarnessId", Type: "string", Member: "string", Required: true},
 			{Name: "HarnessName", Type: "string", Member: "string"},
@@ -503,25 +504,25 @@ var previewCatalog = Catalog{
 			{Name: "Models", Type: "list", Member: "RegisteredModelInput"},
 			{Name: "Tags", Type: "list", Member: "Tag"},
 		}},
-		&sharedObject[86],
 		&sharedObject[87],
 		&sharedObject[88],
 		&sharedObject[89],
 		&sharedObject[90],
+		&sharedObject[91],
 		{Name: "OpenAICompatibleSourceInput", Members: []Member{
 			{Name: "BaseURL", Type: "string", Member: "string"},
 			{Name: "Credential", Type: "object", Member: "CredentialReference"},
 		}},
-		&sharedObject[91],
+		&sharedObject[92],
 		{Name: "PluginReference", Members: []Member{
 			{Name: "Source", Type: "object", Member: "PluginSource"},
 		}},
 		{Name: "PluginSource", Members: []Member{
 			{Name: "Registry", Type: "object", Member: "RegistryReference"},
 		}},
-		&sharedObject[92],
 		&sharedObject[93],
 		&sharedObject[94],
+		&sharedObject[95],
 		{Name: "PublishHarnessRevisionRequest", Members: []Member{
 			{Name: "HarnessId", Type: "string", Member: "string", Required: true},
 			{Name: "Revision", Type: "int", Member: "uint64", Required: true},
@@ -539,13 +540,14 @@ var previewCatalog = Catalog{
 			{Name: "RecordId", Type: "string", Member: "string"},
 			{Name: "VersionId", Type: "string", Member: "string"},
 		}},
-		&sharedObject[95],
 		&sharedObject[96],
 		&sharedObject[97],
 		&sharedObject[98],
 		&sharedObject[99],
 		&sharedObject[100],
 		&sharedObject[101],
+		&sharedObject[102],
+		&sharedObject[103],
 		{Name: "SkillReference", Members: []Member{
 			{Name: "Source", Type: "object", Member: "SkillSource"},
 		}},
@@ -570,25 +572,25 @@ var previewCatalog = Catalog{
 			{Name: "AutoPause", Type: "bool", Member: "bool"},
 			{Name: "AutoResume", Type: "bool", Member: "bool"},
 		}},
-		&sharedObject[102],
+		&sharedObject[104],
 		{Name: "Storage", Members: []Member{
 			{Name: "Cos", Type: "object", Member: "CosSource"},
 			{Name: "Cfs", Type: "object", Member: "CfsSource"},
 		}},
-		&sharedObject[103],
-		&sharedObject[104],
+		&sharedObject[105],
+		&sharedObject[106],
 		{Name: "StorageSpec", Members: []Member{
 			{Name: "Cos", Type: "object", Member: "CosSpec"},
 			{Name: "Cfs", Type: "object", Member: "CfsSpec"},
 		}},
-		&sharedObject[105],
-		&sharedObject[106],
+		&sharedObject[107],
+		&sharedObject[108],
 		{Name: "TokenHubSource", Members: []Member{
 			{Name: "ApiKeyId", Type: "string", Member: "string"},
 		}},
-		&sharedObject[107],
-		&sharedObject[108],
 		&sharedObject[109],
+		&sharedObject[110],
+		&sharedObject[111],
 		{Name: "UpdateSandboxInstanceRequest", Members: []Member{
 			{Name: "InstanceId", Type: "string", Member: "string", Required: true},
 			{Name: "Timeout", Type: "string", Member: "string"},
@@ -605,6 +607,7 @@ var previewCatalog = Catalog{
 			{Name: "CustomConfiguration", Type: "object", Member: "CustomConfiguration"},
 			{Name: "ComputerConfiguration", Type: "object", Member: "ComputerConfiguration"},
 			{Name: "StorageMounts", Type: "list", Member: "StorageMount"},
+			{Name: "LogConfiguration", Type: "object", Member: "LogConfiguration"},
 			{Name: "KeepaliveConfiguration", Type: "object", Member: "KeepaliveConfiguration"},
 			{Name: "AutoPause", Type: "bool", Member: "bool"},
 			{Name: "AutoResume", Type: "bool", Member: "bool"},
@@ -620,10 +623,10 @@ var previewCatalog = Catalog{
 			{Name: "Tags", Type: "list", Member: "Tag"},
 			{Name: "DefaultCapacity", Type: "string", Member: "string"},
 		}},
-		&sharedObject[110],
-		&sharedObject[111],
 		&sharedObject[112],
 		&sharedObject[113],
+		&sharedObject[114],
+		&sharedObject[115],
 	},
 	commands: []*Binding{
 		&sharedBinding[0],
@@ -892,12 +895,22 @@ var previewCatalog = Catalog{
 				}},
 				{Name: "CustomConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
 					{Name: "custom-configuration", Flag: "custom-configuration", Usage: "CustomConfiguration JSON object, @file, or - for stdin", Format: "{\"Image\":\"<registry>/<image>:<tag>\",\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Ports\":[{\"Name\":\"app\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
-						Fields: []string{"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."},
+						Fields: []string{
+							"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+							"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1 (fixed at 1), FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+							"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+							"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+						},
 						Examples: []string{
 							"agr instance create --tool-id sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"hello\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",
 							"agr instance create --tool-id sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+							"agr instance create --tool-id sdt-xxxx --custom-configuration '{\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080,\"Scheme\":\"HTTP\"}},\"RestartPolicy\":\"Never\",\"RestartConfig\":{\"MaxRestarts\":0}}' -o text",
 						},
-						Values: []string{"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"}, Type: "string"},
+						Values: []string{
+							"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+							"RestartPolicy: Always or Never",
+						}, Type: "string"},
 				}},
 				{Name: "AuthMode", Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "auth-mode", Flag: "auth-mode", Usage: "Auth mode: DEFAULT, TOKEN, NONE, PUBLIC", SchemaType: "enum", Values: []string{
@@ -1192,12 +1205,22 @@ var previewCatalog = Catalog{
 				}},
 				{Name: "CustomConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
 					{Name: "custom-configuration", Flag: "custom-configuration", Usage: "CustomConfiguration JSON object, @file, or - for stdin", Format: "{\"Image\":\"<registry>/<image>:<tag>\",\"ImageRegistryType\":\"personal\",\"Command\":[\"/bin/sh\"],\"Args\":[\"-c\",\"sleep 3600\"],\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Ports\":[{\"Name\":\"app\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
-						Fields: []string{"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."},
+						Fields: []string{
+							"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+							"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1 (fixed at 1), FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+							"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+							"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+							"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+						},
 						Examples: []string{
 							"agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"}}'",
 							"agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"SANDBOX\"}' --custom-configuration '{\"Image\":\"ubuntu:22.04\",\"ImageRegistryType\":\"personal\",\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+							"agr tool create -n my-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --role-arn qcs::cam::uin/100000:roleName/my-role --custom-configuration '{\"Image\":\"<registry>/<image>:<tag>\",\"ImageRegistryType\":\"personal\",\"Command\":[\"<entrypoint>\"],\"Ports\":[{\"Name\":\"http\",\"Port\":8080,\"Protocol\":\"TCP\"}],\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080}},\"RestartPolicy\":\"Always\",\"RestartConfig\":{\"MaxRestarts\":3,\"StableDurationSeconds\":300,\"MaxIntervalSeconds\":60}}' -o text",
 						},
-						Values: []string{"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"}, Type: "string"},
+						Values: []string{
+							"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+							"RestartPolicy: Always or Never",
+						}, Type: "string"},
 				}},
 				{Name: "ComputerConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
 					{Name: "computer-configuration", Flag: "computer-configuration", Usage: "ComputerConfiguration JSON object, @file, or - for stdin", Format: "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}},\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
@@ -1218,8 +1241,7 @@ var previewCatalog = Catalog{
 						}, Type: "string"},
 				}},
 				{Name: "LogConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
-					{Name: "log-configuration", Flag: "log-configuration", Usage: "LogConfiguration JSON object, @file, or - for stdin", Format: "{\"CLSConfig\":{\"TopicId\":\"<cls-topic-id>\"},\"ContentFormat\":\"raw|auto\"}",
-						Fields:   []string{"ContentFormat: raw keeps the original text; auto extracts the first JSON object level or a complete logfmt line and falls back to the whole entry in content when it cannot extract it fully. Values are case-insensitive and normalized to lower case by the server; omitting it or sending an empty string keeps raw. auto requires a valid CLSConfig.TopicId. CLSConfig is only accepted on --tool-type custom tools, and that custom configuration must name its start command; the service requires --role-arn and a network mode with egress for CLS logging. Log body processing happens on the server; the CLI does not parse logs."},
+					{Name: "log-configuration", Flag: "log-configuration", Usage: "LogConfiguration JSON object, @file, or - for stdin", Format: "{\"CLSConfig\":{\"TopicId\":\"<cls-topic-id>\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]},\"ContentFormat\":\"raw|auto\"}", Fields: []string{"CLSConfig.TopicId: CLS log topic ID", "LogSources.Files: log file paths under /logs/ (no subdirectories; at most 10 files)", "ContentFormat: raw keeps the original text; auto extracts the first JSON object level or a complete logfmt line and falls back to the whole entry in content when it cannot extract it fully. Values are case-insensitive and normalized to lower case by the server; omitting it or sending an empty string keeps raw. auto requires a valid CLSConfig.TopicId. CLSConfig is only accepted on --tool-type custom tools, and that custom configuration must name its start command; the service requires --role-arn and a network mode with egress for CLS logging. Log body processing happens on the server; the CLI does not parse logs."},
 						Examples: []string{"agr tool create -n logs-tool -t custom --network-configuration '{\"NetworkMode\":\"PUBLIC\"}' --custom-configuration '{\"Image\":\"<registry>/<image>:<tag>\",\"ImageRegistryType\":\"personal\",\"Command\":[\"<entrypoint>\"]}' --role-arn '<role-arn>' --log-configuration '{\"CLSConfig\":{\"TopicId\":\"<cls-topic-id>\"},\"ContentFormat\":\"auto\"}' -o text"}, Values: []string{
 							"raw: keep the log line exactly as written",
 							"auto: extract structured fields when the server can do so completely",
@@ -1271,12 +1293,22 @@ var previewCatalog = Catalog{
 			}},
 			{Name: "CustomConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
 				{Name: "custom-configuration", Flag: "custom-configuration", Usage: "CustomConfiguration JSON object, @file, or - for stdin", Format: "{\"Image\":\"<registry>/<image>:<tag>\",\"ImageRegistryType\":\"personal\",\"Env\":[{\"Name\":\"KEY\",\"Value\":\"VAL\"}],\"Resources\":{\"CPU\":\"2\",\"Memory\":\"4Gi\",\"Storage\":\"10Gi\"},\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Add\":[\"NET_BIND_SERVICE\"],\"Drop\":[\"ALL\"]}}}",
-					Fields: []string{"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding."},
+					Fields: []string{
+						"Resources.GPUResourceGroupId: an existing purchased GPU resource group in the current account; CPU and Memory can be omitted when the group supplies them. At instance creation, the group must match the tool binding.",
+						"LivenessProbe: HTTP GET probe; HttpGet.Path and HttpGet.Port required (defaults: InitialDelaySeconds=30, TimeoutSeconds=3 capped at 5, PeriodSeconds=10 minimum 10, SuccessThreshold=1 (fixed at 1), FailureThreshold=3; values 1 or 2 for failure threshold are treated as 3)",
+						"RestartPolicy: Always auto-restarts when the liveness probe fails (requires a valid LivenessProbe); Never saves probe and restart settings without running probes or auto-restart",
+						"RestartConfig: optional MaxRestarts (default 5; explicit 0 means unlimited), StableDurationSeconds, MaxIntervalSeconds",
+						"Inheritance: at instance start, instance LivenessProbe replaces the tool probe wholesale; RestartConfig overrides per field. An explicit instance RestartPolicy overrides the tool policy. If omitted, the instance inherits the tool policy. When the merged config includes LivenessProbe or RestartConfig and omits RestartPolicy, Always applies; tool updates affect subsequently started instances",
+					},
 					Examples: []string{
 						"agr tool update sdt-xxxx --custom-configuration '{\"Env\":[{\"Name\":\"MY_VAR\",\"Value\":\"new-value\"}],\"Resources\":{\"Storage\":\"10Gi\"}}'",
 						"agr tool update sdt-xxxx --custom-configuration '{\"SecurityContext\":{\"Privileged\":false,\"Capabilities\":{\"Drop\":[\"ALL\"]}}}' -o text",
+						"agr tool update sdt-xxxx --custom-configuration '{\"LivenessProbe\":{\"HttpGet\":{\"Path\":\"/health\",\"Port\":8080,\"Scheme\":\"HTTP\"}},\"RestartPolicy\":\"Always\",\"RestartConfig\":{\"MaxRestarts\":0,\"StableDurationSeconds\":300}}' -o text",
 					},
-					Values: []string{"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API"}, Type: "string"},
+					Values: []string{
+						"SecurityContext: container privileges and POSIX capabilities; Privileged defaults to true in the API",
+						"RestartPolicy: Always or Never",
+					}, Type: "string"},
 			}},
 			{Name: "ComputerConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
 				{Name: "computer-configuration", Flag: "computer-configuration", Usage: "ComputerConfiguration JSON object, @file, or - for stdin", Format: "{\"WAAConfiguration\":{\"ImageId\":\"img-xxxx\",\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}},\"OSWorldConfiguration\":{\"Version\":\"osworld2\"}}",
@@ -1312,6 +1344,13 @@ var previewCatalog = Catalog{
 						"Repeat readback until Reference and ImageRegistryType match and the expected SubPath is visible. An omitted SubPath in the request keeps the previous directory. For an explicit empty SubPath, an empty or omitted readback means the image root.",
 						"When reusing a tag, confirm Digest matches the expected digest from your registry before starting an instance. The other fields can match while the previous image is still mounted.",
 						"To select an immutable image, use a digest-pinned Reference such as <registry>/<image>@sha256:<digest>.",
+					}, Type: "string"},
+			}},
+			{Name: "LogConfiguration", Parser: "common.default_json", Inputs: []InputSpec{
+				{Name: "log-configuration", Flag: "log-configuration", Usage: "LogConfiguration JSON object, @file, or - for stdin", Format: "{\"CLSConfig\":{\"TopicId\":\"<cls-topic-id>\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]},\"ContentFormat\":\"raw|auto\"}", Fields: []string{"CLSConfig.TopicId: CLS log topic ID", "LogSources.Files: log file paths under /logs/ (no subdirectories; at most 10 files)", "ContentFormat: raw keeps the original text; auto extracts the first JSON object level or a complete logfmt line and falls back to the whole entry in content when it cannot extract it fully. Values are case-insensitive and normalized to lower case by the server; omitting it or sending an empty string keeps raw. auto requires a valid CLSConfig.TopicId. Log body processing happens on the server; the CLI does not parse logs."},
+					Examples: []string{"agr tool update sdt-xxxx --log-configuration '{\"CLSConfig\":{\"TopicId\":\"<cls-topic-id>\"},\"LogSources\":{\"Files\":[\"/logs/app.log\"]},\"ContentFormat\":\"auto\"}' -o text"}, Values: []string{
+						"raw: keep the log line exactly as written",
+						"auto: extract structured fields when the server can do so completely",
 					}, Type: "string"},
 			}},
 			{Name: "KeepaliveConfiguration", Parser: "common.default_json", Inputs: []InputSpec{

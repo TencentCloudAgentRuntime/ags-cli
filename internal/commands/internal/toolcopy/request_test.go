@@ -99,3 +99,31 @@ func TestRequestRejectsMalformedInheritedTags(t *testing.T) {
 		t.Fatal("malformed tags silently omitted")
 	}
 }
+
+func TestRequestProjectsCustomConfigurationLivenessFields(t *testing.T) {
+	request, err := Request(map[string]any{
+		"CustomConfiguration": map[string]any{
+			"Image": "repo/app:latest",
+			"LivenessProbe": map[string]any{
+				"HttpGet": map[string]any{"Path": "/health", "Port": float64(8080)},
+			},
+			"RestartPolicy": "Always",
+			"RestartConfig": map[string]any{"MaxRestarts": float64(0)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := request["CustomConfiguration"].(map[string]any)
+	probe := custom["LivenessProbe"].(map[string]any)["HttpGet"].(map[string]any)
+	if probe["Path"] != "/health" {
+		t.Fatalf("Path = %#v", probe["Path"])
+	}
+	if custom["RestartPolicy"] != "Always" {
+		t.Fatalf("RestartPolicy = %#v", custom["RestartPolicy"])
+	}
+	restart := custom["RestartConfig"].(map[string]any)
+	if fmt.Sprint(restart["MaxRestarts"]) != "0" {
+		t.Fatalf("MaxRestarts = %#v", restart["MaxRestarts"])
+	}
+}

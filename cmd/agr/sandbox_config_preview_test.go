@@ -100,8 +100,12 @@ func testSandboxConfigPreviewLogHelpCoversContentFormat(t *testing.T) {
 	if !strings.Contains(flag.Format, "ContentFormat") {
 		t.Errorf("--log-configuration format does not mention ContentFormat: %q", flag.Format)
 	}
-	if _, ok := schemaForCommand(t, "tool.update").Flags["log-configuration"]; ok {
-		t.Error("tool.update must not accept --log-configuration")
+	updateFlag, ok := schemaForCommand(t, "tool.update").Flags["log-configuration"]
+	if !ok {
+		t.Fatal("tool.update is missing --log-configuration")
+	}
+	if !strings.Contains(updateFlag.Format, "ContentFormat") {
+		t.Errorf("tool.update --log-configuration format does not mention ContentFormat: %q", updateFlag.Format)
 	}
 }
 
