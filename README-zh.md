@@ -36,7 +36,7 @@ curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | INSTALL_DIR="$H
 安装指定版本：
 
 ```bash
-curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v1.0.0 sh
+curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.9.0 sh
 ```
 
 使用 GitHub Releases 作为备用下载源：
@@ -49,12 +49,12 @@ curl -fsSL https://github.com/TencentCloudAgentRuntime/ags-cli/releases/latest/d
 
 从 [GitHub Releases](https://github.com/TencentCloudAgentRuntime/ags-cli/releases) 下载最新版本并手动安装。
 
-将 `VERSION` 设置为目标版本号（如 `1.0.0`）：
+将 `VERSION` 设置为目标版本号（如 `0.9.0`）：
 
 **macOS（Apple Silicon）**
 
 ```bash
-VERSION=1.0.0
+VERSION=0.9.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-arm64.tar.gz
 tar xzf agr-${VERSION}-darwin-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -64,7 +64,7 @@ rm agr-${VERSION}-darwin-arm64.tar.gz
 **macOS（Intel）**
 
 ```bash
-VERSION=1.0.0
+VERSION=0.9.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-amd64.tar.gz
 tar xzf agr-${VERSION}-darwin-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -74,7 +74,7 @@ rm agr-${VERSION}-darwin-amd64.tar.gz
 **Linux（x86_64）**
 
 ```bash
-VERSION=1.0.0
+VERSION=0.9.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-amd64.tar.gz
 tar xzf agr-${VERSION}-linux-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -84,7 +84,7 @@ rm agr-${VERSION}-linux-amd64.tar.gz
 **Linux（ARM64）**
 
 ```bash
-VERSION=1.0.0
+VERSION=0.9.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-arm64.tar.gz
 tar xzf agr-${VERSION}-linux-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -94,7 +94,7 @@ rm agr-${VERSION}-linux-arm64.tar.gz
 **Windows（x86_64）— PowerShell**
 
 ```powershell
-$VERSION = "1.0.0"
+$VERSION = "0.9.0"
 Invoke-WebRequest -Uri "https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-windows-amd64.zip" -OutFile "agr-${VERSION}-windows-amd64.zip"
 Expand-Archive "agr-${VERSION}-windows-amd64.zip" -DestinationPath .
 Move-Item agr.exe "$env:USERPROFILE\bin\agr.exe"
@@ -106,7 +106,7 @@ Remove-Item "agr-${VERSION}-windows-amd64.zip"
 ### 校验下载文件
 
 ```bash
-VERSION=1.0.0
+VERSION=0.9.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
@@ -149,7 +149,7 @@ agr version
 
 ### 单一二进制，默认 stable
 
-自 `v1.0.0` 起，stable 与 preview 共用每个平台的一个 `agr` 二进制，无需单独
+自 `v0.9.0` 起，stable 与 preview 共用每个平台的一个 `agr` 二进制，无需单独
 下载或构建预览版。即使安装的是 GitHub 预发布版（如 `vX.Y.Z-preview.N`），默认也
 以 `stable` 模式启动。稳定模式的 `--help`、`agr schema` 和 Shell 补全均不展示
 实验性命令和字段；使用它们会收到普通的未知命令、参数或字段错误，不会提示如何启用。

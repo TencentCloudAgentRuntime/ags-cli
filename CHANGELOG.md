@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.0.0] - 2026-12-22
+## [0.9.0] - 2026-12-22
 
-Starting with `v1.0.0`, `stable` and `preview` share a single `agr` binary per
+Starting with `v0.9.0`, `stable` and `preview` share a single `agr` binary per
 platform. The binary defaults to `stable` mode; enable preview with
 `AGR_UNSTABLE_PREVIEW=1`. Entries below cover both modes relative to `v0.8.0`
 (stable) and `v0.9.0-preview.1` (preview); preview-only items or extensions are
@@ -107,7 +107,7 @@ release notes.
   available preview command groups and flags/fields, invalid-value recovery
   exceptions, and runtime notices in `README.md`, `README-zh.md`, `HARNESS.md`,
   `HARNESS-zh.md`, and contribution guides; update installation and download
-  examples to `v1.0.0`.
+  examples to `v0.9.0`.
 - Document `agr tool update --log-configuration` (including preview
   `ContentFormat`) in command help, schema, and README guides; document
   `CustomConfiguration` liveness probe and auto-restart fields and

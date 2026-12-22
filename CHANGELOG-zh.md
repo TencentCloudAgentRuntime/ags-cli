@@ -2,9 +2,9 @@
 
 本项目的所有重要更改都将记录在此文件中。
 
-## [1.0.0] - 2026-12-22
+## [0.9.0] - 2026-12-22
 
-自 `v1.0.0` 起，`stable` 与 `preview` 共用每个平台的一个 `agr` 二进制，默认以
+自 `v0.9.0` 起，`stable` 与 `preview` 共用每个平台的一个 `agr` 二进制，默认以
 `stable` 模式运行；通过 `AGR_UNSTABLE_PREVIEW=1` 启用预览。下列条目同时覆盖相对
 `v0.8.0`（stable）与 `v0.9.0-preview.1`（preview）的变更；仅预览可用或预览扩展项
 标注 `[Preview]`。完整 `v0.8.0` 变更见
@@ -82,7 +82,7 @@
 ### 文档
 - 在 `README.md`、`README-zh.md`、`HARNESS.md`、`HARNESS-zh.md` 及贡献指南中说明
   单一二进制运行时预览（`AGR_UNSTABLE_PREVIEW=1`）、可用预览命令组与 flag/字段、
-  无效值恢复例外及运行时提示；安装与下载示例更新至 `v1.0.0`。
+  无效值恢复例外及运行时提示；安装与下载示例更新至 `v0.9.0`。
 - 在命令帮助、schema 与 README 指南中补充 `agr tool update --log-configuration`
   （含预览 `ContentFormat`）；在命令帮助与 schema 中说明 `CustomConfiguration` 存活探针
   与自动重启字段及实例优先于 Tool 的继承；将上游 `PreCacheImage` 响应元数据
