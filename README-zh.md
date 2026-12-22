@@ -6,6 +6,9 @@ AGR CLI 是腾讯云 Agent Runtime（AGR）的命令行工具，用于管理 Dep
 
 ## 安装
 
+所有安装方式每个平台只提供一个 `agr` 二进制，默认以 `stable` 模式运行；
+如需启用预览功能，请参阅[启用预览命令和字段](#启用预览命令和字段)。
+
 ### Homebrew（macOS / Linux）
 
 ```bash
@@ -33,7 +36,7 @@ curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | INSTALL_DIR="$H
 安装指定版本：
 
 ```bash
-curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.8.0 sh
+curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v1.0.0 sh
 ```
 
 使用 GitHub Releases 作为备用下载源：
@@ -46,12 +49,12 @@ curl -fsSL https://github.com/TencentCloudAgentRuntime/ags-cli/releases/latest/d
 
 从 [GitHub Releases](https://github.com/TencentCloudAgentRuntime/ags-cli/releases) 下载最新版本并手动安装。
 
-将 `VERSION` 设置为目标版本号（如 `0.8.0`）：
+将 `VERSION` 设置为目标版本号（如 `1.0.0`）：
 
 **macOS（Apple Silicon）**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-arm64.tar.gz
 tar xzf agr-${VERSION}-darwin-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -61,7 +64,7 @@ rm agr-${VERSION}-darwin-arm64.tar.gz
 **macOS（Intel）**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-amd64.tar.gz
 tar xzf agr-${VERSION}-darwin-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -71,7 +74,7 @@ rm agr-${VERSION}-darwin-amd64.tar.gz
 **Linux（x86_64）**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-amd64.tar.gz
 tar xzf agr-${VERSION}-linux-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -81,7 +84,7 @@ rm agr-${VERSION}-linux-amd64.tar.gz
 **Linux（ARM64）**
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-arm64.tar.gz
 tar xzf agr-${VERSION}-linux-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -91,7 +94,7 @@ rm agr-${VERSION}-linux-arm64.tar.gz
 **Windows（x86_64）— PowerShell**
 
 ```powershell
-$VERSION = "0.8.0"
+$VERSION = "1.0.0"
 Invoke-WebRequest -Uri "https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-windows-amd64.zip" -OutFile "agr-${VERSION}-windows-amd64.zip"
 Expand-Archive "agr-${VERSION}-windows-amd64.zip" -DestinationPath .
 Move-Item agr.exe "$env:USERPROFILE\bin\agr.exe"
@@ -103,7 +106,7 @@ Remove-Item "agr-${VERSION}-windows-amd64.zip"
 ### 校验下载文件
 
 ```bash
-VERSION=0.8.0
+VERSION=1.0.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
@@ -144,20 +147,75 @@ agr version
 
 ## 启用预览命令和字段
 
-每个平台只需安装一个 `agr`，包括 GitHub 预发布版在内，默认均为 `stable` 模式。
-稳定模式的帮助、schema 和补全均不展示实验性命令和字段。使用它们会收到普通的
-未知命令、参数或字段错误，不会提示如何启用。
+### 单一二进制，默认 stable
 
-只能通过环境变量启用预览。单次调用可用
-`AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json`。执行
-`export AGR_UNSTABLE_PREVIEW=1` 会对当前终端及其子进程生效。运行
-`agr version -o json` 查看 `Data.Channel`，执行 `unset AGR_UNSTABLE_PREVIEW`
-或将变量设为 `0` 恢复稳定模式。
+自 `v1.0.0` 起，stable 与 preview 共用每个平台的一个 `agr` 二进制，无需单独
+下载或构建预览版。即使安装的是 GitHub 预发布版（如 `vX.Y.Z-preview.N`），默认也
+以 `stable` 模式启动。稳定模式的 `--help`、`agr schema` 和 Shell 补全均不展示
+实验性命令和字段；使用它们会收到普通的未知命令、参数或字段错误，不会提示如何启用。
 
-预览功能不提供稳定性 SLA。启用后，即使调用稳定命令，文本模式也会向 stderr
-输出一次 `[PREVIEW]` 提示，Shell 补全除外。JSON 输出会在 `--jq` 过滤前将
-`Meta.Channel` 设为 `preview`，并在 `Warnings` 中附加提示。JSON 和 NDJSON 模式
-均不输出文本提示。控制面请求使用 `User-Agent: agr-cli/<version> (preview)`。
+### 如何启用、验证与关闭
+
+**仅**通过环境变量 `AGR_UNSTABLE_PREVIEW` 启用预览：设为 `1` 启用，设为 `0`、
+空字符串（`""`）或取消设置则回到 `stable`（未设置或为空时默认为 `stable`）。
+另接受 Go 的 `strconv.ParseBool` 可解析的其它布尔字符串。无效值失败并返回
+`INVALID_CONFIG`（退出码 2）。`AGR_UNSTABLE_PREVIEW` 无效期间，可直接调用恢复类
+命令（`agr explain`、`agr init`、`agr config ...`）并在 stable 命令树上运行；
+其它命令（含 `agr version` 与 `--help`，即使在恢复类命令上）仍以
+`INVALID_CONFIG`（退出码 2）失败。
+
+单次调用（macOS / Linux）：
+
+```bash
+AGR_UNSTABLE_PREVIEW=1 agr --help
+AGR_UNSTABLE_PREVIEW=1 agr schema harness.create -o json
+```
+
+当前 Shell 会话（macOS / Linux）：
+
+```bash
+export AGR_UNSTABLE_PREVIEW=1
+agr version -o json --jq '.Data.Channel'
+# 回到 stable 模式：
+unset AGR_UNSTABLE_PREVIEW   # 或 export AGR_UNSTABLE_PREVIEW=0
+```
+
+Windows PowerShell：
+
+```powershell
+$env:AGR_UNSTABLE_PREVIEW = "1"
+agr version -o json --jq '.Data.Channel'
+# 回到 stable 模式：
+Remove-Item Env:AGR_UNSTABLE_PREVIEW   # 或 $env:AGR_UNSTABLE_PREVIEW = "0"
+```
+
+### 预览模式包含的内容
+
+仅预览可用的命令组：
+
+- **托管 Harness 与模型提供方：** `agr harness ...`、`agr model-provider ...`
+  — 参见 [Harness 使用流程](HARNESS-zh.md)。
+- **卷与卷模板：** `agr volume ...`、`agr volume-template ...`。
+
+稳定命令上仅预览可用的 flag 与字段：
+
+- 沙箱保活 / 自动暂停 / 自动恢复（`tool create|update|fork` 与
+  `instance create|update` 上的 `--keepalive-configuration` 及其嵌套成员
+  `KeepaliveConfiguration.KeepaliveMode`、`KeepaliveConfiguration.KeepaliveTimeout`，
+  以及 `--auto-pause`、`--auto-resume`）。
+- CLS 日志格式（`tool create|update|fork` 上的 `LogConfiguration.ContentFormat`）。
+
+执行 `AGR_UNSTABLE_PREVIEW=1 agr --help` 可列出顶层命令组；执行
+`AGR_UNSTABLE_PREVIEW=1 agr <command> --help` 或
+`AGR_UNSTABLE_PREVIEW=1 agr schema -o json` 可查看子命令、flag 与字段。
+
+### 运行时提示与稳定性
+
+预览功能不提供稳定性 SLA。启用预览后，即使调用稳定命令，文本模式也会向 stderr
+输出一次 `[PREVIEW]` 提示，Shell 补全除外。JSON 输出会将 `Meta.Channel` 设为
+`"preview"`，并在 `--jq` 过滤前于 `Warnings` 中附加提示；JSON 与 NDJSON 不向
+stderr 输出文本提示。控制面请求使用
+`User-Agent: agr-cli/<version> (preview)`。
 
 ## 前置条件
 
@@ -700,6 +758,11 @@ agr pre-cache-image-task create|list|get
 agr event list
 agr completion bash|zsh|fish|powershell
 ```
+
+仅预览可用的命令（`agr harness`、`agr model-provider`、`agr volume`、
+`agr volume-template`）在默认 `stable` 模式下不会出现在帮助中；使用
+`AGR_UNSTABLE_PREVIEW=1 agr --help` 可列出，详见
+[启用预览命令和字段](#启用预览命令和字段)。
 
 `agr pre-cache-image-task create` 省略 `--pre-cache-type` 时，服务端默认使用 `image`。
 `--idle-ttl` 只适用于普通镜像预热（`image`），创建 `image_volume` 任务时请省略
