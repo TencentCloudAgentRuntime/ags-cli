@@ -374,7 +374,7 @@ func TestPrecacheInvalidSelector(t *testing.T) {
 		{"null ID", nil, `{"PreCacheImageId":null}`},
 		{"null triple", nil, `{"Image":null,"ImageDigest":"sha256:x","ImageRegistryType":"personal"}`},
 		{"mixed null", nil, `{"PreCacheImageId":"c","Image":null}`},
-		{"volume ID", []string{"--pre-cache-image-id", "c", "--pre-cache-type", "image_volume"}, `{"PreCacheImageId":"c","PreCacheType":"image_volume"}`},
+		{"mixed volume", []string{"--pre-cache-image-id", "pcvol-test", "--pre-cache-type", "image_volume", "--image", "a"}, `{"PreCacheImageId":"pcvol-test","PreCacheType":"image_volume","Image":"a"}`},
 		{"volume partial triple", []string{"--image", "a", "--pre-cache-type", "image_volume"}, `{"Image":"a","PreCacheType":"image_volume"}`},
 	}
 	for _, tc := range cases {
@@ -424,6 +424,13 @@ func TestPrecacheInvalidSelector(t *testing.T) {
 					t.Fatalf("failure=%+v", envelope.Failure)
 				}
 				code := envelope.Failure.Code
+				wantCode := "MISSING_REQUIRED_INPUT"
+				if strings.HasPrefix(tc.name, "mixed") {
+					wantCode = "CONFLICTING_INPUTS"
+				}
+				if code != wantCode {
+					t.Fatalf("selector failure = %s, want %s", code, wantCode)
+				}
 				if !slices.Contains(schema.Failures, code) {
 					t.Errorf("runtime error %s is absent from schema Failures", code)
 				}

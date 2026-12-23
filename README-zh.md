@@ -764,20 +764,59 @@ agr completion bash|zsh|fish|powershell
 `AGR_UNSTABLE_PREVIEW=1 agr --help` 可列出，详见
 [启用预览命令和字段](#启用预览命令和字段)。
 
-`agr pre-cache-image-task create` 省略 `--pre-cache-type` 时，服务端默认使用 `image`。
-`--idle-ttl` 只适用于普通镜像预热（`image`），创建 `image_volume` 任务时请省略
-`--idle-ttl`。省略该参数时，新缓存继承账号清理策略，
-复用已有缓存则保留其 TTL，包括 `0`。显式传入 `--idle-ttl inherit` 可恢复继承。
+### 镜像和镜像卷预热
 
-创建镜像卷预热任务时传 `--pre-cache-type image_volume -o json`，再用创建结果中的
-`ImageDigest`、`Image` 和 `ImageRegistryType` 查询：
+`agr pre-cache-image-task` 默认操作普通镜像（`image`）。创建、查询或列出镜像卷预热任务时，
+请传入 `--pre-cache-type image_volume`。
+
+两种资源都支持 `--idle-ttl`。创建时省略该参数，新资源继承账号清理策略，
+复用已有资源则保留原 TTL，包括 `0`（永不自动清理）。显式传入 `--idle-ttl inherit` 可恢复继承。
+
+若访问仓库需要凭证资源（`CredentialId`）或私有网络（`NetworkConfig`），可通过
+`--image-registry-config` 传入内联 JSON、`@file` 或 `-`（标准输入）。
+通过 VPC 访问时，`NetworkConfig` 中的 `VpcId`、`SubnetId` 和 `SecurityGroupId` 必须同时填写。
+下方的 `custom` 私有仓库示例省略了 `--pre-cache-type`，默认预热普通镜像。
 
 ```bash
-agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume -o json
+agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume --idle-ttl 30m -o json
+agr pre-cache-image-task create --image registry.example.com/app:v1 --image-registry-type custom \
+  --image-registry-config '{"CredentialId":"agc-example","NetworkConfig":{"VpcId":"vpc-example","SubnetId":"subnet-example","SecurityGroupId":"sg-example"}}' -o json
+```
+
+查询时可使用创建返回的 `PreCacheImageId`（普通镜像以 `pcimg-` 开头，镜像卷以 `pcvol-` 开头），
+也可同时提供 `ImageDigest`、`Image` 和 `ImageRegistryType`。两种查询方式互斥。
+按镜像参数查到尚未登记的结果时，响应可能省略 `PreCacheImageId`。
+
+```bash
+agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json
 agr pre-cache-image-task get "$image_digest" --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume -o json
 ```
 
-`pre-cache-image-task list` 列出普通镜像预热任务。查询账号镜像预热并发上限：
+每次只能列出一种资源。以下两种分页方式互斥，翻页时请保持筛选条件不变。
+
+- 传入 `--offset`（包括 `0`）或 `--limit`（1–100，默认 20）即启用普通分页。
+  镜像卷的 `Offset` 上限为 20000。此时 `NextToken` 为空字符串，默认返回
+  `TotalCount`，可用 `--need-total-count=false` 关闭。
+- 游标分页使用 `--max-results` 和 `--next-token`，默认不返回总数。
+  翻页时请保持每页数量和 `--need-total-count` 不变。
+
+`image` 按字面左前缀匹配，不区分大小写，最多传入 5 个值。结果按镜像地址和 ID 升序排列。
+旧游标失效时请从第一页重新查询。仅普通镜像支持 `pre-cache-image-repository-id` 筛选条件。
+
+```bash
+agr pre-cache-image-task list --pre-cache-type image_volume --offset 0 --limit 20 -o json
+agr pre-cache-image-task list --filters '[{"Name":"image","Values":["registry.example.com/team/"]}]' --max-results 20 -o json
+```
+
+卸载镜像卷时，通过 `DeletePreCacheImage` 按 ID 或完整镜像参数定位。
+工具、实例或模板仍在引用的镜像卷无法卸载。卸载仅移除预热记录，底层镜像卷会保留。
+
+```bash
+agr api call DeletePreCacheImage --request '{"PreCacheType":"image_volume","PreCacheImageId":"pcvol-example"}' -o json
+agr api call DeletePreCacheImage --request '{"PreCacheType":"image_volume","Image":"example:latest","ImageDigest":"sha256:<digest>","ImageRegistryType":"personal"}' -o json
+```
+
+可用以下命令查询账号镜像预热并发上限。
 
 ```bash
 agr api call DescribeQuotaOverview --request '{}' -o json \

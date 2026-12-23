@@ -463,6 +463,14 @@ actions:
         inputs:
           - flag: max-results
             type: int
+      Offset:
+        inputs:
+          - flag: offset
+            type: int
+      Limit:
+        inputs:
+          - flag: limit
+            type: int
 
   DescribePreCacheImageTask:
     command: pre-cache-image-task.get

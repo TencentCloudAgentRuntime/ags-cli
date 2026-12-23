@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,7 +89,14 @@ var _ = Describe("Synced public API contract", func() {
 			_, err := time.Parse(time.RFC3339Nano, stamp)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		invalid := cli.Run(ctx, "pre-cache-image-task", "get", "--pre-cache-image-id", id, "--pre-cache-type", "image_volume", "-o", "json")
+		if rawID, present := data["PreCacheImageId"]; present {
+			volumeID, ok := rawID.(string)
+			Expect(ok).To(BeTrue())
+			Expect(volumeID).To(HavePrefix("pcvol-"))
+			byID := run("pre-cache-image-task", "get", "--pre-cache-image-id", volumeID, "--pre-cache-type", "image_volume").Data
+			Expect(byID["PreCacheImageId"]).To(Equal(volumeID))
+		}
+		invalid := cli.Run(ctx, "pre-cache-image-task", "get", "--pre-cache-image-id", id, "--image", ready["Image"].(string), "-o", "json")
 		invalid.ExpectExit(2)
 		Expect(invalid.Envelope().Failure.Code).To(Equal("CONFLICTING_INPUTS"))
 	})
@@ -107,14 +115,75 @@ var _ = Describe("Synced public API contract", func() {
 		Expect(nextItems[0].(map[string]any)["PreCacheImageId"]).NotTo(Equal(items[0].(map[string]any)["PreCacheImageId"]))
 		Expect(second["TotalCount"]).To(Equal(first["TotalCount"]))
 
-		image := items[0].(map[string]any)["Image"].(string)
-		filters, err := json.Marshal([]map[string]any{{"Name": "image", "Values": []string{image}}})
-		Expect(err).NotTo(HaveOccurred())
-		filtered := run("pre-cache-image-task", "list", "--filters", string(filters), "--max-results", "100").Data["PreCacheImageList"].([]any)
-		Expect(filtered).NotTo(BeEmpty())
-		for _, value := range filtered {
-			Expect(value.(map[string]any)["Image"]).To(ContainSubstring(image))
+		By("matching a shorter image prefix with the ASCII letter case reversed")
+		rows := run("pre-cache-image-task", "list", "--max-results", "100").Data["PreCacheImageList"].([]any)
+		var prefix, nonPrefix, sourceID string
+		for _, value := range rows {
+			row := value.(map[string]any)
+			image := []rune(row["Image"].(string))
+			if len(image) < 2 {
+				continue
+			}
+			candidate := string(image[:len(image)-1])
+			flipped := strings.Map(func(r rune) rune {
+				switch {
+				case 'a' <= r && r <= 'z':
+					return r - 'a' + 'A'
+				case 'A' <= r && r <= 'Z':
+					return r - 'A' + 'a'
+				default:
+					return r
+				}
+			}, candidate)
+			suffix := string(image[1:])
+			if flipped != candidate && !strings.HasPrefix(strings.ToLower(string(image)), strings.ToLower(suffix)) {
+				prefix, nonPrefix, sourceID = flipped, suffix, row["PreCacheImageId"].(string)
+				break
+			}
 		}
+		Expect(sourceID).NotTo(BeEmpty(), "the first 100 tasks must include an image with an ASCII letter before its last character and a non-prefix substring")
+		filters, err := json.Marshal([]map[string]any{{"Name": "image", "Values": []string{prefix}}})
+		Expect(err).NotTo(HaveOccurred())
+		wantPrefix := strings.ToLower(prefix)
+		foundSource := false
+		matched := 0
+		nextToken := ""
+		seenTokens := map[string]bool{}
+		for {
+			query := []string{"pre-cache-image-task", "list", "--filters", string(filters), "--max-results", "100"}
+			if nextToken != "" {
+				query = append(query, "--next-token", nextToken)
+			}
+			page := run(query...).Data
+			filtered := page["PreCacheImageList"].([]any)
+			matched += len(filtered)
+			for _, value := range filtered {
+				row := value.(map[string]any)
+				Expect(strings.ToLower(row["Image"].(string))).To(HavePrefix(wantPrefix))
+				if row["PreCacheImageId"] == sourceID {
+					foundSource = true
+				}
+			}
+			next, _ := page["NextToken"].(string)
+			if next == "" {
+				break
+			}
+			Expect(seenTokens[next]).To(BeFalse(), "image prefix pagination cursor repeated")
+			seenTokens[next] = true
+			nextToken = next
+		}
+		Expect(matched).To(BeNumerically(">", 0))
+		Expect(foundSource).To(BeTrue(), "expected source task %s in image prefix results", sourceID)
+
+		By("rejecting a non-prefix image substring for the same task ID")
+		nonPrefixFilters, err := json.Marshal([]map[string]any{
+			{"Name": "pre-cache-image-id", "Values": []string{sourceID}},
+			{"Name": "image", "Values": []string{nonPrefix}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		nonPrefixRows := run("pre-cache-image-task", "list", "--filters", string(nonPrefixFilters), "--max-results", "100").Data["PreCacheImageList"].([]any)
+		Expect(nonPrefixRows).To(BeEmpty())
+
 		fixture := items[0].(map[string]any)
 		for _, selector := range []struct{ name, field string }{
 			{"pre-cache-image-id", "PreCacheImageId"},

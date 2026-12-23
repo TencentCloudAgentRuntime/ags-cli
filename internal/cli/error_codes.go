@@ -160,7 +160,7 @@ var errorDefinitions = map[string]errorDefinition{
 		Fix: []string{
 			"Use only one of the mutually exclusive input forms documented by the command help.",
 			"For agr instance code run, use only one of -c/--code, -f/--file, or piped stdin.",
-			"For agr pre-cache-image-task get, use --pre-cache-image-id alone for image pre-caching or the complete image triple (<image-digest>, --image, --image-registry-type), not both. --pre-cache-type image_volume requires the triple and cannot use a task ID.",
+			"For agr pre-cache-image-task get, choose either --pre-cache-image-id or the complete image triple (<image-digest>, --image, --image-registry-type). Use --pre-cache-type image_volume for a pcvol- ID.",
 		},
 	},
 	"DATA_PLANE_SESSION_ERROR": {
@@ -425,6 +425,7 @@ var errorDefinitions = map[string]errorDefinition{
 		Meaning: "One or more pagination flags are invalid, or --all needs more pages than allowed by Failure.Details.MaxPages.",
 		Fix: []string{
 			"Use non-negative values for --offset and --limit.",
+			"For agr pre-cache-image-task list, use --offset and --limit (1 to 100) separately from --max-results and --next-token. Even --offset 0 selects standard pagination.",
 			"If --all exceeds Failure.Details.MaxPages, narrow the query with filters or paginate manually with --offset and --limit.",
 		},
 	},
@@ -600,7 +601,7 @@ var errorDefinitions = map[string]errorDefinition{
 	"MISSING_REQUIRED_INPUT": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "A required input or complete input combination is missing or empty.",
-		Fix:     []string{"For agr pre-cache-image-task get, provide a non-empty --pre-cache-image-id alone for image pre-caching, or <image-digest> with --image and --image-registry-type. --pre-cache-type image_volume requires the complete image triple."},
+		Fix:     []string{"For agr pre-cache-image-task get, provide --pre-cache-image-id pcimg-example or --pre-cache-type image_volume --pre-cache-image-id pcvol-example. Alternatively, provide <image-digest> with --image and --image-registry-type."},
 	},
 	"MISSING_SECRET": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,

@@ -65,7 +65,8 @@ var extraFailureArgs = map[failurePair][]string{
 	{"instance.snapshot.list", "INVALID_PAGINATION"}:              {"--limit", "101"},
 	{"pre-cache-image-cleanup-policy.list", "CONFLICTING_FLAGS"}:  {"--filters", "[]", "--filter", "[]"},
 	{"pre-cache-image-cleanup-policy.update", "INVALID_IDLE_TTL"}: {"p", "--idle-ttl", "0s"},
-	{"pre-cache-image-task.get", "CONFLICTING_INPUTS"}:            {"--pre-cache-type", "image_volume", "--pre-cache-image-id", "p"},
+	{"pre-cache-image-task.get", "CONFLICTING_INPUTS"}:            {"--pre-cache-image-id", "pcimg-p", "--image", "nginx"},
+	{"pre-cache-image-task.list", "INVALID_PAGINATION"}:           {"--limit", "101"},
 	{"tool.list", "INVALID_PAGINATION"}:                           {"--limit", "-1"},
 }
 
