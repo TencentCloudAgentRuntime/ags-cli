@@ -93,7 +93,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	if err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	if err := deps.Config.Validate(); err != nil {
 		return nil, err
 	}
 	resolved, err := resolveExecutionOverlay(ctx, deps, opts.Overlay, instanceArgs)
@@ -113,7 +113,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	}
 
 	procConfig := &sdkcommand.ProcessConfig{
-		User: sandbox.ResolveUser(opts.User, deps.Config.Sandbox.DefaultUser),
+		User: sandbox.ResolveUser(opts.User, config.Resolve(deps.Config).Sandbox.DefaultUser),
 		Envs: envs,
 	}
 	if opts.Cwd != "" {
@@ -132,7 +132,11 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 			return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
 		}
 		resolved.Cleanup(result.ExitCode == 0)
-		return &command.Result{StreamDone: true, ExitCode: int(result.ExitCode)}, nil
+		stream := &command.Result{StreamDone: true, ExitCode: int(result.ExitCode)}
+		if result.ExitCode != 0 {
+			stream.Failure = output.RemoteCommandFailure()
+		}
+		return stream, nil
 	}
 
 	result, err := clients.Commands.Run(ctx, cmdStr, procConfig, nil)
@@ -198,9 +202,9 @@ func runExecStreamNDJSON(ctx context.Context, deps command.Deps, opts execOption
 		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
-	procConfig := &sdkcommand.ProcessConfig{User: sandbox.ResolveUser(opts.User, deps.Config.Sandbox.DefaultUser), Envs: envs}
+	procConfig := &sdkcommand.ProcessConfig{User: sandbox.ResolveUser(opts.User, config.Resolve(deps.Config).Sandbox.DefaultUser), Envs: envs}
 	if opts.Cwd != "" {
 		procConfig.Cwd = &opts.Cwd
 	}
@@ -214,15 +218,16 @@ func runExecStreamNDJSON(ctx context.Context, deps command.Deps, opts execOption
 		cliErr := deps.Classify(err)
 		resolved.Cleanup(false)
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
 	if result.ExitCode != 0 {
 		resolved.Cleanup(false)
+		failure := output.RemoteCommandFailure()
 		_ = nw.WriteFailed(
 			map[string]any{"ExitCode": int(result.ExitCode), "ExecutionContext": resolved.ExecContext},
-			output.RemoteCommandFailure(),
+			failure,
 		)
-		return &command.Result{StreamDone: true, ExitCode: int(result.ExitCode)}, nil
+		return &command.Result{StreamDone: true, ExitCode: int(result.ExitCode), Failure: failure}, nil
 	}
 	resolved.Cleanup(true)
 	_ = nw.WriteCompleted(map[string]any{"ExitCode": 0, "ExecutionContext": resolved.ExecContext})

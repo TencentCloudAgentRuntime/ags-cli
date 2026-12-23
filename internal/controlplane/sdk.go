@@ -11,16 +11,23 @@ import (
 	"strings"
 	"sync"
 
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // SDK executes contract-validated control-plane operations.
 type SDK struct {
+	Config *config.Config
+	// The legacy disk cache is keyed only by instance ID. Isolated snapshots
+	// must opt in explicitly to share it with the CLI.
+	UseDiskCache bool
 	// Contract and RawSender override metadata and transport in isolated tests.
 	Contract   *apimeta.Spec
 	RawSender  RawAPISender
@@ -94,8 +101,9 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	diagnose := client.CloudCallContext(ctx, action)
-	body, err := sendSignedJSON(ctx, action, raw, s.RawSender)
+	cfg := config.Resolve(s.Config)
+	diagnose := client.CloudCallContextWithConfig(ctx, action, cfg)
+	body, err := sendSignedJSON(ctx, action, raw, s.RawSender, cfg)
 	if err != nil {
 		var initErr *InitializationError
 		if errors.As(err, &initErr) {
@@ -106,7 +114,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		} else {
 			err = fmt.Errorf("api call %s: %w", action, err)
 		}
-		return nil, client.ClassifyError(diagnose(err))
+		return nil, client.ClassifyErrorWithConfig(diagnose(err), cfg)
 	}
 	var envelope struct{ Response apivalue.Object }
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -122,7 +130,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		failure := apivalue.Object(rawFailure)
 		if code := failure.String("Code"); code != "" {
 			cause := sdkerrors.NewTencentCloudSDKError(code, failure.String("Message"), response.String("RequestId"))
-			return nil, client.ClassifyCloudError(diagnose(cause))
+			return nil, client.ClassifyCloudErrorWithConfig(diagnose(cause), cfg)
 		}
 	}
 	if !official {
@@ -162,8 +170,8 @@ func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.
 	}
 	if response["Deployment"] == nil {
 		// Deletion polling treats a null deployment like the API's exact not-found error.
-		return nil, client.ClassifyCloudError(sdkerrors.NewTencentCloudSDKError(
-			"ResourceNotFound.Deployment", fmt.Sprintf("resource not found: %s", deploymentID), response.String("RequestId")))
+		return nil, client.ClassifyCloudErrorWithConfig(sdkerrors.NewTencentCloudSDKError(
+			"ResourceNotFound.Deployment", fmt.Sprintf("resource not found: %s", deploymentID), response.String("RequestId")), s.Config)
 	}
 	deployment := response.Object("Deployment")
 	if deployment == nil {
@@ -198,7 +206,7 @@ func (s *SDK) IsNotFound(err error) bool {
 
 func (s *SDK) cache() instanceTokenCache {
 	s.cacheOnce.Do(func() {
-		if s.tokenCache != nil {
+		if s.tokenCache != nil || (s.Config != nil && !s.UseDiskCache) {
 			return
 		}
 		cache, err := token.NewCache()
@@ -237,6 +245,9 @@ func (s *SDK) AcquireInstanceToken(ctx context.Context, id string) (string, erro
 			Message: "AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
 			Hint:    "Check the instance authentication mode and control-plane endpoint.",
 		})
+	}
+	if redact.Scope(ctx) != nil {
+		redact.Register(ctx, accessToken)
 	}
 	return accessToken, nil
 }

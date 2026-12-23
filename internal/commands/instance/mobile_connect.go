@@ -81,7 +81,7 @@ func defaultMobileConnectDeps(rt MobileConnectDeps, deps command.Deps) MobileCon
 		rt.RequireADB = mobileadb.Require
 	}
 	if rt.ValidateConfig == nil {
-		rt.ValidateConfig = config.Validate
+		rt.ValidateConfig = config.Resolve(deps.Config).Validate
 	}
 	if rt.NewStore == nil {
 		rt.NewStore = func() (MobileConnectStore, error) { return tunnelstore.NewStore() }

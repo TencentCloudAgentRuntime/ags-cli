@@ -1071,3 +1071,12 @@ func itemRange(start, count int) []int {
 	}
 	return items
 }
+
+func TestFetchAllCountsSingleItemPages(t *testing.T) {
+	result, err := FetchAll(t.Context(), func(_ context.Context, offset, limit int) (Page[int], error) {
+		return Page[int]{Items: []int{offset}, TotalCount: 4}, nil
+	}, Options[int]{PageLimit: 1})
+	if err != nil || result.PagesFetched != 4 {
+		t.Fatalf("pages=%+v err=%v", result, err)
+	}
+}

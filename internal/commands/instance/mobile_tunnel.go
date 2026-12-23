@@ -21,6 +21,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Tunnel is the foreground or daemon ADB tunnel process managed by this command.
@@ -74,7 +75,7 @@ func defaultMobileTunnelDeps(rt MobileTunnelDeps, deps command.Deps) MobileTunne
 		rt.AcquireToken = deps.AcquireInstanceToken
 	}
 	if rt.ValidateConfig == nil {
-		rt.ValidateConfig = config.Validate
+		rt.ValidateConfig = config.Resolve(deps.Config).Validate
 	}
 	if rt.NewTunnel == nil {
 		rt.NewTunnel = func(opts adbtunnel.TunnelOptions) (Tunnel, error) {
@@ -115,7 +116,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 		return nil, err
 	}
 
-	cfg := config.Get()
+	cfg := config.Resolve(deps.Config)
 	listenAddr := "127.0.0.1:0"
 	if port > 0 {
 		listenAddr = fmt.Sprintf("127.0.0.1:%d", port)
@@ -127,7 +128,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 			token, err := rt.AcquireToken(ctx, instanceID)
 			if err == nil {
 				// Register every token the tunnel sends, whichever provider issued it.
-				output.MaskSecret(token)
+				redact.Register(ctx, token)
 			}
 			return token, err
 		},

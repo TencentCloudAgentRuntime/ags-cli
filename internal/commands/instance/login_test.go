@@ -28,6 +28,7 @@ func TestLoginLogsIntoRunningInstance(t *testing.T) {
 			return session
 		},
 	}).Build(command.Deps{
+		Config:    routingSnapshot(),
 		Instances: cp,
 	})
 	if err != nil {
@@ -41,7 +42,7 @@ func TestLoginLogsIntoRunningInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
-	if !result.StreamDone || cp.instanceID != "ins-1" || session.instanceID != "ins-1" || session.user != "root" || session.token != "token" {
+	if !result.StreamDone || cp.instanceID != "ins-1" || session.instanceID != "ins-1" || session.user != "root" || session.token != "token" || session.domain != "ap-shanghai.snapshot.example.com" {
 		t.Fatalf("result=%#v cp=%#v session=%#v", result, cp, session)
 	}
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/deploymenttoken"
 )
 
@@ -29,7 +28,10 @@ func resolveEndpoint(ctx context.Context, deps command.Deps, client Client, harn
 		endpoint.AffinityID = affinityID
 		return endpoint, target, nil
 	}
-	if err := config.Validate(); err != nil {
+	if deps.Config != nil {
+		client.Config = deps.Config
+	}
+	if err := client.Config.Validate(); err != nil {
 		return acpclient.Endpoint{}, Target{}, err
 	}
 	plane := deps.Deployments
@@ -47,7 +49,7 @@ func resolveEndpoint(ctx context.Context, deps command.Deps, client Client, harn
 		group, prepareCtx := errgroup.WithContext(ctx)
 		group.Go(func() error {
 			var err error
-			target, err = resolveDeploymentTarget(prepareCtx, plane, harnessID, deploymentID)
+			target, err = resolveDeploymentTarget(prepareCtx, plane, harnessID, deploymentID, client.Config)
 			return err
 		})
 		group.Go(func() error {

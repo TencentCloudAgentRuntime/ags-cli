@@ -7,7 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Cloud API Action: AcquireOAuth2AccessToken
@@ -48,7 +48,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 	}
 	return apicli.Workflow(spec, oauth2Groups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		token := req.Flags["workload-identity-token"].String
-		output.MaskSecret(token)
+		redact.Register(ctx, token)
 		params := map[string]any{
 			"WorkloadIdentityToken": token,
 			"CredentialProviderId":  req.Flags["credential-provider-id"].String,

@@ -9,11 +9,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
 
 var commandRegistry *command.Registry
@@ -122,22 +119,15 @@ func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
 
 func runRegistryModule(cmd *cobra.Command, module command.Def, spec command.Spec, args []string) (*command.Result, error) {
 	deps := registryRuntimeDeps(spec.ID)
-	runtime, err := module.Build(deps)
-	if err != nil {
-		return nil, err
-	}
-	if runtime.Handler == nil {
-		return nil, fmt.Errorf("command %q runtime missing handler", spec.ID)
-	}
-	req, err := cmdtree.BuildRequest(cmd, spec, args, deps)
-	if err != nil {
-		return nil, err
-	}
-	return runtime.Handler.Run(cmd.Context(), req)
+	return invocation.Execute(cmd.Context(), module, deps, func() (command.Request, error) {
+		return cmdtree.BuildRequest(cmd, spec, args, deps)
+	})
 }
 
 func registryRuntimeDeps(commandID string) command.Deps {
 	format := effectiveOutput()
+	cfg := config.Snapshot()
+	streams := IO()
 	globals := command.Globals{
 		Output:               format,
 		IsJSON:               format == "json",
@@ -153,40 +143,21 @@ func registryRuntimeDeps(commandID string) command.Deps {
 		CloudEndpointChanged: rootCmd.PersistentFlags().Changed("cloud-endpoint"),
 		SecretID:             secretID,
 		SecretKey:            secretKey,
-		Token:                config.GetToken(),
+		Token:                cfg.Auth.Token,
 		GenerateSkeleton:     generateSkeleton,
 	}
-	streams := IO()
-	cfg := *config.Get()
-	deps := command.Deps{
-		Globals:                 globals,
-		Config:                  &cfg,
-		IO:                      streams,
-		ClassifyError:           ClassifyCLIError,
-		DiagnosticWriter:        DiagnosticWriter,
-		Sandbox:                 sandbox.ConnectWithCache,
-		AcquireInstanceToken:    sandbox.AcquireInstanceToken,
-		GetCachedTokenOrAcquire: sandbox.GetCachedTokenOrAcquire,
-		OverlayCreate:           overlay.CloudCreate,
-		OverlayDelete:           overlay.CloudDelete,
-	}
-	if commandID == "api.call" {
-		deps.RawAPI = controlplane.RawAPIClient{}
-	} else {
-		sdk := &controlplane.SDK{Warnf: deps.Stderr}
-		deps.ControlPlane = sdk
-		deps.Instances, deps.Tools = sdk, sdk
-		deps.InstanceDeletion, deps.ToolDeletion, deps.NotFound = sdk, sdk, sdk
-		deps.Deployments, deps.DeploymentWait = sdk, sdk
-	}
-	if streams != nil {
-		deps.Stdin = streams.In
-	}
-	deps.NewSpinner = func() *progress.Spinner {
-		if streams == nil {
-			return progress.Nop()
-		}
-		return progress.NewForCLI(streams.ErrOut, globals.IsJSON || globals.IsNDJSON, globals.NonInteractive, streams.IsStderrTTY(), globals.NoColor)
-	}
-	return deps
+	return invocation.NewDeps(commandID, invocation.Options{
+		Config:       cfg,
+		Globals:      globals,
+		IO:           streams,
+		UseDiskCache: true,
+		Override: func(deps *command.Deps) {
+			deps.ClassifyError = ClassifyCLIError
+			deps.DiagnosticWriter = DiagnosticWriter
+			if streams == nil {
+				deps.IO = nil
+				deps.Stdin = nil
+			}
+		},
+	})
 }

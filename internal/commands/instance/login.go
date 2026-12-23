@@ -62,13 +62,12 @@ Examples:
 		Source: command.SourceWorkflow,
 		Build: func(deps command.Deps) (command.Runtime, error) {
 			deps = deps.WithDefaults()
-			cp := deps.Instances
-			if cp == nil {
+			if deps.Instances == nil {
 				return command.Runtime{}, fmt.Errorf("instance.login requires command.Deps.Instances")
 			}
 			rt := defaultLoginDeps(injected, deps)
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-				return runLogin(ctx, req, cp, rt)
+				return runLogin(ctx, req, deps, rt)
 			})}, nil
 		},
 	}
@@ -97,7 +96,7 @@ func defaultLoginDeps(rt LoginDeps, deps command.Deps) LoginDeps {
 	return rt
 }
 
-func runLogin(ctx context.Context, req command.Request, cp command.InstanceGetter, rt LoginDeps) (*command.Result, error) {
+func runLogin(ctx context.Context, req command.Request, deps command.Deps, rt LoginDeps) (*command.Result, error) {
 	if err := rt.RequireTTY(); err != nil {
 		return nil, err
 	}
@@ -109,10 +108,11 @@ func runLogin(ctx context.Context, req command.Request, cp command.InstanceGette
 	if instanceID == "" && len(req.Args) > 0 {
 		instanceID = req.Args[0]
 	}
-	if err := config.Validate(); err != nil {
+	cfg := config.Resolve(deps.Config)
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	instance, err := cp.GetInstance(ctx, instanceID)
+	instance, err := deps.Instances.GetInstance(ctx, instanceID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,6 @@ func runLogin(ctx context.Context, req command.Request, cp command.InstanceGette
 			return nil, fmt.Errorf("failed to get access token: %w", err)
 		}
 	}
-	cfg := config.Get()
 	session := rt.NewSession(accessToken, cfg.DataPlaneRegionDomain())
 	exitCode, err := session.Connect(ctx, instanceID, sandbox.ResolveUser(req.Flags["user"].String, cfg.Sandbox.DefaultUser))
 	if err != nil {

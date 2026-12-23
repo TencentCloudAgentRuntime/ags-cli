@@ -246,15 +246,13 @@ func (d Deps) Spinner() *progress.Spinner {
 }
 
 // WithDefaults fills unset runtime dependencies with process defaults.
+// Stdin stays explicit so a handler cannot consume process input by accident.
 func (d Deps) WithDefaults() Deps {
 	if d.IO == nil {
 		d.IO = iostreams.System()
 	}
 	if d.Config == nil {
 		d.Config = config.Get()
-	}
-	if d.Stdin == nil && d.IO != nil {
-		d.Stdin = d.IO.In
 	}
 	if d.Now == nil {
 		d.Now = time.Now

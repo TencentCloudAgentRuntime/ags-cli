@@ -9,8 +9,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
 
@@ -59,7 +59,7 @@ func endpointDef() command.Def {
 }
 
 func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli.DeploymentPlane, req command.Request) (*command.Result, error) {
-	if err := config.Validate(); err != nil {
+	if err := client.Config.Validate(); err != nil {
 		return nil, err
 	}
 	target, err := harnesscli.ResolveTarget(ctx, client, plane, req.ArgValues["harness-id"])
@@ -84,7 +84,7 @@ func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli
 			return nil, err
 		}
 		if !wantToken {
-			output.MaskSecret(token.Value)
+			redact.Register(ctx, token.Value)
 		}
 	}
 	if wantToken {

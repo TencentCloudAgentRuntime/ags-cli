@@ -1,0 +1,119 @@
+package invocation
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+)
+
+func TestRunSanitizesDiagnosticFieldsAndPreservesResult(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	before := output.RuntimeSecrets()
+	cfg := &config.Config{Auth: config.AuthConfig{SecretKey: "fixed/key"}}
+	raw := &command.Result{
+		Data: "unchanged", ExitCode: output.ExitPartialSuccess,
+		Failure:  &output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindGenericError, Retryable: true, Message: "fixed/key", Hint: "dynamic-value", Details: map[string]any{"nested": []string{"dynamic-value"}, "Authorization": "credential"}},
+		Warnings: []string{"dynamic-value"}, MetaExtra: map[string]any{"url": "fixed%2Fkey", "nested": map[string]string{"item": "dynamic-value"}, "n": int64(9007199254740993)},
+	}
+	var scope *redact.SecretScope
+	def := command.Def{Spec: command.Spec{ID: "probe", Idempotency: "client_token"}, Build: func(d command.Deps) (command.Runtime, error) {
+		if d.Config == cfg || d.Config.Auth != cfg.Auth || d.ControlPlane != nil {
+			t.Fatal("snapshot or service override ignored")
+		}
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+			scope = redact.Scope(ctx)
+			redact.Register(ctx, "dynamic-value")
+			if b, err := io.ReadAll(req.Stdin); err != nil || len(b) != 0 || req.CommandID != "probe" {
+				t.Fatal("stdin or command ID not isolated")
+			}
+			return raw, nil
+		})}, nil
+	}}
+	checks := 0
+	old := output.FailureCheckForTest
+	t.Cleanup(func() { output.FailureCheckForTest = old })
+	output.FailureCheckForTest = func(id string, f *output.Failure) {
+		if id == "probe" && f.Code == "INTERNAL_ERROR" {
+			checks++
+		}
+	}
+	got := Run(t.Context(), def, command.Request{}, Options{Config: cfg, Override: func(d *command.Deps) { d.ControlPlane = nil }})
+	env := got.Envelope
+	if scope == nil || checks != 1 || got.Result != raw || got.ExitCode != raw.ExitCode || env.Status != "failed" || env.Data != raw.Data || env.Meta.Channel != "preview" || !slices.Contains(env.Warnings, output.PreviewNotice) || !strings.Contains(env.Failure.Hint, "--client-token") {
+		t.Fatalf("outcome=%+v envelope=%+v", got, env)
+	}
+	b, err := json.Marshal(env)
+	if err != nil || !strings.Contains(string(b), "9007199254740993") {
+		t.Fatalf("metadata: %s err=%v", b, err)
+	}
+	for _, secret := range []string{"dynamic-value", "fixed/key", "fixed%2Fkey", "credential"} {
+		if strings.Contains(string(b), secret) {
+			t.Fatalf("credential in envelope: %s", b)
+		}
+	}
+	if raw.Warnings[0] != "dynamic-value" || raw.Failure.Hint != "dynamic-value" || raw.MetaExtra["url"] != "fixed%2Fkey" {
+		t.Fatal("mutated raw result")
+	}
+	if !slices.Equal(before, output.RuntimeSecrets()) || redact.New(scope).RedactString("dynamic-value") != "dynamic-value" {
+		t.Fatal("leaked scope")
+	}
+}
+
+func TestRunClassifiesBuildAndHandlerErrors(t *testing.T) {
+	for _, buildFails := range []bool{true, false} {
+		var scope redact.SecretScope
+		def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
+			err := output.NewUsageError("REQUEST_FLAG_CONFLICT", "secret-flag", "fix")
+			if buildFails {
+				return command.Runtime{}, err
+			}
+			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) { return nil, err })}, nil
+		}}
+		redact.Register(redact.WithScope(t.Context(), &scope), "secret-flag")
+		got := Run(t.Context(), def, command.Request{}, Options{Config: &config.Config{}, RedactScope: &scope})
+		if got.ExitCode != output.ExitUsage || got.Envelope.Failure.Code != "REQUEST_FLAG_CONFLICT" || got.Envelope.Failure.Message != "[REDACTED]" || redact.New(&scope).RedactString("secret-flag") != "[REDACTED]" {
+			t.Fatalf("outcome=%+v failure=%+v", got, got.Envelope.Failure)
+		}
+		scope.Close()
+	}
+}
+
+func TestRunDistinguishesPartialAndFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result command.Result
+		status string
+	}{
+		{"partial", command.Result{ExitCode: 1, Data: "some"}, "partial"},
+		{"no-data", command.Result{ExitCode: 1}, "failed"},
+		{"stream", command.Result{ExitCode: 1, StreamDone: true, Data: "some"}, "failed"},
+		{"cause", command.Result{ExitCode: 1, Data: "some", Cause: output.NewAuthError("AUTH_FAILED", "sensitive", "")}, "failed"},
+		{"partial-failure", command.Result{ExitCode: 1, Data: "some", Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess, Message: "sensitive"}}, "partial"},
+		{"stream-partial-failure", command.Result{ExitCode: 1, StreamDone: true, Data: "some", Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess, Message: "sensitive"}}, "failed"},
+		{"failure", command.Result{ExitCode: 1, Data: "some", Failure: &output.Failure{Code: "REMOTE_COMMAND_FAILED", Kind: output.KindRemoteExecFailed, Message: "sensitive"}}, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) { return &tc.result, nil })}, nil
+			}}
+			got := Run(t.Context(), def, command.Request{}, Options{Config: &config.Config{Auth: config.AuthConfig{SecretKey: "sensitive"}}})
+			if got.Envelope.Status != tc.status {
+				t.Fatalf("got %+v", got.Envelope)
+			}
+			if tc.result.Failure != nil || tc.result.Cause != nil {
+				if f := got.Envelope.Failure; f == nil || f.Message != "[REDACTED]" {
+					t.Fatalf("missing sanitized failure: %+v", f)
+				}
+			}
+		})
+	}
+}

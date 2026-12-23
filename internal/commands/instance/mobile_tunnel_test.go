@@ -104,6 +104,9 @@ func TestRunTunnelForegroundLifecycle(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("tunnel did not stop")
 			}
+			if fake.opts.Domain != "ap-shanghai.snapshot.example.com" {
+				t.Fatalf("domain = %q", fake.opts.Domain)
+			}
 			if !result.StreamDone || !fake.stopped || !strings.Contains(out.String(), "ADB Tunnel established") {
 				t.Fatalf("result=%#v stopped=%t out=%q", result, fake.stopped, out.String())
 			}
@@ -149,8 +152,7 @@ func TestRunTunnelDaemonWritesProbeError(t *testing.T) {
 func buildMobileTunnelRuntime(t *testing.T, out *bytes.Buffer, tunnel *fakeTunnel, newErr error) command.Runtime {
 	t.Helper()
 	runtime, err := MobileTunnelWithRuntime(MobileTunnelDeps{
-		AcquireToken:   func(context.Context, string) (string, error) { return "token", nil },
-		ValidateConfig: func() error { return nil },
+		AcquireToken: func(context.Context, string) (string, error) { return "token", nil },
 		NewTunnel: func(opts adbtunnel.TunnelOptions) (Tunnel, error) {
 			tunnel.opts = opts
 			return tunnel, newErr
@@ -158,7 +160,8 @@ func buildMobileTunnelRuntime(t *testing.T, out *bytes.Buffer, tunnel *fakeTunne
 		Wait:        func(context.Context) {},
 		StopTimeout: time.Millisecond,
 	}).Build(command.Deps{
-		IO: &iostreams.IOStreams{In: &bytes.Buffer{}, Out: out, ErrOut: &bytes.Buffer{}},
+		Config: routingSnapshot(),
+		IO:     &iostreams.IOStreams{In: &bytes.Buffer{}, Out: out, ErrOut: &bytes.Buffer{}},
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)

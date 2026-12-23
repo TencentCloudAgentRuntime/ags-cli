@@ -6,10 +6,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // The terminal keeps bounded diagnostics; the file receives complete redacted
@@ -19,7 +20,7 @@ type debugLog struct {
 	file     *os.File
 	path     string
 	err      error
-	pending  string // a tail that may be the start of a known secret
+	stream   redact.StreamRedactor
 	terminal io.Writer
 	logger   io.Writer
 }
@@ -77,58 +78,13 @@ func (l *debugLog) writeFile(text string) {
 	if l.file == nil {
 		return
 	}
-	secrets := knownSecrets()
-	text = l.pending + text
-	ranges := secretRanges(text, secrets)
-	// Later bytes can only complete a secret that starts in the held tail. A
-	// complete secret crossing the cut (its suffix also starts a secret) is held
-	// whole, so already written bytes are never part of a later match.
-	cut := len(text) - secretPrefixLen(text, secrets)
-	written := 0
-	for _, r := range ranges {
-		if r[0] < cut && cut < r[1] {
-			cut = r[0]
-		}
-		if r[1] <= cut {
-			written++
-		}
-	}
-	l.pending = text[cut:]
-	l.write(maskRanges(text[:cut], ranges[:written]))
+	l.write(l.stream.Append(cliRedactor(), text))
 }
 
-// flushPending writes the held tail at close. A trailing fragment that may be
-// the start of a secret is not written.
 func (l *debugLog) flushPending() {
-	if l.pending == "" {
-		return
+	if l.stream.PendingLen() != 0 {
+		l.write(l.stream.Flush(cliRedactor()))
 	}
-	secrets := knownSecrets()
-	ranges := secretRanges(l.pending, secrets)
-	start := len(l.pending) - secretPrefixLen(l.pending, secrets)
-	if n := len(ranges); n > 0 {
-		start = max(start, ranges[n-1][1])
-	}
-	if start < len(l.pending) {
-		ranges = append(ranges, [2]int{start, len(l.pending)})
-	}
-	l.write(maskRanges(l.pending, ranges))
-	l.pending = ""
-}
-
-// secretPrefixLen returns the length of the longest suffix of text that is a
-// proper prefix of a secret.
-func secretPrefixLen(text string, secrets []string) int {
-	longest := 0
-	for _, secret := range secrets {
-		for n := min(len(secret)-1, len(text)); n > longest; n-- {
-			if strings.HasSuffix(text, secret[:n]) {
-				longest = n
-				break
-			}
-		}
-	}
-	return longest
 }
 
 func (l *debugLog) write(text string) {

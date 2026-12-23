@@ -284,7 +284,10 @@ func TestRedactionHTTPHeaderMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, raw := range []string{fmt.Sprint(header), string(encoded)} {
-				want := maskSecrets(raw, testSecrets)
+				want := raw
+				for _, secret := range testSecrets {
+					want = strings.ReplaceAll(want, secret, "[REDACTED]")
+				}
 				failure := sanitizeFailure(&output.Failure{Message: raw})
 				var stderr *bytes.Buffer
 				ios, _, _, stderr = iostreams.Test()

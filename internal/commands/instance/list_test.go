@@ -360,7 +360,7 @@ func TestListAllInstancesOrdersConcurrentPagesAndKeepsMetadata(t *testing.T) {
 			result.Warnings = []string{fmt.Sprintf("warning-%d", offset)}
 			return result, nil
 		})
-		result, err := listAllInstances(t.Context(), withMetadata, map[string]any{"ToolId": "tool-1"}, nil)
+		result, err := listAllInstances(t.Context(), withMetadata, map[string]any{"ToolId": "tool-1"}, command.Deps{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -522,7 +522,7 @@ func TestListAllInstanceIDsRetriesAndAnnotatesBatchFailure(t *testing.T) {
 				return nil, denied
 			}
 		})
-		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, nil)
+		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, command.Deps{})
 		if result != nil || !errors.Is(err, denied) || !slices.Equal(sizes, []int{allPageLimit, allPageLimit, 1, 1}) {
 			t.Fatalf("result = %v, err = %v, request sizes = %v", result, err, sizes)
 		}
@@ -556,7 +556,7 @@ func TestListAllInstanceIDsSharesDelayedSpinner(t *testing.T) {
 			fetched += count
 			return &command.Result{Data: data}, err
 		})
-		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, sp)
+		result, err := listAllInstances(t.Context(), executor, map[string]any{"InstanceIds": ids}, command.Deps{NewSpinner: func() *progress.Spinner { return sp }})
 		if err != nil {
 			t.Fatal(err)
 		}

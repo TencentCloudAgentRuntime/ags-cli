@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 const tokenRefreshBefore = 2 * time.Hour
@@ -141,6 +141,6 @@ func acquireToken(ctx context.Context, cp TokenGetter, deploymentID string) (api
 	if err != nil {
 		return nil, err
 	}
-	output.MaskSecret(value.String("Token"))
+	redact.Register(ctx, value.String("Token"))
 	return value, nil
 }

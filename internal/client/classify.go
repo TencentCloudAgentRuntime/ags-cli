@@ -3,8 +3,10 @@ package client
 import (
 	"errors"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // ClassifyError is the unified error classification entry point. It tries
@@ -16,7 +18,9 @@ import (
 //  1. Already a *output.CLIError → return as-is
 //  2. TencentCloud SDK error → ClassifyCloudError (kind/code/hint from API response)
 //  3. Generic Go error → output.ClassifyError (timeout/network/canceled/internal)
-func ClassifyError(err error) *output.CLIError {
+func ClassifyError(err error) *output.CLIError { return ClassifyErrorWithConfig(err, nil) }
+
+func ClassifyErrorWithConfig(err error, cfg *config.Config) *output.CLIError {
 	if err == nil {
 		return nil
 	}
@@ -31,7 +35,7 @@ func ClassifyError(err error) *output.CLIError {
 	// uncomparable error types that would panic with == comparison).
 	var sdkErr *sdkerrors.TencentCloudSDKError
 	if errors.As(err, &sdkErr) {
-		classified := ClassifyCloudError(err)
+		classified := ClassifyCloudErrorWithConfig(err, cfg)
 		if cliErr, ok := classified.(*output.CLIError); ok {
 			return attachFix(cliErr)
 		}

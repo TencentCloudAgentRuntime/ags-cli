@@ -15,8 +15,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/utils"
 )
@@ -83,7 +83,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.Depl
 	defer cancel()
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := config.Validate(); err != nil {
+	if err := client.Config.Validate(); err != nil {
 		return nil, err
 	}
 	harnessID := req.ArgValues["harness-id"]
@@ -135,7 +135,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.Depl
 		if err != nil {
 			return nil, err
 		}
-		output.MaskSecret(token.Value)
+		redact.Register(ctx, token.Value)
 		query.Set("token", token.Value)
 		webURL.RawQuery = query.Encode()
 		if !noOpen {

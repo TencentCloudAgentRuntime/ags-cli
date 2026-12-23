@@ -21,6 +21,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -364,7 +365,7 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 				t.Fatalf("missing recovery identifiers: %v", data)
 			}
 			if tc.code != "" {
-				if result.ExitCode != output.ExitGenericError || result.Cause == nil || last.Failure == nil || last.Failure.Code != tc.code || last.Failure.Kind != tc.kind {
+				if result.ExitCode != output.ExitGenericError || result.Cause == nil || result.Failure == nil || result.Failure.Code != tc.code || last.Failure == nil || last.Failure.Code != tc.code || last.Failure.Kind != tc.kind {
 					t.Fatalf("failed result = %+v, event = %+v", result, last)
 				}
 				if !reflect.DeepEqual(last.Failure.Details, data) {
@@ -382,5 +383,35 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 				t.Fatalf("NDJSON wrote diagnostics to stderr: %s", stderr)
 			}
 		})
+	}
+}
+
+func TestPromptSignalLifecycle(t *testing.T) {
+	called, stopped := false, false
+	deps := command.Deps{Config: &config.Config{}, WatchSignals: func(ctx context.Context) (context.Context, context.CancelFunc) {
+		called = true
+		return ctx, func() { stopped = true }
+	}}
+	_, err := runPrompt(t.Context(), command.Request{ArgValues: map[string]string{"text": "hello"}}, deps, harnesscli.Client{})
+	if err == nil || !called || !stopped {
+		t.Fatalf("called=%t stopped=%t err=%v", called, stopped, err)
+	}
+}
+
+func TestPromptReplySurvivesToolUpdates(t *testing.T) {
+	sink := &updates{mode: renderNone}
+	sink.reset()
+	status := acp.ToolCallStatusCompleted
+	for _, update := range []acp.SessionUpdate{
+		{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock("hi")}},
+		{ToolCall: &acp.SessionUpdateToolCall{ToolCallId: "id", Status: acp.ToolCallStatusPending}},
+		{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "id", Status: &status}},
+	} {
+		if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		if got := sink.reply(); got != "hi" {
+			t.Fatalf("reply=%q", got)
+		}
 	}
 }

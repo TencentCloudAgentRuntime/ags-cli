@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Globals snapshots one invocation after configuration and flag resolution.
@@ -99,13 +100,15 @@ type WaitOptions struct {
 // Deps contains execution-time services. Process-specific hooks such as ADB,
 // PTY and proxy constructors stay with the modules that use them.
 type Deps struct {
-	Globals    Globals
-	Config     *config.Config
-	IO         *iostreams.IOStreams
-	Stdin      io.Reader
-	Now        func() time.Time
-	NewSpinner func() *progress.Spinner
-	Wait       *WaitOptions
+	RedactScope  *redact.SecretScope
+	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
+	Globals      Globals
+	Config       *config.Config
+	IO           *iostreams.IOStreams
+	Stdin        io.Reader
+	Now          func() time.Time
+	NewSpinner   func() *progress.Spinner
+	Wait         *WaitOptions
 
 	ControlPlane     ControlPlane
 	RawAPI           RawCaller
@@ -132,7 +135,7 @@ func (d Deps) Classify(err error) *output.CLIError {
 	if d.ClassifyError != nil {
 		return d.ClassifyError(err)
 	}
-	return client.ClassifyError(err)
+	return client.ClassifyErrorWithConfig(err, d.Config)
 }
 
 func (d Deps) Diagnostics() io.Writer {

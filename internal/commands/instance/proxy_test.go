@@ -31,7 +31,8 @@ func TestRunProxyStartsAndStops(t *testing.T) {
 		},
 		Wait: func(context.Context) {},
 	}).Build(command.Deps{
-		IO: ios,
+		Config: routingSnapshot(),
+		IO:     ios,
 	})
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
@@ -50,7 +51,7 @@ func TestRunProxyStartsAndStops(t *testing.T) {
 	if !result.StreamDone || !fake.started || !fake.stopped {
 		t.Fatalf("result=%#v fake=%#v", result, fake)
 	}
-	if opts.InstanceID != "ins-1" || opts.RemotePort != 8080 || opts.ListenAddress != "0.0.0.0:3000" || !opts.Verbose {
+	if opts.Domain != "ap-shanghai.snapshot.example.com" || opts.InstanceID != "ins-1" || opts.RemotePort != 8080 || opts.ListenAddress != "0.0.0.0:3000" || !opts.Verbose {
 		t.Fatalf("opts=%#v", opts)
 	}
 	if !strings.Contains(stdout.String(), "Forwarding from 127.0.0.1:3000 -> 8080") {

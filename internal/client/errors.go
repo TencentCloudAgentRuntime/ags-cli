@@ -4,9 +4,10 @@ import (
 	"errors"
 	"strings"
 
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
 // IsRequestLimitExceeded reports whether err has a TencentCloud request-limit code.
@@ -36,7 +37,9 @@ func isRequestLimitExceededCode(code string) bool {
 // ClassifyCloudError wraps a TencentCloud SDK error into a CLIError with
 // the correct kind/exit code based on the SDK error code. This eliminates
 // string matching in the generic ClassifyError.
-func ClassifyCloudError(err error) (result error) {
+func ClassifyCloudError(err error) error { return ClassifyCloudErrorWithConfig(err, nil) }
+
+func ClassifyCloudErrorWithConfig(err error, cfg *config.Config) (result error) {
 	if err == nil {
 		return nil
 	}
@@ -61,7 +64,7 @@ func ClassifyCloudError(err error) (result error) {
 
 	switch {
 	case code == "AuthFailure" || strings.HasPrefix(code, "AuthFailure."):
-		return newCloudCLIError(output.KindAuthOrPermission, code, msg, authFailureHint(code), false, requestID)
+		return newCloudCLIError(output.KindAuthOrPermission, code, msg, authFailureHint(code, cfg), false, requestID)
 	case code == "ResourceNotFound.SandboxTool":
 		return newCloudCLIError(output.KindNotFound, code, msg, "Run 'agr tool list' to find available tools.", false, requestID)
 	case code == "ResourceNotFound.SandboxInstance":
@@ -89,8 +92,8 @@ func ClassifyCloudError(err error) (result error) {
 	}
 }
 
-func authFailureHint(code string) string {
-	if config.GetToken() == "" {
+func authFailureHint(code string, cfg *config.Config) string {
+	if config.Resolve(cfg).Auth.Token == "" {
 		return "Check your credentials (TENCENTCLOUD_SECRET_ID/TENCENTCLOUD_SECRET_KEY)."
 	}
 	if code == "AuthFailure.TokenInvalidExpired" ||

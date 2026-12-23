@@ -117,7 +117,13 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	harnessID := req.ArgValues["harness-id"]
 	turnCtx, cancelTurn := context.WithTimeout(ctx, timeout)
 	defer cancelTurn()
-	signalCtx, stop := signal.NotifyContext(turnCtx, syscall.SIGINT, syscall.SIGTERM)
+	watch := deps.WatchSignals
+	if watch == nil {
+		watch = func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+		}
+	}
+	signalCtx, stop := watch(turnCtx)
 	defer stop()
 	endpoint, _, err := harnesscli.PrepareEndpoint(signalCtx, deps, client, harnessID, harnesscli.String(req, "affinity-id"))
 	if err != nil {
@@ -261,7 +267,7 @@ func (u *updates) finishNDJSON(data map[string]any, failure *output.CLIError) *c
 	u.tools = nil
 	if failure != nil {
 		_ = u.events.WriteFailed(data, failure.Failure)
-		return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Cause: failure}
+		return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Failure: failure.Failure, Cause: failure}
 	}
 	_ = u.events.WriteCompleted(data)
 	return &command.Result{StreamDone: true}

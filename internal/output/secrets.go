@@ -8,6 +8,7 @@ import (
 var runtimeSecrets struct {
 	sync.Mutex
 	values []string
+	seen   map[string]bool
 }
 
 // MaskSecret registers a credential obtained at runtime, such as a data-plane
@@ -15,7 +16,11 @@ var runtimeSecrets struct {
 func MaskSecret(secret string) {
 	runtimeSecrets.Lock()
 	defer runtimeSecrets.Unlock()
-	if secret != "" && !slices.Contains(runtimeSecrets.values, secret) {
+	if secret != "" && !runtimeSecrets.seen[secret] {
+		if runtimeSecrets.seen == nil {
+			runtimeSecrets.seen = map[string]bool{}
+		}
+		runtimeSecrets.seen[secret] = true
 		runtimeSecrets.values = append(runtimeSecrets.values, secret)
 	}
 }

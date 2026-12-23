@@ -13,9 +13,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	"github.com/pelletier/go-toml/v2"
 )
 
 // Config is the resolved AGR configuration from defaults, config file, env, and flags.
@@ -63,6 +65,7 @@ func (c *Config) DataPlaneRegionDomain() string {
 }
 
 var (
+	cfgMu          sync.RWMutex
 	cfg            *Config
 	cfgFile        string
 	sources        map[string]string
@@ -183,8 +186,10 @@ func Init() error {
 	}
 
 	applyDefaults(nextCfg)
+	cfgMu.Lock()
 	cfg = nextCfg
 	initSources()
+	cfgMu.Unlock()
 	return nil
 }
 
@@ -390,6 +395,14 @@ func ConfigFileFound() bool { return configFileSeen }
 
 // Get returns the process-wide configuration, initializing defaults if needed.
 func Get() *Config {
+	cfgMu.RLock()
+	c := cfg
+	cfgMu.RUnlock()
+	if c != nil {
+		return c
+	}
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
 	if cfg == nil {
 		cfg = &Config{Output: "text", Region: defaultRegion, Domain: defaultDomain}
 	}
@@ -472,6 +485,8 @@ func SetSandboxUser(u string) {
 
 // GetSource returns where a config key's current value came from.
 func GetSource(key string) string {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
 	if sources == nil {
 		return ""
 	}
@@ -482,11 +497,16 @@ func GetSource(key string) string {
 // counterpart of GetSource, so a caller that overrides a value can restore both
 // the value and its provenance instead of leaving it reported as a flag.
 func SetSource(key, source string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
 	if source == "" {
 		delete(sources, key)
 		return
 	}
-	setSource(key, source)
+	if sources == nil {
+		sources = map[string]string{}
+	}
+	sources[key] = source
 }
 
 // SetDomain sets the data-plane domain.
@@ -497,6 +517,8 @@ func SetDomain(domain string) {
 }
 
 func setSource(key, source string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
 	if sources == nil {
 		sources = map[string]string{}
 	}
@@ -504,11 +526,42 @@ func setSource(key, source string) {
 }
 
 // Validate checks that the current process configuration is usable.
-func Validate() error {
-	if err := ValidateBasics(); err != nil {
+func Validate() error { return Get().Validate() }
+
+// Snapshot uses the resolved session token. The CLI ignores an empty --token
+// flag, so it does not clear a token supplied by the environment or config.
+func Snapshot() *Config {
+	cfgMu.RLock()
+	var c Config
+	if cfg == nil {
+		c = Config{Output: "text", Region: defaultRegion, Domain: defaultDomain}
+	} else {
+		c = *cfg
+	}
+	tokenFromFlag := sources != nil && sources["token"] == "flag"
+	cfgMu.RUnlock()
+	if !tokenFromFlag {
+		if token := os.Getenv("TENCENTCLOUD_TOKEN"); token != "" {
+			c.Auth.Token = token
+		}
+	}
+	return &c
+}
+
+// Resolve uses the process configuration only for legacy callers.
+func Resolve(c *Config) *Config {
+	if c == nil {
+		return Snapshot()
+	}
+	return c
+}
+
+// Validate checks a snapshot without consulting environment overrides.
+func (c *Config) Validate() error {
+	c = Resolve(c)
+	if err := ValidateCandidate(*c); err != nil {
 		return err
 	}
-	c := Get()
 	if c.Auth.SecretID == "" || c.Auth.SecretKey == "" {
 		return output.NewAuthError("MISSING_CLOUD_CREDENTIALS",
 			"cloud API credentials are required",

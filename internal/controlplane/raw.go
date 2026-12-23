@@ -24,20 +24,21 @@ type RawAPISender func(ctx context.Context, action, cloudEndpoint string, payloa
 
 // RawAPIClient executes raw Cloud API calls for the `agr api call` command.
 type RawAPIClient struct {
+	Config *config.Config
 	Sender RawAPISender
 }
 
 // sendSignedJSON is the shared wire boundary. It leaves decoding, error
 // classification and resource side effects to each caller.
-func sendSignedJSON(ctx context.Context, action string, raw []byte, sender RawAPISender) ([]byte, error) {
-	if err := config.Validate(); err != nil {
+func sendSignedJSON(ctx context.Context, action string, raw []byte, sender RawAPISender, cfg *config.Config) ([]byte, error) {
+	if err := cfg.Validate(); err != nil {
 		return nil, &InitializationError{err}
 	}
-	endpoint := config.GetCloudEndpoint()
+	endpoint := cfg.ControlPlaneEndpoint()
 	if sender != nil {
 		return sender(ctx, action, endpoint, raw)
 	}
-	caller, err := cloudapi.NewWithToken(config.GetSecretID(), config.GetSecretKey(), config.GetToken(), config.GetRegion(), endpoint)
+	caller, err := cloudapi.NewWithToken(cfg.Auth.SecretID, cfg.Auth.SecretKey, cfg.Auth.Token, cfg.Region, endpoint)
 	if err != nil {
 		return nil, &InitializationError{err}
 	}
@@ -51,9 +52,10 @@ func (e *InitializationError) Unwrap() error { return e.error }
 
 // RawCall invokes action with raw JSON bytes and returns parsed response metadata.
 func (c RawAPIClient) RawCall(ctx context.Context, action string, raw []byte) (*RawCallResult, error) {
-	cloudEndpoint := config.GetCloudEndpoint()
-	diagnose := client.CloudCallContext(ctx, action)
-	respBody, err := sendSignedJSON(ctx, action, raw, c.Sender)
+	cfg := config.Resolve(c.Config)
+	cloudEndpoint := cfg.ControlPlaneEndpoint()
+	diagnose := client.CloudCallContextWithConfig(ctx, action, cfg)
+	respBody, err := sendSignedJSON(ctx, action, raw, c.Sender, cfg)
 	if err != nil {
 		var initErr *InitializationError
 		if errors.As(err, &initErr) {

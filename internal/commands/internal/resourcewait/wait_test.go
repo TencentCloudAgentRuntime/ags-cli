@@ -1005,3 +1005,24 @@ func TestWaitForProgressClearsLineOnTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitForInstanceTerminalStatusAfterThrottle(t *testing.T) {
+	for _, status := range []string{"RUNNING", "FAILED"} {
+		opts := OptionsFromDeps(command.Deps{Wait: &Options{Interval: time.Millisecond}})
+		calls := 0
+		_, err := WaitForInstance(t.Context(), "id", func(context.Context, string) (apivalue.Object, error) {
+			calls++
+			switch calls {
+			case 1:
+				return apivalue.Object{"Status": "STARTING"}, nil
+			case 2:
+				return nil, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", "id")
+			default:
+				return apivalue.Object{"Status": status}, nil
+			}
+		}, opts)
+		if (err != nil) != (status == "FAILED") || calls != 3 {
+			t.Fatalf("status=%s calls=%d err=%v", status, calls, err)
+		}
+	}
+}

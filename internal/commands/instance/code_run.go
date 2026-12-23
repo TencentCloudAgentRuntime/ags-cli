@@ -10,7 +10,6 @@ import (
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
@@ -84,7 +83,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	if err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	if err := deps.Config.Validate(); err != nil {
 		return nil, err
 	}
 
@@ -188,7 +187,7 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
 	runConfig := &toolcode.RunCodeConfig{Language: opts.Language}
 	callbacks := &toolcode.OnOutputConfig{
@@ -201,7 +200,7 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
 	if result.Error != nil {
 		resolved.Cleanup(false)
@@ -218,6 +217,9 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 }
 
 func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts codeOptions) (string, error) {
+	if req.Stdin == nil {
+		req.Stdin = deps.Stdin
+	}
 	stdinProvided := stdinHasData(req.Stdin, deps)
 	sourceCount := 0
 	if opts.Code != "" {
