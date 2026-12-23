@@ -17,7 +17,8 @@ func TestSignedRequestFidelity(t *testing.T) {
 	for _, tc := range []struct{ name, action, body string }{
 		{"describe pre-cache type", "DescribePreCacheImageTask", `{"PreCacheType":"image_volume","Image":"example:latest","ImageDigest":"sha256:test","ImageRegistryType":"personal"}`},
 		{"create pre-cache type", "CreatePreCacheImageTask", `{"PreCacheType":"image_volume","Image":"example:latest","ImageRegistryType":"personal"}`},
-		{"create volume with private registry", "CreatePreCacheImageTask", `{"PreCacheType":"image_volume","Image":"example:latest","ImageRegistryType":"custom","IdleTTL":"30m","ImageRegistryConfig":{"CredentialId":"agc-test","NetworkConfig":{"VpcId":"vpc-test","SubnetId":"subnet-test","SecurityGroupId":"sg-test"}}}`},
+		{"create with private registry", "CreatePreCacheImageTask", `{"Image":"example:latest","ImageRegistryType":"custom","ImageRegistryConfig":{"CredentialId":"agc-test","NetworkConfig":{"VpcId":"vpc-test","SubnetId":"subnet-test","SecurityGroupId":"sg-test"}}}`},
+		{"create volume with idle ttl", "CreatePreCacheImageTask", `{"PreCacheType":"image_volume","Image":"example:latest","ImageRegistryType":"personal","IdleTTL":"30m"}`},
 		{"get volume by ID", "DescribePreCacheImageTask", `{"PreCacheType":"image_volume","PreCacheImageId":"pcvol-test"}`},
 		{"list volumes", "DescribePreCacheImageList", `{"PreCacheType":"image_volume","Offset":0,"Limit":20,"NeedTotalCount":false}`},
 		{"delete volume by ID", "DeletePreCacheImage", `{"PreCacheType":"image_volume","PreCacheImageId":"pcvol-test"}`},

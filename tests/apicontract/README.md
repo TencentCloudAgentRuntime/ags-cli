@@ -20,9 +20,12 @@ configuration. Keep credentials out of command arguments.
 - List pagination checks require at least two existing image pre-cache resources.
   They follow `NextToken` with unchanged options. To check case-insensitive
   left-prefix matching, the first 100 tasks must include an image with an ASCII
-  letter before its last character. The `image` filter uses a shorter prefix
-  with letter case reversed. Results must include the source task ID, and every
-  returned image must match the prefix ignoring case.
+  letter before its last character and a non-prefix substring. The `image`
+  filter uses a shorter prefix with letter case reversed. Results must include
+  the source task ID, and every returned image must match the prefix ignoring
+  case. To distinguish prefix matching from substring matching, the suite
+  combines the source task's `pre-cache-image-id` with a non-prefix substring
+  of the same image in the `image` filter and expects an empty result.
   Together with the ReadyTime checks, the suite exercises the six shared filters
   `pre-cache-image-id`, `image`, `image-digest`, `image-registry-type`, `status`
   and `source-type`. An ID filter must return exactly one task.

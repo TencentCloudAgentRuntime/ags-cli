@@ -117,7 +117,7 @@ var _ = Describe("Synced public API contract", func() {
 
 		By("matching a shorter image prefix with the ASCII letter case reversed")
 		rows := run("pre-cache-image-task", "list", "--max-results", "100").Data["PreCacheImageList"].([]any)
-		var prefix, sourceID string
+		var prefix, nonPrefix, sourceID string
 		for _, value := range rows {
 			row := value.(map[string]any)
 			image := []rune(row["Image"].(string))
@@ -135,12 +135,13 @@ var _ = Describe("Synced public API contract", func() {
 					return r
 				}
 			}, candidate)
-			if flipped != candidate {
-				prefix, sourceID = flipped, row["PreCacheImageId"].(string)
+			suffix := string(image[1:])
+			if flipped != candidate && !strings.HasPrefix(strings.ToLower(string(image)), strings.ToLower(suffix)) {
+				prefix, nonPrefix, sourceID = flipped, suffix, row["PreCacheImageId"].(string)
 				break
 			}
 		}
-		Expect(sourceID).NotTo(BeEmpty(), "requires an image with an ASCII letter before its last character in the first 100 tasks")
+		Expect(sourceID).NotTo(BeEmpty(), "the first 100 tasks must include an image with an ASCII letter before its last character and a non-prefix substring")
 		filters, err := json.Marshal([]map[string]any{{"Name": "image", "Values": []string{prefix}}})
 		Expect(err).NotTo(HaveOccurred())
 		wantPrefix := strings.ToLower(prefix)
@@ -164,7 +165,7 @@ var _ = Describe("Synced public API contract", func() {
 				}
 			}
 			next, _ := page["NextToken"].(string)
-			if foundSource || next == "" {
+			if next == "" {
 				break
 			}
 			Expect(seenTokens[next]).To(BeFalse(), "image prefix pagination cursor repeated")
@@ -173,6 +174,16 @@ var _ = Describe("Synced public API contract", func() {
 		}
 		Expect(matched).To(BeNumerically(">", 0))
 		Expect(foundSource).To(BeTrue(), "expected source task %s in image prefix results", sourceID)
+
+		By("rejecting a non-prefix image substring for the same task ID")
+		nonPrefixFilters, err := json.Marshal([]map[string]any{
+			{"Name": "pre-cache-image-id", "Values": []string{sourceID}},
+			{"Name": "image", "Values": []string{nonPrefix}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		nonPrefixRows := run("pre-cache-image-task", "list", "--filters", string(nonPrefixFilters), "--max-results", "100").Data["PreCacheImageList"].([]any)
+		Expect(nonPrefixRows).To(BeEmpty())
+
 		fixture := items[0].(map[string]any)
 		for _, selector := range []struct{ name, field string }{
 			{"pre-cache-image-id", "PreCacheImageId"},
