@@ -150,8 +150,27 @@ func (r Redactor) SanitizeFailure(failure *output.Failure) *output.Failure {
 	copy.Message = r.RedactString(copy.Message)
 	copy.Hint = r.RedactString(copy.Hint)
 	copy.Fix = r.RedactString(copy.Fix)
-	copy.Details = r.SanitizeMetaExtra(failure.Details)
+	copy.Details = r.sanitizeFields(failure.Details, r.failureDetailKey)
 	return &copy
+}
+
+// Only fixed, top-level Failure.Details names are part of the output contract.
+// A credential can equal a field name or a substring of it. Values and dynamic
+// keys (including nested keys with these same names) still need redaction.
+func (r Redactor) failureDetailKey(key string) string {
+	switch key {
+	case "Stage", "Operation", "Target", "Program", "Path", "Field", "Line", "Column",
+		"RequestId", "Endpoint", "HTTPStatus", "StatusCode", "ConnectCode", "TimeoutMs",
+		"PlatformCode", "PlatformRequestId", "ExitCode", "LogPath", "Check", "InstanceId",
+		"PagesFetched", "ItemsFetched", "TotalPages", "FailedOffset", "FailedBatch",
+		"MaxPages", "TotalCount", "FilterHint",
+		"ResourceType", "ResourceId", "LastStatus", "StatusReason", "Attempts", "Elapsed",
+		"HarnessId", "HarnessEngine", "AvailableVersions", "Created", "Revision",
+		"SessionId", "AffinityId", "Reply", "ToolCalls", "DurationMs":
+		return key
+	default:
+		return r.RedactString(key)
+	}
 }
 
 func (r Redactor) SanitizeWarnings(warnings []string) []string {
@@ -165,6 +184,10 @@ func (r Redactor) SanitizeWarnings(warnings []string) []string {
 // SanitizeMetaExtra normalizes nested typed objects without mutating them or
 // rounding integers through float64.
 func (r Redactor) SanitizeMetaExtra(extra map[string]any) map[string]any {
+	return r.sanitizeFields(extra, r.RedactString)
+}
+
+func (r Redactor) sanitizeFields(extra map[string]any, redactKey func(string) string) map[string]any {
 	if extra == nil {
 		return nil
 	}
@@ -174,10 +197,39 @@ func (r Redactor) SanitizeMetaExtra(extra map[string]any) map[string]any {
 		decoder.UseNumber()
 		var details map[string]any
 		if decoder.Decode(&details) == nil {
-			return r.sanitizeDiagnosticValue(details).(map[string]any)
+			return r.sanitizeMap(details, redactKey)
 		}
 	}
 	return map[string]any{"Diagnostic": "details could not be encoded"}
+}
+
+func (r Redactor) sanitizeMap(fields map[string]any, redactKey func(string) string) map[string]any {
+	clean := make(map[string]any, len(fields))
+	nextSuffix := make(map[string]int)
+	// Reserve original names. Number colliding redacted keys in source
+	// key order, resuming each base after its last occupied suffix.
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		name := redactKey(key)
+		if name != key {
+			base := name
+			for {
+				_, reserved := fields[name]
+				_, used := clean[name]
+				if !reserved && !used {
+					break
+				}
+				n := max(2, nextSuffix[base])
+				nextSuffix[base] = n + 1
+				name = base + " (" + strconv.Itoa(n) + ")"
+			}
+		}
+		if sensitiveDetailKey(key) {
+			clean[name] = "[REDACTED]"
+		} else {
+			clean[name] = r.sanitizeDiagnosticValue(fields[key])
+		}
+	}
+	return clean
 }
 
 func (r Redactor) sanitizeDiagnosticValue(value any) any {
@@ -185,32 +237,7 @@ func (r Redactor) sanitizeDiagnosticValue(value any) any {
 	case string:
 		return r.RedactString(typed)
 	case map[string]any:
-		clean := make(map[string]any, len(typed))
-		nextSuffix := make(map[string]int)
-		// Reserve original names. Number colliding redacted keys in source
-		// key order, resuming each base after its last occupied suffix.
-		for _, key := range slices.Sorted(maps.Keys(typed)) {
-			name := r.RedactString(key)
-			if name != key {
-				base := name
-				for {
-					_, reserved := typed[name]
-					_, used := clean[name]
-					if !reserved && !used {
-						break
-					}
-					n := max(2, nextSuffix[base])
-					nextSuffix[base] = n + 1
-					name = base + " (" + strconv.Itoa(n) + ")"
-				}
-			}
-			if sensitiveDetailKey(key) {
-				clean[name] = "[REDACTED]"
-			} else {
-				clean[name] = r.sanitizeDiagnosticValue(typed[key])
-			}
-		}
-		return clean
+		return r.sanitizeMap(typed, r.RedactString)
 	case []any:
 		for i, item := range typed {
 			typed[i] = r.sanitizeDiagnosticValue(item)

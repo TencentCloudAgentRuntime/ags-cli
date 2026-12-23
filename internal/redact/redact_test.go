@@ -96,6 +96,33 @@ func TestShortCredentialDiagnostics(t *testing.T) {
 	}
 }
 
+func TestFailureDetailKeys(t *testing.T) {
+	// Only fixed names at the root of Failure.Details are part of the contract.
+	// The same strings in values, nested keys or metadata remain credentials.
+	for _, key := range []string{"Field", "Stage", "RequestId", "Operation", "Target", "StatusCode", "HTTPStatus", "LogPath", "ResourceId", "PlatformRequestId"} {
+		r := New(nil, key)
+		details := map[string]any{
+			key:              key,
+			"dynamic-" + key: []map[string]string{{key: key}},
+		}
+		want := map[string]any{
+			key:                  "[REDACTED]",
+			"dynamic-[REDACTED]": []any{map[string]any{"[REDACTED]": "[REDACTED]"}},
+		}
+		f := r.SanitizeFailure(&output.Failure{Details: details})
+		if !reflect.DeepEqual(f.Details, want) || details[key] != key {
+			t.Errorf("sanitizing %q: got %#v, original %#v", key, f.Details, details)
+		}
+		if got := r.SanitizeMetaExtra(map[string]any{key: key}); got["[REDACTED]"] != "[REDACTED]" {
+			t.Errorf("unmasked metadata: %#v", got)
+		}
+	}
+	f := New(nil, "Request").SanitizeFailure(&output.Failure{Details: map[string]any{"RequestId": "Request"}})
+	if f.Details["RequestId"] != "[REDACTED]" {
+		t.Errorf("partial match changed the field name: %#v", f.Details)
+	}
+}
+
 func TestNilScope(t *testing.T) {
 	var ctx context.Context
 	if Scope(ctx) != nil {
