@@ -3,8 +3,8 @@ package redact
 
 import (
 	"context"
-	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -16,7 +16,7 @@ type scopeKey struct{}
 // diagnostics and stream tails have been processed. Late registrations are ignored.
 type SecretScope struct {
 	mu     sync.Mutex
-	values map[string]struct{}
+	values map[string][]string
 	closed bool
 }
 
@@ -28,13 +28,16 @@ func WithScope(ctx context.Context, scope *SecretScope) context.Context {
 }
 
 func Scope(ctx context.Context) *SecretScope {
+	if ctx == nil {
+		return nil
+	}
 	scope, _ := ctx.Value(scopeKey{}).(*SecretScope)
 	return scope
 }
 
 // Register retains the single-run CLI behavior when no scope is installed.
 func Register(ctx context.Context, secret string) {
-	if secret == "" {
+	if strings.TrimSpace(secret) == "" {
 		return
 	}
 	if scope := Scope(ctx); scope != nil {
@@ -51,12 +54,18 @@ func (s *SecretScope) add(secret string) {
 		return
 	}
 	if s.values == nil {
-		s.values = make(map[string]struct{})
+		s.values = make(map[string][]string)
 	}
-	s.values[secret] = struct{}{}
+	if _, seen := s.values[secret]; !seen {
+		// Compute escaped forms once, even if a diagnostic spans many writes.
+		s.values[secret] = secretForms([]string{secret})
+	}
 }
 
 func (s *SecretScope) Close() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
@@ -79,9 +88,9 @@ func (r Redactor) secrets() []string {
 	}
 	r.scope.mu.Lock()
 	defer r.scope.mu.Unlock()
-	if len(r.scope.values) == 0 {
-		return r.fixed
+	values := slices.Clip(r.fixed)
+	for _, forms := range r.scope.values {
+		values = append(values, forms...)
 	}
-	values := slices.Collect(maps.Keys(r.scope.values))
-	return append(slices.Clip(r.fixed), secretForms(values)...)
+	return values
 }

@@ -1,15 +1,109 @@
 package redact
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
+
+func TestEscapedCredentials(t *testing.T) {
+	const secret = "first\n\"line\\two&three +/"
+	var scope SecretScope
+	defer scope.Close()
+	Register(WithScope(t.Context(), &scope), secret)
+	r := New(&scope)
+	encoded, err := json.Marshal(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := strconv.Quote(secret)
+	for _, form := range []string{secret, string(encoded[1 : len(encoded)-1]), quoted[1 : len(quoted)-1], url.PathEscape(secret), url.QueryEscape(secret)} {
+		text := "failure: \"" + form + "\" end"
+		const want = "failure: \"[REDACTED]\" end"
+		if got := r.RedactString(text); got != want {
+			t.Errorf("redaction of %q = %q", text, got)
+		}
+		for split := range len(text) + 1 {
+			var s StreamRedactor
+			if got := s.Append(r, text[:split]) + s.Append(r, text[split:]) + s.Flush(); got != want {
+				t.Errorf("split %d of %q = %q", split, text, got)
+				break
+			}
+		}
+	}
+}
+
+func TestDiagnosticURLAndAuth(t *testing.T) {
+	r := New(nil)
+	for _, sep := range []string{"&", "\\u0026", "&amp;", ";"} {
+		raw := "https://host/?start=keep" + sep + "q-ak=fake" + sep + "q-signature=private" + sep + "x-cos-security-token=temporary" + sep + "other=ok"
+		want := "https://host/?start=keep" + sep + "q-ak=REDACTED" + sep + "q-signature=REDACTED" + sep + "x-cos-security-token=REDACTED" + sep + "other=ok"
+		if got := r.RedactString(raw); got != want {
+			t.Errorf("redacted URL = %q, want %q", got, want)
+		}
+	}
+	for _, name := range []string{"X-Cos-Security-Token", "X-Access-Token", "X-API-Key", "api_key", "refresh_token", "id_token", "client_secret"} {
+		if got := r.SanitizeMetaExtra(map[string]any{name: "credential"}); got[name] != "[REDACTED]" {
+			t.Errorf("unmasked header: %v", got)
+		}
+	}
+	for _, text := range []string{"https://user:@host/?token=&other=keep", "Bearer\n/ordinary/path/to/file"} {
+		if got := r.RedactString(text); got != text {
+			t.Errorf("altered %q: %q", text, got)
+		}
+	}
+	if got := r.RedactString("Bearer\t0123456789abcdef:tail%20key"); got != "Bearer\t[REDACTED]" {
+		t.Errorf("bearer = %q", got)
+	}
+}
+
+func TestShortCredentialDiagnostics(t *testing.T) {
+	var scope SecretScope
+	defer scope.Close()
+	before := output.RuntimeSecrets()
+	for _, space := range []string{" ", "\n", "\r\n\t"} {
+		Register(t.Context(), space)
+		Register(WithScope(t.Context(), &scope), space)
+	}
+	if len(scope.values) != 0 || !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Error("registered whitespace as a credential")
+	}
+	Register(WithScope(t.Context(), &scope), "R")
+	r := New(&scope, " ", "abc", "a")
+	f := r.SanitizeFailure(&output.Failure{
+		Message: "Rejected \"R\" or abc\ninvalid value: a",
+		Details: map[string]any{"RequestId": "abc", "Stage": "read"},
+	})
+	if f.Message != "Rejected \"[REDACTED]\" or [REDACTED]\ninvalid value: [REDACTED]" || f.Details["RequestId"] != "[REDACTED]" || f.Details["Stage"] != "read" {
+		t.Fatalf("short credential diagnostics = %+v", f)
+	}
+	for _, prefix := range []string{`rejected\n`, `https://host/?value=prefix%2F`, `val\u0026`} {
+		if got := r.RedactString(prefix + "abc"); got != prefix+"[REDACTED]" {
+			t.Errorf("escaped short credential: %q", got)
+		}
+	}
+	if got := r.RedactString("https://host/path/?value=abc&other=abced"); got != "https://host/path/?value=[REDACTED]&other=abced" {
+		t.Errorf("short query value: %q", got)
+	}
+}
+
+func TestNilScope(t *testing.T) {
+	var ctx context.Context
+	if Scope(ctx) != nil {
+		t.Error("unexpected scope")
+	}
+	var scope *SecretScope
+	scope.Close()
+}
 
 func TestRedactStringMergesCredentialsWithDiagnosticPatterns(t *testing.T) {
 	for _, tc := range []struct{ input, secret, want string }{
@@ -114,13 +208,13 @@ func TestStreamEverySplit(t *testing.T) {
 	const input = "abcdeffixed%2Fvalue abcdefghi tail"
 	for split := 0; split <= len(input); split++ {
 		var s StreamRedactor
-		got := s.Append(r, input[:split]) + s.Append(r, input[split:]) + s.Flush(r)
+		got := s.Append(r, input[:split]) + s.Append(r, input[split:]) + s.Flush()
 		if got != "[REDACTED][REDACTED] [REDACTED] tail" {
 			t.Fatalf("split %d: %s", split, got)
 		}
 	}
 	var s StreamRedactor
-	if got := s.Append(r, "prefix fixed/") + s.Flush(r); strings.Contains(got, "fixed/") {
+	if got := s.Append(r, "prefix fixed/") + s.Flush(); strings.Contains(got, "fixed/") {
 		t.Fatal("partial credential escaped")
 	}
 }

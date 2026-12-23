@@ -66,12 +66,44 @@ func TestSDKCallRegistersResponseCredentials(t *testing.T) {
 	}
 }
 
+func TestSDKProcessSecrets(t *testing.T) {
+	const access, traffic = "fixture-cache-access-token", "fixture-cache-traffic-token"
+	sdk := &SDK{
+		Config:            &config.Config{Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		UseProcessSecrets: true,
+		tokenCache:        &recordingCache{err: errors.New("write failed")},
+		RawSender: func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			switch action {
+			case "StartSandboxInstance":
+				return []byte(`{"Response":{"Instance":{"InstanceId":"ins-test","AuthMode":"TOKEN"}}}`), nil
+			case "AcquireSandboxInstanceToken":
+				return []byte(`{"Response":{"Token":"` + access + `","TrafficToken":"` + traffic + `"}}`), nil
+			default:
+				return nil, fmt.Errorf("unexpected action %s", action)
+			}
+		},
+	}
+	warned := false
+	sdk.Warnf = func(string, ...any) {
+		warned = true
+		values := output.RuntimeSecrets()
+		if !slices.Contains(values, access) || !slices.Contains(values, traffic) {
+			t.Error("access and traffic tokens must be registered before the cache warning")
+		}
+	}
+	if _, err := sdk.Call(t.Context(), "StartSandboxInstance", map[string]any{"ToolName": "unit"}); err != nil || !warned {
+		t.Fatalf("expected cache warning, got error %v", err)
+	}
+}
+
 func TestSDKBoundScopeWithFreshContext(t *testing.T) {
+	before := output.RuntimeSecrets()
 	var scope redact.SecretScope
 	defer scope.Close()
 	sdk := &SDK{
-		Config:      &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
-		RedactScope: &scope,
+		Config:            &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RedactScope:       &scope,
+		UseProcessSecrets: true,
 		RawSender: func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
 			if redact.Scope(ctx) != &scope {
 				t.Error("transport missing bound scope")
@@ -90,6 +122,9 @@ func TestSDKBoundScopeWithFreshContext(t *testing.T) {
 	}
 	if redact.New(&scope).RedactString("private-token traffic-credential unrelated-field") != "[REDACTED] [REDACTED] unrelated-field" {
 		t.Error("bound scope did not match credentials by action")
+	}
+	if !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Error("request scope must take priority over process registration")
 	}
 }
 

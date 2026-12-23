@@ -21,6 +21,32 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
+func TestMobileTunnelAuthHintUsesSnapshot(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_TOKEN", "process-session")
+	cause := sdkerrors.NewTencentCloudSDKError("AuthFailure.TokenInvalidExpired", "denied", "req-test")
+	for _, tc := range []struct {
+		name   string
+		tunnel *fakeTunnel
+	}{
+		{"start", &fakeTunnel{startErr: cause}},
+		{"probe", &fakeTunnel{probeErr: cause}},
+		{"handshake", &fakeTunnel{probeErr: &adbtunnel.HandshakeError{Cause: cause}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := buildMobileTunnelRuntime(t, &out, tc.tunnel, nil).Handler.Run(t.Context(), request(true, 0))
+			var msg adbtunnel.ReadyMessage
+			if err == nil || json.Unmarshal(out.Bytes(), &msg) != nil || msg.Failure == nil {
+				t.Fatalf("missing daemon failure: %v", err)
+			}
+			want := client.ClassifyErrorWithConfig(cause, routingSnapshot()).Failure
+			if msg.Failure.Code != want.Code || msg.Failure.Hint != want.Hint {
+				t.Fatalf("unexpected daemon auth failure: %#v", msg.Failure)
+			}
+		})
+	}
+}
+
 func TestProbeFailureClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

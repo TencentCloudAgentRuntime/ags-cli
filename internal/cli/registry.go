@@ -152,7 +152,7 @@ func registryOptions() invocation.Options {
 		UseDiskCache:      true,
 		UseProcessSecrets: true,
 		Override: func(deps *command.Deps) {
-			deps.ClassifyError = ClassifyCLIError
+			deps.ClassifyError = classifyWithUsage
 			deps.DiagnosticWriter = DiagnosticWriter
 		},
 	}

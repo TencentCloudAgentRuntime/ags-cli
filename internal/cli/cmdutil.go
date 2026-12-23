@@ -243,23 +243,23 @@ func prepareResultFailure(result *CmdResult) {
 }
 
 func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
-	// Preserve the CLI's public warnings and metadata, including raw API
-	// action names. Only failures were diagnostics in the single-run CLI.
-	prepareResultFailure(result)
+	response := &command.Result{
+		Data: result.Data, Warnings: result.Warnings, Effects: result.Effects,
+		Failure: result.Failure, ExitCode: result.ExitCode,
+	}
+	if response.Failure != nil || len(response.Warnings) != 0 {
+		response = invocation.SanitizeDiagnostics(response, cliRedactor())
+		client.AttachFix(response.Failure)
+	}
+	// The CLI publishes API metadata such as raw action names verbatim.
+	response.MetaExtra = result.MetaExtra
 	def := command.Def{Spec: command.Spec{ID: commandID}}
-	if result.Failure != nil && result.Failure.Retryable {
+	if response.Failure != nil && response.Failure.Retryable {
 		if registered, ok := lookupDef(commandID); ok {
 			def = registered
 		}
 	}
-	env := invocation.BuildEnvelope(def, &command.Result{
-		Data:      result.Data,
-		Warnings:  result.Warnings,
-		Effects:   result.Effects,
-		Failure:   result.Failure,
-		ExitCode:  result.ExitCode,
-		MetaExtra: result.MetaExtra,
-	}, durationMs)
+	env := invocation.BuildEnvelope(def, response, durationMs)
 	if commandID == "schema" {
 		env.ExitCodes = exitCodeTable()
 	}

@@ -154,12 +154,15 @@ func (d Deps) Classify(err error) *output.CLIError {
 	if classified == nil {
 		classified = client.ClassifyErrorWithConfig(err, d.Config)
 	}
-	if d.RedactScope == nil || classified == nil {
+	if classified == nil || (d.RedactScope == nil && !d.UseProcessSecrets) {
 		return classified
 	}
 	clean := *classified
-	// The original cause may still contain credentials via errors.Unwrap.
-	clean.Cause = nil
+	// The single-run CLI uses the cause for its own debug renderer. Scoped
+	// callers must not inherit unsanitized credentials via errors.Unwrap.
+	if d.RedactScope != nil {
+		clean.Cause = nil
+	}
 	clean.Failure = d.Redactor().SanitizeFailure(classified.Failure)
 	return &clean
 }

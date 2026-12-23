@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 func failureCode(err error) string {
@@ -17,6 +18,18 @@ func failureCode(err error) string {
 		return cli.Failure.Code
 	}
 	return ""
+}
+
+func TestCloudZeroValue(t *testing.T) {
+	calls := cloudmock.Overlay(t, "ins-test")
+	var cloud Cloud
+	id, err := cloud.Create(t.Context(), "tool", "")
+	if err != nil || id != "ins-test" {
+		t.Fatalf("create: id=%q err=%v", id, err)
+	}
+	if err := cloud.Delete(t.Context(), id); err != nil || calls.Starts != 1 || calls.Stops != 1 {
+		t.Fatalf("delete: calls=%+v err=%v", calls, err)
+	}
 }
 
 func TestResolveOverlay_ExistingInstance(t *testing.T) {

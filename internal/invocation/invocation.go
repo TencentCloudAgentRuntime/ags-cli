@@ -31,7 +31,9 @@ type Options struct {
 	Globals command.Globals
 	IO      *iostreams.IOStreams
 	// Run and Execute borrow an explicitly supplied scope and close their own.
-	RedactScope  *redact.SecretScope
+	RedactScope *redact.SecretScope
+	// UseDiskCache shares ~/.agr/tokens.json, keyed only by instance ID.
+	// Enable it only for a single-profile CLI, never across config snapshots.
 	UseDiskCache bool
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
 	// UseProcessSecrets is reserved for the single-run CLI.
@@ -55,20 +57,19 @@ func FromDeps(d command.Deps) Options {
 func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()) {
 	scope := opts.RedactScope
 	release := func() {}
-	if scope == nil && !opts.UseProcessSecrets {
+	if scope == nil {
 		scope = redact.Scope(ctx)
-		if scope == nil {
-			scope = &redact.SecretScope{}
-			release = scope.Close
-		}
+	}
+	if scope == nil && !opts.UseProcessSecrets {
+		scope = &redact.SecretScope{}
+		release = scope.Close
 	}
 
-	cfg := *config.Resolve(opts.Config)
 	var d command.Deps
 	if opts.services != nil {
 		d = *opts.services
 	}
-	d.Config, d.Globals, d.IO = &cfg, opts.Globals, opts.IO.Isolated()
+	d.Config, d.Globals, d.IO = config.Resolve(opts.Config), opts.Globals, opts.IO.Isolated()
 	d.WatchSignals, d.RedactScope, d.UseProcessSecrets = opts.WatchSignals, scope, opts.UseProcessSecrets
 	var sdk *controlplane.SDK
 	if opts.services == nil {
@@ -80,7 +81,7 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 		d.RedactScope, d.UseProcessSecrets = scope, opts.UseProcessSecrets
 	}
 	d = d.WithDefaults()
-	if scope != nil && (opts.Override != nil || opts.services != nil) {
+	if opts.Override != nil || opts.services != nil {
 		bindOverrides(&d, sdk)
 	}
 	return d, release
@@ -92,7 +93,8 @@ func wireServices(id string, d *command.Deps, useDiskCache bool) *controlplane.S
 		return progress.NewForCLI(d.IO.ErrOut, g.IsJSON || g.IsNDJSON, g.NonInteractive, d.IO.IsStderrTTY(), g.NoColor)
 	}
 	sdk := &controlplane.SDK{
-		Config: d.Config, RedactScope: d.RedactScope, UseDiskCache: useDiskCache,
+		Config: d.Config, RedactScope: d.RedactScope,
+		UseProcessSecrets: d.UseProcessSecrets, UseDiskCache: useDiskCache,
 		Warnf: func(format string, args ...any) {
 			d.Stderr("%s", d.Redactor().RedactString(fmt.Sprintf(format, args...)))
 		},
@@ -133,7 +135,7 @@ func execute(ctx context.Context, def command.Def, opts Options, request func() 
 	raw, renderer, err := runHandler(ctx, def, deps, request)
 	result := raw
 	if raw != nil && deps.RedactScope != nil {
-		result = sanitizeResult(raw, deps)
+		result = SanitizeDiagnostics(raw, deps.Redactor())
 		if raw.Cause != nil {
 			// Streaming handlers already classified the cause for their final event.
 			if result.Failure != nil {
@@ -178,10 +180,10 @@ func runHandler(ctx context.Context, def command.Def, deps command.Deps, request
 	return result, runtime.Renderer, err
 }
 
-func sanitizeResult(raw *command.Result, deps command.Deps) *command.Result {
-	r := deps.Redactor()
+// SanitizeDiagnostics copies diagnostic fields without changing command data
+// or the original result. Only Execute exposes a sanitized cause.
+func SanitizeDiagnostics(raw *command.Result, r redact.Redactor) *command.Result {
 	clean := *raw
-	// Only Execute exposes a sanitized cause. Run retains it on the raw result.
 	clean.Cause = nil
 	clean.Failure = r.SanitizeFailure(raw.Failure)
 	clean.Warnings = r.SanitizeWarnings(raw.Warnings)
@@ -205,18 +207,22 @@ func Run(ctx context.Context, def command.Def, req command.Request, opts Options
 	req.CommandID = def.Spec.ID
 	raw, _, err := runHandler(ctx, def, deps, func() (command.Request, error) { return req, nil })
 	duration := time.Since(start).Milliseconds()
-	var result *command.Result
-	switch {
-	case err != nil:
-		classified := deps.Classify(err)
-		result = &command.Result{Failure: classified.Failure, ExitCode: classified.ExitCode}
-	case raw == nil:
-		result = &command.Result{}
-	default:
-		result = sanitizeResult(raw, deps)
-		if result.Failure == nil && raw.Cause != nil {
-			result.Failure = deps.Classify(raw.Cause).Failure
+	result := &command.Result{}
+	if err == nil && raw != nil {
+		result = SanitizeDiagnostics(raw, deps.Redactor())
+		if result.Failure == nil {
+			err = raw.Cause
 		}
+	}
+	if err != nil {
+		classified := deps.Classify(err)
+		result.Failure = classified.Failure
+		if result.ExitCode == 0 {
+			result.ExitCode = classified.ExitCode
+		}
+	}
+	if result.ExitCode == 0 && result.Failure != nil {
+		result.ExitCode = output.ExitCodeForKind(result.Failure.Kind)
 	}
 	result.Failure = client.AttachFix(result.Failure)
 	env := BuildEnvelope(def, result, duration)

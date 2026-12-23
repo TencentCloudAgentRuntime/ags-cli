@@ -1,15 +1,83 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 )
+
+func TestDataPlaneDomainDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		cfg              Config
+		domain, regional string
+	}{
+		{Config{}, defaultDomain, defaultRegion + "." + defaultDomain},
+		{Config{Region: "ap-shanghai"}, defaultDomain, "ap-shanghai." + defaultDomain},
+		{Config{Domain: "example.test"}, "example.test", defaultRegion + ".example.test"},
+	} {
+		c := tc.cfg
+		if c.DataPlaneDomain() != tc.domain || c.DataPlaneRegionDomain() != tc.regional || c != tc.cfg {
+			t.Errorf("unexpected domain or mutated input for %+v", tc.cfg)
+		}
+	}
+}
+
+func TestResolvePartialConfig(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_TOKEN", "process-token")
+	supplied := Config{Auth: AuthConfig{SecretID: "id", SecretKey: "key"}}
+	before := supplied
+	resolved := Resolve(&supplied)
+	if err := resolved.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Output != "text" || resolved.DataPlaneRegionDomain() != defaultRegion+"."+defaultDomain {
+		t.Errorf("incomplete defaults: %q %q", resolved.Output, resolved.DataPlaneRegionDomain())
+	}
+	if supplied != before || resolved.Auth != before.Auth {
+		t.Error("changed caller config or inherited process credentials")
+	}
+	supplied.Auth.Token = "later-token"
+	if resolved.Auth != before.Auth {
+		t.Error("caller mutation changed resolved credentials")
+	}
+}
+
+func TestConcurrentConfigFileMetadata(t *testing.T) {
+	isolateProcessConfig(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[auth]\ntoken='fixture'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetConfigFile(path)
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	wantWarning := CheckConfigFilePermissions()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 20 {
+			if err := Init(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	for range 100 {
+		SetConfigFile(path)
+		if ConfigFilePath() != path || !ConfigFileFound() || !ConfigFileLoaded() || CheckConfigFilePermissions() != wantWarning {
+			t.Error("observed incomplete config file metadata")
+			break
+		}
+	}
+	wg.Wait()
+}
 
 func isolateProcessConfig(t *testing.T) {
 	t.Helper()
 	cfgMu.Lock()
 	prevCfg := cfg
 	prevSources := sources
+	previous, used, seen, keys := cfgFile, configFileUsed, configFileSeen, configFileKeys
 	cfg = nil
 	sources = nil
 	cfgMu.Unlock()
@@ -17,6 +85,7 @@ func isolateProcessConfig(t *testing.T) {
 		cfgMu.Lock()
 		cfg = prevCfg
 		sources = prevSources
+		cfgFile, configFileUsed, configFileSeen, configFileKeys = previous, used, seen, keys
 		cfgMu.Unlock()
 	})
 }

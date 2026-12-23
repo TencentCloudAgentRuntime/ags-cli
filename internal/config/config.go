@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -57,11 +58,11 @@ func (c *Config) ControlPlaneEndpoint() string {
 }
 
 // DataPlaneDomain returns the base data-plane domain.
-func (c *Config) DataPlaneDomain() string { return c.Domain }
+func (c *Config) DataPlaneDomain() string { return cmp.Or(c.Domain, defaultDomain) }
 
 // DataPlaneRegionDomain returns the regional data-plane domain.
 func (c *Config) DataPlaneRegionDomain() string {
-	return fmt.Sprintf("%s.%s", c.Region, c.Domain)
+	return cmp.Or(c.Region, defaultRegion) + "." + c.DataPlaneDomain()
 }
 
 var (
@@ -120,15 +121,33 @@ var configFields = []configField{
 var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // SetConfigFile overrides the config file path used by Init.
-func SetConfigFile(path string) { cfgFile = path }
+func SetConfigFile(path string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	cfgFile = path
+}
 
 // Init loads configuration from defaults, file, and environment variables.
 func Init() error {
-	configFileUsed = ""
-	configFileSeen = false
-	configFileKeys = nil
-
+	cfgMu.RLock()
 	path := cfgFile
+	cfgMu.RUnlock()
+
+	// Read without blocking other callers. Publish the file metadata even on
+	// decode failure, but keep the previous configuration until a load succeeds.
+	var used string
+	var fileKeys map[string]bool
+	var resolved *Config
+	defer func() {
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		configFileUsed, configFileSeen, configFileKeys = used, used != "", fileKeys
+		if resolved != nil {
+			cfg = resolved
+			initSources()
+		}
+	}()
+
 	var data []byte
 	var err error
 	if path == "" {
@@ -151,16 +170,13 @@ func Init() error {
 		if err != nil {
 			return configParseError("config_parse", path, err)
 		}
-		fileKeys := make(map[string]bool, len(configFields))
+		fileKeys = make(map[string]bool, len(configFields))
 		for _, field := range configFields {
 			if _, ok := field.fileValue(normalized); ok {
 				fileKeys[field.key()] = true
 			}
 		}
-		// File presence and permission warnings apply even if a field fails to decode.
-		configFileSeen = true
-		configFileUsed = path
-		configFileKeys = fileKeys
+		used = path
 	}
 
 	nextCfg := &Config{}
@@ -186,10 +202,7 @@ func Init() error {
 	}
 
 	applyDefaults(nextCfg)
-	cfgMu.Lock()
-	cfg = nextCfg
-	initSources()
-	cfgMu.Unlock()
+	resolved = nextCfg
 	return nil
 }
 
@@ -354,8 +367,11 @@ func applyDefaults(c *Config) {
 
 // CheckConfigFilePermissions returns a warning when a credential-bearing config file is too permissive.
 func CheckConfigFilePermissions() string {
+	cfgMu.RLock()
 	path := configFileUsed
-	if path == "" || !configFileContainsCredentials() {
+	hasCredentials := configFileKeys["auth.secret_id"] || configFileKeys["auth.secret_key"] || configFileKeys["auth.token"]
+	cfgMu.RUnlock()
+	if path == "" || !hasCredentials {
 		return ""
 	}
 	info, err := os.Stat(path)
@@ -368,17 +384,16 @@ func CheckConfigFilePermissions() string {
 	return ""
 }
 
-func configFileContainsCredentials() bool {
-	return configFileKeys["auth.secret_id"] || configFileKeys["auth.secret_key"] || configFileKeys["auth.token"]
-}
-
 // ConfigFilePath returns the active or default config file path.
 func ConfigFilePath() string {
-	if configFileUsed != "" {
-		return configFileUsed
+	cfgMu.RLock()
+	path := configFileUsed
+	if path == "" {
+		path = cfgFile
 	}
-	if cfgFile != "" {
-		return cfgFile
+	cfgMu.RUnlock()
+	if path != "" {
+		return path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -388,10 +403,18 @@ func ConfigFilePath() string {
 }
 
 // ConfigFileLoaded reports whether Init loaded a config file.
-func ConfigFileLoaded() bool { return configFileUsed != "" }
+func ConfigFileLoaded() bool {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	return configFileUsed != ""
+}
 
 // ConfigFileFound reports whether Init found a config file.
-func ConfigFileFound() bool { return configFileSeen }
+func ConfigFileFound() bool {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	return configFileSeen
+}
 
 // Get returns the current process configuration. Treat it as read-only.
 // Setters publish a new value so existing readers can keep using this one.
@@ -543,12 +566,15 @@ func Snapshot() *Config {
 	return &c
 }
 
-// Resolve uses the process configuration only for legacy callers.
+// Resolve fills defaults on a private copy. Only a nil input inherits process
+// configuration and credentials.
 func Resolve(c *Config) *Config {
 	if c == nil {
 		return Snapshot()
 	}
-	return c
+	resolved := *c
+	applyDefaults(&resolved)
+	return &resolved
 }
 
 // Validate checks a snapshot without consulting environment overrides.

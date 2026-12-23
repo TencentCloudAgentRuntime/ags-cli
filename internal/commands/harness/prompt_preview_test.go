@@ -230,7 +230,14 @@ func TestPromptNDJSONIgnoresUpdatesAfterCompletion(t *testing.T) {
 	var stdout bytes.Buffer
 	sink := &updates{mode: renderNDJSON, events: output.NewNDJSONWriter(&stdout, "harness.prompt")}
 	sink.reset()
-	finish(renderNDJSON, sink, map[string]any{"SessionId": "sess-test"})
+	reply, calls := sink.freeze()
+	// A notification can arrive while failure diagnostics are being sanitized.
+	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
+		ToolCall: &acp.SessionUpdateToolCall{ToolCallId: "late", Status: acp.ToolCallStatusPending},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	finish(renderNDJSON, sink, map[string]any{"SessionId": "sess-test", "Reply": reply, "ToolCalls": calls})
 	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
 		AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock("late reply")},
 	}}); err != nil {
@@ -421,8 +428,15 @@ func TestPromptReplySurvivesToolUpdates(t *testing.T) {
 		if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: update}); err != nil {
 			t.Fatal(err)
 		}
-		if got := sink.reply(); got != "hi" {
-			t.Fatalf("reply=%q", got)
-		}
+	}
+	reply, calls := sink.freeze()
+	late := acp.ToolCallStatusFailed
+	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
+		ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "id", Status: &late},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if reply != "hi" || len(calls) != 1 || calls[0]["Status"] != string(acp.ToolCallStatusCompleted) {
+		t.Fatalf("reply=%q calls=%v", reply, calls)
 	}
 }

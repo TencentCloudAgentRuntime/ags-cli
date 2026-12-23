@@ -5,18 +5,25 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 const diagnosticLimit = 8192
 
-func cliRedactor() redact.Redactor {
+// Legacy commands and errors before dispatch use the same diagnostic policy
+// as registry commands. Only load configuration when a diagnostic needs it.
+func cliDiagnosticDeps() command.Deps {
 	ensureSecretsLoadedForRedaction()
-	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, output.RuntimeSecrets()...)
-	return redact.New(nil, values...)
+	return command.Deps{
+		Globals:           command.Globals{SecretID: secretID, SecretKey: secretKey, Token: tokenFlag},
+		UseProcessSecrets: true,
+		ClassifyError:     classifyWithUsage,
+	}
 }
+
+func cliRedactor() redact.Redactor { return cliDiagnosticDeps().Redactor() }
 
 func redactSensitive(text string) string { return cliRedactor().RedactString(text) }
 

@@ -204,3 +204,36 @@ func TestOnlyExecuteAndRenderUsesRuntimeRenderer(t *testing.T) {
 		t.Fatalf("runtime renderer without fallback: err=%v calls=%d", err, calls)
 	}
 }
+
+func TestRunFailureFallbacks(t *testing.T) {
+	const token = "invocation-fallback-token"
+	shared := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+	shared.ExitCode = output.ExitUsage // A custom classifier can override the kind.
+	for _, tc := range []struct {
+		name string
+		raw  *command.Result
+		err  error
+		want int
+	}{
+		{"error", nil, shared, output.ExitUsage},
+		{"cause", &command.Result{Cause: shared}, nil, output.ExitUsage},
+		{"failure", &command.Result{Failure: shared.Failure}, nil, output.ExitAuthOrPermission},
+		{"explicit", &command.Result{Cause: shared, ExitCode: output.ExitGenericError}, nil, output.ExitGenericError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) { return tc.raw, tc.err })}, nil
+			}}
+			opts := Options{UseProcessSecrets: true, Config: &config.Config{}, Globals: command.Globals{Token: token}, Override: func(d *command.Deps) {
+				d.ClassifyError = func(error) *output.CLIError { return shared }
+			}}
+			got := Run(t.Context(), def, command.Request{}, opts)
+			if got.ExitCode != tc.want || got.Envelope.Status != "failed" || got.Result != tc.raw {
+				t.Errorf("outcome=%+v, want exit %d and original result", got, tc.want)
+			}
+			if f := got.Envelope.Failure; f == nil || f.Message != "rejected [REDACTED]" || f.Fix == "" || shared.Failure.Fix != "" || shared.Failure.Message != "rejected "+token {
+				t.Error("expected a sanitized failure and fix without changing the shared error")
+			}
+		})
+	}
+}

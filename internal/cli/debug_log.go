@@ -81,12 +81,6 @@ func (l *debugLog) writeFile(text string) {
 	l.write(l.stream.Append(cliRedactor(), text))
 }
 
-func (l *debugLog) flushPending() {
-	if l.stream.PendingLen() != 0 {
-		l.write(l.stream.Flush(cliRedactor()))
-	}
-}
-
 func (l *debugLog) write(text string) {
 	if l.err == nil && text != "" {
 		_, l.err = io.WriteString(l.file, text)
@@ -125,7 +119,7 @@ func closeDebugLog() {
 	log.SetOutput(l.logger)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.flushPending()
+	l.write(l.stream.Flush())
 	if err := l.file.Close(); err != nil && l.err == nil {
 		l.err = err
 	}

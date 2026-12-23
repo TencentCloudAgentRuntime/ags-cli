@@ -2,6 +2,7 @@ package output
 
 import (
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -14,9 +15,12 @@ var runtimeSecrets struct {
 // MaskSecret registers a credential obtained at runtime, such as a data-plane
 // access token, so diagnostics and debug logs replace it.
 func MaskSecret(secret string) {
+	if strings.TrimSpace(secret) == "" {
+		return
+	}
 	runtimeSecrets.Lock()
 	defer runtimeSecrets.Unlock()
-	if secret != "" && !runtimeSecrets.seen[secret] {
+	if !runtimeSecrets.seen[secret] {
 		if runtimeSecrets.seen == nil {
 			runtimeSecrets.seen = map[string]bool{}
 		}

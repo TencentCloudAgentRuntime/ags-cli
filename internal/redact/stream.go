@@ -24,26 +24,21 @@ func (s *StreamRedactor) PendingLen() int {
 func (s *StreamRedactor) Append(r Redactor, text string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	secrets := r.secrets()
 	text = s.pending + text
-	cut := len(text) - secretPrefixLen(text, secrets)
-	return s.emit(text, cut, secretRanges(text, secrets))
+	spans, pending := matchSecrets(text, r.secrets(), nil, true)
+	return s.emit(text, len(text)-pending, spans)
 }
 
-// Flush masks any incomplete credential prefix before closing the stream.
-func (s *StreamRedactor) Flush(r Redactor) string {
+// Flush masks the prefix retained by Append even if its scope has closed.
+func (s *StreamRedactor) Flush() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	secrets := r.secrets()
-	ranges := secretRanges(s.pending, secrets)
-	start := len(s.pending) - secretPrefixLen(s.pending, secrets)
-	if n := len(ranges); n > 0 {
-		start = max(start, ranges[n-1][1])
+	needsMarker := s.pending != "" && s.masked == 0
+	s.pending, s.masked = "", 0
+	if needsMarker {
+		return "[REDACTED]"
 	}
-	if start < len(s.pending) {
-		ranges = append(ranges, [2]int{start, len(s.pending)})
-	}
-	return s.emit(s.pending, len(s.pending), ranges)
+	return ""
 }
 
 // emit writes up to cut, including a marker for a match crossing it. The cut
@@ -67,19 +62,4 @@ func (s *StreamRedactor) emit(text string, cut int, ranges [][2]int) string {
 	s.masked = max(0, pos-cut)
 	s.pending = strings.Clone(text[cut:])
 	return out.String()
-}
-
-// secretPrefixLen returns the length of the longest suffix of text that is a
-// proper prefix of a secret.
-func secretPrefixLen(text string, secrets []string) int {
-	longest := 0
-	for _, secret := range secrets {
-		for n := min(len(secret)-1, len(text)); n > longest; n-- {
-			if strings.HasSuffix(text, secret[:n]) {
-				longest = n
-				break
-			}
-		}
-	}
-	return longest
 }
