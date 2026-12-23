@@ -198,18 +198,21 @@ func (r Redactor) sanitizeDiagnosticValue(value any) any {
 		return r.RedactString(typed)
 	case map[string]any:
 		clean := make(map[string]any, len(typed))
+		nextSuffix := make(map[string]int)
 		// Reserve original names. Number colliding redacted keys in source
-		// key order so no diagnostic is overwritten or renamed at random.
+		// key order, resuming each base after its last occupied suffix.
 		for _, key := range slices.Sorted(maps.Keys(typed)) {
 			name := r.RedactString(key)
 			if name != key {
 				base := name
-				for n := 2; ; n++ {
+				for {
 					_, reserved := typed[name]
 					_, used := clean[name]
 					if !reserved && !used {
 						break
 					}
+					n := max(2, nextSuffix[base])
+					nextSuffix[base] = n + 1
 					name = base + " (" + strconv.Itoa(n) + ")"
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,6 @@ import (
 )
 
 func TestSDKCallRegistersResponseCredentials(t *testing.T) {
-	const value = "fixture-response-credential"
 	before := output.RuntimeSecrets()
 	for _, tc := range []struct {
 		action, field string
@@ -25,12 +25,20 @@ func TestSDKCallRegistersResponseCredentials(t *testing.T) {
 	}{
 		{"AcquireSandboxInstanceToken", "Token", map[string]any{"InstanceId": "ins-test"}},
 		{"AcquireDeploymentToken", "Token", map[string]any{"DeploymentId": "dpl-test"}},
+		{"GetSkillPackageDownloadURL", "DownloadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test", "VersionId": "ver-test"}},
+		{"GetSkillPackageUploadURL", "UploadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test", "VersionId": "ver-test"}},
+		{"CreateRegistryRecord", "UploadURL", map[string]any{"RegistryId": "reg-test", "Name": "unit", "DescriptorType": "SKILL"}},
+		{"UpdateRegistryRecord", "UploadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test"}},
 		{"CreateAPIKey", "APIKey", map[string]any{"Name": "unit"}},
 		{"CreateWorkloadAccessTokenForUserId", "WorkloadAccessToken", map[string]any{"WorkloadIdentityId": "wi-test", "UserId": "user"}},
 		{"GetManagedSecret", "Secret", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "Scope": "read"}},
 		{"AcquireOAuth2AccessToken", "AccessToken", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "OAuth2Flow": "AUTHORIZATION_CODE"}},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
+			value := "fixture-response-credential"
+			if strings.HasSuffix(tc.field, "URL") {
+				value = "https://cos.example.test/pkg.tar?q-signature=fake-signature&q-ak=fake-key"
+			}
 			sdk := &SDK{
 				Config: &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
 				RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
@@ -43,8 +51,10 @@ func TestSDKCallRegistersResponseCredentials(t *testing.T) {
 			if err != nil || response.String(tc.field) != value {
 				t.Fatalf("unexpected response or error: %v", err)
 			}
-			if redact.New(&scope).RedactString(value+" public-name") != "[REDACTED] public-name" {
-				t.Error("response credential missing from request scope")
+			// A downstream error can contain the complete URL as a query value.
+			diagnostic := value + " public-name " + url.QueryEscape(value)
+			if redact.New(&scope).RedactString(diagnostic) != "[REDACTED] public-name [REDACTED]" {
+				t.Error("response credential or its escaped form missing from request scope")
 			}
 			if _, err := sdk.Call(t.Context(), tc.action, tc.request); err != nil {
 				t.Fatal(err)
@@ -67,7 +77,7 @@ func TestSDKBoundScopeWithFreshContext(t *testing.T) {
 				t.Error("transport missing bound scope")
 			}
 			if action == "AcquireSandboxInstanceToken" {
-				return []byte(`{"Response":{"Token":"private-token"}}`), nil
+				return []byte(`{"Response":{"Token":"private-token","TrafficToken":"traffic-credential"}}`), nil
 			}
 			return []byte(`{"Response":{"Token":"unrelated-field"}}`), nil
 		},
@@ -78,7 +88,7 @@ func TestSDKBoundScopeWithFreshContext(t *testing.T) {
 	if _, err := sdk.Call(context.Background(), "DescribeSandboxInstanceList", nil); err != nil {
 		t.Fatal(err)
 	}
-	if redact.New(&scope).RedactString("private-token unrelated-field") != "[REDACTED] unrelated-field" {
+	if redact.New(&scope).RedactString("private-token traffic-credential unrelated-field") != "[REDACTED] [REDACTED] unrelated-field" {
 		t.Error("bound scope did not match credentials by action")
 	}
 }

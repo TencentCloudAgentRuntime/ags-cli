@@ -43,6 +43,27 @@ func TestSanitizeNestedDiagnosticKeys(t *testing.T) {
 	}
 }
 
+func TestSanitizeDiagnosticKeyCollisionGroups(t *testing.T) {
+	// The two groups interleave in source order and have different gaps.
+	input := map[string]any{
+		"FIRST/left": "l1", "FIRST/right": "r1",
+		"SECOND/left": "l2", "SECOND/right": "r2",
+		"THIRD/left": "l3", "THIRD/right": "r3",
+		"[REDACTED]/left (2)": nil, "[REDACTED]/left (4)": "keep",
+		"[REDACTED]/right": "original", "[REDACTED]/right (3)": "keep",
+	}
+	want := map[string]any{
+		"[REDACTED]/left": "l1", "[REDACTED]/left (2)": nil,
+		"[REDACTED]/left (3)": "l2", "[REDACTED]/left (4)": "keep", "[REDACTED]/left (5)": "l3",
+		"[REDACTED]/right": "original", "[REDACTED]/right (2)": "r1",
+		"[REDACTED]/right (3)": "keep", "[REDACTED]/right (4)": "r2", "[REDACTED]/right (5)": "r3",
+	}
+	r := New(nil, "FIRST", "SECOND", "THIRD")
+	if got := r.SanitizeMetaExtra(input); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sanitized keys = %#v, want %#v", got, want)
+	}
+}
+
 func TestScopeIsolationAndClose(t *testing.T) {
 	before := output.RuntimeSecrets()
 	var wg sync.WaitGroup
@@ -101,5 +122,22 @@ func TestStreamEverySplit(t *testing.T) {
 	var s StreamRedactor
 	if got := s.Append(r, "prefix fixed/") + s.Flush(r); strings.Contains(got, "fixed/") {
 		t.Fatal("partial credential escaped")
+	}
+}
+
+// Distinct bearer tokens all redact to the same key, forcing suffix allocation.
+func BenchmarkSanitizeDiagnosticKeyCollisions(b *testing.B) {
+	for _, n := range []int{64, 512, 2048} {
+		b.Run(fmt.Sprintf("keys=%d", n), func(b *testing.B) {
+			details := make(map[string]any, n)
+			for i := range n {
+				details[fmt.Sprintf("Bearer %016x", i)] = i
+			}
+			r := New(nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				r.sanitizeDiagnosticValue(details)
+			}
+		})
 	}
 }

@@ -80,22 +80,28 @@ func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (
 // RegisterResponseCredential records known credentials for diagnostics without
 // changing command data. RawAPIClient bypasses mapped response handling.
 func RegisterResponseCredential(ctx context.Context, action string, response apivalue.Object) {
-	var field string
+	var fields []string
 	switch action {
-	case "AcquireSandboxInstanceToken", "AcquireDeploymentToken":
-		field = "Token"
+	case "AcquireSandboxInstanceToken":
+		fields = []string{"Token", "TrafficToken"}
+	case "AcquireDeploymentToken":
+		fields = []string{"Token"}
 	case "CreateAPIKey":
-		field = "APIKey"
+		fields = []string{"APIKey"}
 	case "CreateWorkloadAccessTokenForUserId":
-		field = "WorkloadAccessToken"
+		fields = []string{"WorkloadAccessToken"}
 	case "GetManagedSecret":
-		field = "Secret"
+		fields = []string{"Secret"}
 	case "AcquireOAuth2AccessToken":
-		field = "AccessToken"
-	default:
-		return
+		fields = []string{"AccessToken"}
+	case "GetSkillPackageDownloadURL":
+		fields = []string{"DownloadURL"}
+	case "GetSkillPackageUploadURL", "CreateRegistryRecord", "UpdateRegistryRecord":
+		fields = []string{"UploadURL"}
 	}
-	redact.Register(ctx, response.String(field))
+	for _, field := range fields {
+		redact.Register(ctx, response.String(field))
+	}
 }
 
 // StartTemporaryInstance defers token acquisition to the overlay's connection
