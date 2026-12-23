@@ -2,6 +2,7 @@ package precache
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"text/tabwriter"
@@ -9,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // listDef lists image pre-cache resources with a human-readable table while
@@ -16,9 +18,13 @@ import (
 func listDef() command.Def {
 	api := apicli.BindingFor("pre-cache-image-task.list")
 	spec := api.CommandSpec()
+	spec.Failures = []string{"INVALID_PAGINATION"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		request, err := call.Builder.Build(req)
 		if err != nil {
+			return nil, err
+		}
+		if err := validatePaginationRequest(request); err != nil {
 			return nil, err
 		}
 		result, err := call.Executor.Execute(ctx, request)
@@ -36,6 +42,46 @@ func listDef() command.Def {
 		result.Text = func(w io.Writer) { renderList(w, response, items) }
 		return result, nil
 	})
+}
+
+func validatePaginationRequest(request map[string]any) error {
+	// Presence selects standard pagination even when Offset is zero.
+	offset, hasOffset := request["Offset"]
+	limit, hasLimit := request["Limit"]
+	if !hasOffset && !hasLimit {
+		return nil
+	}
+	if hasOffset {
+		if n, ok := paginationInteger(offset); !ok || n < 0 {
+			return output.NewUsageError("INVALID_PAGINATION", "Offset must be a non-negative integer", "Use --offset 0 for the first page.")
+		}
+	}
+	if hasLimit {
+		if n, ok := paginationInteger(limit); !ok || n < 1 || n > 100 {
+			return output.NewUsageError("INVALID_PAGINATION", "Limit must be an integer between 1 and 100", "Use --limit 20 or omit Limit.")
+		}
+	}
+	_, hasMaxResults := request["MaxResults"]
+	next, hasNextToken := request["NextToken"]
+	// The service accepts an empty NextToken alongside standard pagination.
+	if hasMaxResults || (hasNextToken && next != "") {
+		return output.NewUsageError("INVALID_PAGINATION", "standard and cursor pagination are mutually exclusive", "Choose --offset and --limit or --max-results and --next-token.")
+	}
+	return nil
+}
+
+func paginationInteger(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func renderList(w io.Writer, response apivalue.Object, items []apivalue.Object) {

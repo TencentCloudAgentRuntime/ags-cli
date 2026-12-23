@@ -844,25 +844,64 @@ Preview-only commands (`agr harness`, `agr model-provider`, `agr volume`,
 `AGR_UNSTABLE_PREVIEW=1 agr --help`; see
 [Enable preview commands and fields](#enable-preview-commands-and-fields).
 
-Omit `--pre-cache-type` on `agr pre-cache-image-task create` to use the service
-default (`image`). The service applies `--idle-ttl` only to ordinary `image`
-pre-caches. Omit `--idle-ttl` for `image_volume`. Omitting it inherits the
-account cleanup policy for a new cache and preserves the existing TTL, including
-`0`, when reusing a cache. Pass `--idle-ttl inherit` explicitly to restore
-inheritance.
+### Pre-cache images and image volumes
 
-For image volume pre-caching, create with
-`--pre-cache-type image_volume -o json`, then query with the returned image
-digest, image address and registry type:
+`agr pre-cache-image-task` defaults to ordinary images (`image`). Pass
+`--pre-cache-type image_volume` to create, get or list image volumes.
+
+For both types, omitting `--idle-ttl` on create lets a new resource inherit
+the account cleanup policy. Reusing a resource preserves its current TTL,
+including `0` (never auto-clean). Pass `--idle-ttl inherit` to restore inheritance.
+
+For a private registry, pass `--image-registry-config` as inline JSON, `@file`
+or `-` for stdin. Supply `CredentialId` to reference a registry credential.
+If the registry is reachable only through your VPC, include `NetworkConfig`
+with all three fields `VpcId`, `SubnetId` and `SecurityGroupId`.
 
 ```bash
-agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume -o json
+agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume --idle-ttl 30m -o json
+agr pre-cache-image-task create --image registry.example.com/app:v1 --image-registry-type custom \
+  --image-registry-config '{"CredentialId":"agc-example","NetworkConfig":{"VpcId":"vpc-example","SubnetId":"subnet-example","SecurityGroupId":"sg-example"}}' -o json
+```
+
+Choose one lookup method. Use the returned `PreCacheImageId` (`pcimg-` for an
+ordinary image, `pcvol-` for a volume) or supply `ImageDigest`, `Image` and
+`ImageRegistryType` together. These selectors are mutually exclusive. A lookup
+by image parameters may omit `PreCacheImageId` for an unregistered result.
+
+```bash
+agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json
 agr pre-cache-image-task get "$image_digest" --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume -o json
 ```
 
-Use `ImageDigest`, `Image`, and `ImageRegistryType` from the create response for
-the lookup. `pre-cache-image-task list` shows ordinary image tasks. To see the
-optional account concurrency limit, query:
+List one type per request. Choose one pagination mode and keep filters unchanged.
+
+- Passing `--offset` (even `0`) or `--limit` (1–100, default 20) selects standard
+  pagination. The service caps `Offset` at 20000 for image volumes. `NextToken`
+  is empty. Pass `--need-total-count=false` to omit the default `TotalCount`.
+- Cursor pagination uses `--max-results` and `--next-token`. The total is omitted
+  by default. Keep the page size and `--need-total-count` unchanged across pages.
+
+The `image` filter matches up to five literal prefixes, ignoring case. Results
+sort by image address and ID in ascending order. If an old cursor for this
+filter expires, restart from page 1. Only ordinary images support the
+`pre-cache-image-repository-id` filter.
+
+```bash
+agr pre-cache-image-task list --pre-cache-type image_volume --offset 0 --limit 20 -o json
+agr pre-cache-image-task list --filters '[{"Name":"image","Values":["registry.example.com/team/"]}]' --max-results 20 -o json
+```
+
+To uninstall an image volume, call `DeletePreCacheImage` by ID or by image
+parameters. Tools, instances and templates must release their references first.
+Uninstalling removes only the pre-cache record and retains the underlying volume.
+
+```bash
+agr api call DeletePreCacheImage --request '{"PreCacheType":"image_volume","PreCacheImageId":"pcvol-example"}' -o json
+agr api call DeletePreCacheImage --request '{"PreCacheType":"image_volume","Image":"example:latest","ImageDigest":"sha256:<digest>","ImageRegistryType":"personal"}' -o json
+```
+
+To see the optional account concurrency limit, run the following command.
 
 ```bash
 agr api call DescribeQuotaOverview --request '{}' -o json \

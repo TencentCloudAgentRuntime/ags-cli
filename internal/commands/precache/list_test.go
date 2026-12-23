@@ -156,3 +156,65 @@ func TestListEmptyAndFailureResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestStandardPaginationRendersOptionalTotal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response apivalue.Object
+		want     string
+	}{
+		{"default count", apivalue.Object{"NextToken": "", "TotalCount": 0}, "No image pre-cache tasks found\nTotal: 0\n"},
+		{"omitted count", apivalue.Object{"NextToken": ""}, "No image pre-cache tasks found\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var text bytes.Buffer
+			renderList(&text, tc.response, nil)
+			if text.String() != tc.want {
+				t.Errorf("text = %q, want %q", text.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestVolumePaginationLeavesServiceLimitsToAPI(t *testing.T) {
+	const raw = `{"Offset":20001,"NextToken":"","PreCacheType":"image_volume","Filters":[{"Name":"pre-cache-image-repository-id","Values":["pcir-test"]}]}`
+	cp := &fakeListControlPlane{response: map[string]any{"PreCacheImageList": []any{}, "NextToken": ""}}
+	runtime, err := listDef().Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
+		"request": {Name: "request", Type: command.FlagString, String: raw, Changed: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"Offset": json.Number("20001"), "NextToken": "", "PreCacheType": "image_volume", "Filters": []any{map[string]any{"Name": "pre-cache-image-repository-id", "Values": []any{"pcir-test"}}}}
+	if !reflect.DeepEqual(cp.request, want) {
+		t.Fatalf("service request changed: %#v", cp.request)
+	}
+}
+
+func TestListCursorNullPassthrough(t *testing.T) {
+	for _, raw := range []string{
+		`{"MaxResults":20,"NextToken":null}`,
+		`{"MaxResults":null,"NextToken":"abc"}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			cp := &fakeListControlPlane{response: map[string]any{"PreCacheImageList": []any{}}}
+			runtime, err := listDef().Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
+				"request": {Name: "request", Type: command.FlagString, String: raw, Changed: true},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := json.Marshal(cp.request); err != nil || string(got) != raw {
+				t.Fatalf("request = %s, want %s, err = %v", got, raw, err)
+			}
+		})
+	}
+}

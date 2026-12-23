@@ -5347,7 +5347,8 @@
           "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
           "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",
           "agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
-          "agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json"
+          "agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json",
+          "agr pre-cache-image-task create --image registry.example.com/app:v1 --image-registry-type custom --image-registry-config @registry.json -o json"
         ],
         "Failures": [
           "INVALID_USAGE",
@@ -5355,6 +5356,7 @@
           "REQUEST_FLAG_CONFLICT",
           "INVALID_REQUEST_JSON",
           "MISSING_REQUIRED_FLAG",
+          "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -5371,6 +5373,23 @@
             "Type": "string"
           },
           {
+            "Description": "ImageRegistryConfig JSON object, @file, or - for stdin",
+            "Examples": [
+              "--image-registry-config '{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}'",
+              "--image-registry-config @registry.json"
+            ],
+            "Fields": [
+              "CredentialId: Optional registry credential resource ID, for example agc-9t1j2ty8.",
+              "NetworkConfig: Provide NetworkConfig when the registry is reachable only through your VPC. When provided, VpcId, SubnetId and SecurityGroupId are all required.",
+              "NetworkConfig.VpcId: ID of the registry VPC.",
+              "NetworkConfig.SubnetId: ID of a subnet in that VPC.",
+              "NetworkConfig.SecurityGroupId: ID of a security group that allows registry access."
+            ],
+            "Format": "{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}",
+            "Name": "image-registry-config",
+            "Type": "json"
+          },
+          {
             "Description": "Pre-cache type: image (service default) or image_volume.",
             "Name": "pre-cache-type",
             "Type": "string",
@@ -5380,7 +5399,7 @@
             ]
           },
           {
-            "Description": "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
+            "Description": "Idle cleanup applies to both ordinary images (image) and image volumes (image_volume). Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.",
             "Name": "idle-ttl",
             "Type": "string",
             "Values": [
@@ -5415,6 +5434,10 @@
             "Image": {
               "CliFlag": "image",
               "Type": "string"
+            },
+            "ImageRegistryConfig": {
+              "CliFlag": "image-registry-config",
+              "Type": "object"
             },
             "ImageRegistryType": {
               "CliFlag": "image-registry-type",
@@ -5454,9 +5477,10 @@
         ],
         "CreatesResource": false,
         "Examples": [
-          "agr pre-cache-image-task get --pre-cache-image-id cache-example -o json",
-          "agr pre-cache-image-task get sha256:\u003cdigest\u003e --image nginx:latest --image-registry-type personal -o json",
-          "agr pre-cache-image-task get sha256:\u003cdigest\u003e --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json"
+          "agr pre-cache-image-task get --pre-cache-image-id pcimg-example -o json",
+          "agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json",
+          "agr pre-cache-image-task get \"$image_digest\" --image nginx:latest --image-registry-type personal -o json",
+          "agr pre-cache-image-task get \"$image_digest\" --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json"
         ],
         "Failures": [
           "MISSING_REQUIRED_INPUT",
@@ -5482,12 +5506,12 @@
             "Type": "string"
           },
           {
-            "Description": "Pre-cache task ID for image pre-caching only. Use alone instead of the image triple.",
+            "Description": "Use a pcimg- ID for an image or a pcvol- ID with --pre-cache-type image_volume. Mutually exclusive with the image triple.",
             "Name": "pre-cache-image-id",
             "Type": "string"
           },
           {
-            "Description": "Pre-cache type: image (default) or image_volume. image_volume requires the image triple and cannot use a task ID.",
+            "Description": "Choose image (default) or image_volume. Use either the matching ID (pcimg- or pcvol-) or the complete image triple.",
             "Name": "pre-cache-type",
             "Type": "string",
             "Values": [
@@ -5554,12 +5578,17 @@
         "CreatesResource": false,
         "Examples": [
           "agr pre-cache-image-task list -o text",
-          "agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json",
+          "agr pre-cache-image-task list --offset 0 --limit 20 -o json",
+          "agr pre-cache-image-task list --offset 0 --need-total-count=false -o json",
           "agr pre-cache-image-task list --max-results 20 --need-total-count -o json",
-          "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '\u003ctoken\u003e' -o json",
+          "agr pre-cache-image-task list --max-results 20 --need-total-count --next-token \"\u003ctoken\u003e\" -o json",
+          "agr pre-cache-image-task list --pre-cache-type image_volume -o json",
+          "agr pre-cache-image-task list --filters '[{\"Name\":\"image\",\"Values\":[\"registry.example.com/team/\"]}]' -o json",
+          "agr pre-cache-image-task list --filters '[{\"Name\":\"pre-cache-image-repository-id\",\"Values\":[\"pcir-example\"]}]' -o json",
           "agr pre-cache-image-task list --filters @filters.json -o json"
         ],
         "Failures": [
+          "INVALID_PAGINATION",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "REQUEST_FLAG_CONFLICT",
@@ -5573,9 +5602,10 @@
           {
             "Description": "Filters as JSON array, @file, or - for stdin",
             "Fields": [
-              "Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type",
-              "image: literal substring match; the other supported names match exact values",
-              "Values: values ORed within the same filter; names are case-sensitive"
+              "Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type, pre-cache-image-repository-id",
+              "pre-cache-image-repository-id: Exact match for ordinary images only. Unsupported for image_volume.",
+              "image: Case-insensitive literal left-prefix match (up to 5 values). Results sort by image address and ID in ascending order. If an old cursor becomes invalid, restart from page 1.",
+              "Use up to 10 filters with case-sensitive names. Different filters are ANDed and values within one filter are ORed."
             ],
             "Format": "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
             "Name": "filters",
@@ -5592,9 +5622,28 @@
             "Type": "string"
           },
           {
-            "Description": "Include TotalCount in the response; keep the same value on subsequent pages",
+            "Description": "Include TotalCount (default false for cursor pagination, true for standard pagination). Pass --need-total-count=false to omit TotalCount.",
             "Name": "need-total-count",
             "Type": "bool"
+          },
+          {
+            "Description": "Standard pagination page size from 1 to 100 (default 20).",
+            "Name": "limit",
+            "Type": "integer"
+          },
+          {
+            "Description": "Non-negative standard pagination offset (default 0, maximum 20000 for image_volume). Even an explicit 0 enables standard pagination.",
+            "Name": "offset",
+            "Type": "integer"
+          },
+          {
+            "Description": "List one resource type per request, image (default) or image_volume.",
+            "Name": "pre-cache-type",
+            "Type": "string",
+            "Values": [
+              "image",
+              "image_volume"
+            ]
           },
           {
             "Description": "Complete request body as JSON, @file, or - for stdin",
@@ -5619,6 +5668,10 @@
               "CliFlag": "filters",
               "Type": "array"
             },
+            "Limit": {
+              "CliFlag": "limit",
+              "Type": "integer"
+            },
             "MaxResults": {
               "CliFlag": "max-results",
               "Type": "integer"
@@ -5629,6 +5682,14 @@
             },
             "NextToken": {
               "CliFlag": "next-token",
+              "Type": "string"
+            },
+            "Offset": {
+              "CliFlag": "offset",
+              "Type": "integer"
+            },
+            "PreCacheType": {
+              "CliFlag": "pre-cache-type",
               "Type": "string"
             }
           },

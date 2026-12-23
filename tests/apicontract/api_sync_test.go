@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,7 +89,14 @@ var _ = Describe("Synced public API contract", func() {
 			_, err := time.Parse(time.RFC3339Nano, stamp)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		invalid := cli.Run(ctx, "pre-cache-image-task", "get", "--pre-cache-image-id", id, "--pre-cache-type", "image_volume", "-o", "json")
+		if rawID, present := data["PreCacheImageId"]; present {
+			volumeID, ok := rawID.(string)
+			Expect(ok).To(BeTrue())
+			Expect(volumeID).To(HavePrefix("pcvol-"))
+			byID := run("pre-cache-image-task", "get", "--pre-cache-image-id", volumeID, "--pre-cache-type", "image_volume").Data
+			Expect(byID["PreCacheImageId"]).To(Equal(volumeID))
+		}
+		invalid := cli.Run(ctx, "pre-cache-image-task", "get", "--pre-cache-image-id", id, "--image", ready["Image"].(string), "-o", "json")
 		invalid.ExpectExit(2)
 		Expect(invalid.Envelope().Failure.Code).To(Equal("CONFLICTING_INPUTS"))
 	})
@@ -113,7 +121,7 @@ var _ = Describe("Synced public API contract", func() {
 		filtered := run("pre-cache-image-task", "list", "--filters", string(filters), "--max-results", "100").Data["PreCacheImageList"].([]any)
 		Expect(filtered).NotTo(BeEmpty())
 		for _, value := range filtered {
-			Expect(value.(map[string]any)["Image"]).To(ContainSubstring(image))
+			Expect(strings.ToLower(value.(map[string]any)["Image"].(string))).To(HavePrefix(strings.ToLower(image)))
 		}
 		fixture := items[0].(map[string]any)
 		for _, selector := range []struct{ name, field string }{

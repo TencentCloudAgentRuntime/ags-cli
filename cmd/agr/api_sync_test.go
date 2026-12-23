@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func TestSyncedCommandContracts(t *testing.T) {
@@ -14,6 +17,7 @@ func TestSyncedCommandContracts(t *testing.T) {
 	}{
 		{"pre-cache-image-task.create", "PreCacheType", "pre-cache-type", []string{"image", "image_volume"}},
 		{"pre-cache-image-task.get", "PreCacheType", "pre-cache-type", []string{"image", "image_volume"}},
+		{"pre-cache-image-task.list", "PreCacheType", "pre-cache-type", []string{"image", "image_volume"}},
 		{"instance.create", "StartMode", "start-mode", []string{"DEFAULT", "WAIT_UNTIL_HEALTHY"}},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
@@ -68,4 +72,20 @@ func TestInstanceCommandsDoNotAdvertiseResizing(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDeletePreCacheImageRequestContract(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		catalog := apimeta.Get()
+		action, ok := catalog.Action("DeletePreCacheImage")
+		if !ok || action.Status != "raw_only" || action.Request != "DeletePreCacheImageRequest" {
+			t.Fatalf("unexpected delete mapping: %+v", action)
+		}
+		for field := range catalog.Members(action.Request) {
+			if field.Name == "PreCacheType" && field.Type == "string" && !field.Required && !field.Disabled {
+				return
+			}
+		}
+		t.Fatal("DeletePreCacheImage must accept optional string PreCacheType")
+	})
 }

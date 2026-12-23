@@ -117,9 +117,17 @@ func init() {
 	})
 
 	rootCmd.PersistentPreRunE = persistentPreRun
-	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		// Cobra stopped parsing before it could apply the final rendering flags.
 		applyRawErrorFlags(parseRawArgs(os.Args[1:], true))
+		// Integer flag parsing precedes the list handler's request validation.
+		var invalid *pflag.InvalidValueError
+		if canonicalCommandID(cmd) == "pre-cache-image-task.list" && errors.As(err, &invalid) {
+			switch invalid.GetFlag().Name {
+			case "offset", "limit":
+				return output.NewUsageError("INVALID_PAGINATION", err.Error(), "Use an integer offset >= 0 and a limit from 1 to 100.").WithCause(err)
+			}
+		}
 		return err
 	})
 

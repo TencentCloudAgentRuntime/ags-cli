@@ -127,12 +127,18 @@ func TestCharacterization_PublicCommandSurface(t *testing.T) {
 			"request": {typ: "string"},
 		}},
 		{command: "pre-cache-image-task.create", use: "create --image <image> --image-registry-type <type>", flags: map[string]flagExpectation{
-			"image":               {typ: "string"},
-			"image-registry-type": {typ: "string"},
-			"idle-ttl":            {typ: "string"},
-			"request":             {typ: "string"},
+			"image":                 {typ: "string"},
+			"image-registry-type":   {typ: "string"},
+			"idle-ttl":              {typ: "string"},
+			"image-registry-config": {typ: "string"},
+			"pre-cache-type":        {typ: "string"},
+			"request":               {typ: "string"},
+		}},
+		{command: "pre-cache-image-task.list", use: "list", flags: map[string]flagExpectation{
+			"offset": {typ: "int"}, "limit": {typ: "int"}, "pre-cache-type": {typ: "string"},
 		}},
 		{command: "pre-cache-image-task.get", use: "get [image-digest] [flags]", flags: map[string]flagExpectation{
+			"pre-cache-image-id": {typ: "string"}, "pre-cache-type": {typ: "string"},
 			"image":               {typ: "string"},
 			"image-registry-type": {typ: "string"},
 			"request":             {typ: "string"},
@@ -182,8 +188,7 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 	const toolFilterValues = "ToolId and SubAccountUin each require a non-empty Values array with every entry non-blank."
 	const toolFilterBlankValues = `Blank or whitespace-only entries (for example ["3321337994", " "]) return InvalidParameterValue.`
 	idleTTLDetails := []string{
-		"Idle cleanup for ordinary image pre-caches only.",
-		"Omit --idle-ttl for image_volume.",
+		"Idle cleanup applies to both ordinary images (image) and image volumes (image_volume).",
 		"Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse.",
 		"Pass --idle-ttl inherit explicitly to restore inheritance.",
 	}
@@ -283,6 +288,8 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			command: "pre-cache-image-task.create",
 			contains: append([]string{
 				"Create an image or image volume pre-cache task",
+				"--image-registry-config string", "ImageRegistryConfig JSON object, @file, or - for stdin",
+				"VpcId, SubnetId and SecurityGroupId are all required", "pcimg-", "pcvol-",
 				"--image string",
 				"--image-registry-type string",
 				"--pre-cache-type string",
@@ -294,9 +301,16 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			}, idleTTLDetails...),
 		},
 		{
+			command: "pre-cache-image-task.list",
+			contains: []string{"--offset int", "--limit int", "--pre-cache-type image_volume", "maximum offset is 20000",
+				"NeedTotalCount defaults to true", "NeedTotalCount defaults to false", "--need-total-count=false",
+				"Case-insensitive literal left-prefix match", "pre-cache-image-repository-id", "restart from page 1"},
+		},
+		{
 			command: "pre-cache-image-task.get",
 			contains: []string{
-				"Describe an image pre-cache task",
+				"Describe an image pre-cache task", "--pre-cache-type image_volume --pre-cache-image-id pcvol-example",
+				"pcimg-example", "mutually exclusive", "may omit PreCacheImageId",
 				"--image string",
 				"--image-registry-type string",
 				"Required as part of the image triple when no task ID is supplied.",
@@ -366,13 +380,20 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 			},
 		},
 		{
+			command: "pre-cache-image-task.list",
+			want: map[string]schemaFlagExpectation{
+				"offset": {typ: "integer"}, "limit": {typ: "integer"}, "pre-cache-type": {typ: "string"},
+			},
+		},
+		{
 			command: "pre-cache-image-task.create",
 			want: map[string]schemaFlagExpectation{
-				"request":             {typ: "string"},
-				"generate-skeleton":   {typ: "bool"},
-				"image":               {typ: "string"},
-				"image-registry-type": {typ: "string"},
-				"idle-ttl":            {typ: "string"},
+				"image-registry-config": {typ: "json"},
+				"request":               {typ: "string"},
+				"generate-skeleton":     {typ: "bool"},
+				"image":                 {typ: "string"},
+				"image-registry-type":   {typ: "string"},
+				"idle-ttl":              {typ: "string"},
 			},
 		},
 		{
@@ -528,7 +549,23 @@ func TestCharacterization_HelpAndSchemaExcerpts(t *testing.T) {
 					}
 				}
 			}
+			if tc.command == "pre-cache-image-task.list" {
+				requireFailureCode(t, schema, "INVALID_PAGINATION")
+				for _, field := range []string{"Offset", "Limit"} {
+					requireCliFlag(t, schema, field, strings.ToLower(field))
+					requirePropertyType(t, schema, field, "integer")
+				}
+			}
 			if tc.command == "pre-cache-image-task.create" {
+				requireFailureCode(t, schema, "INVALID_JSON_FLAG")
+				requireCliFlag(t, schema, "ImageRegistryConfig", "image-registry-config")
+				requirePropertyType(t, schema, "ImageRegistryConfig", "object")
+				fields := strings.Join(schema.Flags["image-registry-config"].Fields, " ")
+				for _, detail := range []string{"CredentialId", "NetworkConfig.VpcId", "NetworkConfig.SubnetId", "NetworkConfig.SecurityGroupId", "VpcId, SubnetId and SecurityGroupId are all required"} {
+					if !strings.Contains(fields, detail) {
+						t.Errorf("registry schema missing %q in %s", detail, fields)
+					}
+				}
 				if !schema.RequiresAuth {
 					t.Fatalf("schema %s RequiresAuth = false, want true", tc.command)
 				}

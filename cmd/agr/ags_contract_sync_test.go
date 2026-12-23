@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -48,22 +50,8 @@ func TestPreCacheCreateIdleTTLRequestConflict(t *testing.T) {
 		{"explicit empty", []string{"--idle-ttl="}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				calls.Add(1)
-				w.WriteHeader(http.StatusInternalServerError)
-			}))
-			defer server.Close()
 			args := []string{"pre-cache-image-task", "create", "--request", preCacheRequestWithIdleTTL}
-			out, stderr, err := runSnapshotCLI(t, server, "", append(args, tc.flags...)...)
-			if count := calls.Load(); count != 0 {
-				t.Errorf("conflicting flags made %d API calls, want 0", count)
-			}
-			var envelope output.Envelope
-			if exitCodeOf(err) != output.ExitUsage || json.Unmarshal(out, &envelope) != nil ||
-				envelope.Failure == nil || envelope.Failure.Code != "REQUEST_FLAG_CONFLICT" || envelope.Failure.Kind != output.KindUsage {
-				t.Fatalf("expected REQUEST_FLAG_CONFLICT with exit 2: %v\nstdout=%s\nstderr=%s", err, out, stderr)
-			}
+			assertPreCacheUsageError(t, "REQUEST_FLAG_CONFLICT", append(args, tc.flags...)...)
 		})
 	}
 }
@@ -191,6 +179,11 @@ func TestToolListCombinedFiltersAndTopLevelIDs(t *testing.T) {
 
 func runAGSContractFixture(t *testing.T, action, request, response, format string, args ...string) []byte {
 	t.Helper()
+	return runAGSContractFixtureWithStdin(t, action, request, response, format, "", args...)
+}
+
+func runAGSContractFixtureWithStdin(t *testing.T, action, request, response, format, stdin string, args ...string) []byte {
+	t.Helper()
 	var want map[string]any
 	if err := json.Unmarshal([]byte(request), &want); err != nil {
 		t.Fatal(err)
@@ -211,7 +204,7 @@ func runAGSContractFixture(t *testing.T, action, request, response, format strin
 		_, _ = w.Write([]byte(`{"Response":` + response + "}"))
 	}))
 	defer server.Close()
-	out, stderr, err := runSnapshotCLIWithOutput(t, server, strings.NewReader(""), format, args...)
+	out, stderr, err := runSnapshotCLIWithOutput(t, server, strings.NewReader(stdin), format, args...)
 	if err != nil || calls.Load() != 1 {
 		t.Fatalf("%v: %v, calls=%d\nstdout=%s\nstderr=%s", args, err, calls.Load(), out, stderr)
 	}
@@ -231,4 +224,82 @@ func syncedContractData(t *testing.T, out []byte) map[string]json.RawMessage {
 		t.Fatalf("unexpected output: %s", out)
 	}
 	return envelope.Data
+}
+
+func assertPreCacheUsageError(t *testing.T, code string, args ...string) {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	out, stderr, err := runSnapshotCLI(t, server, "", args...)
+	if count := calls.Load(); count != 0 {
+		t.Errorf("invalid input made %d API calls, want 0", count)
+	}
+	var envelope output.Envelope
+	if exitCodeOf(err) != output.ExitUsage || json.Unmarshal(out, &envelope) != nil || envelope.Failure == nil || envelope.Failure.Code != code || envelope.Failure.Kind != output.KindUsage {
+		t.Fatalf("expected %s with exit 2: %v\nstdout=%s\nstderr=%s", code, err, out, stderr)
+	}
+}
+
+func TestPreCacheRegistryConfig(t *testing.T) {
+	const config = `{"CredentialId":"agc-test","NetworkConfig":{"VpcId":"vpc-test","SubnetId":"subnet-test","SecurityGroupId":"sg-test"}}`
+	const request = `{"Image":"example:latest","ImageRegistryType":"custom","ImageRegistryConfig":` + config + `,"PreCacheType":"image_volume","IdleTTL":"30m"}`
+	const response = `{"PreCacheImageId":"pcvol-test","RequestId":"req-test"}`
+	path := filepath.Join(t.TempDir(), "registry.json")
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, input, stdin string }{
+		{"inline", config, ""}, {"file", "@" + path, ""}, {"stdin", "-", config},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runAGSContractFixtureWithStdin(t, "CreatePreCacheImageTask", request, response, "json", tc.stdin,
+				"pre-cache-image-task", "create", "--image", "example:latest", "--image-registry-type", "custom", "--pre-cache-type", "image_volume", "--idle-ttl", "30m", "--image-registry-config", tc.input)
+		})
+	}
+	runAGSContractFixture(t, "CreatePreCacheImageTask", request, response, "json", "pre-cache-image-task", "create", "--request", request)
+}
+
+func TestPreCacheRegistryConfigFailures(t *testing.T) {
+	for _, tc := range []struct{ name, input, code string }{
+		{"invalid JSON", "{", "INVALID_JSON_FLAG"},
+		{"empty stdin", "-", "INVALID_JSON_FLAG"},
+		{"missing file", "@" + filepath.Join(t.TempDir(), "missing.json"), "INVALID_REQUEST_INPUT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertPreCacheUsageError(t, tc.code, "pre-cache-image-task", "create", "--image", "example:latest", "--image-registry-type", "custom", "--image-registry-config", tc.input)
+		})
+	}
+	assertPreCacheUsageError(t, "REQUEST_FLAG_CONFLICT", "pre-cache-image-task", "create", "--request", preCacheRequestWithIdleTTL, "--image-registry-config", "{}")
+}
+
+func TestPreCacheVolumeSelectors(t *testing.T) {
+	const byID = `{"PreCacheType":"image_volume","PreCacheImageId":"pcvol-test"}`
+	const byImage = `{"PreCacheType":"image_volume","Image":"example:latest","ImageDigest":"sha256:test","ImageRegistryType":"personal"}`
+	for _, tc := range []struct {
+		name, request, response string
+		args                    []string
+	}{
+		{"ID", byID, `{"PreCacheImageId":"pcvol-test","Status":"Success"}`, []string{"--pre-cache-type", "image_volume", "--pre-cache-image-id", "pcvol-test"}},
+		{"unregistered triple", byImage, `{"Status":"Pending"}`, []string{"sha256:test", "--image", "example:latest", "--image-registry-type", "personal", "--pre-cache-type", "image_volume"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, args := range [][]string{tc.args, {"--request", tc.request}} {
+				data := syncedContractData(t, runAGSContractFixture(t, "DescribePreCacheImageTask", tc.request, tc.response, "json", append([]string{"pre-cache-image-task", "get"}, args...)...))
+				if tc.request == byImage {
+					if _, ok := data["PreCacheImageId"]; ok || string(data["Status"]) != `"Pending"` {
+						t.Fatalf("unexpected unregistered response: %s", data)
+					}
+				} else if string(data["PreCacheImageId"]) != `"pcvol-test"` {
+					t.Fatalf("lost volume ID: %s", data)
+				}
+			}
+		})
+	}
+	for _, request := range []string{byID, byImage, `{"PreCacheImageId":"pcimg-test"}`} {
+		runAGSContractFixture(t, "DeletePreCacheImage", request, `{"RequestId":"req-test"}`, "json", "api", "call", "DeletePreCacheImage", "--request", request)
+	}
 }

@@ -46,9 +46,6 @@ func getDef() command.Def {
 // same selector contract before any control-plane call.
 func validateSelector(req map[string]any) error {
 	id, hasID := req["PreCacheImageId"]
-	if req["PreCacheType"] == "image_volume" && hasID {
-		return output.NewUsageError("CONFLICTING_INPUTS", "image_volume pre-cache tasks cannot be queried by task ID", "Use --pre-cache-type image_volume with <image-digest>, --image, and --image-registry-type; omit --pre-cache-image-id and PreCacheImageId from --request.")
-	}
 	tripleFields := []string{"Image", "ImageDigest", "ImageRegistryType"}
 	hasTriple := false
 	completeTriple := true
@@ -58,7 +55,7 @@ func validateSelector(req map[string]any) error {
 		text, ok := value.(string)
 		completeTriple = completeTriple && ok && strings.TrimSpace(text) != ""
 	}
-	hint := "Provide --pre-cache-image-id alone, or <image-digest> with --image and --image-registry-type."
+	hint := "Use --pre-cache-image-id pcimg-example or --pre-cache-type image_volume --pre-cache-image-id pcvol-example. For lookup by image, supply <image-digest> with --image and --image-registry-type instead of an ID."
 	if hasID && hasTriple {
 		return output.NewUsageError("CONFLICTING_INPUTS", "task ID and image triple are mutually exclusive", hint)
 	}

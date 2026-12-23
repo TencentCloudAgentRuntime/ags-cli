@@ -184,6 +184,7 @@ var sharedObject = [...]Object{
 	{Name: "CreatePreCacheImageTaskRequest", Members: []Member{
 		{Name: "Image", Type: "string", Member: "string", Required: true},
 		{Name: "ImageRegistryType", Type: "string", Member: "string", Required: true},
+		{Name: "ImageRegistryConfig", Type: "object", Member: "ImageRegistryConfig"},
 		{Name: "PreCacheType", Type: "string", Member: "string"},
 		{Name: "IdleTTL", Type: "string", Member: "string"},
 	}},
@@ -264,6 +265,7 @@ var sharedObject = [...]Object{
 		{Name: "ImageDigest", Type: "string", Member: "string"},
 		{Name: "ImageRegistryType", Type: "string", Member: "string"},
 		{Name: "PreCacheImageId", Type: "string", Member: "string"},
+		{Name: "PreCacheType", Type: "string", Member: "string"},
 	}},
 	{Name: "DeleteRegistryRecordRequest", Members: []Member{
 		{Name: "RegistryId", Type: "string", Member: "string", Required: true},
@@ -347,6 +349,9 @@ var sharedObject = [...]Object{
 		{Name: "MaxResults", Type: "int", Member: "int64"},
 		{Name: "NextToken", Type: "string", Member: "string"},
 		{Name: "NeedTotalCount", Type: "bool", Member: "bool"},
+		{Name: "Limit", Type: "int", Member: "int64"},
+		{Name: "Offset", Type: "int", Member: "int64"},
+		{Name: "PreCacheType", Type: "string", Member: "string"},
 	}},
 	{Name: "DescribePreCacheImageTaskRequest", Members: []Member{
 		{Name: "Image", Type: "string", Member: "string"},
@@ -501,6 +506,15 @@ var sharedObject = [...]Object{
 		{Name: "Path", Type: "string", Member: "string"},
 		{Name: "Port", Type: "int", Member: "int64"},
 		{Name: "Scheme", Type: "string", Member: "string"},
+	}},
+	{Name: "ImageRegistryConfig", Members: []Member{
+		{Name: "CredentialId", Type: "string", Member: "string"},
+		{Name: "NetworkConfig", Type: "object", Member: "ImageRegistryNetworkConfig"},
+	}},
+	{Name: "ImageRegistryNetworkConfig", Members: []Member{
+		{Name: "VpcId", Type: "string", Member: "string"},
+		{Name: "SubnetId", Type: "string", Member: "string"},
+		{Name: "SecurityGroupId", Type: "string", Member: "string"},
 	}},
 	{Name: "ImageStorageSource", Members: []Member{
 		{Name: "Reference", Type: "string", Member: "string"},
@@ -1237,12 +1251,13 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "pre-cache-image-task.create", Action: "CreatePreCacheImageTask", Use: "create --image <image> --image-registry-type <type>", Short: "Create an image pre-cache task",
-		Long: "Create an image or image volume pre-cache task. Omit --pre-cache-type to use the service default (image).\n\nFor image pre-caching, use the returned PreCacheImageId with get when supplied. For image volume pre-caching, use the returned ImageDigest, Image and ImageRegistryType with get and --pre-cache-type image_volume. List only shows ordinary image pre-cache resources.",
+		Long: "Create an image or image volume pre-cache task. The service defaults to image. Use --pre-cache-type image_volume for an image volume.\n\nUse the returned PreCacheImageId with get --pre-cache-image-id <id>. Ordinary image IDs start with pcimg- and image volume IDs with pcvol-. Pass --pre-cache-type image_volume to get or list image volumes. You can also query by ImageDigest, Image and ImageRegistryType. Use list to find resources of either type.",
 		Examples: []string{
 			"Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
 			"Example - Clean up the cached image after 30 minutes idle:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",
 			"Example - Pre-cache an image volume:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
-			"Example - Query image volume pre-caching with fields from create:\n  agr pre-cache-image-task get \"$image_digest\" --image \"$image\" --image-registry-type \"$registry_type\" --pre-cache-type image_volume -o json",
+			"Example - Query the image volume by its returned ID:\n  agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json",
+			"Example - Pre-cache from a private registry:\n  agr pre-cache-image-task create --image registry.example.com/app:v1 --image-registry-type custom --image-registry-config @registry.json -o json",
 		}, Output: "Image pre-cache task create response.", Fields: []FieldSpec{
 			{Name: "Image", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "image", Flag: "image", Usage: "Image reference: repository:tag, repository@sha256:<64-digit digest>, or repository:tag@sha256:<64-digit digest>. (required)", SchemaUsage: "Image reference: repository:tag, repository@sha256:<64-digit digest>, or repository:tag@sha256:<64-digit digest>.", Type: "string"},
@@ -1250,19 +1265,34 @@ var sharedBinding = [...]Binding{
 			{Name: "ImageRegistryType", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "image-registry-type", Flag: "image-registry-type", Usage: "Image registry type: enterprise, personal, or custom (required)", Type: "string"},
 			}},
+			{Name: "ImageRegistryConfig", Parser: "common.default_json", Inputs: []InputSpec{
+				{Name: "image-registry-config", Flag: "image-registry-config", Usage: "ImageRegistryConfig JSON object, @file, or - for stdin", Format: "{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}",
+					Fields: []string{
+						"CredentialId: Optional registry credential resource ID, for example agc-9t1j2ty8.",
+						"NetworkConfig: Provide NetworkConfig when the registry is reachable only through your VPC. When provided, VpcId, SubnetId and SecurityGroupId are all required.",
+						"NetworkConfig.VpcId: ID of the registry VPC.",
+						"NetworkConfig.SubnetId: ID of a subnet in that VPC.",
+						"NetworkConfig.SecurityGroupId: ID of a security group that allows registry access.",
+					},
+					Examples: []string{
+						"--image-registry-config '{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}'",
+						"--image-registry-config @registry.json",
+					}, Type: "string"},
+			}},
 			{Name: "PreCacheType", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "pre-cache-type", Flag: "pre-cache-type", Usage: "Pre-cache type: image (service default) or image_volume.", Values: []string{"image", "image_volume"}, Type: "string"},
 			}},
 			{Name: "IdleTTL", Parser: "common.default_string", Inputs: []InputSpec{
-				{Name: "idle-ttl", Flag: "idle-ttl", Usage: "Idle cleanup for ordinary image pre-caches only. Omit --idle-ttl for image_volume. Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.", Values: []string{"inherit: use the account cleanup policy", "0: never auto-clean", "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"}, Type: "string"},
+				{Name: "idle-ttl", Flag: "idle-ttl", Usage: "Idle cleanup applies to both ordinary images (image) and image volumes (image_volume). Omit to inherit the account cleanup policy for a new cache or preserve the existing TTL (including 0) on reuse. Pass --idle-ttl inherit explicitly to restore inheritance.", Values: []string{"inherit: use the account cleanup policy", "0: never auto-clean", "<positive-int><m|h|d>: auto-clean after that idle duration, for example 30m"}, Type: "string"},
 			}},
 		}},
 	{ID: "pre-cache-image-task.get", Action: "DescribePreCacheImageTask", Use: "get [image-digest] [flags]", Short: "Describe an image pre-cache task",
-		Long: "Describe an image pre-cache task using either --pre-cache-image-id or the image-digest positional argument together with --image and --image-registry-type.\n\n--pre-cache-type defaults to image. For image_volume, queries require the complete image triple. The response may include ReadyTime (pre-caching completion time), IdleTTL (idle cleanup policy), and ExpireTime (expected cleanup time).",
+		Long: "Describe an image pre-cache task (image by default) or an image volume task (--pre-cache-type image_volume).\n\nChoose one of two mutually exclusive selectors. Use --pre-cache-image-id with a pcimg- ID for an ordinary image or a pcvol- ID with --pre-cache-type image_volume for a volume. Alternatively, supply the image triple using [image-digest], --image and --image-registry-type. For an unregistered result found by image triple, the response may omit PreCacheImageId.\n\nStatus can be Pending, Processing, Success, Failed, Cancelled, Deleted or Isolated (ordinary images only). The response may include ReadyTime, IdleTTL and ExpireTime.",
 		Examples: []string{
-			"Example - Query by task ID:\n  agr pre-cache-image-task get --pre-cache-image-id cache-example -o json",
-			"Example - Query by image triple:\n  agr pre-cache-image-task get sha256:<digest> --image nginx:latest --image-registry-type personal -o json",
-			"Example - Query image volume pre-caching:\n  agr pre-cache-image-task get sha256:<digest> --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
+			"Example - Query an ordinary image by ID:\n  agr pre-cache-image-task get --pre-cache-image-id pcimg-example -o json",
+			"Example - Query an image volume by ID:\n  agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json",
+			"Example - Query by image triple:\n  agr pre-cache-image-task get \"$image_digest\" --image nginx:latest --image-registry-type personal -o json",
+			"Example - Query an image volume by image triple:\n  agr pre-cache-image-task get \"$image_digest\" --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
 		}, Args: []ArgSpec{
 			{Name: "image-digest", Description: "Image digest."},
 		}, Output: "Image pre-cache task response.", Fields: []FieldSpec{
@@ -1276,26 +1306,31 @@ var sharedBinding = [...]Binding{
 				{Name: "image-digest", Positional: true},
 			}},
 			{Name: "PreCacheImageId", Parser: "common.default_string", Inputs: []InputSpec{
-				{Name: "pre-cache-image-id", Flag: "pre-cache-image-id", Usage: "Pre-cache task ID for image pre-caching only. Use alone instead of the image triple.", Type: "string"},
+				{Name: "pre-cache-image-id", Flag: "pre-cache-image-id", Usage: "Use a pcimg- ID for an image or a pcvol- ID with --pre-cache-type image_volume. Mutually exclusive with the image triple.", Type: "string"},
 			}},
 			{Name: "PreCacheType", Parser: "common.default_string", Inputs: []InputSpec{
-				{Name: "pre-cache-type", Flag: "pre-cache-type", Usage: "Pre-cache type: image (default) or image_volume. image_volume requires the image triple and cannot use a task ID.", Values: []string{"image", "image_volume"}, Type: "string"},
+				{Name: "pre-cache-type", Flag: "pre-cache-type", Usage: "Choose image (default) or image_volume. Use either the matching ID (pcimg- or pcvol-) or the complete image triple.", Values: []string{"image", "image_volume"}, Type: "string"},
 			}},
 		}},
 	{ID: "pre-cache-image-task.list", Action: "DescribePreCacheImageList", Use: "list", Short: "List image pre-cache tasks",
-		Long: "List ordinary image pre-cache resources in the configured account and region. Image volume pre-caching is not included. Use list after create to find task IDs and inspect status, then get to query one task.\n\nText output shows task ID, image, status and ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount. ReadyTime is optional even for Success and is preserved exactly when supplied.\n\nUse --next-token with the returned NextToken to fetch another page. Keep filters, page size and --need-total-count unchanged. There is no offset pagination or automatic fetching of all pages.", Examples: []string{
+		Long: "List one resource type per request, either ordinary images (image, default) or image volumes (--pre-cache-type image_volume). Results include proactive pre-caches and resources automatically registered on demand. Text shows ID, image, status and optional ReadyTime. JSON retains PreCacheImageList, NextToken and optional TotalCount.\n\nStandard pagination starts when you pass --offset (including 0) or --limit (1 to 100, default 20). For image_volume the maximum offset is 20000. NextToken is empty and NeedTotalCount defaults to true. Pass --need-total-count=false to omit TotalCount.\n\nCursor pagination uses --max-results and --next-token. NeedTotalCount defaults to false. Keep filters, page size and --need-total-count unchanged across pages. If an old image filter cursor becomes invalid, restart from page 1.\n\nYou cannot combine --offset or --limit with --max-results or a non-empty --next-token.", Examples: []string{
 			"agr pre-cache-image-task list -o text",
-			"agr pre-cache-image-task list --filters '[{\"Name\":\"status\",\"Values\":[\"Success\"]}]' -o json",
+			"agr pre-cache-image-task list --offset 0 --limit 20 -o json",
+			"agr pre-cache-image-task list --offset 0 --need-total-count=false -o json",
 			"agr pre-cache-image-task list --max-results 20 --need-total-count -o json",
-			"agr pre-cache-image-task list --max-results 20 --need-total-count --next-token '<token>' -o json",
+			"agr pre-cache-image-task list --max-results 20 --need-total-count --next-token \"<token>\" -o json",
+			"agr pre-cache-image-task list --pre-cache-type image_volume -o json",
+			"agr pre-cache-image-task list --filters '[{\"Name\":\"image\",\"Values\":[\"registry.example.com/team/\"]}]' -o json",
+			"agr pre-cache-image-task list --filters '[{\"Name\":\"pre-cache-image-repository-id\",\"Values\":[\"pcir-example\"]}]' -o json",
 			"agr pre-cache-image-task list --filters @filters.json -o json",
 		}, Output: "DescribePreCacheImageListResponse response.", Fields: []FieldSpec{
 			{Name: "Filters", Parser: "common.default_json", Inputs: []InputSpec{
 				{Name: "filters", Flag: "filters", Usage: "Filters as JSON array, @file, or - for stdin", Format: "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
 					Fields: []string{
-						"Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type",
-						"image: literal substring match; the other supported names match exact values",
-						"Values: values ORed within the same filter; names are case-sensitive",
+						"Name: pre-cache-image-id, image, image-digest, image-registry-type, status, source-type, pre-cache-image-repository-id",
+						"pre-cache-image-repository-id: Exact match for ordinary images only. Unsupported for image_volume.",
+						"image: Case-insensitive literal left-prefix match (up to 5 values). Results sort by image address and ID in ascending order. If an old cursor becomes invalid, restart from page 1.",
+						"Use up to 10 filters with case-sensitive names. Different filters are ANDed and values within one filter are ORed.",
 					}, Type: "string"},
 			}},
 			{Name: "MaxResults", Parser: "common.default_int", Inputs: []InputSpec{
@@ -1305,7 +1340,16 @@ var sharedBinding = [...]Binding{
 				{Name: "next-token", Flag: "next-token", Usage: "Pagination cursor from NextToken; keep filters, page size and total-count option unchanged", Type: "string"},
 			}},
 			{Name: "NeedTotalCount", Parser: "common.default_bool", Inputs: []InputSpec{
-				{Name: "need-total-count", Flag: "need-total-count", Usage: "Include TotalCount in the response; keep the same value on subsequent pages", Type: "bool"},
+				{Name: "need-total-count", Flag: "need-total-count", Usage: "Include TotalCount (default false for cursor pagination, true for standard pagination). Pass --need-total-count=false to omit TotalCount.", Type: "bool"},
+			}},
+			{Name: "Limit", Parser: "common.default_int", Inputs: []InputSpec{
+				{Name: "limit", Flag: "limit", Usage: "Standard pagination page size from 1 to 100 (default 20).", Type: "int"},
+			}},
+			{Name: "Offset", Parser: "common.default_int", Inputs: []InputSpec{
+				{Name: "offset", Flag: "offset", Usage: "Non-negative standard pagination offset (default 0, maximum 20000 for image_volume). Even an explicit 0 enables standard pagination.", Type: "int"},
+			}},
+			{Name: "PreCacheType", Parser: "common.default_string", Inputs: []InputSpec{
+				{Name: "pre-cache-type", Flag: "pre-cache-type", Usage: "List one resource type per request, image (default) or image_volume.", Values: []string{"image", "image_volume"}, Type: "string"},
 			}},
 		}},
 	{ID: "registry.audit-log.list", Action: "DescribeRegistryAuditLogList", Use: "list", Short: "List registry audit logs",
