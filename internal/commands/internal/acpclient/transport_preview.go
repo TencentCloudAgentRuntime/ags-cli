@@ -104,6 +104,9 @@ func (b *Bridge) Run(ctx context.Context, in io.Reader) error {
 // run stops the local transport on failure. Close the remote connection
 // separately so a timed-out prompt can still send session/cancel.
 func (b *Bridge) run(ctx context.Context, in io.Reader) error {
+	if in == nil {
+		return io.EOF
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	b.fail = cancel
 	defer cancel(nil)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
@@ -40,9 +39,6 @@ func NewDeps(id string, opts Options) command.Deps {
 	if opts.IO != nil {
 		streams = *opts.IO
 	}
-	if streams.In == nil {
-		streams.In = strings.NewReader("")
-	}
 	if streams.Out == nil {
 		streams.Out = io.Discard
 	}
@@ -61,16 +57,7 @@ func NewDeps(id string, opts Options) command.Deps {
 			return progress.NewForCLI(streams.ErrOut, globals.IsJSON || globals.IsNDJSON, globals.NonInteractive, streams.IsStderrTTY(), globals.NoColor)
 		},
 	}
-	r := credentials(&cfg, opts)
-	deps.ClassifyError = func(err error) *output.CLIError {
-		classified := client.ClassifyErrorWithConfig(err, &cfg)
-		if classified == nil {
-			return nil
-		}
-		clean := *classified
-		clean.Failure = r.SanitizeFailure(classified.Failure)
-		return &clean
-	}
+	deps.ClassifyError = redactingClassifier(deps.Classify, credentials(deps))
 	sdk := &controlplane.SDK{Config: &cfg, UseDiskCache: opts.UseDiskCache, Warnf: deps.Stderr}
 	connector := sandbox.Connector{SDK: sdk}
 	deps.Sandbox = connector.Connect
@@ -89,10 +76,14 @@ func NewDeps(id string, opts Options) command.Deps {
 	if opts.Override != nil {
 		opts.Override(&deps)
 	}
-	deps.Sandbox = scopedService(opts.RedactScope, deps.Sandbox)
-	deps.AcquireInstanceToken = scopedService(opts.RedactScope, deps.AcquireInstanceToken)
-	deps.GetCachedTokenOrAcquire = scopedService(opts.RedactScope, deps.GetCachedTokenOrAcquire)
+	bindServices(&deps)
 	return deps
+}
+
+func bindServices(deps *command.Deps) {
+	deps.Sandbox = scopedService(deps.RedactScope, deps.Sandbox)
+	deps.AcquireInstanceToken = scopedService(deps.RedactScope, deps.AcquireInstanceToken)
+	deps.GetCachedTokenOrAcquire = scopedService(deps.RedactScope, deps.GetCachedTokenOrAcquire)
 }
 
 // Services can also be called directly, outside Execute.
@@ -105,13 +96,70 @@ func scopedService[T any](scope *redact.SecretScope, service func(context.Contex
 	}
 }
 
-func credentials(cfg *config.Config, opts Options) redact.Redactor {
-	return redact.New(opts.RedactScope, cfg.Auth.SecretID, cfg.Auth.SecretKey, cfg.Auth.Token, opts.Globals.SecretID, opts.Globals.SecretKey, opts.Globals.Token)
+func credentials(deps command.Deps) redact.Redactor {
+	auth := config.Resolve(deps.Config).Auth
+	return redact.New(deps.RedactScope, auth.SecretID, auth.SecretKey, auth.Token, deps.Globals.SecretID, deps.Globals.SecretKey, deps.Globals.Token)
 }
 
-// Execute preserves build-before-input validation and returns the original
-// result and cause, including for commands that have already streamed output.
+func redactingClassifier(classify func(error) *output.CLIError, r redact.Redactor) func(error) *output.CLIError {
+	return func(err error) *output.CLIError {
+		classified := classify(err)
+		if classified == nil {
+			return nil
+		}
+		clean := *classified
+		clean.Failure = r.SanitizeFailure(classified.Failure)
+		return &clean
+	}
+}
+
+func sanitizeDiagnostics(result *command.Result, r redact.Redactor) {
+	result.Failure = r.SanitizeFailure(result.Failure)
+	result.Warnings = r.SanitizeWarnings(result.Warnings)
+	result.MetaExtra = r.SanitizeMetaExtra(result.MetaExtra)
+}
+
+// Execute uses the caller-owned scope from NewDeps or, secondarily, ctx.
+// Otherwise it closes its own scope after sanitizing diagnostics. The CLI
+// explicitly opts into process secrets and handles its own diagnostics.
 func Execute(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error)) (*command.Result, error) {
+	if deps.RedactScope == nil && deps.UseProcessSecrets {
+		return execute(ctx, def, deps, request)
+	}
+	if deps.RedactScope == nil {
+		deps.RedactScope = redact.Scope(ctx)
+		if deps.RedactScope == nil {
+			deps.RedactScope = &redact.SecretScope{}
+			defer deps.RedactScope.Close()
+		}
+		bindServices(&deps)
+		// Bind only this copy. The caller may reuse deps concurrently.
+		deps.ClassifyError = redactingClassifier(deps.Classify, redact.New(deps.RedactScope))
+	}
+	result, err := execute(ctx, def, deps, request)
+	// A raw cause could expose the token again through errors.Unwrap.
+	sanitizeError := func(err error) error {
+		clean := *deps.Classify(err)
+		clean.Cause = nil
+		return &clean
+	}
+	if err != nil {
+		err = sanitizeError(err)
+	}
+	if result != nil {
+		clean := *result
+		sanitizeDiagnostics(&clean, credentials(deps))
+		if clean.Cause != nil {
+			clean.Cause = sanitizeError(clean.Cause)
+		}
+		result = &clean
+	}
+	return result, err
+}
+
+// execute preserves build-before-input validation and the original result
+// and cause for callers that own the full diagnostic lifecycle.
+func execute(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error)) (*command.Result, error) {
 	if def.Build == nil {
 		return nil, fmt.Errorf("command %q has no runtime", def.Spec.ID)
 	}
@@ -151,7 +199,7 @@ func Run(ctx context.Context, def command.Def, req command.Request, opts Options
 	}
 	deps := NewDeps(def.Spec.ID, opts)
 	req.CommandID = def.Spec.ID
-	raw, err := Execute(ctx, def, deps, func() (command.Request, error) { return req, nil })
+	raw, err := execute(ctx, def, deps, func() (command.Request, error) { return req, nil })
 	duration := time.Since(start).Milliseconds()
 	result := raw
 	if err != nil {
@@ -161,14 +209,12 @@ func Run(ctx context.Context, def command.Def, req command.Request, opts Options
 		result = &command.Result{}
 	}
 	// Keep handler-owned data and diagnostics intact for local callers.
-	r := credentials(deps.Config, opts)
 	clean := *result
 	if clean.Failure == nil && clean.Cause != nil {
 		clean.Failure = deps.Classify(clean.Cause).Failure
 	}
-	clean.Failure = client.AttachFix(r.SanitizeFailure(clean.Failure))
-	clean.Warnings = r.SanitizeWarnings(result.Warnings)
-	clean.MetaExtra = r.SanitizeMetaExtra(result.MetaExtra)
+	sanitizeDiagnostics(&clean, credentials(deps))
+	clean.Failure = client.AttachFix(clean.Failure)
 	env := BuildEnvelope(def, &clean, duration)
 	output.FinalizeEnvelope(env)
 	return Outcome{Envelope: env, ExitCode: result.ExitCode, Result: raw}

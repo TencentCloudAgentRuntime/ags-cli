@@ -3,7 +3,6 @@ package invocation
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +31,7 @@ func TestRunSanitizesDiagnosticFieldsAndPreservesResult(t *testing.T) {
 		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 			scope = redact.Scope(ctx)
 			redact.Register(ctx, "dynamic-value")
-			if b, err := io.ReadAll(req.Stdin); err != nil || len(b) != 0 || req.CommandID != "probe" {
+			if req.Stdin != nil || req.CommandID != "probe" {
 				t.Fatal("stdin or command ID not isolated")
 			}
 			return raw, nil

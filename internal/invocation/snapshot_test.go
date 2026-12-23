@@ -176,3 +176,49 @@ func TestConcurrentDefaultOptionsRun(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+func TestConcurrentExecuteSecretScopes(t *testing.T) {
+	before := output.RuntimeSecrets()
+	deps := NewDeps("probe", Options{Override: func(d *command.Deps) {
+		d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
+			redact.Register(ctx, id)
+			return id, nil
+		}
+	}})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			token := fmt.Sprintf("dynamic-token-%d", i)
+			var scope *redact.SecretScope
+			def := command.Def{Build: func(d command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+					scope = redact.Scope(ctx)
+					if scope == nil || scope != d.RedactScope {
+						t.Error("missing execution scope")
+					}
+					// The service must stay bound even if it receives a fresh context.
+					_, err := d.AcquireInstanceToken(context.Background(), token)
+					if err != nil {
+						return nil, err
+					}
+					cause := output.NewAuthError("AUTH_FAILED", token, "")
+					if d.Classify(cause).Failure.Message != "[REDACTED]" {
+						t.Error("classifier missed service token")
+					}
+					return &command.Result{Failure: cause.Failure, Cause: cause}, nil
+				})}, nil
+			}}
+			result, err := Execute(t.Context(), def, deps, func() (command.Request, error) { return command.Request{}, nil })
+			if err != nil || result == nil || result.Failure.Message != "[REDACTED]" || result.Cause.Error() != "[REDACTED]" {
+				t.Error("unsanitized diagnostics")
+			}
+			if redact.New(scope).RedactString(token) != token {
+				t.Error("temporary scope still open")
+			}
+		})
+	}
+	wg.Wait()
+	if !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Error("service registered a token globally")
+	}
+}

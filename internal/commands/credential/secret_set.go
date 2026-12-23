@@ -55,6 +55,9 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			}
 			params["Secret"] = s.String
 		} else if req.Flags["from-stdin"].Bool {
+			if req.Stdin == nil {
+				return nil, output.NewUsageError("INVALID_SECRET", "stdin is unavailable", "Pipe the secret to stdin or provide it via --secret.")
+			}
 			// LimitReader+ReadAll: reads all of stdin, detects overflow beyond
 			// the 65536-byte cap, and surfaces read errors instead of silently
 			// truncating. A single Read() on a pipe can return a partial buffer,

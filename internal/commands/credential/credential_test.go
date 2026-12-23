@@ -4,13 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 type fakeCP struct {
@@ -141,6 +148,95 @@ func TestSecretSet(t *testing.T) {
 	assertEqual(t, "Secret", fake.request["Secret"], "pw123")
 	assertEqual(t, "Scope", fake.request["Scope"], "read:user")
 	assertEqual(t, "OverwriteAllowed", fmt.Sprint(fake.request["OverwriteAllowed"]), "true")
+}
+
+func TestBuildCommandSecretSetStdin(t *testing.T) {
+	parent, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = parent
+	t.Cleanup(func() { os.Stdin = old; _ = parent.Close() })
+	if _, err := parent.WriteString("process input"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parent.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"streams", "missing"} {
+		t.Run(source, func(t *testing.T) {
+			cp := &fakeCP{}
+			deps := command.Deps{ControlPlane: cp}
+			if source == "streams" {
+				streams, in, _, _ := iostreams.Test()
+				in.WriteString("piped-value")
+				deps.IO = streams
+			}
+			cmd, err := cmdtree.BuildCommand(secretSetDef(), deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs([]string{"--credential-provider-id", "agc-s", "--user-id", "u1", "--scope", "read:user", "--from-stdin"})
+			err = cmd.ExecuteContext(t.Context())
+			if source == "missing" {
+				assertUsageError(t, err, "INVALID_SECRET")
+				assertEqual(t, "action", cp.action, "")
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertEqual(t, "action", cp.action, "SetManagedSecret")
+				assertEqual(t, "Secret", cp.request["Secret"], "piped-value")
+			}
+			if pos, err := parent.Seek(0, io.SeekCurrent); err != nil || pos != 0 {
+				t.Fatal("read process stdin")
+			}
+		})
+	}
+}
+
+type rejectingSecretPlane struct{}
+
+func (rejectingSecretPlane) Call(_ context.Context, _ string, params map[string]any) (apivalue.Object, error) {
+	return nil, output.NewAuthError("AUTH_FAILED", "rejected "+params["WorkloadIdentityToken"].(string), "")
+}
+
+func TestExecuteSecretGetRedaction(t *testing.T) {
+	before := output.RuntimeSecrets()
+	def := secretGetDef()
+	deps := invocation.NewDeps(def.Spec.ID, invocation.Options{
+		Override: func(d *command.Deps) { d.ControlPlane = rejectingSecretPlane{} },
+	})
+	for _, source := range []string{"context", "default"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := t.Context()
+			token := "workload-" + source
+			var scope redact.SecretScope
+			if source == "context" {
+				ctx = redact.WithScope(ctx, &scope)
+			}
+			_, err := invocation.Execute(ctx, def, deps, func() (command.Request, error) {
+				return command.Request{Flags: map[string]command.FlagValue{
+					"workload-identity-token": {String: token},
+					"scope":                   {String: "read:user"},
+				}}, nil
+			})
+			if source == "context" {
+				if redact.New(&scope).RedactString(token) != "[REDACTED]" {
+					t.Error("caller scope was ignored or closed")
+				}
+				scope.Close()
+			}
+			if err == nil || err.Error() != "rejected [REDACTED]" || deps.Classify(err).Failure.Message != "rejected [REDACTED]" {
+				t.Error("expected redacted error before and after classification")
+			}
+			if !slices.Equal(before, output.RuntimeSecrets()) {
+				t.Error("request token registered globally")
+			}
+		})
+	}
 }
 
 func TestSecretSetFromStdin(t *testing.T) {

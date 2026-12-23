@@ -152,6 +152,7 @@ func registryRuntimeDeps(commandID string) command.Deps {
 		IO:           streams,
 		UseDiskCache: true,
 		Override: func(deps *command.Deps) {
+			deps.UseProcessSecrets = true
 			deps.ClassifyError = ClassifyCLIError
 			deps.DiagnosticWriter = DiagnosticWriter
 			if streams == nil {

@@ -106,6 +106,7 @@ type Deps struct {
 	Config       *config.Config
 	IO           *iostreams.IOStreams
 	Stdin        io.Reader
+	defaultIO    *iostreams.IOStreams
 	Now          func() time.Time
 	NewSpinner   func() *progress.Spinner
 	Wait         *WaitOptions
@@ -128,6 +129,9 @@ type Deps struct {
 
 	ClassifyError    func(error) *output.CLIError
 	DiagnosticWriter func(io.Writer) io.Writer
+
+	// UseProcessSecrets lets the single-run CLI own registration and diagnostics.
+	UseProcessSecrets bool
 }
 
 // Classify applies the CLI's redaction policy when running under the root.
