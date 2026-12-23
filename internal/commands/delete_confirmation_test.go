@@ -101,7 +101,7 @@ func TestDeleteWithoutInput(t *testing.T) {
 			if err := cmd.ExecuteContext(t.Context()); err != nil || plane.deletes != 0 || !strings.Contains(stdout.String(), "Cancelled.") {
 				t.Fatalf("tree: deletes=%d stdout=%q err=%v", plane.deletes, stdout.String(), err)
 			}
-			result, err := invocation.Execute(t.Context(), def, deps, func() (command.Request, error) { return req, nil })
+			result, err := invocation.Execute(t.Context(), def, invocation.FromDeps(deps), func() (command.Request, error) { return req, nil })
 			if err != nil || plane.deletes != 0 || result == nil || !deleteCancelled(result.Data) {
 				t.Fatalf("execute: deletes=%d result=%+v err=%v", plane.deletes, result, err)
 			}
@@ -134,7 +134,7 @@ func TestExecuteDeleteWithMissingStreams(t *testing.T) {
 	ios.SetStdinTTY(true)
 	plane := &confirmationPlane{}
 	deps := command.Deps{IO: ios, InstanceDeletion: plane}
-	result, err := invocation.Execute(t.Context(), registeredDef(t, "instance.delete"), deps, func() (command.Request, error) {
+	result, err := invocation.Execute(t.Context(), registeredDef(t, "instance.delete"), invocation.FromDeps(deps), func() (command.Request, error) {
 		return command.Request{Args: []string{"test-id"}}, nil
 	})
 	if err != nil || result == nil || !deleteCancelled(result.Data) || plane.deletes != 0 {

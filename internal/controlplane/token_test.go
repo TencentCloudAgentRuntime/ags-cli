@@ -12,7 +12,76 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
+
+func TestSDKCallRegistersResponseCredentials(t *testing.T) {
+	const value = "fixture-response-credential"
+	before := output.RuntimeSecrets()
+	for _, tc := range []struct {
+		action, field string
+		request       map[string]any
+	}{
+		{"AcquireSandboxInstanceToken", "Token", map[string]any{"InstanceId": "ins-test"}},
+		{"AcquireDeploymentToken", "Token", map[string]any{"DeploymentId": "dpl-test"}},
+		{"CreateAPIKey", "APIKey", map[string]any{"Name": "unit"}},
+		{"CreateWorkloadAccessTokenForUserId", "WorkloadAccessToken", map[string]any{"WorkloadIdentityId": "wi-test", "UserId": "user"}},
+		{"GetManagedSecret", "Secret", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "Scope": "read"}},
+		{"AcquireOAuth2AccessToken", "AccessToken", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "OAuth2Flow": "AUTHORIZATION_CODE"}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			sdk := &SDK{
+				Config: &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+				RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
+					return fmt.Appendf(nil, `{"Response":{%q:%q,"Name":"public-name"}}`, tc.field, value), nil
+				},
+			}
+			var scope redact.SecretScope
+			defer scope.Close()
+			response, err := sdk.Call(redact.WithScope(t.Context(), &scope), tc.action, tc.request)
+			if err != nil || response.String(tc.field) != value {
+				t.Fatalf("unexpected response or error: %v", err)
+			}
+			if redact.New(&scope).RedactString(value+" public-name") != "[REDACTED] public-name" {
+				t.Error("response credential missing from request scope")
+			}
+			if _, err := sdk.Call(t.Context(), tc.action, tc.request); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(before, output.RuntimeSecrets()) {
+				t.Fatal("SDK call registered a credential globally")
+			}
+		})
+	}
+}
+
+func TestSDKBoundScopeWithFreshContext(t *testing.T) {
+	var scope redact.SecretScope
+	defer scope.Close()
+	sdk := &SDK{
+		Config:      &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RedactScope: &scope,
+		RawSender: func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
+			if redact.Scope(ctx) != &scope {
+				t.Error("transport missing bound scope")
+			}
+			if action == "AcquireSandboxInstanceToken" {
+				return []byte(`{"Response":{"Token":"private-token"}}`), nil
+			}
+			return []byte(`{"Response":{"Token":"unrelated-field"}}`), nil
+		},
+	}
+	if _, err := sdk.AcquireInstanceToken(context.Background(), "ins-test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sdk.Call(context.Background(), "DescribeSandboxInstanceList", nil); err != nil {
+		t.Fatal(err)
+	}
+	if redact.New(&scope).RedactString("private-token unrelated-field") != "[REDACTED] unrelated-field" {
+		t.Error("bound scope did not match credentials by action")
+	}
+}
 
 type recordingCache struct {
 	writes    int

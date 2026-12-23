@@ -118,13 +118,12 @@ func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
 }
 
 func runRegistryModule(cmd *cobra.Command, module command.Def, spec command.Spec, args []string) (*command.Result, error) {
-	deps := registryRuntimeDeps(spec.ID)
-	return invocation.Execute(cmd.Context(), module, deps, func() (command.Request, error) {
-		return cmdtree.BuildRequest(cmd, spec, args, deps)
+	return invocation.Execute(cmd.Context(), module, registryOptions(), func() (command.Request, error) {
+		return cmdtree.BuildRequest(cmd, spec, args)
 	})
 }
 
-func registryRuntimeDeps(commandID string) command.Deps {
+func registryOptions() invocation.Options {
 	format := effectiveOutput()
 	cfg := config.Snapshot()
 	streams := IO()
@@ -146,19 +145,15 @@ func registryRuntimeDeps(commandID string) command.Deps {
 		Token:                cfg.Auth.Token,
 		GenerateSkeleton:     generateSkeleton,
 	}
-	return invocation.NewDeps(commandID, invocation.Options{
-		Config:       cfg,
-		Globals:      globals,
-		IO:           streams,
-		UseDiskCache: true,
+	return invocation.Options{
+		Config:            cfg,
+		Globals:           globals,
+		IO:                streams,
+		UseDiskCache:      true,
+		UseProcessSecrets: true,
 		Override: func(deps *command.Deps) {
-			deps.UseProcessSecrets = true
 			deps.ClassifyError = ClassifyCLIError
 			deps.DiagnosticWriter = DiagnosticWriter
-			if streams == nil {
-				deps.IO = nil
-				deps.Stdin = nil
-			}
 		},
-	})
+	}
 }

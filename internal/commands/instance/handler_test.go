@@ -16,6 +16,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -222,5 +223,42 @@ func TestHandlerStdinIsolation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Functions implement a reader without supporting interface equality.
+type codeReaderFunc func([]byte) (int, error)
+
+func (f codeReaderFunc) Read(buf []byte) (int, error) { return f(buf) }
+
+func TestCodeInputUsesOnlyItsOwnTTY(t *testing.T) {
+	for _, source := range []string{"request", "deps", "non-comparable", "tty"} {
+		t.Run(source, func(t *testing.T) {
+			streams, _, _, _ := iostreams.Test()
+			streams.SetStdinTTY(true)
+			streams.In = io.LimitReader(strings.NewReader("terminal"), 8)
+			d := command.Deps{IO: streams}
+			req := command.Request{}
+			reader := io.LimitReader(strings.NewReader("print(1)"), 8)
+			switch source {
+			case "request":
+				req.Stdin = reader
+			case "deps":
+				d.Stdin = reader
+			case "non-comparable":
+				streams.In = codeReaderFunc(streams.In.Read)
+				req.Stdin = codeReaderFunc(reader.Read)
+			}
+			code, err := resolvePreflightCodeInput(req, d, codeOptions{})
+			if source == "tty" {
+				if err == nil || output.ClassifyError(err).Failure.Code != "MISSING_CODE" {
+					t.Fatalf("read terminal: %q, %v", code, err)
+				}
+				return
+			}
+			if err != nil || code != "print(1)" {
+				t.Fatalf("explicit code input: %q, %v", code, err)
+			}
+		})
 	}
 }

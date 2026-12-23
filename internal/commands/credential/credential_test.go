@@ -204,7 +204,7 @@ func TestBuildCommandSecretSetStdin(t *testing.T) {
 					cmd.SetArgs([]string{"--credential-provider-id", "agc-s", "--user-id", "u1", "--scope", "read:user", "--from-stdin"})
 					err = cmd.ExecuteContext(t.Context())
 				case "execute":
-					_, err = invocation.Execute(t.Context(), secretSetDef(), deps, func() (command.Request, error) { return req, nil })
+					_, err = invocation.Execute(t.Context(), secretSetDef(), invocation.FromDeps(deps), func() (command.Request, error) { return req, nil })
 				case "run":
 					got := invocation.Run(t.Context(), secretSetDef(), req, invocation.Options{IO: deps.IO, Override: func(d *command.Deps) {
 						d.ControlPlane, d.Stdin = cp, deps.Stdin
@@ -261,7 +261,7 @@ func TestSecretSetRedactsRejectedValue(t *testing.T) {
 			}
 			streams := func() *iostreams.IOStreams { return &iostreams.IOStreams{In: strings.NewReader(secret)} }
 			deps := command.Deps{IO: streams(), ControlPlane: rejectingSecretPlane{}}
-			_, err := invocation.Execute(t.Context(), secretSetDef(), deps, func() (command.Request, error) { return req, nil })
+			_, err := invocation.Execute(t.Context(), secretSetDef(), invocation.FromDeps(deps), func() (command.Request, error) { return req, nil })
 			if err == nil || err.Error() != "rejected [REDACTED]" || errors.Unwrap(err) != nil {
 				t.Error("expected a redacted Execute error without a raw cause")
 			}
@@ -287,6 +287,41 @@ func secretGetRequest() (command.Request, error) {
 		"workload-identity-token": {String: testWorkloadToken},
 		"scope":                   {String: "read:user"},
 	}}, nil
+}
+
+func TestReturnedCredentialRedactsRendererError(t *testing.T) {
+	const value = "returned-credential-fixture"
+	before := output.RuntimeSecrets()
+	for _, tc := range []struct {
+		def   command.Def
+		field string
+	}{
+		{secretGetDef(), "Secret"},
+		{oauth2AcquireDef(), "AccessToken"},
+	} {
+		t.Run(tc.def.Spec.ID, func(t *testing.T) {
+			cp := &fakeCP{resp: apivalue.Object{tc.field: value}}
+			req, _ := secretGetRequest()
+			if tc.field == "AccessToken" {
+				req.Flags["flow"] = command.FlagValue{String: "AUTHORIZATION_CODE"}
+			}
+			renderer := command.RendererFunc(func(_ context.Context, result *command.Result) error {
+				got := result.Data.(apivalue.Object).String(tc.field)
+				if got != value {
+					t.Fatal("credential missing from command data")
+				}
+				return output.NewAuthError("AUTH_FAILED", "rejected "+got, "")
+			})
+			deps := command.Deps{ControlPlane: cp}
+			_, err := invocation.ExecuteAndRender(t.Context(), tc.def, invocation.FromDeps(deps), func() (command.Request, error) { return req, nil }, renderer)
+			if err == nil || err.Error() != "rejected [REDACTED]" || errors.Unwrap(err) != nil {
+				t.Error("renderer diagnostic exposed the returned credential")
+			}
+		})
+	}
+	if !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Error("returned credential registered globally")
+	}
 }
 
 func TestExecuteSecretGetRedaction(t *testing.T) {
@@ -326,15 +361,14 @@ func TestExecuteSecretGetRedaction(t *testing.T) {
 			case "explicit":
 				opts.RedactScope = &scope
 			}
-			deps := invocation.NewDeps(def.Spec.ID, opts)
-			_, err := invocation.Execute(ctx, def, deps, secretGetRequest)
+			_, err := invocation.Execute(ctx, def, opts, secretGetRequest)
 			if tc.override && !classified {
 				t.Error("custom classifier was ignored")
 			}
 			if tc.source != "" && redact.New(&scope).RedactString(testWorkloadToken) != "[REDACTED]" {
 				t.Error("caller scope was ignored or closed")
 			}
-			if err == nil || err.Error() != "rejected [REDACTED]" || deps.Classify(err).Failure.Message != "rejected [REDACTED]" {
+			if err == nil || err.Error() != "rejected [REDACTED]" || output.ClassifyError(err).Failure.Message != "rejected [REDACTED]" {
 				t.Error("expected redacted error before and after classification")
 			}
 			if !slices.Equal(before, output.RuntimeSecrets()) {
@@ -347,13 +381,13 @@ func TestExecuteSecretGetRedaction(t *testing.T) {
 func TestConcurrentExecutePreservesSharedFailure(t *testing.T) {
 	def := secretGetDef()
 	shared := output.NewAuthError("AUTH_FAILED", "denied", "")
-	deps := invocation.NewDeps(def.Spec.ID, invocation.Options{
+	opts := invocation.Options{
 		Override: func(d *command.Deps) { d.ControlPlane = rejectingSecretPlane{err: shared} },
-	})
+	}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			_, err := invocation.Execute(t.Context(), def, deps, secretGetRequest)
+			_, err := invocation.Execute(t.Context(), def, opts, secretGetRequest)
 			if err == nil || err.Error() != "denied" {
 				t.Errorf("expected authorization failure, got %v", err)
 			}

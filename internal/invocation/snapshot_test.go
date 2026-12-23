@@ -14,9 +14,12 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/deploymenttoken"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
@@ -61,8 +64,10 @@ func TestConcurrentSnapshots(t *testing.T) {
 			defer scope.Close()
 			ctx := redact.WithScope(context.WithValue(t.Context(), expectedConfig{}, cfg), &scope)
 			opts := Options{Config: cfg, RedactScope: &scope}
-			deps := NewDeps("instance.exec", opts)
-			raw := NewDeps("api.call", opts)
+			deps, release := NewDeps(ctx, "instance.exec", opts)
+			defer release()
+			raw, releaseRaw := NewDeps(ctx, "api.call", opts)
+			defer releaseRaw()
 			for range 3 {
 				if _, err := deps.ControlPlane.Call(ctx, "DescribeSandboxInstanceList", nil); err != nil {
 					t.Error(err)
@@ -122,18 +127,22 @@ func TestNewDepsBindsSecretScope(t *testing.T) {
 			var caller redact.SecretScope
 			defer caller.Close()
 			ctx := t.Context()
-			opts := Options{Config: cfg, Override: func(d *command.Deps) { d.ClassifyError = output.ClassifyError }}
+			var captured command.DeploymentPlane
+			opts := Options{Config: cfg, Override: func(d *command.Deps) {
+				captured = d.Deployments
+				d.ClassifyError = output.ClassifyError
+			}}
 			switch source {
 			case "context":
 				ctx = redact.WithScope(ctx, &caller)
 			case "explicit":
 				opts.RedactScope = &caller
 			}
-			deps := NewDeps("instance.exec", opts)
+			deps, release := NewDeps(ctx, "instance.exec", opts)
 			if deps.RedactScope == nil || source == "explicit" && deps.RedactScope != &caller {
 				t.Fatal("missing direct service scope")
 			}
-			defer deps.RedactScope.Close()
+			defer release()
 			id := "ins-" + source
 			if _, err := deps.AcquireInstanceToken(ctx, id); err != nil {
 				t.Fatal(err)
@@ -152,7 +161,11 @@ func TestNewDepsBindsSecretScope(t *testing.T) {
 			if got, err := get(ctx); err != nil || got != "dynamic-"+id+"-refresh" {
 				t.Fatalf("missing refreshed deployment token: %v", err)
 			}
-			for _, suffix := range []string{"", "-cache", "-sandbox", "-deployment", "-refresh"} {
+			refresh := deploymenttoken.NewTokenSource(context.Background(), captured, id+"-captured", nil)
+			if got, err := refresh(ctx); err != nil || got != "dynamic-"+id+"-captured" {
+				t.Fatalf("missing credential from captured deployment service: %v", err)
+			}
+			for _, suffix := range []string{"", "-cache", "-sandbox", "-deployment", "-refresh", "-captured"} {
 				cause := output.NewAuthError("AUTH_FAILED", "rejected dynamic-"+id+suffix, "")
 				got := deps.Classify(fmt.Errorf("auth: %w", cause))
 				if got.Error() != "rejected [REDACTED]" || got.Cause != nil {
@@ -169,99 +182,60 @@ func TestNewDepsBindsSecretScope(t *testing.T) {
 	}
 }
 
-func TestExecuteRebindsOnlyItsOwnDirectServices(t *testing.T) {
-	var caller redact.SecretScope
-	defer caller.Close()
-	ctx := redact.WithScope(t.Context(), &caller)
-	opts := Options{Override: func(d *command.Deps) {
-		d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
-			redact.Register(ctx, id)
-			return id, nil
-		}
-	}}
-	other := NewDeps("other", opts)
-	defer other.RedactScope.Close()
-	deps := NewDeps("probe", opts)
-	defer deps.RedactScope.Close()
-	acquire := deps.AcquireInstanceToken
-	deps.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
-		if _, err := other.AcquireInstanceToken(ctx, "other-token"); err != nil {
-			return "", err
-		}
-		return acquire(ctx, id)
-	}
-	def := command.Def{Build: func(d command.Deps) (command.Runtime, error) {
-		return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
-			_, err := d.AcquireInstanceToken(context.Background(), "request-token")
-			return nil, err
-		})}, nil
-	}}
-	if _, err := Execute(ctx, def, deps, func() (command.Request, error) { return command.Request{}, nil }); err != nil {
-		t.Fatal(err)
-	}
-	input := "request-token other-token"
-	if redact.New(&caller).RedactString(input) != "[REDACTED] other-token" ||
-		other.Redactor().RedactString(input) != "request-token [REDACTED]" ||
-		deps.Redactor().RedactString(input) != input {
-		t.Error("token registration crossed service boundaries")
-	}
-}
-
-func TestTokenScopeAcrossCalls(t *testing.T) {
-	for _, source := range []string{"context", "replaced", "nested"} {
-		t.Run(source, func(t *testing.T) {
-			const token = "private-request-token"
-			var original, caller redact.SecretScope
-			defer original.Close()
-			defer caller.Close()
-			ctx := redact.WithScope(t.Context(), &caller)
-			opts := Options{Override: func(d *command.Deps) {
+func TestRequestScopeOwnership(t *testing.T) {
+	var inherited, explicit redact.SecretScope
+	defer inherited.Close()
+	defer explicit.Close()
+	ctx := redact.WithScope(t.Context(), &inherited)
+	for _, tc := range []struct {
+		name string
+		opts Options
+		want *redact.SecretScope
+	}{
+		{"context", Options{}, &inherited},
+		{"explicit", Options{RedactScope: &explicit}, &explicit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other, release := NewDeps(t.Context(), "other", Options{Override: func(d *command.Deps) {
 				d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
-					redact.Register(ctx, token)
-					return token, nil
+					redact.Register(ctx, id)
+					return id, nil
 				}
-			}}
-			if source == "replaced" {
-				opts.RedactScope = &original
-			}
-			deps := NewDeps("probe", opts)
-			defer deps.RedactScope.Close()
-			switch source {
-			case "context":
-				if _, err := deps.AcquireInstanceToken(ctx, "ins-test"); err != nil {
-					t.Fatal(err)
+			}})
+			defer release()
+			opts := tc.opts
+			opts.Override = func(d *command.Deps) {
+				if d.RedactScope != tc.want {
+					t.Fatal("scope not established before Override")
 				}
-			case "replaced":
-				deps.RedactScope = &caller
-			case "nested":
-				acquire := deps.AcquireInstanceToken
-				deps.OverlayCreate = func(ctx context.Context, _, _ string) (string, error) {
-					return acquire(ctx, "ins-test")
+				d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
+					if _, err := other.AcquireInstanceToken(ctx, "other-token"); err != nil {
+						return "", err
+					}
+					return id, nil
 				}
 			}
 			def := command.Def{Build: func(d command.Deps) (command.Runtime, error) {
 				return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
-					switch source {
-					case "nested":
-						if _, err := d.OverlayCreate(ctx, "", ""); err != nil {
-							return nil, err
-						}
-					case "replaced":
-						if _, err := d.AcquireInstanceToken(context.Background(), "ins-test"); err != nil {
-							return nil, err
-						}
+					if redact.Scope(ctx) != tc.want || d.RedactScope != tc.want {
+						t.Fatal("request and handler scopes differ")
 					}
-					return nil, output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+					_, err := d.AcquireInstanceToken(context.Background(), tc.name+"-token")
+					return nil, err
 				})}, nil
 			}}
-			_, err := Execute(ctx, def, deps, func() (command.Request, error) { return command.Request{}, nil })
-			if err == nil || err.Error() != "rejected [REDACTED]" || redact.New(&caller).RedactString(token) != "[REDACTED]" {
-				t.Error("request missed a token")
+			if _, err := Execute(ctx, def, opts, func() (command.Request, error) { return command.Request{}, nil }); err != nil {
+				t.Fatal(err)
 			}
-			if redact.New(&original).RedactString(token) != token || source == "nested" && deps.Redactor().RedactString(token) != token {
-				t.Error("token retained outside the request")
+			input := tc.name + "-token other-token"
+			if redact.New(tc.want).RedactString(input) != "[REDACTED] other-token" ||
+				other.Redactor().RedactString(input) != tc.name+"-token [REDACTED]" {
+				t.Error("request closed a borrowed scope or crossed service boundaries")
 			}
 		})
+	}
+	if redact.New(&inherited).RedactString("explicit-token") != "explicit-token" {
+		t.Error("explicit scope leaked into the context scope")
 	}
 }
 
@@ -277,11 +251,9 @@ func TestTokenServiceOverrides(t *testing.T) {
 	cfg := &config.Config{Region: "ap-shanghai", Domain: "example.com", Auth: config.AuthConfig{SecretID: "fake-id", SecretKey: "fake-key"}}
 	for _, mode := range []string{"captured", "borrowed", "cache"} {
 		t.Run(mode, func(t *testing.T) {
-			var scope redact.SecretScope
-			defer scope.Close()
-			other := NewDeps("other", Options{Config: cfg})
-			defer other.RedactScope.Close()
-			opts := Options{Config: cfg, RedactScope: &scope, Override: func(d *command.Deps) {
+			other, releaseOther := NewDeps(t.Context(), "other", Options{Config: cfg})
+			defer releaseOther()
+			opts := Options{Config: cfg, Override: func(d *command.Deps) {
 				switch mode {
 				case "captured":
 					d.OverlayCreate = func(_ context.Context, _, id string) (string, error) {
@@ -315,16 +287,12 @@ func TestTokenServiceOverrides(t *testing.T) {
 			if run.Envelope.Failure == nil || run.Envelope.Failure.Message != "rejected [REDACTED]" {
 				t.Fatal("Run missed service credential")
 			}
-			opts.RedactScope = &redact.SecretScope{}
-			defer opts.RedactScope.Close()
-			deps := NewDeps("probe", opts)
-			_, err := Execute(t.Context(), def, deps, func() (command.Request, error) { return command.Request{}, nil })
+			_, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
 			if err == nil || err.Error() != "rejected [REDACTED]" {
 				t.Fatal("Execute missed service credential")
 			}
-			opts.RedactScope = nil
-			direct := NewDeps("probe", opts)
-			defer direct.RedactScope.Close()
+			direct, release := NewDeps(t.Context(), "probe", opts)
+			defer release()
 			if got := direct.Classify(get(t.Context(), direct)); got.Error() != "rejected [REDACTED]" {
 				t.Fatal("direct call missed service credential")
 			}
@@ -363,13 +331,12 @@ func TestConcurrentDefaultOptionsRun(t *testing.T) {
 
 func TestConcurrentExecuteSecretScopes(t *testing.T) {
 	before := output.RuntimeSecrets()
-	deps := NewDeps("probe", Options{Override: func(d *command.Deps) {
+	opts := Options{Override: func(d *command.Deps) {
 		d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
 			redact.Register(ctx, id)
 			return id, nil
 		}
-	}})
-	defer deps.RedactScope.Close()
+	}}
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
@@ -393,20 +360,50 @@ func TestConcurrentExecuteSecretScopes(t *testing.T) {
 					return &command.Result{Failure: cause.Failure, Cause: cause}, nil
 				})}, nil
 			}}
-			result, err := Execute(t.Context(), def, deps, func() (command.Request, error) { return command.Request{}, nil })
+			result, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
 			if err != nil || result == nil || result.Failure.Message != "[REDACTED]" || result.Cause.Error() != "[REDACTED]" {
 				t.Error("unsanitized diagnostics")
 			}
 			if redact.New(scope).RedactString(token) != token {
 				t.Error("temporary scope still open")
 			}
-			if redact.New(deps.RedactScope).RedactString(token) != token {
-				t.Error("execution leaked a token into the reusable dependencies")
-			}
 		})
 	}
 	wg.Wait()
 	if !slices.Equal(before, output.RuntimeSecrets()) {
 		t.Error("service registered a token globally")
+	}
+}
+
+func TestOverrideStreamsReachServices(t *testing.T) {
+	old, _, _, oldErr := iostreams.Test()
+	current, input, _, newErr := iostreams.Test()
+	d, release := NewDeps(t.Context(), "instance.create", Options{
+		IO:       old,
+		Override: func(d *command.Deps) { d.IO = current },
+	})
+	defer release()
+	redact.Register(redact.WithScope(t.Context(), d.RedactScope), "sdk-credential")
+	d.ControlPlane.(*controlplane.SDK).Warnf("denied %s", "sdk-credential")
+	if d.Stdin != input || oldErr.Len() != 0 || newErr.String() != "denied [REDACTED]" {
+		t.Fatal("SDK warning or stdin ignored the final request streams")
+	}
+}
+
+type injectedPlane struct{}
+
+func (injectedPlane) Call(context.Context, string, map[string]any) (apivalue.Object, error) {
+	return apivalue.Object{"APIKey": "private-response", "Name": "public-name"}, nil
+}
+
+func TestInjectedControlPlaneCredential(t *testing.T) {
+	d, release := NewDeps(t.Context(), "apikey.create", FromDeps(command.Deps{ControlPlane: injectedPlane{}}))
+	defer release()
+	response, err := d.ControlPlane.Call(context.Background(), "CreateAPIKey", nil)
+	if err != nil || response.String("APIKey") != "private-response" {
+		t.Fatal("injected response changed")
+	}
+	if d.Redactor().RedactString("private-response public-name") != "[REDACTED] public-name" {
+		t.Fatal("injected response missed request redaction")
 	}
 }

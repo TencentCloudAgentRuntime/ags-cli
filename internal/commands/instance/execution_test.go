@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
 type failingExecution struct {
@@ -144,5 +147,70 @@ func TestInvocationExecutionFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Override can capture either the dependency pointer or an SDK method before
+// replacing Sandbox. Neither may lose the request when given a fresh context.
+func TestExecCapturedCredentials(t *testing.T) {
+	const token = "mock-captured-credential"
+	before := output.RuntimeSecrets()
+	cloudmock.Install(t, func(action string, _ map[string]any) (map[string]any, error) {
+		if action != "AcquireSandboxInstanceToken" {
+			t.Fatalf("unexpected action %q", action)
+		}
+		return map[string]any{"Token": token}, nil
+	})
+	cfg := &config.Config{Region: "ap-shanghai", Domain: "example.com", Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}}
+	for _, capture := range []string{"deps", "method"} {
+		for _, entry := range []string{"execute", "run"} {
+			t.Run(capture+"/"+entry, func(t *testing.T) {
+				streams, _, stdout, _ := iostreams.Test()
+				var scope *redact.SecretScope
+				calls := 0
+				opts := invocation.Options{Config: cfg, IO: streams, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}}
+				opts.Override = func(d *command.Deps) {
+					calls++
+					scope = d.RedactScope
+					acquire := d.AcquireInstanceToken
+					d.Sandbox = func(ctx context.Context, id string) (*sandbox.Clients, error) {
+						if scope == nil || redact.Scope(ctx) != scope {
+							t.Fatal("callback scope differs from its request")
+						}
+						get := acquire
+						if capture == "deps" {
+							get = d.AcquireInstanceToken
+						}
+						credential, err := get(context.Background(), id)
+						if err != nil || credential != token {
+							t.Fatalf("missing mock credential: %v", err)
+						}
+						return nil, output.NewAuthError("AUTH_FAILED", "denied "+credential, "")
+					}
+				}
+				req := command.Request{Args: []string{"ins-test", "false"}, DashPos: 1, Flags: map[string]command.FlagValue{"stream": {Bool: true}}}
+				const want = "denied [REDACTED]"
+				if entry == "execute" {
+					got, err := invocation.Execute(t.Context(), execDef(), opts, func() (command.Request, error) { return req, nil })
+					if err != nil || got == nil || got.Failure == nil || got.Cause == nil || got.Cause.Error() != want || got.Failure.Message != want {
+						t.Fatal("Execute did not redact both failure and cause")
+					}
+				} else {
+					got := invocation.Run(t.Context(), execDef(), req, opts)
+					if got.Envelope.Failure == nil || got.Envelope.Failure.Message != want {
+						t.Fatal("Run did not redact its envelope")
+					}
+				}
+				if !strings.Contains(stdout.String(), want) || strings.Contains(stdout.String(), token) {
+					t.Fatal("missing or unsafe NDJSON error")
+				}
+				if calls != 1 || scope == nil || redact.New(scope).RedactString(token) != token {
+					t.Fatal("expected exactly one request with a closed temporary scope")
+				}
+			})
+		}
+	}
+	if !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Fatal("captured SDK method registered a credential globally")
 	}
 }

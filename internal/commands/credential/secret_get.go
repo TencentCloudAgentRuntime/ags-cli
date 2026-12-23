@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -53,10 +54,12 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			"WorkloadIdentityToken": token,
 			"Scope":                 scope,
 		}
-		data, err := cp.Call(ctx, "GetManagedSecret", params)
+		const action = "GetManagedSecret"
+		data, err := cp.Call(ctx, action, params)
 		if err != nil {
 			return nil, err
 		}
+		controlplane.RegisterResponseCredential(ctx, action, data)
 		return &command.Result{Data: data, Text: func(w io.Writer) {
 			// Mask secret in text mode for security.
 			if secret, ok := data["Secret"].(string); ok && secret != "" {

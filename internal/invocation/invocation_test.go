@@ -153,9 +153,7 @@ func TestInvocationDiagnosticBoundaries(t *testing.T) {
 					}
 				}}
 				if entry == "execute" {
-					deps := NewDeps(def.Spec.ID, opts)
-					defer deps.RedactScope.Close()
-					result, err := Execute(ctx, def, deps, func() (command.Request, error) { return command.Request{}, nil })
+					result, err := Execute(ctx, def, opts, func() (command.Request, error) { return command.Request{}, nil })
 					if mode != "error" {
 						if err != nil || result == nil {
 							t.Fatalf("expected result, got %v", err)
@@ -196,13 +194,13 @@ func TestOnlyExecuteAndRenderUsesRuntimeRenderer(t *testing.T) {
 		}, nil
 	}}
 	request := func() (command.Request, error) { return command.Request{}, nil }
-	if _, err := Execute(t.Context(), def, command.Deps{}, request); err != nil {
+	if _, err := Execute(t.Context(), def, Options{}, request); err != nil {
 		t.Fatal(err)
 	}
 	if got := Run(t.Context(), def, command.Request{}, Options{}); got.ExitCode != 0 || calls != 0 {
 		t.Fatalf("unexpected result or rendering: exit=%d calls=%d", got.ExitCode, calls)
 	}
-	if _, err := ExecuteAndRender(t.Context(), def, command.Deps{}, request, nil); err != nil || calls != 1 {
+	if _, err := ExecuteAndRender(t.Context(), def, Options{}, request, nil); err != nil || calls != 1 {
 		t.Fatalf("runtime renderer without fallback: err=%v calls=%d", err, calls)
 	}
 }

@@ -3,9 +3,11 @@ package redact
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -16,16 +18,43 @@ var diagnosticURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+`)
 // Only the credential after an explicit scheme is replaced. Real Bearer/Basic
 // credentials are long; the length floor keeps prose such as "basic
 // authentication failed" intact.
-var diagnosticAuthToken = regexp.MustCompile(`(?i)\b((?:Bearer|Basic)\s+["']?)[A-Za-z0-9._~+/-]{16,}=*`)
-var diagnosticQuery = regexp.MustCompile(`([?&;])([^=&#;]+)=([^&#;]*)`)
+var diagnosticAuthToken = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+["']?([A-Za-z0-9._~+/-]{16,}=*)`)
+var diagnosticQuery = regexp.MustCompile(`[?&;]([^=&#;]+)=([^&#;]*)`)
 
 // Redaction replaces credential values only and never removes surrounding
 // text: lost failure context defeats the purpose of diagnostics. Text formats
 // are not parsed; credentials the CLI holds are replaced by exact value.
 func (r Redactor) RedactString(text string) string {
-	text = diagnosticURL.ReplaceAllStringFunc(text, redactURL)
-	text = diagnosticAuthToken.ReplaceAllString(text, "${1}[REDACTED]")
-	return maskSecrets(text, r.secrets())
+	// Match against the original text. Replacing a URL or authorization
+	// credential first can leave part of an overlapping known secret visible.
+	var spans [][2]int
+	for _, loc := range diagnosticURL.FindAllStringIndex(text, -1) {
+		spans = appendURLRanges(spans, text[loc[0]:loc[1]], loc[0])
+	}
+	urlStarts := make(map[int]bool, len(spans))
+	for _, span := range spans {
+		urlStarts[span[0]] = true
+	}
+	for _, loc := range diagnosticAuthToken.FindAllStringSubmatchIndex(text, -1) {
+		spans = append(spans, [2]int{loc[2], loc[3]})
+	}
+	spans = secretRanges(text, r.secrets(), spans...)
+	if len(spans) == 0 {
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for _, span := range spans {
+		out.WriteString(text[last:span[0]])
+		if urlStarts[span[0]] {
+			out.WriteString("REDACTED")
+		} else {
+			out.WriteString("[REDACTED]")
+		}
+		last = span[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 func secretForms(values []string) []string {
@@ -42,15 +71,9 @@ func secretForms(values []string) []string {
 	return secrets
 }
 
-func maskSecrets(text string, secrets []string) string {
-	return maskRanges(text, secretRanges(text, secrets))
-}
-
-// secretRanges returns the byte ranges covered by any occurrence of any secret,
-// in order. Overlapping occurrences (of one value or of different values) are
-// merged so every covered byte is replaced.
-func secretRanges(text string, secrets []string) [][2]int {
-	var found [][2]int
+// secretRanges merges exact credential matches with any diagnostic ranges.
+// Only overlapping matches share a marker.
+func secretRanges(text string, secrets []string, found ...[2]int) [][2]int {
 	for _, secret := range secrets {
 		for start := 0; ; start++ {
 			i := strings.Index(text[start:], secret)
@@ -73,21 +96,9 @@ func secretRanges(text string, secrets []string) [][2]int {
 	return merged
 }
 
-func maskRanges(text string, ranges [][2]int) string {
-	var out strings.Builder
-	last := 0
-	for _, r := range ranges {
-		out.WriteString(text[last:r[0]])
-		out.WriteString("[REDACTED]")
-		last = r[1]
-	}
-	out.WriteString(text[last:])
-	return out.String()
-}
-
-// Redact components in place instead of parsing/re-encoding the whole URL.
+// Match components in place instead of parsing/re-encoding the whole URL.
 // A malformed escape in an unrelated parameter must not hide the whole query.
-func redactURL(raw string) string {
+func appendURLRanges(spans [][2]int, raw string, offset int) [][2]int {
 	schemeEnd := strings.Index(raw, "://") + 3
 	authorityEnd := len(raw)
 	if i := strings.IndexAny(raw[schemeEnd:], "/?#"); i >= 0 {
@@ -96,27 +107,26 @@ func redactURL(raw string) string {
 	authority := raw[schemeEnd:authorityEnd]
 	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 		if colon := strings.IndexByte(authority[:at], ':'); colon >= 0 {
-			raw = raw[:schemeEnd] + authority[:colon+1] + "REDACTED" + authority[at:] + raw[authorityEnd:]
+			spans = append(spans, [2]int{offset + schemeEnd + colon + 1, offset + schemeEnd + at})
 		}
 	}
 	queryStart := strings.IndexByte(raw, '?')
 	fragment := strings.IndexByte(raw, '#')
 	if queryStart < 0 || (fragment >= 0 && fragment < queryStart) {
-		return raw
+		return spans
 	}
 	queryEnd := len(raw)
 	if fragment >= 0 {
 		queryEnd = fragment
 	}
-	query := diagnosticQuery.ReplaceAllStringFunc(raw[queryStart:queryEnd], func(part string) string {
-		key, _, _ := strings.Cut(part[1:], "=")
-		decoded, err := url.QueryUnescape(key)
+	query := raw[queryStart:queryEnd]
+	for _, loc := range diagnosticQuery.FindAllStringSubmatchIndex(query, -1) {
+		decoded, err := url.QueryUnescape(query[loc[2]:loc[3]])
 		if err == nil && sensitiveDiagnosticKey(decoded) {
-			return part[:strings.IndexByte(part, '=')+1] + "REDACTED"
+			spans = append(spans, [2]int{offset + queryStart + loc[4], offset + queryStart + loc[5]})
 		}
-		return part
-	})
-	return raw[:queryStart] + query + raw[queryEnd:]
+	}
+	return spans
 }
 
 // Only unambiguous credential/header fields are sensitive outside URL queries.
@@ -187,13 +197,29 @@ func (r Redactor) sanitizeDiagnosticValue(value any) any {
 	case string:
 		return r.RedactString(typed)
 	case map[string]any:
-		for key, item := range typed {
+		clean := make(map[string]any, len(typed))
+		// Reserve original names. Number colliding redacted keys in source
+		// key order so no diagnostic is overwritten or renamed at random.
+		for _, key := range slices.Sorted(maps.Keys(typed)) {
+			name := r.RedactString(key)
+			if name != key {
+				base := name
+				for n := 2; ; n++ {
+					_, reserved := typed[name]
+					_, used := clean[name]
+					if !reserved && !used {
+						break
+					}
+					name = base + " (" + strconv.Itoa(n) + ")"
+				}
+			}
 			if sensitiveDetailKey(key) {
-				typed[key] = "[REDACTED]"
+				clean[name] = "[REDACTED]"
 			} else {
-				typed[key] = r.sanitizeDiagnosticValue(item)
+				clean[name] = r.sanitizeDiagnosticValue(typed[key])
 			}
 		}
+		return clean
 	case []any:
 		for i, item := range typed {
 			typed[i] = r.sanitizeDiagnosticValue(item)

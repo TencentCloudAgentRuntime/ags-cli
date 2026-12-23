@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -146,8 +147,8 @@ func TestRegistryRuntimeDepsSpinner(t *testing.T) {
 		SetIOStreams(nil)
 
 		deps := registryRuntimeDeps("instance.create")
-		if deps.IO != nil {
-			t.Fatal("deps.IO should follow the nil global stream")
+		if deps.IO.In != nil || deps.IO.ErrOut != io.Discard {
+			t.Fatal("missing CLI streams must remain isolated")
 		}
 		// Stop without Start proves the spinner has no writer and cannot panic.
 		deps.Spinner().Cleanup()

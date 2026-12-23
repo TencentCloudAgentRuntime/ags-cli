@@ -393,7 +393,8 @@ func ConfigFileLoaded() bool { return configFileUsed != "" }
 // ConfigFileFound reports whether Init found a config file.
 func ConfigFileFound() bool { return configFileSeen }
 
-// Get returns the process-wide configuration, initializing defaults if needed.
+// Get returns the current process configuration. Treat it as read-only.
+// Setters publish a new value so existing readers can keep using this one.
 func Get() *Config {
 	cfgMu.RLock()
 	c := cfg
@@ -403,10 +404,29 @@ func Get() *Config {
 	}
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
-	if cfg == nil {
-		cfg = &Config{Output: "text", Region: defaultRegion, Domain: defaultDomain}
-	}
+	cfg = currentOrDefaultLocked()
 	return cfg
+}
+
+// currentOrDefaultLocked requires a read or write lock on cfgMu.
+func currentOrDefaultLocked() *Config {
+	if cfg != nil {
+		return cfg
+	}
+	c := &Config{}
+	applyDefaults(c)
+	return c
+}
+
+// Publish the override and its source together. Copy the stored configuration
+// before resolving environment overrides, which belong only to snapshots.
+func setFlag(key string, update func(*Config)) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	next := *currentOrDefaultLocked()
+	update(&next)
+	cfg = &next
+	setSourceLocked(key, "flag")
 }
 
 // GetBackend returns the active backend name.
@@ -419,13 +439,13 @@ func SetBackend(_ string) {}
 func GetOutput() string { return Get().Output }
 
 // SetOutput sets the configured output format.
-func SetOutput(o string) { Get().Output = o; setSource("output", "flag") }
+func SetOutput(o string) { setFlag("output", func(c *Config) { c.Output = o }) }
 
 // GetRegion returns the configured TencentCloud region.
 func GetRegion() string { return Get().Region }
 
 // SetRegion sets the configured TencentCloud region.
-func SetRegion(r string) { Get().Region = r; setSource("region", "flag") }
+func SetRegion(r string) { setFlag("region", func(c *Config) { c.Region = r }) }
 
 // GetDomain returns the configured data-plane domain.
 func GetDomain() string { return Get().Domain }
@@ -438,8 +458,7 @@ func GetCloudEndpointRaw() string { return Get().CloudEndpoint }
 
 // SetCloudEndpoint sets the control-plane endpoint override.
 func SetCloudEndpoint(endpoint string) {
-	Get().CloudEndpoint = endpoint
-	setSource("cloud_endpoint", "flag")
+	setFlag("cloud_endpoint", func(c *Config) { c.CloudEndpoint = endpoint })
 }
 
 // GetAPIKey returns the legacy API key value, which is no longer configured.
@@ -452,44 +471,32 @@ func SetAPIKey(_ string) {}
 func GetSecretID() string { return Get().Auth.SecretID }
 
 // SetSecretID sets the TencentCloud secret ID.
-func SetSecretID(id string) { Get().Auth.SecretID = id; setSource("secret_id", "flag") }
+func SetSecretID(id string) { setFlag("secret_id", func(c *Config) { c.Auth.SecretID = id }) }
 
 // GetSecretKey returns the TencentCloud secret key.
 func GetSecretKey() string { return Get().Auth.SecretKey }
 
 // SetSecretKey sets the TencentCloud secret key.
-func SetSecretKey(k string) { Get().Auth.SecretKey = k; setSource("secret_key", "flag") }
+func SetSecretKey(k string) { setFlag("secret_key", func(c *Config) { c.Auth.SecretKey = k }) }
 
 // GetToken returns the optional TencentCloud STS session token.
-func GetToken() string {
-	if GetSource("token") == "flag" {
-		return Get().Auth.Token
-	}
-	if token := os.Getenv("TENCENTCLOUD_TOKEN"); token != "" {
-		return token
-	}
-	return Get().Auth.Token
-}
+func GetToken() string { return Snapshot().Auth.Token }
 
 // SetToken sets the optional TencentCloud STS session token.
-func SetToken(token string) { Get().Auth.Token = token; setSource("token", "flag") }
+func SetToken(token string) { setFlag("token", func(c *Config) { c.Auth.Token = token }) }
 
 // GetSandboxUser returns the default sandbox user.
 func GetSandboxUser() string { return Get().Sandbox.DefaultUser }
 
 // SetSandboxUser sets the default sandbox user.
 func SetSandboxUser(u string) {
-	Get().Sandbox.DefaultUser = u
-	setSource("default_user", "flag")
+	setFlag("default_user", func(c *Config) { c.Sandbox.DefaultUser = u })
 }
 
 // GetSource returns where a config key's current value came from.
 func GetSource(key string) string {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
-	if sources == nil {
-		return ""
-	}
 	return sources[key]
 }
 
@@ -499,6 +506,10 @@ func GetSource(key string) string {
 func SetSource(key, source string) {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
+	setSourceLocked(key, source)
+}
+
+func setSourceLocked(key, source string) {
 	if source == "" {
 		delete(sources, key)
 		return
@@ -511,18 +522,7 @@ func SetSource(key, source string) {
 
 // SetDomain sets the data-plane domain.
 func SetDomain(domain string) {
-	c := Get()
-	c.Domain = domain
-	setSource("domain", "flag")
-}
-
-func setSource(key, source string) {
-	cfgMu.Lock()
-	defer cfgMu.Unlock()
-	if sources == nil {
-		sources = map[string]string{}
-	}
-	sources[key] = source
+	setFlag("domain", func(c *Config) { c.Domain = domain })
 }
 
 // Validate checks that the current process configuration is usable.
@@ -532,13 +532,8 @@ func Validate() error { return Get().Validate() }
 // flag, so it does not clear a token supplied by the environment or config.
 func Snapshot() *Config {
 	cfgMu.RLock()
-	var c Config
-	if cfg == nil {
-		c = Config{Output: "text", Region: defaultRegion, Domain: defaultDomain}
-	} else {
-		c = *cfg
-	}
-	tokenFromFlag := sources != nil && sources["token"] == "flag"
+	c := *currentOrDefaultLocked()
+	tokenFromFlag := sources["token"] == "flag"
 	cfgMu.RUnlock()
 	if !tokenFromFlag {
 		if token := os.Getenv("TENCENTCLOUD_TOKEN"); token != "" {

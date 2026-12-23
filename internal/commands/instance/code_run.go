@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
@@ -294,10 +295,10 @@ func stdinHasData(stdin io.Reader, deps command.Deps) bool {
 		}
 		return (stat.Mode() & os.ModeCharDevice) == 0
 	}
-	if deps.IO != nil {
-		return !deps.IO.IsStdinTTY()
-	}
-	return true
+	// TTY metadata describes only the original stream. A caller can supply a
+	// different reader, including a value that cannot be compared with ==.
+	return deps.IO == nil || !deps.IO.IsStdinTTY() ||
+		!reflect.ValueOf(stdin).Comparable() || stdin != deps.IO.In
 }
 
 func resolveCodeInput(stdin io.Reader, codeFlag string, files []string) (string, error) {

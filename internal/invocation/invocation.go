@@ -1,4 +1,10 @@
-// Package invocation runs registry commands without a terminal or flag parser.
+// Package invocation runs registry commands with per-request dependencies.
+//
+// Only handlers using the supplied streams, configuration and cancellation
+// are isolated from the host process. Interactive login owns the terminal,
+// mobile connect starts a daemon with an inherited environment, and commands
+// that install signal handlers affect the whole process. Embedders must opt
+// into those commands explicitly or run them in a separate process.
 package invocation
 
 import (
@@ -18,6 +24,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
+// Options can be reused across requests. Mutable inputs such as streams and
+// custom services must be safe for the caller's chosen concurrency model.
 type Options struct {
 	Config  *config.Config
 	Globals command.Globals
@@ -26,72 +34,102 @@ type Options struct {
 	RedactScope  *redact.SecretScope
 	UseDiskCache bool
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
-	// Override replaces selected services after the defaults have been wired.
+	// UseProcessSecrets is reserved for the single-run CLI.
+	UseProcessSecrets bool
+	// Override runs once, with the request's scope and default services.
 	Override func(*command.Deps)
+	services *command.Deps
 }
 
-// NewDeps binds every service to the same copy of the resolved configuration.
-// Missing streams are isolated from the process, including its standard input.
-// For direct service calls, close deps.RedactScope when done. Execute creates
-// a fresh scope per call unless one was supplied via Options or context.
-func NewDeps(id string, opts Options) command.Deps {
-	deps := newDeps(id, opts)
-	if opts.Override != nil {
-		opts.Override(&deps)
+// FromDeps adapts an injected set of services (e.g. a standalone command
+// tree). Missing services stay absent to avoid accidental live requests.
+func FromDeps(d command.Deps) Options {
+	return Options{
+		Config: d.Config, Globals: d.Globals, IO: d.IO, WatchSignals: d.WatchSignals,
+		RedactScope: d.RedactScope, UseProcessSecrets: d.UseProcessSecrets, services: &d,
 	}
-	// Overrides may retain a reference to deps for later service calls.
-	deps = deps.WithDirectScope()
-	return deps
 }
 
-func newDeps(id string, opts Options) command.Deps {
+// NewDeps binds services for one request. Direct callers must call release
+// after processing diagnostics. Reuse Options, never the resulting services.
+func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()) {
+	scope := opts.RedactScope
+	release := func() {}
+	if scope == nil && !opts.UseProcessSecrets {
+		scope = redact.Scope(ctx)
+		if scope == nil {
+			scope = &redact.SecretScope{}
+			release = scope.Close
+		}
+	}
+
 	cfg := *config.Resolve(opts.Config)
-	streams := opts.IO.Isolated()
-	globals := opts.Globals
-	deps := command.Deps{
-		Config:       &cfg,
-		RedactScope:  opts.RedactScope,
-		Globals:      globals,
-		IO:           streams,
-		Stdin:        streams.In,
-		WatchSignals: opts.WatchSignals,
-		NewSpinner: func() *progress.Spinner {
-			return progress.NewForCLI(streams.ErrOut, globals.IsJSON || globals.IsNDJSON, globals.NonInteractive, streams.IsStderrTTY(), globals.NoColor)
+	var d command.Deps
+	if opts.services != nil {
+		d = *opts.services
+	}
+	d.Config, d.Globals, d.IO = &cfg, opts.Globals, opts.IO.Isolated()
+	d.WatchSignals, d.RedactScope, d.UseProcessSecrets = opts.WatchSignals, scope, opts.UseProcessSecrets
+	var sdk *controlplane.SDK
+	if opts.services == nil {
+		sdk = wireServices(id, &d, opts.UseDiskCache)
+	}
+	if opts.Override != nil {
+		opts.Override(&d)
+		// Ownership is fixed before any services can be captured.
+		d.RedactScope, d.UseProcessSecrets = scope, opts.UseProcessSecrets
+	}
+	d = d.WithDefaults()
+	if scope != nil && (opts.Override != nil || opts.services != nil) {
+		bindOverrides(&d, sdk)
+	}
+	return d, release
+}
+
+func wireServices(id string, d *command.Deps, useDiskCache bool) *controlplane.SDK {
+	d.NewSpinner = func() *progress.Spinner {
+		g := d.Globals
+		return progress.NewForCLI(d.IO.ErrOut, g.IsJSON || g.IsNDJSON, g.NonInteractive, d.IO.IsStderrTTY(), g.NoColor)
+	}
+	sdk := &controlplane.SDK{
+		Config: d.Config, RedactScope: d.RedactScope, UseDiskCache: useDiskCache,
+		Warnf: func(format string, args ...any) {
+			d.Stderr("%s", d.Redactor().RedactString(fmt.Sprintf(format, args...)))
 		},
 	}
-	sdk := &controlplane.SDK{Config: &cfg, UseDiskCache: opts.UseDiskCache, Warnf: deps.Stderr}
 	connector := sandbox.Connector{SDK: sdk}
-	deps.Sandbox = connector.Connect
-	deps.AcquireInstanceToken = connector.AcquireInstanceToken
-	deps.GetCachedTokenOrAcquire = connector.GetCachedTokenOrAcquire
+	d.Sandbox = connector.Connect
+	d.AcquireInstanceToken = connector.AcquireInstanceToken
+	d.GetCachedTokenOrAcquire = connector.GetCachedTokenOrAcquire
 	cloud := overlay.Cloud{SDK: sdk}
-	deps.OverlayCreate, deps.OverlayDelete = cloud.Create, cloud.Delete
+	d.OverlayCreate, d.OverlayDelete = cloud.Create, cloud.Delete
 	if id == "api.call" {
-		deps.RawAPI = controlplane.RawAPIClient{Config: &cfg}
+		d.RawAPI = controlplane.RawAPIClient{Config: d.Config}
 	} else {
-		deps.ControlPlane = sdk
-		deps.Instances, deps.Tools = sdk, sdk
-		deps.InstanceDeletion, deps.ToolDeletion, deps.NotFound = sdk, sdk, sdk
-		deps.Deployments, deps.DeploymentWait = sdk, sdk
+		d.ControlPlane = sdk
+		d.Instances, d.Tools = sdk, sdk
+		d.InstanceDeletion, d.ToolDeletion, d.NotFound = sdk, sdk, sdk
+		d.Deployments, d.DeploymentWait = sdk, sdk
 	}
-	return deps
+	return sdk
 }
 
 // Execute returns sanitized diagnostics. The single-run CLI explicitly opts
 // into process secrets and retains raw causes for its own renderer.
-func Execute(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error)) (*command.Result, error) {
-	return execute(ctx, def, deps, request, false, nil)
+func Execute(ctx context.Context, def command.Def, opts Options, request func() (command.Request, error)) (*command.Result, error) {
+	return execute(ctx, def, opts, request, false, nil)
 }
 
 // ExecuteAndRender lets the standalone command tree use the same lifecycle.
 // A runtime renderer takes precedence over the fallback for non-streamed results.
-func ExecuteAndRender(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error), fallback command.Renderer) (*command.Result, error) {
-	return execute(ctx, def, deps, request, true, fallback)
+func ExecuteAndRender(ctx context.Context, def command.Def, opts Options, request func() (command.Request, error), fallback command.Renderer) (*command.Result, error) {
+	return execute(ctx, def, opts, request, true, fallback)
 }
 
-func execute(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error), render bool, fallback command.Renderer) (*command.Result, error) {
-	ctx, deps, closeScope := deps.ForRequest(ctx, nil)
-	defer closeScope()
+func execute(ctx context.Context, def command.Def, opts Options, request func() (command.Request, error), render bool, fallback command.Renderer) (*command.Result, error) {
+	deps, release := NewDeps(ctx, def.Spec.ID, opts)
+	defer release()
+	ctx = redact.WithScope(ctx, deps.RedactScope)
 	raw, renderer, err := runHandler(ctx, def, deps, request)
 	result := raw
 	if raw != nil && deps.RedactScope != nil {
@@ -161,8 +199,9 @@ type Outcome struct {
 // Run executes a normalized request. No output formatting or process exit is performed.
 func Run(ctx context.Context, def command.Def, req command.Request, opts Options) Outcome {
 	start := time.Now()
-	ctx, deps, closeScope := newDeps(def.Spec.ID, opts).ForRequest(ctx, opts.Override)
-	defer closeScope()
+	deps, release := NewDeps(ctx, def.Spec.ID, opts)
+	defer release()
+	ctx = redact.WithScope(ctx, deps.RedactScope)
 	req.CommandID = def.Spec.ID
 	raw, _, err := runHandler(ctx, def, deps, func() (command.Request, error) { return req, nil })
 	duration := time.Since(start).Milliseconds()

@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
@@ -383,18 +384,24 @@ func TestDebugReturnsCleanupWarnings(t *testing.T) {
 	cp := &fakeDebugControlPlane{
 		sourceTool:        sourceTool(),
 		instance:          apivalue.Object{"InstanceId": "ins-debug", "Status": failed},
-		deleteInstanceErr: errors.New("delete instance boom"),
-		deleteToolErr:     errors.New("delete tool boom"),
+		deleteInstanceErr: errors.New("delete instance boom fixed-key"),
+		deleteToolErr:     errors.New("delete tool boom runtime-key"),
 	}
-	runtime, err := debugDef().Build(command.Deps{ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp, IO: ios})
+	var scope redact.SecretScope
+	defer scope.Close()
+	ctx := redact.WithScope(t.Context(), &scope)
+	redact.Register(ctx, "runtime-key")
+	deps := debugDeps(cp)
+	deps.IO, deps.RedactScope, deps.Globals.SecretKey = ios, &scope, "fixed-key"
+	runtime, err := debugDef().Build(deps)
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
-	_, err = runtime.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{"tool-id": {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true}}})
+	_, err = runtime.Handler.Run(ctx, command.Request{Flags: map[string]command.FlagValue{"tool-id": {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true}}})
 	assertDebugWaitError(t, err, "WAIT_FAILED", failed)
 	warnings := stderr.String()
-	if !strings.Contains(warnings, "Warning: failed to cleanup debug instance ins-debug: delete instance boom") ||
-		!strings.Contains(warnings, "Warning: failed to cleanup debug tool sdt-debug: delete tool boom") {
+	if !strings.Contains(warnings, "Warning: failed to cleanup debug instance ins-debug: delete instance boom [REDACTED]") ||
+		!strings.Contains(warnings, "Warning: failed to cleanup debug tool sdt-debug: delete tool boom [REDACTED]") {
 		t.Fatalf("stderr = %q", warnings)
 	}
 }

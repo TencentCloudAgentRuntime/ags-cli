@@ -34,6 +34,7 @@ func (c Connector) token(ctx context.Context, id string, requireCache bool) (str
 	if sdk == nil {
 		sdk = &controlplane.SDK{}
 	}
+	ctx = sdk.TokenContext(ctx)
 	var cache instanceTokenCache
 	if sdk.Config == nil || sdk.UseDiskCache {
 		var err error

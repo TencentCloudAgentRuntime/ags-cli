@@ -25,6 +25,9 @@ import (
 // SDK executes contract-validated control-plane operations.
 type SDK struct {
 	Config *config.Config
+	// RedactScope keeps credentials local to this invocation even when a
+	// service callback starts with a fresh context.
+	RedactScope *redact.SecretScope
 	// The legacy disk cache is keyed only by instance ID. Isolated snapshots
 	// must opt in explicitly to share it with the CLI.
 	UseDiskCache bool
@@ -41,12 +44,25 @@ type instanceTokenCache interface {
 	Delete(instanceID string) error
 }
 
+// TokenContext keeps token caches and refreshes in the same scope as Call,
+// even when the caller uses a separate lifecycle context.
+func (s *SDK) TokenContext(ctx context.Context) context.Context {
+	return redact.WithScope(ctx, s.RedactScope)
+}
+
 // Call eagerly acquires a token for persistent instances, including clones,
 // snapshot restores and debug instances. Cache failures never retry creation.
 func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
+	ctx = s.TokenContext(ctx)
 	response, err := s.invoke(ctx, action, request)
-	if err != nil || action != "StartSandboxInstance" {
+	if err != nil {
 		return response, err
+	}
+	if redact.Scope(ctx) != nil {
+		RegisterResponseCredential(ctx, action, response)
+	}
+	if action != "StartSandboxInstance" {
+		return response, nil
 	}
 	instance := response.Object("Instance")
 	id := instance.String("InstanceId")
@@ -59,6 +75,27 @@ func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (
 		}
 	}
 	return response, nil
+}
+
+// RegisterResponseCredential records known credentials for diagnostics without
+// changing command data. RawAPIClient bypasses mapped response handling.
+func RegisterResponseCredential(ctx context.Context, action string, response apivalue.Object) {
+	var field string
+	switch action {
+	case "AcquireSandboxInstanceToken", "AcquireDeploymentToken":
+		field = "Token"
+	case "CreateAPIKey":
+		field = "APIKey"
+	case "CreateWorkloadAccessTokenForUserId":
+		field = "WorkloadAccessToken"
+	case "GetManagedSecret":
+		field = "Secret"
+	case "AcquireOAuth2AccessToken":
+		field = "AccessToken"
+	default:
+		return
+	}
+	redact.Register(ctx, response.String(field))
 }
 
 // StartTemporaryInstance defers token acquisition to the overlay's connection
@@ -185,11 +222,7 @@ func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.
 
 // GetDeploymentToken retains the SDK-independent complete response in memory.
 func (s *SDK) GetDeploymentToken(ctx context.Context, deploymentID string) (apivalue.Object, error) {
-	result, err := s.Call(ctx, "AcquireDeploymentToken", map[string]any{"DeploymentId": deploymentID})
-	if err == nil && redact.Scope(ctx) != nil {
-		redact.Register(ctx, result.String("Token"))
-	}
-	return result, err
+	return s.Call(ctx, "AcquireDeploymentToken", map[string]any{"DeploymentId": deploymentID})
 }
 
 // IsDeploymentNotFound reports only the exact structured API terminal used by
@@ -249,9 +282,6 @@ func (s *SDK) AcquireInstanceToken(ctx context.Context, id string) (string, erro
 			Message: "AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
 			Hint:    "Check the instance authentication mode and control-plane endpoint.",
 		})
-	}
-	if redact.Scope(ctx) != nil {
-		redact.Register(ctx, accessToken)
 	}
 	return accessToken, nil
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
@@ -77,10 +78,12 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			params["SessionUri"] = uri.String
 		}
 
-		data, err := cp.Call(ctx, "AcquireOAuth2AccessToken", params)
+		const action = "AcquireOAuth2AccessToken"
+		data, err := cp.Call(ctx, action, params)
 		if err != nil {
 			return nil, err
 		}
+		controlplane.RegisterResponseCredential(ctx, action, data)
 		return &command.Result{Data: data, Text: func(w io.Writer) {
 			status, _ := data["SessionStatus"].(string)
 			if status != "" {

@@ -101,8 +101,6 @@ type WaitOptions struct {
 // PTY and proxy constructors stay with the modules that use them.
 type Deps struct {
 	RedactScope *redact.SecretScope
-	// Present only on reusable dependencies returned by invocation.NewDeps.
-	direct *directServices
 
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
 	Globals      Globals

@@ -266,8 +266,8 @@ func buildLeaf(module command.Def, base command.Deps) (*cobra.Command, error) {
 			deps.IO = &iostreams.IOStreams{Out: cmd.OutOrStdout(), ErrOut: cmd.ErrOrStderr()}
 		}
 		deps = deps.WithDefaults()
-		result, err := invocation.ExecuteAndRender(cmd.Context(), module, deps, func() (command.Request, error) {
-			return BuildRequest(cmd, spec, args, deps)
+		result, err := invocation.ExecuteAndRender(cmd.Context(), module, invocation.FromDeps(deps), func() (command.Request, error) {
+			return BuildRequest(cmd, spec, args)
 		}, command.RendererFunc(func(_ context.Context, result *command.Result) error {
 			return defaultRender(deps, result)
 		}))
@@ -699,7 +699,7 @@ func flagDefaultForHelp(f *pflag.Flag) (suffix, zero string, ok bool) {
 // BuildRequest converts Cobra args and flags into the normalized command
 // request consumed by command handlers. It records canonical flag values under
 // their declared names while also tracking changed aliases for conflict checks.
-func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps command.Deps) (command.Request, error) {
+func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command.Request, error) {
 	req := command.Request{
 		CommandID:    spec.ID,
 		Path:         append([]string(nil), spec.Path...),
@@ -709,7 +709,6 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps com
 		ChangedFlags: map[string]bool{},
 		RawArgs:      cmd.Flags().Args(),
 		DashPos:      cmd.ArgsLenAtDash(),
-		Stdin:        deps.Stdin,
 	}
 	positional := args
 	if hasAfterDashArg(spec) {

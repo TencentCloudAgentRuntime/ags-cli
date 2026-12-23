@@ -277,7 +277,7 @@ func TestBuildRequestCapturesDashPosition(t *testing.T) {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
-			req, err = BuildRequest(cmd, spec, args, command.Deps{})
+			req, err = BuildRequest(cmd, spec, args)
 			return err
 		},
 	}
@@ -367,7 +367,7 @@ func TestArgsValidatorIgnoresAfterDashArgs(t *testing.T) {
 			SilenceUsage:  true,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				var err error
-				req, err = BuildRequest(cmd, execSpec, args, command.Deps{})
+				req, err = BuildRequest(cmd, execSpec, args)
 				return err
 			},
 		}
