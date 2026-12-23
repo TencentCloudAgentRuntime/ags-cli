@@ -424,7 +424,7 @@ var errorDefinitions = map[string]errorDefinition{
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "One or more pagination flags are invalid, or --all needs more pages than allowed by Failure.Details.MaxPages.",
 		Fix: []string{
-			"Use a non-negative --offset and a --limit within the range shown in the command help.",
+			"Use non-negative values for --offset and --limit.",
 			"For agr pre-cache-image-task list, use --offset and --limit (1 to 100) separately from --max-results and --next-token. Even --offset 0 selects standard pagination.",
 			"If --all exceeds Failure.Details.MaxPages, narrow the query with filters or paginate manually with --offset and --limit.",
 		},

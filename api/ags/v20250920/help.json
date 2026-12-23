@@ -1103,10 +1103,10 @@
                     }
                 },
                 "ImageRegistryConfig": {
-                    "description": "Registry configuration for credentials and private VPC access.",
+                    "description": "Use for registries that require a credential resource (CredentialId) or private VPC access (NetworkConfig), such as custom private registries.",
                     "inputs": {
                         "image-registry-config": {
-                            "usage": "ImageRegistryConfig JSON object, @file, or - for stdin",
+                            "usage": "ImageRegistryConfig JSON object, @file, or - for stdin. Use when a registry requires a credential resource (CredentialId) or private VPC access (NetworkConfig).",
                             "format": "{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}",
                             "fields": [
                                 "CredentialId: Optional registry credential resource ID, for example agc-9t1j2ty8.",
@@ -1123,7 +1123,7 @@
                     }
                 }
             },
-            "long": "Create an image or image volume pre-cache task. The service defaults to image. Use --pre-cache-type image_volume for an image volume.\n\nUse the returned PreCacheImageId with get --pre-cache-image-id <id>. Ordinary image IDs start with pcimg- and image volume IDs with pcvol-. Pass --pre-cache-type image_volume to get or list image volumes. You can also query by ImageDigest, Image and ImageRegistryType. Use list to find resources of either type.",
+            "long": "Create an image or image volume pre-cache task. The service defaults to image. Use --pre-cache-type image_volume for an image volume.\n\nUse --image-registry-config if the registry requires a credential resource (CredentialId) or private VPC access (NetworkConfig). The custom private registry example omits --pre-cache-type to cache an ordinary image.\n\nUse the returned PreCacheImageId with get --pre-cache-image-id <id>. Ordinary image IDs start with pcimg- and image volume IDs with pcvol-. Pass --pre-cache-type image_volume to get or list image volumes. You can also query by ImageDigest, Image and ImageRegistryType. Use list to find resources of either type.",
             "examples": [
                 "Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
                 "Example - Clean up the cached image after 30 minutes idle:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",

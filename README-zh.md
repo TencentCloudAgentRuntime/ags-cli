@@ -772,9 +772,10 @@ agr completion bash|zsh|fish|powershell
 两种资源都支持 `--idle-ttl`。创建时省略该参数，新资源继承账号清理策略，
 复用已有资源则保留原 TTL，包括 `0`（永不自动清理）。显式传入 `--idle-ttl inherit` 可恢复继承。
 
-访问私有仓库时，可通过 `--image-registry-config` 传入内联 JSON、`@file` 或 `-`（标准输入）。
-可选的 `CredentialId` 用于引用仓库凭证。若仓库只能通过用户 VPC 访问，请提供
-`NetworkConfig`，其中 `VpcId`、`SubnetId` 和 `SecurityGroupId` 三项必须同时填写。
+若访问仓库需要凭证资源（`CredentialId`）或私有网络（`NetworkConfig`），可通过
+`--image-registry-config` 传入内联 JSON、`@file` 或 `-`（标准输入）。
+通过 VPC 访问时，`NetworkConfig` 中的 `VpcId`、`SubnetId` 和 `SecurityGroupId` 必须同时填写。
+下方的 `custom` 私有仓库示例省略了 `--pre-cache-type`，默认预热普通镜像。
 
 ```bash
 agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume --idle-ttl 30m -o json

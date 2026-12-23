@@ -1251,7 +1251,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "pre-cache-image-task.create", Action: "CreatePreCacheImageTask", Use: "create --image <image> --image-registry-type <type>", Short: "Create an image pre-cache task",
-		Long: "Create an image or image volume pre-cache task. The service defaults to image. Use --pre-cache-type image_volume for an image volume.\n\nUse the returned PreCacheImageId with get --pre-cache-image-id <id>. Ordinary image IDs start with pcimg- and image volume IDs with pcvol-. Pass --pre-cache-type image_volume to get or list image volumes. You can also query by ImageDigest, Image and ImageRegistryType. Use list to find resources of either type.",
+		Long: "Create an image or image volume pre-cache task. The service defaults to image. Use --pre-cache-type image_volume for an image volume.\n\nUse --image-registry-config if the registry requires a credential resource (CredentialId) or private VPC access (NetworkConfig). The custom private registry example omits --pre-cache-type to cache an ordinary image.\n\nUse the returned PreCacheImageId with get --pre-cache-image-id <id>. Ordinary image IDs start with pcimg- and image volume IDs with pcvol-. Pass --pre-cache-type image_volume to get or list image volumes. You can also query by ImageDigest, Image and ImageRegistryType. Use list to find resources of either type.",
 		Examples: []string{
 			"Example - Pre-cache an image:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal -o json",
 			"Example - Clean up the cached image after 30 minutes idle:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --idle-ttl 30m -o json",
@@ -1266,7 +1266,7 @@ var sharedBinding = [...]Binding{
 				{Name: "image-registry-type", Flag: "image-registry-type", Usage: "Image registry type: enterprise, personal, or custom (required)", Type: "string"},
 			}},
 			{Name: "ImageRegistryConfig", Parser: "common.default_json", Inputs: []InputSpec{
-				{Name: "image-registry-config", Flag: "image-registry-config", Usage: "ImageRegistryConfig JSON object, @file, or - for stdin", Format: "{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}",
+				{Name: "image-registry-config", Flag: "image-registry-config", Usage: "ImageRegistryConfig JSON object, @file, or - for stdin. Use when a registry requires a credential resource (CredentialId) or private VPC access (NetworkConfig).", Format: "{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}",
 					Fields: []string{
 						"CredentialId: Optional registry credential resource ID, for example agc-9t1j2ty8.",
 						"NetworkConfig: Provide NetworkConfig when the registry is reachable only through your VPC. When provided, VpcId, SubnetId and SecurityGroupId are all required.",

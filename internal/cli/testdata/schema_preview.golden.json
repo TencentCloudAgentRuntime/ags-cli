@@ -7968,7 +7968,7 @@
             "Type": "string"
           },
           {
-            "Description": "ImageRegistryConfig JSON object, @file, or - for stdin",
+            "Description": "ImageRegistryConfig JSON object, @file, or - for stdin. Use when a registry requires a credential resource (CredentialId) or private VPC access (NetworkConfig).",
             "Examples": [
               "--image-registry-config '{\"CredentialId\":\"agc-xxxx\",\"NetworkConfig\":{\"VpcId\":\"vpc-xxxx\",\"SubnetId\":\"subnet-xxxx\",\"SecurityGroupId\":\"sg-xxxx\"}}'",
               "--image-registry-config @registry.json"

@@ -115,14 +115,64 @@ var _ = Describe("Synced public API contract", func() {
 		Expect(nextItems[0].(map[string]any)["PreCacheImageId"]).NotTo(Equal(items[0].(map[string]any)["PreCacheImageId"]))
 		Expect(second["TotalCount"]).To(Equal(first["TotalCount"]))
 
-		image := items[0].(map[string]any)["Image"].(string)
-		filters, err := json.Marshal([]map[string]any{{"Name": "image", "Values": []string{image}}})
-		Expect(err).NotTo(HaveOccurred())
-		filtered := run("pre-cache-image-task", "list", "--filters", string(filters), "--max-results", "100").Data["PreCacheImageList"].([]any)
-		Expect(filtered).NotTo(BeEmpty())
-		for _, value := range filtered {
-			Expect(strings.ToLower(value.(map[string]any)["Image"].(string))).To(HavePrefix(strings.ToLower(image)))
+		By("matching a shorter image prefix with the ASCII letter case reversed")
+		rows := run("pre-cache-image-task", "list", "--max-results", "100").Data["PreCacheImageList"].([]any)
+		var prefix, sourceID string
+		for _, value := range rows {
+			row := value.(map[string]any)
+			image := []rune(row["Image"].(string))
+			if len(image) < 2 {
+				continue
+			}
+			candidate := string(image[:len(image)-1])
+			flipped := strings.Map(func(r rune) rune {
+				switch {
+				case 'a' <= r && r <= 'z':
+					return r - 'a' + 'A'
+				case 'A' <= r && r <= 'Z':
+					return r - 'A' + 'a'
+				default:
+					return r
+				}
+			}, candidate)
+			if flipped != candidate {
+				prefix, sourceID = flipped, row["PreCacheImageId"].(string)
+				break
+			}
 		}
+		Expect(sourceID).NotTo(BeEmpty(), "requires an image with an ASCII letter before its last character in the first 100 tasks")
+		filters, err := json.Marshal([]map[string]any{{"Name": "image", "Values": []string{prefix}}})
+		Expect(err).NotTo(HaveOccurred())
+		wantPrefix := strings.ToLower(prefix)
+		foundSource := false
+		matched := 0
+		nextToken := ""
+		seenTokens := map[string]bool{}
+		for {
+			query := []string{"pre-cache-image-task", "list", "--filters", string(filters), "--max-results", "100"}
+			if nextToken != "" {
+				query = append(query, "--next-token", nextToken)
+			}
+			page := run(query...).Data
+			filtered := page["PreCacheImageList"].([]any)
+			matched += len(filtered)
+			for _, value := range filtered {
+				row := value.(map[string]any)
+				Expect(strings.ToLower(row["Image"].(string))).To(HavePrefix(wantPrefix))
+				if row["PreCacheImageId"] == sourceID {
+					foundSource = true
+				}
+			}
+			next, _ := page["NextToken"].(string)
+			if foundSource || next == "" {
+				break
+			}
+			Expect(seenTokens[next]).To(BeFalse(), "image prefix pagination cursor repeated")
+			seenTokens[next] = true
+			nextToken = next
+		}
+		Expect(matched).To(BeNumerically(">", 0))
+		Expect(foundSource).To(BeTrue(), "expected source task %s in image prefix results", sourceID)
 		fixture := items[0].(map[string]any)
 		for _, selector := range []struct{ name, field string }{
 			{"pre-cache-image-id", "PreCacheImageId"},

@@ -246,8 +246,8 @@ func assertPreCacheUsageError(t *testing.T, code string, args ...string) {
 
 func TestPreCacheRegistryConfig(t *testing.T) {
 	const config = `{"CredentialId":"agc-test","NetworkConfig":{"VpcId":"vpc-test","SubnetId":"subnet-test","SecurityGroupId":"sg-test"}}`
-	const request = `{"Image":"example:latest","ImageRegistryType":"custom","ImageRegistryConfig":` + config + `,"PreCacheType":"image_volume","IdleTTL":"30m"}`
-	const response = `{"PreCacheImageId":"pcvol-test","RequestId":"req-test"}`
+	const request = `{"Image":"example:latest","ImageRegistryType":"custom","ImageRegistryConfig":` + config + `}`
+	const response = `{"PreCacheImageId":"pcimg-test","RequestId":"req-test"}`
 	path := filepath.Join(t.TempDir(), "registry.json")
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
@@ -257,10 +257,24 @@ func TestPreCacheRegistryConfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runAGSContractFixtureWithStdin(t, "CreatePreCacheImageTask", request, response, "json", tc.stdin,
-				"pre-cache-image-task", "create", "--image", "example:latest", "--image-registry-type", "custom", "--pre-cache-type", "image_volume", "--idle-ttl", "30m", "--image-registry-config", tc.input)
+				"pre-cache-image-task", "create", "--image", "example:latest", "--image-registry-type", "custom", "--image-registry-config", tc.input)
 		})
 	}
 	runAGSContractFixture(t, "CreatePreCacheImageTask", request, response, "json", "pre-cache-image-task", "create", "--request", request)
+}
+
+func TestPreCacheVolumeCreateIdleTTL(t *testing.T) {
+	const request = `{"Image":"example:latest","ImageRegistryType":"personal","PreCacheType":"image_volume","IdleTTL":"30m"}`
+	const response = `{"PreCacheImageId":"pcvol-test","RequestId":"req-test"}`
+	for _, args := range [][]string{
+		{"--image", "example:latest", "--image-registry-type", "personal", "--pre-cache-type", "image_volume", "--idle-ttl", "30m"},
+		{"--request", request},
+	} {
+		out := runAGSContractFixture(t, "CreatePreCacheImageTask", request, response, "json", append([]string{"pre-cache-image-task", "create"}, args...)...)
+		if id := syncedContractData(t, out)["PreCacheImageId"]; string(id) != `"pcvol-test"` {
+			t.Fatalf("volume ID = %s, want pcvol-test", id)
+		}
+	}
 }
 
 func TestPreCacheRegistryConfigFailures(t *testing.T) {

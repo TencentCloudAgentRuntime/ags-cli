@@ -853,10 +853,11 @@ For both types, omitting `--idle-ttl` on create lets a new resource inherit
 the account cleanup policy. Reusing a resource preserves its current TTL,
 including `0` (never auto-clean). Pass `--idle-ttl inherit` to restore inheritance.
 
-For a private registry, pass `--image-registry-config` as inline JSON, `@file`
-or `-` for stdin. Supply `CredentialId` to reference a registry credential.
-If the registry is reachable only through your VPC, include `NetworkConfig`
-with all three fields `VpcId`, `SubnetId` and `SecurityGroupId`.
+Use `--image-registry-config` when a registry requires a credential resource
+(`CredentialId`) or private VPC access (`NetworkConfig`). Pass inline JSON,
+`@file` or `-` for stdin. For VPC access, include `VpcId`, `SubnetId` and
+`SecurityGroupId` together in `NetworkConfig`. The `custom` private registry
+example omits `--pre-cache-type` to cache an ordinary image.
 
 ```bash
 agr pre-cache-image-task create --image "$image" --image-registry-type "$registry_type" --pre-cache-type image_volume --idle-ttl 30m -o json
