@@ -410,3 +410,23 @@ func TestOfflineSkipRedactsSecretsOnErrorPath(t *testing.T) {
 		t.Fatalf("redactSensitive = %q, want [REDACTED]", masked)
 	}
 }
+
+func TestEmptyTokenFlagPreservesEnvironmentSnapshot(t *testing.T) {
+	state := snapshotConfigTestState()
+	token, source := config.Get().Auth.Token, config.GetSource("token")
+	t.Cleanup(func() {
+		restoreConfigTestState(state)
+		config.SetToken(token)
+		config.SetSource("token", source)
+	})
+	config.SetSource("token", "env")
+	t.Setenv("TENCENTCLOUD_TOKEN", "environment-token")
+	secretID, secretKey, region, domain, tokenFlag = "", "", "", "", ""
+	useStubConfigLoader(t, nil)
+	resetExecConfigScope(false)
+	applyRawGlobalArgs(parseRawArgs([]string{"--token=", "instance", "list"}, true))
+	initConfig()
+	if config.Snapshot().Auth.Token != "environment-token" {
+		t.Error("empty --token cleared the environment token")
+	}
+}

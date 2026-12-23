@@ -21,6 +21,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Tunnel is the foreground or daemon ADB tunnel process managed by this command.
@@ -74,7 +75,7 @@ func defaultMobileTunnelDeps(rt MobileTunnelDeps, deps command.Deps) MobileTunne
 		rt.AcquireToken = deps.AcquireInstanceToken
 	}
 	if rt.ValidateConfig == nil {
-		rt.ValidateConfig = config.Validate
+		rt.ValidateConfig = config.Resolve(deps.Config).Validate
 	}
 	if rt.NewTunnel == nil {
 		rt.NewTunnel = func(opts adbtunnel.TunnelOptions) (Tunnel, error) {
@@ -115,7 +116,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 		return nil, err
 	}
 
-	cfg := config.Get()
+	cfg := config.Resolve(deps.Config)
 	listenAddr := "127.0.0.1:0"
 	if port > 0 {
 		listenAddr = fmt.Sprintf("127.0.0.1:%d", port)
@@ -127,7 +128,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 			token, err := rt.AcquireToken(ctx, instanceID)
 			if err == nil {
 				// Register every token the tunnel sends, whichever provider issued it.
-				output.MaskSecret(token)
+				redact.Register(ctx, token)
 			}
 			return token, err
 		},
@@ -137,7 +138,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 		Logger:        logger,
 	})
 	if err != nil {
-		return nil, classifyTunnelError(fmt.Errorf("failed to create tunnel: %w", err))
+		return nil, classifyTunnelError(fmt.Errorf("failed to create tunnel: %w", err), cfg)
 	}
 
 	addr, err := tunnel.Start()
@@ -145,12 +146,12 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 		if isAddressInUse(err) {
 			return nil, output.NewUsageError("PORT_IN_USE", fmt.Sprintf("local port %d is already in use", port), "Choose another --port or use --port 0.").WithCause(err)
 		}
-		return nil, classifyTunnelError(fmt.Errorf("failed to start tunnel: %w", err))
+		return nil, classifyTunnelError(fmt.Errorf("failed to start tunnel: %w", err), cfg)
 	}
 
 	if err := tunnel.Probe(); err != nil {
 		tunnel.Stop()
-		return nil, classifyProbeError(fmt.Errorf("upstream probe failed: %w", err))
+		return nil, classifyProbeError(fmt.Errorf("upstream probe failed: %w", err), cfg)
 	}
 
 	_, portStr, _ := strings.Cut(addr, ":")
@@ -158,7 +159,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 		msg := adbtunnel.ReadyMessage{Status: "ready", Port: mustAtoi(portStr), PID: os.Getpid()}
 		if err := json.NewEncoder(deps.IO.Out).Encode(msg); err != nil {
 			tunnel.Stop()
-			return nil, classifyTunnelError(fmt.Errorf("failed to write ready message: %w", err))
+			return nil, classifyTunnelError(fmt.Errorf("failed to write ready message: %w", err), cfg)
 		}
 		readyWritten = true
 	} else {
@@ -200,20 +201,20 @@ func mustAtoi(s string) int {
 	return n
 }
 
-func classifyTunnelError(err error) error {
-	classified := client.ClassifyError(err)
+func classifyTunnelError(err error, cfg *config.Config) error {
+	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" {
 		return output.NewCLIError(&output.Failure{Code: "TUNNEL_ERROR", Kind: output.KindGenericError, Message: err.Error(), Hint: "Inspect the reported tunnel operation; use --debug for the underlying cause."}).WithCause(err)
 	}
 	return classified
 }
 
-func classifyProbeError(err error) error {
-	classified := client.ClassifyError(err)
+func classifyProbeError(err error, cfg *config.Config) error {
 	var handshake *adbtunnel.HandshakeError
 	if !errors.As(err, &handshake) {
-		return classifyTunnelError(err)
+		return classifyTunnelError(err, cfg)
 	}
+	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" && (handshake.HTTPStatus == http.StatusUnauthorized || handshake.HTTPStatus == http.StatusForbidden) {
 		classified = output.NewCLIError(&output.Failure{Code: "TUNNEL_AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: err.Error(), Hint: "Check the tunnel access token and permissions, then reconnect."}).WithCause(err)
 	}

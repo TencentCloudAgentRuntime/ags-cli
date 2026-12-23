@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -15,8 +13,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/utils"
 )
@@ -60,18 +58,17 @@ func webDef() command.Def {
 			if err != nil {
 				return command.Runtime{}, err
 			}
-			plane := deps.Deployments
-			if plane == nil {
+			if deps.Deployments == nil {
 				return command.Runtime{}, fmt.Errorf("%s requires Deployment control-plane support", spec.ID)
 			}
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-				return runWeb(ctx, client, plane, req, utils.OpenBrowser)
+				return runWeb(ctx, client, deps, req, utils.OpenBrowser)
 			})}, nil
 		},
 	}
 }
 
-func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.DeploymentPlane, req command.Request, openBrowser func(string) error) (*command.Result, error) {
+func runWeb(ctx context.Context, client harnesscli.Client, deps command.Deps, req command.Request, openBrowser func(string) error) (*command.Result, error) {
 	timeout := 90 * time.Second
 	if raw := harnesscli.String(req, "timeout"); raw != "" {
 		var err error
@@ -81,12 +78,13 @@ func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.Depl
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := watchSignals(ctx, deps)
 	defer stop()
-	if err := config.Validate(); err != nil {
+	if err := client.Config.Validate(); err != nil {
 		return nil, err
 	}
 	harnessID := req.ArgValues["harness-id"]
+	plane := deps.Deployments
 	group, readCtx := errgroup.WithContext(ctx)
 	var target harnesscli.Target
 	var revisions []apivalue.Object
@@ -135,7 +133,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, plane harnesscli.Depl
 		if err != nil {
 			return nil, err
 		}
-		output.MaskSecret(token.Value)
+		redact.Register(ctx, token.Value)
 		query.Set("token", token.Value)
 		webURL.RawQuery = query.Encode()
 		if !noOpen {

@@ -46,10 +46,9 @@ func snapshotDef(api command.APIBinding) command.Def {
 				return nil, err
 			}
 		}
-		if api.Spec.ID == "instance.snapshot.delete" && !req.Flags["yes"].Bool && !deps.Globals.NonInteractive && deps.IO.IsStdinTTY() {
+		if api.Spec.ID == "instance.snapshot.delete" && !req.Flags["yes"].Bool && deps.NeedsDeleteConfirmation() {
 			fmt.Fprintf(deps.IO.ErrOut, "The following snapshot will be deleted:\n  - %s\n\nProceed? [y/N] ", request["SnapshotId"])
-			var answer string
-			if _, err := fmt.Fscanln(deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
+			if !req.ReadConfirmation(deps) {
 				return &command.Result{
 					Data: map[string]any{"Cancelled": true},
 					Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") },

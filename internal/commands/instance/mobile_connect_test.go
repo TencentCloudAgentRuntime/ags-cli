@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,38 @@ func TestMobileConnectDescriptor(t *testing.T) {
 	spec := module.Spec
 	if spec.ID != "instance.mobile.connect" || len(module.Groups) != 2 || !spec.SupportsJSON {
 		t.Fatalf("descriptor = %#v", module)
+	}
+}
+
+func TestNewTunnelCommandSessionToken(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_TOKEN", "process-session")
+	withToken := routingSnapshot()
+	withToken.Auth.Token = "snapshot-session"
+	for _, tc := range []struct {
+		name string
+		deps command.Deps
+		want []string
+	}{
+		{"global override", command.Deps{Config: withToken, Globals: command.Globals{Token: "flag-session"}}, []string{"flag-session"}},
+		{"snapshot", command.Deps{Config: withToken}, []string{"snapshot-session"}},
+		{"snapshot without token", command.Deps{Config: routingSnapshot()}, nil},
+		{"legacy environment", command.Deps{}, []string{"process-session"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := NewTunnelCommand("agr", tc.deps, "ins-1", 0)
+			var tokens []string
+			for _, entry := range cmd.Env {
+				if value, ok := strings.CutPrefix(entry, "TENCENTCLOUD_TOKEN="); ok {
+					tokens = append(tokens, value)
+				}
+			}
+			if !slices.Equal(tokens, tc.want) {
+				t.Fatal("unexpected session credentials in daemon environment")
+			}
+			if strings.Contains(strings.Join(cmd.Args, " "), "-session") {
+				t.Fatal("session token exposed on daemon command line")
+			}
+		})
 	}
 }
 

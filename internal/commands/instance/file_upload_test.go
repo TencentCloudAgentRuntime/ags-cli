@@ -12,7 +12,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestFileUploadUploadsWithTestDataPlane(t *testing.T) {
@@ -76,6 +78,37 @@ func TestFileUploadUploadsStdin(t *testing.T) {
 	}
 	if dp.uploadBody != "from stdin" {
 		t.Fatalf("uploadBody=%q", dp.uploadBody)
+	}
+}
+
+func TestRunFileUploadStdin(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		streams *iostreams.IOStreams
+		stdin   io.Reader
+	}{
+		{"missing", nil, nil},
+		{"missing-in", &iostreams.IOStreams{}, nil},
+		{"empty-stream", &iostreams.IOStreams{In: strings.NewReader("")}, nil},
+		{"empty-request", nil, strings.NewReader("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dp := &fakeFileUploadFileDataPlane{uploadBody: "unwritten"}
+			req := command.Request{Args: []string{"ins-test", "-", "/dst"}, Stdin: tc.stdin}
+			got := invocation.Run(t.Context(), fileUploadDef(), req, invocation.Options{
+				Config: handlerDeps(handlerPlane{}).Config, IO: tc.streams,
+				Override: func(d *command.Deps) { d.Sandbox = dp.connect },
+			})
+			if tc.stdin == nil && (tc.streams == nil || tc.streams.In == nil) {
+				if got.ExitCode != output.ExitUsage || got.Envelope.Failure == nil || got.Envelope.Failure.Code != "INVALID_LOCAL_PATH" || dp.uploadInstanceID != "" {
+					t.Fatalf("missing stdin: outcome=%+v connected=%q", got.Envelope, dp.uploadInstanceID)
+				}
+				return
+			}
+			if got.ExitCode != 0 || got.Envelope.Status != "succeeded" || dp.uploadInstanceID != "ins-test" || dp.uploadBody != "" {
+				t.Fatalf("empty stdin: outcome=%+v upload=%+v", got.Envelope, dp)
+			}
+		})
 	}
 }
 

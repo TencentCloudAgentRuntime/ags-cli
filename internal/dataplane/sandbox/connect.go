@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 type instanceTokenCache interface {
@@ -24,72 +25,73 @@ var newTokenCache = func() (instanceTokenCache, error) {
 	return cache, nil
 }
 
-// AcquireInstanceToken acquires an access token for the given instance
-// by checking cache first, then calling the control plane API.
-func AcquireInstanceToken(ctx context.Context, instanceID string) (string, error) {
-	tokenCache, err := newTokenCache()
-	if err == nil {
-		if cachedToken, ok := tokenCache.Get(instanceID); ok && strings.TrimSpace(cachedToken) != "" {
-			output.MaskSecret(cachedToken)
-			return cachedToken, nil
+// Connector uses the SDK's snapshot for both token acquisition and routing.
+// A nil SDK retains the CLI's process configuration and cache behavior.
+type Connector struct{ SDK *controlplane.SDK }
+
+func (c Connector) token(ctx context.Context, id string, requireCache bool) (string, error) {
+	sdk := c.SDK
+	if sdk == nil {
+		sdk = &controlplane.SDK{}
+	}
+	ctx = sdk.TokenContext(ctx)
+	var cache instanceTokenCache
+	if sdk.Config == nil || sdk.UseDiskCache {
+		var err error
+		cache, err = newTokenCache()
+		if err != nil && requireCache {
+			return "", fmt.Errorf("failed to create token cache: %w", err)
+		}
+		if err == nil {
+			if value, ok := cache.Get(id); ok && strings.TrimSpace(value) != "" {
+				redact.Register(ctx, value)
+				return value, nil
+			}
 		}
 	}
-
-	accessToken, err := fetchInstanceTokenFromControlPlane(ctx, instanceID)
+	value, err := sdk.AcquireInstanceToken(ctx, id)
 	if err != nil {
 		return "", err
 	}
-
-	if tokenCache != nil {
-		_ = tokenCache.Set(instanceID, accessToken)
+	// The SDK already registered fresh credentials in the request scope.
+	if redact.Scope(ctx) == nil {
+		output.MaskSecret(value)
 	}
-
-	return accessToken, nil
+	if cache != nil {
+		_ = cache.Set(id, value)
+	}
+	return value, nil
 }
 
-// GetCachedTokenOrAcquire gets the access token from cache, or acquires a new one.
-func GetCachedTokenOrAcquire(ctx context.Context, instanceID string) (string, error) {
-	tokenCache, err := newTokenCache()
-	if err != nil {
-		return "", fmt.Errorf("failed to create token cache: %w", err)
-	}
-
-	if cachedToken, found := tokenCache.Get(instanceID); found && strings.TrimSpace(cachedToken) != "" {
-		output.MaskSecret(cachedToken)
-		return cachedToken, nil
-	}
-
-	accessToken, err := fetchInstanceTokenFromControlPlane(ctx, instanceID)
-	if err != nil {
-		return "", err
-	}
-
-	_ = tokenCache.Set(instanceID, accessToken)
-	return accessToken, nil
+func (c Connector) AcquireInstanceToken(ctx context.Context, id string) (string, error) {
+	return c.token(ctx, id, false)
 }
 
-// fetchInstanceTokenFromControlPlane requests a new access token and registers
-// it with the output redactor. It neither reads nor writes the token cache, so
-// each caller decides its own cache policy without a second lookup.
-func fetchInstanceTokenFromControlPlane(ctx context.Context, instanceID string) (string, error) {
-	accessToken, err := (&controlplane.SDK{}).AcquireInstanceToken(ctx, instanceID)
-	if err != nil {
-		return "", err
-	}
-	output.MaskSecret(accessToken)
-	return accessToken, nil
+func (c Connector) GetCachedTokenOrAcquire(ctx context.Context, id string) (string, error) {
+	return c.token(ctx, id, true)
 }
 
-func connectSandboxDefault(ctx context.Context, instanceID string) (*Clients, error) {
-	accessToken, err := GetCachedTokenOrAcquire(ctx, instanceID)
-	if err != nil {
-		return nil, err
+func (c Connector) Connect(ctx context.Context, id string) (*Clients, error) {
+	value, err := c.GetCachedTokenOrAcquire(ctx, id)
+	var clients *Clients
+	if err == nil {
+		var cfg *config.Config
+		if c.SDK != nil {
+			cfg = c.SDK.Config
+		}
+		clients, err = New(id, config.Resolve(cfg).DataPlaneRegionDomain(), value)
 	}
-	return New(instanceID, config.Get().DataPlaneRegionDomain(), accessToken)
+	return clients, output.WithContext(err, map[string]any{"Stage": "remote_connect", "InstanceId": id})
 }
 
-// ConnectWithCache connects to an existing sandbox using cached token.
-func ConnectWithCache(ctx context.Context, instanceID string) (*Clients, error) {
-	sandbox, err := connectSandboxDefault(ctx, instanceID)
-	return sandbox, output.WithContext(err, map[string]any{"Stage": "remote_connect", "InstanceId": instanceID})
+func AcquireInstanceToken(ctx context.Context, id string) (string, error) {
+	return Connector{}.AcquireInstanceToken(ctx, id)
+}
+
+func GetCachedTokenOrAcquire(ctx context.Context, id string) (string, error) {
+	return Connector{}.GetCachedTokenOrAcquire(ctx, id)
+}
+
+func ConnectWithCache(ctx context.Context, id string) (*Clients, error) {
+	return Connector{}.Connect(ctx, id)
 }

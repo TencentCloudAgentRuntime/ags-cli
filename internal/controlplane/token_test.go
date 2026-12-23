@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,120 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
+
+func TestSDKCallRegistersResponseCredentials(t *testing.T) {
+	before := output.RuntimeSecrets()
+	for _, tc := range []struct {
+		action, field string
+		request       map[string]any
+	}{
+		{"AcquireSandboxInstanceToken", "Token", map[string]any{"InstanceId": "ins-test"}},
+		{"AcquireDeploymentToken", "Token", map[string]any{"DeploymentId": "dpl-test"}},
+		{"GetSkillPackageDownloadURL", "DownloadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test", "VersionId": "ver-test"}},
+		{"GetSkillPackageUploadURL", "UploadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test", "VersionId": "ver-test"}},
+		{"CreateRegistryRecord", "UploadURL", map[string]any{"RegistryId": "reg-test", "Name": "unit", "DescriptorType": "SKILL"}},
+		{"UpdateRegistryRecord", "UploadURL", map[string]any{"RegistryId": "reg-test", "RecordId": "rec-test"}},
+		{"CreateAPIKey", "APIKey", map[string]any{"Name": "unit"}},
+		{"CreateWorkloadAccessTokenForUserId", "WorkloadAccessToken", map[string]any{"WorkloadIdentityId": "wi-test", "UserId": "user"}},
+		{"GetManagedSecret", "Secret", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "Scope": "read"}},
+		{"AcquireOAuth2AccessToken", "AccessToken", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "OAuth2Flow": "AUTHORIZATION_CODE"}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			value := "fixture-response-credential"
+			if strings.HasSuffix(tc.field, "URL") {
+				value = "https://cos.example.test/pkg.tar?q-signature=fake-signature&q-ak=fake-key"
+			}
+			sdk := &SDK{
+				Config: &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+				RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
+					return fmt.Appendf(nil, `{"Response":{%q:%q,"Name":"public-name"}}`, tc.field, value), nil
+				},
+			}
+			var scope redact.SecretScope
+			defer scope.Close()
+			response, err := sdk.Call(redact.WithScope(t.Context(), &scope), tc.action, tc.request)
+			if err != nil || response.String(tc.field) != value {
+				t.Fatalf("unexpected response or error: %v", err)
+			}
+			// A downstream error can contain the complete URL as a query value.
+			diagnostic := value + " public-name " + url.QueryEscape(value)
+			if redact.New(&scope).RedactString(diagnostic) != "[REDACTED] public-name [REDACTED]" {
+				t.Error("response credential or its escaped form missing from request scope")
+			}
+			if _, err := sdk.Call(t.Context(), tc.action, tc.request); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(before, output.RuntimeSecrets()) {
+				t.Fatal("SDK call registered a credential globally")
+			}
+		})
+	}
+}
+
+func TestSDKProcessSecrets(t *testing.T) {
+	const access, traffic = "fixture-cache-access-token", "fixture-cache-traffic-token"
+	sdk := &SDK{
+		Config:            &config.Config{Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		UseProcessSecrets: true,
+		tokenCache:        &recordingCache{err: errors.New("write failed")},
+		RawSender: func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			switch action {
+			case "StartSandboxInstance":
+				return []byte(`{"Response":{"Instance":{"InstanceId":"ins-test","AuthMode":"TOKEN"}}}`), nil
+			case "AcquireSandboxInstanceToken":
+				return []byte(`{"Response":{"Token":"` + access + `","TrafficToken":"` + traffic + `"}}`), nil
+			default:
+				return nil, fmt.Errorf("unexpected action %s", action)
+			}
+		},
+	}
+	warned := false
+	sdk.Warnf = func(string, ...any) {
+		warned = true
+		values := output.RuntimeSecrets()
+		if !slices.Contains(values, access) || !slices.Contains(values, traffic) {
+			t.Error("access and traffic tokens must be registered before the cache warning")
+		}
+	}
+	if _, err := sdk.Call(t.Context(), "StartSandboxInstance", map[string]any{"ToolName": "unit"}); err != nil || !warned {
+		t.Fatalf("expected cache warning, got error %v", err)
+	}
+}
+
+func TestSDKBoundScopeWithFreshContext(t *testing.T) {
+	before := output.RuntimeSecrets()
+	var scope redact.SecretScope
+	defer scope.Close()
+	sdk := &SDK{
+		Config:            &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RedactScope:       &scope,
+		UseProcessSecrets: true,
+		RawSender: func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
+			if redact.Scope(ctx) != &scope {
+				t.Error("transport missing bound scope")
+			}
+			if action == "AcquireSandboxInstanceToken" {
+				return []byte(`{"Response":{"Token":"private-token","TrafficToken":"traffic-credential"}}`), nil
+			}
+			return []byte(`{"Response":{"Token":"unrelated-field"}}`), nil
+		},
+	}
+	if _, err := sdk.AcquireInstanceToken(context.Background(), "ins-test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sdk.Call(context.Background(), "DescribeSandboxInstanceList", nil); err != nil {
+		t.Fatal(err)
+	}
+	if redact.New(&scope).RedactString("private-token traffic-credential unrelated-field") != "[REDACTED] [REDACTED] unrelated-field" {
+		t.Error("bound scope did not match credentials by action")
+	}
+	if !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Error("request scope must take priority over process registration")
+	}
+}
 
 type recordingCache struct {
 	writes    int

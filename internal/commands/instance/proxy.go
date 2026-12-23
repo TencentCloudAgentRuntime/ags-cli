@@ -103,7 +103,8 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt pr
 	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	cfg := config.Resolve(deps.Config)
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	if address != "127.0.0.1" && address != "localhost" && address != "::1" {
@@ -113,7 +114,6 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt pr
 	if err != nil {
 		return nil, fmt.Errorf("failed to acquire access token: %w", err)
 	}
-	cfg := config.Get()
 	domain := cfg.DataPlaneRegionDomain()
 	listenAddr := net.JoinHostPort(address, strconv.Itoa(localPort))
 

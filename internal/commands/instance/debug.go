@@ -163,7 +163,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		{"metadata", "Metadata"},
 	} {
 		if v := req.Flags[flagDef.flag].String; v != "" {
-			data, err := requestio.ReadFlagFrom(v, deps.IO.In)
+			data, err := requestio.ReadFlagFrom(v, req.Input(deps))
 			if err != nil {
 				return nil, err
 			}
@@ -197,7 +197,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		return nil, fmt.Errorf("no tool id returned from CreateSandboxTool")
 	}
 	if _, err := waitForToolReady(ctx, deps.Tools, debugToolID); err != nil {
-		cleanupDebugResources(deps, "", debugToolID)
+		cleanupDebugResources(ctx, deps, "", debugToolID)
 		return nil, err
 	}
 
@@ -212,17 +212,17 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		return r
 	}())
 	if err != nil {
-		cleanupDebugResources(deps, "", debugToolID)
+		cleanupDebugResources(ctx, deps, "", debugToolID)
 		return nil, err
 	}
 	instanceID := startResp.Object("Instance").String("InstanceId")
 	if strings.TrimSpace(instanceID) == "" {
-		cleanupDebugResources(deps, "", debugToolID)
+		cleanupDebugResources(ctx, deps, "", debugToolID)
 		return nil, fmt.Errorf("no instance id returned from StartSandboxInstance")
 	}
 	instance, err := waitForInstanceRunning(ctx, deps.Instances, instanceID, resourcewait.OptionsFromDeps(deps))
 	if err != nil {
-		cleanupDebugResources(deps, instanceID, debugToolID)
+		cleanupDebugResources(ctx, deps, instanceID, debugToolID)
 		cliErr := output.ClassifyError(err)
 		if cliErr != nil && cliErr.Failure != nil && strings.HasPrefix(cliErr.Failure.Code, "WAIT_") {
 			cliErr.Failure.Hint = "Cleanup was attempted for the temporary debug resources. Re-run the same 'agr instance debug' command to retry."
@@ -310,17 +310,21 @@ func waitBeforeRetry(ctx context.Context) error {
 	}
 }
 
-func cleanupDebugResources(deps command.Deps, instanceID, toolID string) {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), debugCleanupWait)
+func cleanupDebugResources(ctx context.Context, deps command.Deps, instanceID, toolID string) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), debugCleanupWait)
 	defer cancel()
+	warn := func(resource, id string, err error) {
+		message := fmt.Sprintf("Warning: failed to cleanup debug %s %s: %v", resource, id, err)
+		fmt.Fprintln(deps.IO.ErrOut, deps.Redactor().RedactString(message))
+	}
 	if strings.TrimSpace(instanceID) != "" {
 		if err := deps.InstanceDeletion.DeleteInstance(cleanupCtx, instanceID); err != nil {
-			fmt.Fprintf(deps.IO.ErrOut, "Warning: failed to cleanup debug instance %s: %v\n", instanceID, err)
+			warn("instance", instanceID, err)
 		}
 	}
 	if strings.TrimSpace(toolID) != "" {
 		if err := deps.ToolDeletion.DeleteTool(cleanupCtx, toolID); err != nil {
-			fmt.Fprintf(deps.IO.ErrOut, "Warning: failed to cleanup debug tool %s: %v\n", toolID, err)
+			warn("tool", toolID, err)
 		}
 	}
 }

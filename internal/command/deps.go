@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Globals snapshots one invocation after configuration and flag resolution.
@@ -99,13 +100,16 @@ type WaitOptions struct {
 // Deps contains execution-time services. Process-specific hooks such as ADB,
 // PTY and proxy constructors stay with the modules that use them.
 type Deps struct {
-	Globals    Globals
-	Config     *config.Config
-	IO         *iostreams.IOStreams
-	Stdin      io.Reader
-	Now        func() time.Time
-	NewSpinner func() *progress.Spinner
-	Wait       *WaitOptions
+	RedactScope *redact.SecretScope
+
+	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
+	Globals      Globals
+	Config       *config.Config
+	IO           *iostreams.IOStreams
+	Stdin        io.Reader
+	Now          func() time.Time
+	NewSpinner   func() *progress.Spinner
+	Wait         *WaitOptions
 
 	ControlPlane     ControlPlane
 	RawAPI           RawCaller
@@ -125,14 +129,42 @@ type Deps struct {
 
 	ClassifyError    func(error) *output.CLIError
 	DiagnosticWriter func(io.Writer) io.Writer
+
+	// UseProcessSecrets lets the single-run CLI own registration and diagnostics.
+	UseProcessSecrets bool
 }
 
-// Classify applies the CLI's redaction policy when running under the root.
-func (d Deps) Classify(err error) *output.CLIError {
-	if d.ClassifyError != nil {
-		return d.ClassifyError(err)
+// Redactor matches fixed and dynamically registered secrets together, including
+// when a configured credential is a prefix of a longer token.
+func (d Deps) Redactor() redact.Redactor {
+	auth := config.Resolve(d.Config).Auth
+	secrets := []string{auth.SecretID, auth.SecretKey, auth.Token, d.Globals.SecretID, d.Globals.SecretKey, d.Globals.Token}
+	if d.UseProcessSecrets && d.RedactScope == nil {
+		secrets = append(secrets, output.RuntimeSecrets()...)
 	}
-	return client.ClassifyError(err)
+	return redact.New(d.RedactScope, secrets...)
+}
+
+// Classify applies the request's redaction policy after any custom classifier.
+func (d Deps) Classify(err error) *output.CLIError {
+	var classified *output.CLIError
+	if d.ClassifyError != nil {
+		classified = d.ClassifyError(err)
+	}
+	if classified == nil {
+		classified = client.ClassifyErrorWithConfig(err, d.Config)
+	}
+	if classified == nil || (d.RedactScope == nil && !d.UseProcessSecrets) {
+		return classified
+	}
+	clean := *classified
+	// The single-run CLI uses the cause for its own debug renderer. Scoped
+	// callers must not inherit unsanitized credentials via errors.Unwrap.
+	if d.RedactScope != nil {
+		clean.Cause = nil
+	}
+	clean.Failure = d.Redactor().SanitizeFailure(classified.Failure)
+	return &clean
 }
 
 func (d Deps) Diagnostics() io.Writer {

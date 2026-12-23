@@ -28,8 +28,7 @@ func deleteDef() command.Def {
 					fmt.Sprintf("Re-run with --yes: agr model-provider delete %s --yes", providerID))
 			}
 			fmt.Fprintf(env.Deps.IO.ErrOut, "Model provider %s will be deleted.\n\nProceed? [y/N] ", providerID)
-			var answer string
-			if _, err := fmt.Fscanln(env.Deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
+			if !req.ReadConfirmation(env.Deps) {
 				return &command.Result{Data: map[string]any{"Cancelled": true}, Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") }}, nil
 			}
 		}

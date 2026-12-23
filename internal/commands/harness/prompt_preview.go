@@ -99,6 +99,13 @@ func promptText(req command.Request) (string, error) {
 	return string(data), nil
 }
 
+func watchSignals(ctx context.Context, deps command.Deps) (context.Context, context.CancelFunc) {
+	if deps.WatchSignals != nil {
+		return deps.WatchSignals(ctx)
+	}
+	return signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+}
+
 func runPrompt(ctx context.Context, req command.Request, deps command.Deps, client harnesscli.Client) (*command.Result, error) {
 	text, err := promptText(req)
 	if err != nil {
@@ -117,7 +124,7 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	harnessID := req.ArgValues["harness-id"]
 	turnCtx, cancelTurn := context.WithTimeout(ctx, timeout)
 	defer cancelTurn()
-	signalCtx, stop := signal.NotifyContext(turnCtx, syscall.SIGINT, syscall.SIGTERM)
+	signalCtx, stop := watchSignals(turnCtx, deps)
 	defer stop()
 	endpoint, _, err := harnesscli.PrepareEndpoint(signalCtx, deps, client, harnessID, harnesscli.String(req, "affinity-id"))
 	if err != nil {
@@ -161,12 +168,13 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 			cancelNote = "session/cancel was accepted"
 		}
 	}
+	reply, calls := sink.freeze()
 	data := map[string]any{
 		"HarnessId":  harnessID,
 		"SessionId":  sessionID,
 		"AffinityId": session.Bridge.Affinity(),
-		"Reply":      sink.reply(),
-		"ToolCalls":  sink.toolCalls(),
+		"Reply":      reply,
+		"ToolCalls":  calls,
 		"DurationMs": time.Since(started).Milliseconds(),
 	}
 	if promptErr != nil {
@@ -176,7 +184,8 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 		}
 		failure.Failure.Details = data
 		if mode == renderNDJSON {
-			return sink.finishNDJSON(data, failure), nil
+			_ = sink.events.WriteFailed(data, deps.Redactor().SanitizeFailure(failure.Failure))
+			return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Failure: failure.Failure, Cause: failure}, nil
 		}
 		return nil, failure
 	}
@@ -202,7 +211,8 @@ func restore(ctx context.Context, session *acpclient.Session, sessionID, cwd str
 func finish(mode renderMode, sink *updates, data map[string]any) *command.Result {
 	switch mode {
 	case renderNDJSON:
-		return sink.finishNDJSON(data, nil)
+		_ = sink.events.WriteCompleted(data)
+		return &command.Result{StreamDone: true}
 	case renderText:
 		sink.endText()
 		fmt.Fprintf(sink.errOut, "\n[%s] session %s", data["StopReason"], data["SessionId"])
@@ -253,18 +263,18 @@ func (u *updates) reset() {
 	u.order = nil
 }
 
-func (u *updates) finishNDJSON(data map[string]any, failure *output.CLIError) *command.Result {
+// freeze stops queued notifications before diagnostics or terminal output.
+// The caller now owns the tool maps, so they can be encoded without the lock.
+func (u *updates) freeze() (string, []map[string]any) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	// Stop accepting updates before writing the terminal event. The SDK may
-	// still drain queued notifications while the connection is closing.
-	u.tools = nil
-	if failure != nil {
-		_ = u.events.WriteFailed(data, failure.Failure)
-		return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Cause: failure}
+	calls := make([]map[string]any, 0, len(u.order))
+	for _, id := range u.order {
+		calls = append(calls, u.tools[id])
 	}
-	_ = u.events.WriteCompleted(data)
-	return &command.Result{StreamDone: true}
+	u.tools = nil
+	u.order = nil
+	return u.text.String(), calls
 }
 
 func (u *updates) SessionUpdate(_ context.Context, notification acp.SessionNotification) error {
@@ -349,20 +359,4 @@ func (u *updates) endText() {
 	if u.pending {
 		fmt.Fprintln(u.out)
 	}
-}
-
-func (u *updates) reply() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.text.String()
-}
-
-func (u *updates) toolCalls() []map[string]any {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	out := make([]map[string]any, 0, len(u.order))
-	for _, id := range u.order {
-		out = append(out, u.tools[id])
-	}
-	return out
 }

@@ -308,7 +308,7 @@ func testRegistryArgsAndDryRunMatchSchema(t *testing.T) {
 				if cmd.Flags().Lookup("request") == nil {
 					t.Fatalf("%s declares --request support but has no --request flag", spec.ID)
 				}
-				request, err := cmdtree.BuildRequest(cmd, spec, nil, command.Deps{})
+				request, err := cmdtree.BuildRequest(cmd, spec, nil)
 				if err != nil {
 					t.Fatalf("build request: %v", err)
 				}
@@ -448,7 +448,7 @@ func assertAfterDashTail(t *testing.T, schema invariantSchema, target *cobra.Com
 	if err := cmdMulti.ParseFlags(cobraMulti); err != nil {
 		t.Fatalf("%s: ParseFlags %v: %v", schema.Name, cobraMulti, err)
 	}
-	req, err := cmdtree.BuildRequest(cmdMulti, mod.Spec, cmdMulti.Flags().Args(), command.Deps{})
+	req, err := cmdtree.BuildRequest(cmdMulti, mod.Spec, cmdMulti.Flags().Args())
 	if err != nil {
 		t.Fatalf("%s: BuildRequest %v: %v", schema.Name, cobraMulti, err)
 	}

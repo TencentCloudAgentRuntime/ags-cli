@@ -61,7 +61,7 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 		localPath = req.Args[2]
 	}
 
-	if err := config.Validate(); err != nil {
+	if err := deps.Config.Validate(); err != nil {
 		return nil, err
 	}
 	if localPath == "-" && deps.Globals.IsJSON {
@@ -73,7 +73,12 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
-	reader, err := clients.Files.Read(ctx, remotePath, &filesystem.ReadConfig{User: sandbox.ResolveUser(req.Flags["user"].String, deps.Config.Sandbox.DefaultUser)})
+	dlCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reader, err := clients.Files.Read(dlCtx, remotePath, &filesystem.ReadConfig{User: sandbox.ResolveUser(req.Flags["user"].String, config.Resolve(deps.Config).Sandbox.DefaultUser)})
+	if closer, ok := reader.(io.Closer); ok {
+		defer func() { _ = closer.Close() }()
+	}
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.download", "InstanceId": instanceID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to read remote file: %w", err)

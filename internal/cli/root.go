@@ -389,6 +389,10 @@ func (raw rawArgs) commandToken() string {
 
 // ClassifyCLIError returns the same sanitized failure as the CLI wrapper.
 func ClassifyCLIError(err error) *output.CLIError {
+	return cliDiagnosticDeps().Classify(err)
+}
+
+func classifyWithUsage(err error) *output.CLIError {
 	cliErr := client.ClassifyError(err)
 	if cliErr == nil {
 		return output.ClassifyError(err)
@@ -396,9 +400,6 @@ func ClassifyCLIError(err error) *output.CLIError {
 	if cliErr.ExitCode == output.ExitGenericError && isCobraUsageError(err) {
 		cliErr = output.NewUsageError("INVALID_USAGE", err.Error(), "Run 'agr --help' or 'agr schema -o json' to inspect valid commands and flags.").WithCause(err)
 	}
-	copy := *cliErr
-	copy.Failure = sanitizeFailure(cliErr.Failure)
-	cliErr = &copy
 	return cliErr
 }
 
@@ -449,7 +450,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 			errorJQ = ""
 		}
 		if jqErr := output.RenderEnvelope(ios.Out, env, errorJQ); jqErr != nil {
-			jqFailure := output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
+			jqFailure := output.NewUsageError("INVALID_JQ_EXPRESSION", redactSensitive(jqErr.Error()), "Check your --jq expression syntax.")
 			jqEnv := output.NewFailedEnvelope(cmdID, jqFailure.Failure, config.GetBackend(), 0)
 			_ = output.RenderEnvelope(ios.Out, jqEnv, "")
 			// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.

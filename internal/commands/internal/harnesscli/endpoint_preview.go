@@ -48,7 +48,7 @@ func ResolveTarget(ctx context.Context, client Client, plane DeploymentPlane, ha
 	if err != nil {
 		return Target{}, err
 	}
-	return resolveDeploymentTarget(ctx, plane, harnessID, deploymentID)
+	return resolveDeploymentTarget(ctx, plane, harnessID, deploymentID, client.Config)
 }
 
 func resolveDeploymentID(ctx context.Context, client Client, harnessID string) (string, error) {
@@ -67,12 +67,12 @@ func resolveDeploymentID(ctx context.Context, client Client, harnessID string) (
 	return deploymentID, nil
 }
 
-func resolveDeploymentTarget(ctx context.Context, plane DeploymentPlane, harnessID, deploymentID string) (Target, error) {
+func resolveDeploymentTarget(ctx context.Context, plane DeploymentPlane, harnessID, deploymentID string, snapshot *config.Config) (Target, error) {
 	deployment, err := plane.GetDeployment(ctx, deploymentID)
 	if err != nil {
 		return Target{}, fmt.Errorf("failed to get deployment %s: %w", deploymentID, err)
 	}
-	cfg := config.Get()
+	cfg := config.Resolve(snapshot)
 	return Target{
 		HarnessID:        harnessID,
 		DeploymentID:     deploymentID,

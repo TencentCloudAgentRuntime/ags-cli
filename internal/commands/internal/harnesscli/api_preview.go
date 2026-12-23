@@ -10,13 +10,15 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // Client issues the read calls shared by wrappers. It reuses the generated
 // commands' control plane so requests follow the same transport and errors.
 type Client struct {
-	cp command.ControlPlane
+	Config *config.Config
+	cp     command.ControlPlane
 	// Endpoint optionally supplies an already resolved ACP endpoint.
 	Endpoint func(string) (acpclient.Endpoint, Target)
 }
@@ -27,7 +29,7 @@ func NewClient(deps command.Deps, commandID string) (Client, error) {
 	if cp == nil {
 		return Client{}, fmt.Errorf("%s requires command.Deps.ControlPlane", commandID)
 	}
-	return Client{cp: cp}, nil
+	return Client{cp: cp, Config: deps.Config}, nil
 }
 
 func (c Client) object(ctx context.Context, action string, request map[string]any, field string) (apivalue.Object, error) {

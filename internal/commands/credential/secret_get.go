@@ -8,7 +8,9 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Cloud API Action: GetManagedSecret
@@ -46,16 +48,18 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope used to store the secret.")
 		}
 		token := req.Flags["workload-identity-token"].String
-		output.MaskSecret(token)
+		redact.Register(ctx, token)
 		params := map[string]any{
 			"CredentialProviderId":  req.Flags["credential-provider-id"].String,
 			"WorkloadIdentityToken": token,
 			"Scope":                 scope,
 		}
-		data, err := cp.Call(ctx, "GetManagedSecret", params)
+		const action = "GetManagedSecret"
+		data, err := cp.Call(ctx, action, params)
 		if err != nil {
 			return nil, err
 		}
+		controlplane.RegisterResponseCredential(ctx, action, data)
 		return &command.Result{Data: data, Text: func(w io.Writer) {
 			// Mask secret in text mode for security.
 			if secret, ok := data["Secret"].(string); ok && secret != "" {

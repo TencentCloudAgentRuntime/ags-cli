@@ -12,7 +12,6 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/deploymenttoken"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -109,7 +108,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, clien
 	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	if err := client.Config.Validate(); err != nil {
 		return nil, err
 	}
 	target, err := harnesscli.ResolveTarget(ctx, client, plane, req.ArgValues["harness-id"])

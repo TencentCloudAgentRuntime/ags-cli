@@ -39,3 +39,9 @@ func TestDepsSpinnerDefaultsToNoopEvenOnTTY(t *testing.T) {
 		})
 	}
 }
+
+func TestWithDefaultsKeepsProcessStdinImplicit(t *testing.T) {
+	if got := (Deps{}).WithDefaults().WithDefaults(); got.Stdin != nil {
+		t.Fatal("repeated defaults exposed process stdin")
+	}
+}

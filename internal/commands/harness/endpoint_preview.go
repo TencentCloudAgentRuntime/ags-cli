@@ -9,8 +9,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
 
@@ -47,22 +47,21 @@ func endpointDef() command.Def {
 			if err != nil {
 				return command.Runtime{}, err
 			}
-			plane := deps.Deployments
-			if plane == nil {
+			if deps.Deployments == nil {
 				return command.Runtime{}, fmt.Errorf("%s requires Deployment control-plane support", spec.ID)
 			}
 			return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-				return runEndpoint(ctx, client, plane, req)
+				return runEndpoint(ctx, client, deps, req)
 			})}, nil
 		},
 	}
 }
 
-func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli.DeploymentPlane, req command.Request) (*command.Result, error) {
-	if err := config.Validate(); err != nil {
+func runEndpoint(ctx context.Context, client harnesscli.Client, deps command.Deps, req command.Request) (*command.Result, error) {
+	if err := client.Config.Validate(); err != nil {
 		return nil, err
 	}
-	target, err := harnesscli.ResolveTarget(ctx, client, plane, req.ArgValues["harness-id"])
+	target, err := harnesscli.ResolveTarget(ctx, client, deps.Deployments, req.ArgValues["harness-id"])
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +78,9 @@ func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli
 	}
 	var token harnesscli.Token
 	if wantToken || check {
-		token, err = harnesscli.AcquireToken(ctx, plane, target.DeploymentID)
+		token, err = harnesscli.AcquireToken(ctx, deps.Deployments, target.DeploymentID)
 		if err != nil {
 			return nil, err
-		}
-		if !wantToken {
-			output.MaskSecret(token.Value)
 		}
 	}
 	if wantToken {
@@ -93,11 +89,13 @@ func runEndpoint(ctx context.Context, client harnesscli.Client, plane harnesscli
 	}
 	var checkErr error
 	if check {
+		// --show-token exposes only the requested header, never probe diagnostics.
+		redact.Register(ctx, token.Value)
 		started := time.Now()
 		info, err := acpclient.Probe(ctx, acpclient.Endpoint{URL: target.URL(), Token: func(context.Context) (string, error) { return token.Value, nil }, AffinityHeader: target.AffinityHeader})
 		result := map[string]any{"Reachable": err == nil, "DurationMs": time.Since(started).Milliseconds()}
 		if err != nil {
-			result["Error"] = err.Error()
+			result["Error"] = deps.Redactor().RedactString(err.Error())
 			checkErr = err
 		} else {
 			result["Agent"] = info

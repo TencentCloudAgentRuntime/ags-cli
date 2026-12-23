@@ -120,6 +120,8 @@ func TestRunProxyUsesLazyRefreshableTokenProvider(t *testing.T) {
 
 func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 	setupProxyConfig(t)
+	cfg := config.Snapshot()
+	cfg.Region, cfg.Domain = "ap-shanghai", "snapshot.example.com"
 	mode, headerName := "STRICT", "X-Workspace-Session"
 	cp := &fakeProxyControlPlane{deployment: apivalue.Object{"AffinityConfiguration": apivalue.Object{
 		"Mode":       mode,
@@ -135,6 +137,7 @@ func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 		},
 		Wait: func(context.Context) {},
 	}).Build(command.Deps{
+		Config:      cfg,
 		IO:          ios,
 		Deployments: cp,
 	})
@@ -150,6 +153,9 @@ func TestRunProxyConfiguresAndPrintsAffinitySession(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if options.Domain != "ap-shanghai.agents.snapshot.example.com" {
+		t.Fatalf("domain = %q", options.Domain)
 	}
 	if options.Affinity == nil || options.Affinity.HeaderName != headerName || options.Affinity.InitialID != "session-from-flag" {
 		t.Fatalf("affinity options = %#v", options.Affinity)

@@ -3,6 +3,7 @@
 package cmdtree
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -248,7 +251,7 @@ func BuildCommand(module command.Def, deps command.Deps) (*cobra.Command, error)
 	return cmd, nil
 }
 
-func buildLeaf(module command.Def, deps command.Deps) (*cobra.Command, error) {
+func buildLeaf(module command.Def, base command.Deps) (*cobra.Command, error) {
 	spec := module.Spec
 	if len(spec.Path) == 0 {
 		return nil, validateSpec(spec)
@@ -258,34 +261,21 @@ func buildLeaf(module command.Def, deps command.Deps) (*cobra.Command, error) {
 		return nil, err
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		deps := deps.WithDefaults()
-		runtime, err := module.Build(deps)
-		if err != nil {
+		deps := base
+		if deps.IO == nil {
+			deps.IO = &iostreams.IOStreams{Out: cmd.OutOrStdout(), ErrOut: cmd.ErrOrStderr()}
+		}
+		deps = deps.WithDefaults()
+		result, err := invocation.ExecuteAndRender(cmd.Context(), module, invocation.FromDeps(deps), func() (command.Request, error) {
+			return BuildRequest(cmd, spec, args)
+		}, command.RendererFunc(func(_ context.Context, result *command.Result) error {
+			return defaultRender(deps, result)
+		}))
+		if err != nil || result == nil {
 			return err
-		}
-		if runtime.Handler == nil {
-			return fmt.Errorf("command %q runtime missing handler", spec.ID)
-		}
-		req, err := BuildRequest(cmd, spec, args, deps)
-		if err != nil {
-			return err
-		}
-		result, err := runtime.Handler.Run(cmd.Context(), req)
-		if err != nil {
-			return err
-		}
-		if result == nil {
-			return nil
 		}
 		if result.StreamDone {
 			return exitError(result.ExitCode, result.Cause)
-		}
-		if runtime.Renderer != nil {
-			if err := runtime.Renderer.Render(cmd.Context(), result); err != nil {
-				return err
-			}
-		} else if err := defaultRender(deps, result); err != nil {
-			return err
 		}
 		if result.Failure != nil {
 			code := result.ExitCode
@@ -709,7 +699,7 @@ func flagDefaultForHelp(f *pflag.Flag) (suffix, zero string, ok bool) {
 // BuildRequest converts Cobra args and flags into the normalized command
 // request consumed by command handlers. It records canonical flag values under
 // their declared names while also tracking changed aliases for conflict checks.
-func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps command.Deps) (command.Request, error) {
+func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command.Request, error) {
 	req := command.Request{
 		CommandID:    spec.ID,
 		Path:         append([]string(nil), spec.Path...),
@@ -719,7 +709,6 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps com
 		ChangedFlags: map[string]bool{},
 		RawArgs:      cmd.Flags().Args(),
 		DashPos:      cmd.ArgsLenAtDash(),
-		Stdin:        deps.Stdin,
 	}
 	positional := args
 	if hasAfterDashArg(spec) {
@@ -745,7 +734,9 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string, deps com
 			return req, err
 		}
 		if flag.Required && !value.Changed {
-			return req, fmt.Errorf("required flag --%s not set", flag.Name)
+			return req, output.NewUsageError("INVALID_USAGE",
+				fmt.Sprintf("required flag --%s not set", flag.Name),
+				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
 		}
 		req.Flags[flag.Name] = value
 		if value.Changed {

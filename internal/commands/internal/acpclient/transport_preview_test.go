@@ -518,3 +518,13 @@ func (w *blockingStdioWriter) Write(data []byte) (int, error) {
 	}
 	return len(data), nil
 }
+
+func TestServeStdioNilInputReturnsEOF(t *testing.T) {
+	agent := newFakeAgent(t)
+	server := httptest.NewServer(agent)
+	defer server.Close()
+	_, err := ServeStdio(t.Context(), endpoint(server), nil, io.Discard)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("ServeStdio(nil) = %v, want io.EOF", err)
+	}
+}

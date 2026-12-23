@@ -11,16 +11,29 @@ import (
 	"strings"
 	"sync"
 
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // SDK executes contract-validated control-plane operations.
 type SDK struct {
+	Config *config.Config
+	// RedactScope keeps credentials local to this invocation even when a
+	// service callback starts with a fresh context.
+	RedactScope *redact.SecretScope
+	// UseProcessSecrets opts the single-run CLI into registering response
+	// credentials even without a request scope. A scope always takes priority.
+	UseProcessSecrets bool
+	// The legacy disk cache is keyed only by instance ID. Isolated snapshots
+	// must opt in explicitly to share it with the CLI.
+	UseDiskCache bool
 	// Contract and RawSender override metadata and transport in isolated tests.
 	Contract   *apimeta.Spec
 	RawSender  RawAPISender
@@ -34,12 +47,25 @@ type instanceTokenCache interface {
 	Delete(instanceID string) error
 }
 
+// TokenContext keeps token caches and refreshes in the same scope as Call,
+// even when the caller uses a separate lifecycle context.
+func (s *SDK) TokenContext(ctx context.Context) context.Context {
+	return redact.WithScope(ctx, s.RedactScope)
+}
+
 // Call eagerly acquires a token for persistent instances, including clones,
 // snapshot restores and debug instances. Cache failures never retry creation.
 func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (apivalue.Object, error) {
+	ctx = s.TokenContext(ctx)
 	response, err := s.invoke(ctx, action, request)
-	if err != nil || action != "StartSandboxInstance" {
+	if err != nil {
 		return response, err
+	}
+	if redact.Scope(ctx) != nil || s.UseProcessSecrets {
+		RegisterResponseCredential(ctx, action, response)
+	}
+	if action != "StartSandboxInstance" {
+		return response, nil
 	}
 	instance := response.Object("Instance")
 	id := instance.String("InstanceId")
@@ -52,6 +78,33 @@ func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (
 		}
 	}
 	return response, nil
+}
+
+// RegisterResponseCredential records known credentials for diagnostics without
+// changing command data. RawAPIClient bypasses mapped response handling.
+func RegisterResponseCredential(ctx context.Context, action string, response apivalue.Object) {
+	var fields []string
+	switch action {
+	case "AcquireSandboxInstanceToken":
+		fields = []string{"Token", "TrafficToken"}
+	case "AcquireDeploymentToken":
+		fields = []string{"Token"}
+	case "CreateAPIKey":
+		fields = []string{"APIKey"}
+	case "CreateWorkloadAccessTokenForUserId":
+		fields = []string{"WorkloadAccessToken"}
+	case "GetManagedSecret":
+		fields = []string{"Secret"}
+	case "AcquireOAuth2AccessToken":
+		fields = []string{"AccessToken"}
+	case "GetSkillPackageDownloadURL":
+		fields = []string{"DownloadURL"}
+	case "GetSkillPackageUploadURL", "CreateRegistryRecord", "UpdateRegistryRecord":
+		fields = []string{"UploadURL"}
+	}
+	for _, field := range fields {
+		redact.Register(ctx, response.String(field))
+	}
 }
 
 // StartTemporaryInstance defers token acquisition to the overlay's connection
@@ -94,8 +147,9 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	diagnose := client.CloudCallContext(ctx, action)
-	body, err := sendSignedJSON(ctx, action, raw, s.RawSender)
+	cfg := config.Resolve(s.Config)
+	diagnose := client.CloudCallContextWithConfig(ctx, action, cfg)
+	body, err := sendSignedJSON(ctx, action, raw, s.RawSender, cfg)
 	if err != nil {
 		var initErr *InitializationError
 		if errors.As(err, &initErr) {
@@ -106,7 +160,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		} else {
 			err = fmt.Errorf("api call %s: %w", action, err)
 		}
-		return nil, client.ClassifyError(diagnose(err))
+		return nil, client.ClassifyErrorWithConfig(diagnose(err), cfg)
 	}
 	var envelope struct{ Response apivalue.Object }
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -122,7 +176,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		failure := apivalue.Object(rawFailure)
 		if code := failure.String("Code"); code != "" {
 			cause := sdkerrors.NewTencentCloudSDKError(code, failure.String("Message"), response.String("RequestId"))
-			return nil, client.ClassifyCloudError(diagnose(cause))
+			return nil, client.ClassifyCloudErrorWithConfig(diagnose(cause), cfg)
 		}
 	}
 	if !official {
@@ -162,8 +216,8 @@ func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.
 	}
 	if response["Deployment"] == nil {
 		// Deletion polling treats a null deployment like the API's exact not-found error.
-		return nil, client.ClassifyCloudError(sdkerrors.NewTencentCloudSDKError(
-			"ResourceNotFound.Deployment", fmt.Sprintf("resource not found: %s", deploymentID), response.String("RequestId")))
+		return nil, client.ClassifyCloudErrorWithConfig(sdkerrors.NewTencentCloudSDKError(
+			"ResourceNotFound.Deployment", fmt.Sprintf("resource not found: %s", deploymentID), response.String("RequestId")), s.Config)
 	}
 	deployment := response.Object("Deployment")
 	if deployment == nil {
@@ -198,7 +252,7 @@ func (s *SDK) IsNotFound(err error) bool {
 
 func (s *SDK) cache() instanceTokenCache {
 	s.cacheOnce.Do(func() {
-		if s.tokenCache != nil {
+		if s.tokenCache != nil || (s.Config != nil && !s.UseDiskCache) {
 			return
 		}
 		cache, err := token.NewCache()

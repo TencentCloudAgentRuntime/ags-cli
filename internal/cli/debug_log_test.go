@@ -415,12 +415,12 @@ func TestDebugLogHoldsOnlyPossibleSecretPrefixes(t *testing.T) {
 	useTestSecrets(t)
 	l := newStreamTestLog(t)
 	l.writeFile("ordinary output without newline ")
-	if l.pending != "" {
-		t.Fatalf("ordinary text held back: %q", l.pending)
+	if l.stream.PendingLen() != 0 {
+		t.Fatalf("ordinary text held back: %d", l.stream.PendingLen())
 	}
 	l.writeFile("prefix test-sess")
-	if l.pending != "test-sess" {
-		t.Fatalf("pending=%q", l.pending)
+	if l.stream.PendingLen() != len("test-sess") {
+		t.Fatalf("pending=%d", l.stream.PendingLen())
 	}
 	l.writeFile("ion-token suffix\n")
 	longest := 0
@@ -429,8 +429,8 @@ func TestDebugLogHoldsOnlyPossibleSecretPrefixes(t *testing.T) {
 	}
 	for range 10000 {
 		l.writeFile(strings.Repeat("x", 99) + "runtime-access-token")
-		if len(l.pending) >= longest {
-			t.Fatalf("pending exceeds the longest secret: %d", len(l.pending))
+		if l.stream.PendingLen() >= longest {
+			t.Fatalf("pending exceeds the longest secret: %d", l.stream.PendingLen())
 		}
 	}
 	contents, err := os.ReadFile(l.path)
@@ -550,7 +550,7 @@ func TestDebugLogPendingLifecycle(t *testing.T) {
 			closeDebugLog()
 			before := stderr.String()
 			closeDebugLog() // Idempotent: no repeated path or warning.
-			if stderr.String() != before || writer.pending != "" {
+			if stderr.String() != before || writer.stream.PendingLen() != 0 {
 				t.Fatal("close duplicated its output or retained pending secrets")
 			}
 			if fail {
@@ -567,7 +567,7 @@ func TestDebugLogPendingLifecycle(t *testing.T) {
 					t.Fatalf("file=%q, want %q", body, tc.want)
 				}
 			}
-			if _, err := writer.Write([]byte("late stderr")); err != nil || writer.pending != "" || !strings.HasSuffix(stderr.String(), "late stderr") {
+			if _, err := writer.Write([]byte("late stderr")); err != nil || writer.stream.PendingLen() != 0 || !strings.HasSuffix(stderr.String(), "late stderr") {
 				t.Fatal("closed writer retained new data or changed terminal stderr")
 			}
 		})

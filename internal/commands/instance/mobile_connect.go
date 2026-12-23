@@ -1,11 +1,14 @@
 package instance
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -81,7 +84,7 @@ func defaultMobileConnectDeps(rt MobileConnectDeps, deps command.Deps) MobileCon
 		rt.RequireADB = mobileadb.Require
 	}
 	if rt.ValidateConfig == nil {
-		rt.ValidateConfig = config.Validate
+		rt.ValidateConfig = config.Resolve(deps.Config).Validate
 	}
 	if rt.NewStore == nil {
 		rt.NewStore = func() (MobileConnectStore, error) { return tunnelstore.NewStore() }
@@ -193,19 +196,20 @@ func OpenTunnelLog(instanceID string) (string, *os.File) {
 }
 
 func tunnelEnv(deps command.Deps) []string {
-	env := os.Environ()
-	cfg := deps.Config
-	if deps.Globals.SecretID != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_ID="+deps.Globals.SecretID)
-	} else if cfg.Auth.SecretID != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_ID="+cfg.Auth.SecretID)
+	// The resolved snapshot already includes any CLI environment fallback.
+	// A tokenless snapshot must not inherit a different session from the host.
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, "TENCENTCLOUD_TOKEN")
+	})
+	auth := config.Resolve(deps.Config).Auth
+	if id := cmp.Or(deps.Globals.SecretID, auth.SecretID); id != "" {
+		env = append(env, "TENCENTCLOUD_SECRET_ID="+id)
 	}
-	if deps.Globals.SecretKey != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_KEY="+deps.Globals.SecretKey)
-	} else if cfg.Auth.SecretKey != "" {
-		env = append(env, "TENCENTCLOUD_SECRET_KEY="+cfg.Auth.SecretKey)
+	if key := cmp.Or(deps.Globals.SecretKey, auth.SecretKey); key != "" {
+		env = append(env, "TENCENTCLOUD_SECRET_KEY="+key)
 	}
-	if token := deps.Globals.Token; token != "" {
+	if token := cmp.Or(deps.Globals.Token, auth.Token); token != "" {
 		env = append(env, "TENCENTCLOUD_TOKEN="+token)
 	}
 	return env

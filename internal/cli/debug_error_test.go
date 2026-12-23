@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,8 +17,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -284,7 +288,10 @@ func TestRedactionHTTPHeaderMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, raw := range []string{fmt.Sprint(header), string(encoded)} {
-				want := maskSecrets(raw, testSecrets)
+				want := raw
+				for _, secret := range testSecrets {
+					want = strings.ReplaceAll(want, secret, "[REDACTED]")
+				}
 				failure := sanitizeFailure(&output.Failure{Message: raw})
 				var stderr *bytes.Buffer
 				ios, _, _, stderr = iostreams.Test()
@@ -394,5 +401,60 @@ func TestOrdinaryFailureProcessPreservesLongContext(t *testing.T) {
 				t.Fatalf("context lost or secret leaked in %s output", mode)
 			}
 		})
+	}
+}
+
+func TestCLIResponseDiagnostics(t *testing.T) {
+	_, out, _ := installRegistrySpinnerGlobals(t)
+	previousJQ := jqExpr
+	t.Cleanup(func() { jqExpr = previousJQ })
+	outputFmt, jqExpr = "json", ""
+	const key = "fixture-cli/response+credential-token="
+	opts := registryOptions()
+	opts.Config = &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}}
+	deps, release := invocation.NewDeps(t.Context(), "apikey.create", opts)
+	defer release()
+	deps.ControlPlane.(*controlplane.SDK).RawSender = func(context.Context, string, string, []byte) ([]byte, error) {
+		return []byte(`{"Response":{"APIKey":"` + key + `","Name":"unit"}}`), nil
+	}
+	response, err := deps.ControlPlane.Call(t.Context(), "CreateAPIKey", map[string]any{"Name": "unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := &CmdResult{Data: map[string]any{"ApiKey": response.String("APIKey")}, Warnings: []string{"rejected " + key}}
+	run := Wrap("apikey.create", func(*cobra.Command, []string) (*CmdResult, error) { return result, nil })
+	cmd := &cobra.Command{}
+	if err := run(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	var env struct {
+		Data     struct{ ApiKey string }
+		Warnings []string
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Data.ApiKey != key || len(env.Warnings) == 0 || env.Warnings[0] != "rejected [REDACTED]" || result.Warnings[0] != "rejected "+key {
+		t.Fatal("expected unmodified response data and a sanitized copy of the warning")
+	}
+	out.Reset()
+	jqExpr = ".Data.ApiKey"
+	if err := run(cmd, nil); err != nil || out.String() != key+"\n" {
+		t.Fatal("successful jq filtering must preserve the credential")
+	}
+	for _, tc := range []struct {
+		expr string
+		data map[string]any
+	}{
+		{".Data.ApiKey | tonumber", map[string]any{"ApiKey": key}},
+		{`.Data.AccessURL | split("token=")[1] | tonumber`, map[string]any{"AccessURL": "https://example.test/?token=" + url.QueryEscape(key)}},
+	} {
+		out.Reset()
+		jqExpr, result.Data = tc.expr, tc.data
+		err := run(cmd, nil)
+		if err == nil || renderCommandError(cmd, "apikey.create", err, nil) != output.ExitUsage ||
+			!strings.Contains(out.String(), "INVALID_JQ_EXPRESSION") || !strings.Contains(out.String(), "[REDACTED]") || strings.Contains(out.String(), "fixture-cli") {
+			t.Fatal("expected a redacted jq error without even a prefix of the returned key")
+		}
 	}
 }

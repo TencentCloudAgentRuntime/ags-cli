@@ -1,93 +1,37 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/url"
-	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 const diagnosticLimit = 8192
 
-var diagnosticURL = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+`)
-
-// Only the credential after an explicit scheme is replaced. Real Bearer/Basic
-// credentials are long; the length floor keeps prose such as "basic
-// authentication failed" intact.
-var diagnosticAuthToken = regexp.MustCompile(`(?i)\b((?:Bearer|Basic)\s+["']?)[A-Za-z0-9._~+/-]{16,}=*`)
-var diagnosticQuery = regexp.MustCompile(`([?&;])([^=&#;]+)=([^&#;]*)`)
-
-// Redaction replaces credential values only and never removes surrounding
-// text: lost failure context defeats the purpose of diagnostics. Text formats
-// are not parsed; credentials the CLI holds are replaced by exact value.
-func redactSensitive(text string) string {
-	text = diagnosticURL.ReplaceAllStringFunc(text, redactURL)
-	text = diagnosticAuthToken.ReplaceAllString(text, "${1}[REDACTED]")
-	return maskSecrets(text, knownSecrets())
-}
-
-// knownSecrets returns the non-empty raw and URL-encoded credential values.
-func knownSecrets() []string {
+// Legacy commands and errors before dispatch use the same diagnostic policy
+// as registry commands. Only load configuration when a diagnostic needs it.
+func cliDiagnosticDeps() command.Deps {
 	ensureSecretsLoadedForRedaction()
-	values := append([]string{secretID, secretKey, tokenFlag, config.GetSecretID(), config.GetSecretKey(), config.GetToken()}, output.RuntimeSecrets()...)
-	var secrets []string
-	for _, value := range values {
-		for _, form := range []string{value, url.QueryEscape(value)} {
-			if form != "" && !slices.Contains(secrets, form) {
-				secrets = append(secrets, form)
-			}
-		}
+	return command.Deps{
+		Globals:           command.Globals{SecretID: secretID, SecretKey: secretKey, Token: tokenFlag},
+		UseProcessSecrets: true,
+		ClassifyError:     classifyWithUsage,
 	}
-	return secrets
 }
 
-func maskSecrets(text string, secrets []string) string {
-	return maskRanges(text, secretRanges(text, secrets))
-}
+func cliRedactor() redact.Redactor { return cliDiagnosticDeps().Redactor() }
 
-// secretRanges returns the byte ranges covered by any occurrence of any secret,
-// in order. Overlapping occurrences (of one value or of different values) are
-// merged so every covered byte is replaced.
-func secretRanges(text string, secrets []string) [][2]int {
-	var found [][2]int
-	for _, secret := range secrets {
-		for start := 0; ; start++ {
-			i := strings.Index(text[start:], secret)
-			if i < 0 {
-				break
-			}
-			start += i
-			found = append(found, [2]int{start, start + len(secret)})
-		}
-	}
-	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
-	var merged [][2]int
-	for _, r := range found {
-		if n := len(merged); n > 0 && r[0] < merged[n-1][1] {
-			merged[n-1][1] = max(merged[n-1][1], r[1])
-		} else {
-			merged = append(merged, r)
-		}
-	}
-	return merged
-}
+func redactSensitive(text string) string { return cliRedactor().RedactString(text) }
 
-func maskRanges(text string, ranges [][2]int) string {
-	var out strings.Builder
-	last := 0
-	for _, r := range ranges {
-		out.WriteString(text[last:r[0]])
-		out.WriteString("[REDACTED]")
-		last = r[1]
+func sanitizeFailure(failure *output.Failure) *output.Failure {
+	if failure == nil {
+		return nil
 	}
-	out.WriteString(text[last:])
-	return out.String()
+	return cliRedactor().SanitizeFailure(failure)
 }
 
 // Redact before truncating: truncation must not leave a partial credential.
@@ -104,64 +48,6 @@ func truncateDiagnostic(text string, limit int) string {
 		text = text[:end] + " [truncated]"
 	}
 	return text
-}
-
-// Redact components in place instead of parsing/re-encoding the whole URL.
-// A malformed escape in an unrelated parameter must not hide the whole query.
-func redactURL(raw string) string {
-	schemeEnd := strings.Index(raw, "://") + 3
-	authorityEnd := len(raw)
-	if i := strings.IndexAny(raw[schemeEnd:], "/?#"); i >= 0 {
-		authorityEnd = schemeEnd + i
-	}
-	authority := raw[schemeEnd:authorityEnd]
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		if colon := strings.IndexByte(authority[:at], ':'); colon >= 0 {
-			raw = raw[:schemeEnd] + authority[:colon+1] + "REDACTED" + authority[at:] + raw[authorityEnd:]
-		}
-	}
-	queryStart := strings.IndexByte(raw, '?')
-	fragment := strings.IndexByte(raw, '#')
-	if queryStart < 0 || (fragment >= 0 && fragment < queryStart) {
-		return raw
-	}
-	queryEnd := len(raw)
-	if fragment >= 0 {
-		queryEnd = fragment
-	}
-	query := diagnosticQuery.ReplaceAllStringFunc(raw[queryStart:queryEnd], func(part string) string {
-		key, _, _ := strings.Cut(part[1:], "=")
-		decoded, err := url.QueryUnescape(key)
-		if err == nil && sensitiveDiagnosticKey(decoded) {
-			return part[:strings.IndexByte(part, '=')+1] + "REDACTED"
-		}
-		return part
-	})
-	return raw[:queryStart] + query + raw[queryEnd:]
-}
-
-// Only unambiguous credential/header fields are sensitive outside URL queries.
-// Generic token/signature/sig fields may describe application data or functions.
-func sensitiveDetailKey(key string) bool {
-	switch strings.ToLower(key) {
-	case "token", "signature", "sig":
-		return false
-	default:
-		return sensitiveDiagnosticKey(key)
-	}
-}
-
-func sensitiveDiagnosticKey(key string) bool {
-	switch strings.ToLower(key) {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie",
-		"secretid", "secretkey", "token", "signature", "sig", "access_token",
-		"security-token", "x-tc-token", "q-signature", "q-ak",
-		"x-amz-signature", "x-amz-credential", "x-amz-security-token",
-		"x-goog-signature", "x-goog-credential":
-		return true
-	default:
-		return false
-	}
 }
 
 // debugError is called only at the process error exit. Error() on wrappers often
@@ -214,49 +100,4 @@ func debugError(err error) {
 	if len(parts) > 0 {
 		writeDebugDiagnostic("Debug: error="+strings.Join(parts, separator)+"\n", "Debug: error="+strings.Join(fullParts, separator)+"\n")
 	}
-}
-
-// Sanitize a copy, keeping the in-memory cause and classification intact.
-func sanitizeFailure(failure *output.Failure) *output.Failure {
-	if failure == nil {
-		return nil
-	}
-	copy := *failure
-	copy.Message = redactSensitive(copy.Message)
-	copy.Hint = redactSensitive(copy.Hint)
-	copy.Fix = redactSensitive(copy.Fix)
-	if failure.Details != nil {
-		data, err := json.Marshal(failure.Details)
-		if err != nil {
-			copy.Details = map[string]any{"Diagnostic": "details could not be encoded"}
-			return &copy
-		}
-		decoder := json.NewDecoder(strings.NewReader(string(data)))
-		decoder.UseNumber()
-		var details map[string]any
-		if decoder.Decode(&details) == nil {
-			copy.Details = sanitizeDiagnosticValue(details).(map[string]any)
-		}
-	}
-	return &copy
-}
-
-func sanitizeDiagnosticValue(value any) any {
-	switch typed := value.(type) {
-	case string:
-		return redactSensitive(typed)
-	case map[string]any:
-		for key, item := range typed {
-			if sensitiveDetailKey(key) {
-				typed[key] = "[REDACTED]"
-			} else {
-				typed[key] = sanitizeDiagnosticValue(item)
-			}
-		}
-	case []any:
-		for i, item := range typed {
-			typed[i] = sanitizeDiagnosticValue(item)
-		}
-	}
-	return value
 }

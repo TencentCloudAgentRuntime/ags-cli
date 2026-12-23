@@ -44,9 +44,13 @@ func TestDeleteAddsWaitWithoutChangingAPIBinding(t *testing.T) {
 	}
 }
 
+func (cp *fakeDeleteControlPlane) nonInteractiveDeps() command.Deps {
+	return command.Deps{Globals: command.Globals{NonInteractive: true}, InstanceDeletion: cp, Instances: cp, NotFound: cp}
+}
+
 func TestDeleteSupportsMultiDeleteWorkflow(t *testing.T) {
 	cp := &fakeDeleteControlPlane{}
-	runtime, err := deleteDef().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -72,7 +76,7 @@ func TestDeleteSupportsMultiDeleteWorkflow(t *testing.T) {
 
 func TestDeleteIgnoreNotFoundTreatsMissingAsAlreadyAbsent(t *testing.T) {
 	cp := &fakeDeleteControlPlane{notFound: map[string]bool{"ins-missing": true}}
-	runtime, err := deleteDef().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -99,7 +103,7 @@ func TestDeleteIgnoreNotFoundTreatsMissingAsAlreadyAbsent(t *testing.T) {
 
 func TestDeletePartialFailure(t *testing.T) {
 	cp := &fakeDeleteControlPlane{fail: map[string]error{"ins-b": errors.New("boom")}}
-	runtime, err := deleteDef().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -150,7 +154,7 @@ func TestDeleteRequiresControlPlane(t *testing.T) {
 
 func TestDeleteRequestDeletesSingleInstance(t *testing.T) {
 	cp := &fakeDeleteControlPlane{}
-	runtime, err := deleteDef().Build(command.Deps{InstanceDeletion: cp, Instances: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -253,13 +257,9 @@ func TestDeleteWaitSubmitsAllDeletesBeforePolling(t *testing.T) {
 		"ins-a": {"STOPPED"},
 		"ins-b": {"STOPPED"},
 	}}
-	runtime, err := deleteDef().Build(command.Deps{
-		InstanceDeletion: cp, Instances: cp, NotFound: cp,
-		Wait: &resourcewait.Options{
-			Interval: time.Millisecond,
-			Timeout:  50 * time.Millisecond,
-		},
-	})
+	deps := cp.nonInteractiveDeps()
+	deps.Wait = &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}
+	runtime, err := deleteDef().Build(deps)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -294,13 +294,9 @@ func TestDeleteWaitReportsStopFailureAsPartialFailure(t *testing.T) {
 	cp := &fakeDeleteControlPlane{statuses: map[string][]string{
 		"ins-a": {"STOPPING_FAILED"},
 	}}
-	runtime, err := deleteDef().Build(command.Deps{
-		InstanceDeletion: cp, Instances: cp, NotFound: cp,
-		Wait: &resourcewait.Options{
-			Interval: time.Millisecond,
-			Timeout:  50 * time.Millisecond,
-		},
-	})
+	deps := cp.nonInteractiveDeps()
+	deps.Wait = &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}
+	runtime, err := deleteDef().Build(deps)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

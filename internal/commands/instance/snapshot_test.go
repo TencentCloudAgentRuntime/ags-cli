@@ -45,7 +45,7 @@ func snapshotRuntime(t *testing.T, module command.Def, cp *snapshotControlPlane)
 	if module.Source != command.SourceMixedAPI || module.API == nil {
 		t.Fatal("snapshot module lost its generated API identity")
 	}
-	runtime, err := module.Build(command.Deps{ControlPlane: cp})
+	runtime, err := module.Build(command.Deps{ControlPlane: cp, Globals: command.Globals{NonInteractive: true}})
 	if err != nil {
 		t.Fatal(err)
 	}

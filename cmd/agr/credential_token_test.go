@@ -13,6 +13,37 @@ import (
 	"testing"
 )
 
+func TestCredentialSecretFailureFields(t *testing.T) {
+	// Invalid metadata fails locally after the secret has been registered.
+	for _, secret := range []string{"Field", "Stage", "RequestId", "a", " "} {
+		for _, format := range []string{"json", "text"} {
+			code, exit, stdout, stderr := runObservedFailureCapture(t, cliInvocation{
+				args: commandArgs("credential.secret.set", "--credential-provider-id", "p", "--user-id", "u",
+					"--scope", "read", "--secret", secret, "--metadata", "null", "-o", format),
+				env: fakeCloudCredentials,
+			})
+			if exit != 2 || code != "INVALID_JSON_FLAG" {
+				t.Fatalf("secret %q, %s: exit=%d code=%s", secret, format, exit, code)
+			}
+			if format == "text" {
+				if !strings.Contains(stderr, "Stage: request_parse") || !strings.Contains(stderr, "Field: metadata") {
+					t.Errorf("secret %q: missing diagnostic fields in %q", secret, stderr)
+				}
+				continue
+			}
+			var env struct {
+				Failure struct{ Details map[string]string }
+			}
+			if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+				t.Fatal(err)
+			}
+			if d := env.Failure.Details; d["Field"] != "metadata" || d["Stage"] != "request_parse" {
+				t.Errorf("secret %q: unexpected details %v", secret, d)
+			}
+		}
+	}
+}
+
 func TestCredentialTokenOwnership(t *testing.T) {
 	const workloadToken = "eyJ.fixture-workload.signature"
 	const cloudToken = "fixture-sts-token"

@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Summary aggregates per-tool delete outcomes for text and JSON rendering.
@@ -95,15 +96,13 @@ func deleteDef() command.Def {
 					return dryRunResult(ids, deps.IO.ErrOut), nil
 				}
 
-				// Confirmation prompt (unless --yes, --non-interactive, or non-TTY stdin).
-				if !skipConfirm && !deps.Globals.NonInteractive && deps.IO != nil && deps.IO.IsStdinTTY() {
+				if !skipConfirm && deps.NeedsDeleteConfirmation() {
 					fmt.Fprintf(deps.IO.ErrOut, "The following tools will be deleted:\n")
 					for _, id := range ids {
 						fmt.Fprintf(deps.IO.ErrOut, "  - %s\n", id)
 					}
 					fmt.Fprintf(deps.IO.ErrOut, "\nProceed? [y/N] ")
-					var answer string
-					if _, err := fmt.Fscanln(deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
+					if !req.ReadConfirmation(deps) {
 						return &command.Result{
 							Data: map[string]any{"Cancelled": true},
 							Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") },
@@ -167,13 +166,15 @@ func deleteDef() command.Def {
 						summary.DeletedIDs = append(summary.DeletedIDs, toolID)
 					}
 				}
-				return resultFromSummary(summary, warnings, deps.IO.ErrOut), nil
+				return resultFromSummary(summary, warnings, deps.IO.ErrOut, deps.Redactor()), nil
 			}),
 		}, nil
 	})
 }
 
-func resultFromSummary(summary Summary, warnings []string, errOut io.Writer) *command.Result {
+func resultFromSummary(summary Summary, warnings []string, errOut io.Writer, r redact.Redactor) *command.Result {
+	// Text may run after the request's secret scope has closed.
+	textWarnings := r.SanitizeWarnings(warnings)
 	result := &command.Result{
 		Data:     summary.Data(),
 		Warnings: warnings,
@@ -181,7 +182,7 @@ func resultFromSummary(summary Summary, warnings []string, errOut io.Writer) *co
 			for _, toolID := range summary.DeletedIDs {
 				fmt.Fprintf(w, "Tool deleted: %s\n", toolID)
 			}
-			for _, warning := range warnings {
+			for _, warning := range textWarnings {
 				fmt.Fprintf(errOut, "Warning: %s\n", warning)
 			}
 		},

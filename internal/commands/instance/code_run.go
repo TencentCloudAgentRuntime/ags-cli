@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
@@ -84,7 +84,7 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	if err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	if err := deps.Config.Validate(); err != nil {
 		return nil, err
 	}
 
@@ -188,7 +188,7 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
 	runConfig := &toolcode.RunCodeConfig{Language: opts.Language}
 	callbacks := &toolcode.OnOutputConfig{
@@ -201,7 +201,7 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 		cliErr := deps.Classify(err)
 		resolved.CleanupForPreExecutionFailure()
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
-		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Cause: err}, nil
+		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
 	if result.Error != nil {
 		resolved.Cleanup(false)
@@ -218,7 +218,8 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 }
 
 func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts codeOptions) (string, error) {
-	stdinProvided := stdinHasData(req.Stdin, deps)
+	input := req.Input(deps)
+	stdinProvided := stdinHasData(input, deps)
 	sourceCount := 0
 	if opts.Code != "" {
 		sourceCount++
@@ -234,7 +235,7 @@ func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts code
 	}
 	stdin := io.Reader(nil)
 	if stdinProvided {
-		stdin = req.Stdin
+		stdin = input
 	}
 	codeStr, err := resolveCodeInput(stdin, opts.Code, opts.Files)
 	if err != nil {
@@ -294,10 +295,10 @@ func stdinHasData(stdin io.Reader, deps command.Deps) bool {
 		}
 		return (stat.Mode() & os.ModeCharDevice) == 0
 	}
-	if deps.IO != nil {
-		return !deps.IO.IsStdinTTY()
-	}
-	return true
+	// TTY metadata describes only the original stream. A caller can supply a
+	// different reader, including a value that cannot be compared with ==.
+	return deps.IO == nil || !deps.IO.IsStdinTTY() ||
+		!reflect.ValueOf(stdin).Comparable() || stdin != deps.IO.In
 }
 
 func resolveCodeInput(stdin io.Reader, codeFlag string, files []string) (string, error) {

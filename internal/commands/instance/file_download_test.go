@@ -95,15 +95,18 @@ type fakeFileDownloadFileDataPlane struct {
 	downloadInstanceID string
 	downloadPath       string
 	downloadBody       string
+	readCtx            context.Context
+	closed             bool
 }
 
 func (f *fakeFileDownloadFileDataPlane) connect(_ context.Context, id string) (*sandbox.Clients, error) {
 	f.downloadInstanceID = id
 	return &sandbox.Clients{Files: f}, nil
 }
-func (f *fakeFileDownloadFileDataPlane) Read(_ context.Context, remotePath string, _ *filesystem.ReadConfig) (io.Reader, error) {
+func (f *fakeFileDownloadFileDataPlane) Read(ctx context.Context, remotePath string, _ *filesystem.ReadConfig) (io.Reader, error) {
 	f.downloadPath = remotePath
-	return bytes.NewBufferString(f.downloadBody), nil
+	f.readCtx = ctx
+	return &downloadBody{Reader: strings.NewReader(f.downloadBody), files: f}, nil
 }
 
 type failedDownloadReader struct{}
@@ -113,5 +116,38 @@ func TestDownloadStreamFailureIsReported(t *testing.T) {
 	result, err := writeDownloadResult(failedDownloadReader{}, -1, "remote", "-", io.Discard)
 	if result != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("result=%v err=%v", result, err)
+	}
+}
+
+type downloadBody struct {
+	io.Reader
+	files *fakeFileDownloadFileDataPlane
+}
+
+func (b *downloadBody) Close() error { b.files.closed = true; return nil }
+
+func TestDownloadReleasesStreamOnEarlyReturn(t *testing.T) {
+	setupConfig(t)
+	for _, mode := range []string{"create", "write"} {
+		t.Run(mode, func(t *testing.T) {
+			files := &fakeFileDownloadFileDataPlane{downloadBody: "bytes"}
+			streams := testIO()
+			path := filepath.Join(t.TempDir(), "missing", "file")
+			if mode == "write" {
+				path = "-"
+				reader, writer := io.Pipe()
+				_ = reader.Close()
+				defer func() { _ = writer.Close() }()
+				streams.Out = writer
+			}
+			deps := command.Deps{IO: streams, Sandbox: files.connect}
+			_, err := runDownload(t.Context(), command.Request{Args: []string{"ins-test", "/remote", path}}, deps)
+			if err == nil || (mode == "write" && !errors.Is(err, io.ErrClosedPipe)) || (mode == "create" && !errors.Is(err, os.ErrNotExist)) {
+				t.Fatalf("unexpected download error: %v", err)
+			}
+			if files.readCtx == nil || !errors.Is(files.readCtx.Err(), context.Canceled) || !files.closed || t.Context().Err() != nil {
+				t.Fatalf("ctx=%v closed=%t", files.readCtx, files.closed)
+			}
+		})
 	}
 }

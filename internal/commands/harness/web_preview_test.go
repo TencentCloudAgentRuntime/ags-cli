@@ -75,6 +75,30 @@ type webRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f webRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func TestWebSignalLifecycle(t *testing.T) {
+	plane := &webPlane{beforeRead: func(ctx context.Context, _ string) error { return ctx.Err() }}
+	stopped := false
+	rt, err := webDef().Build(command.Deps{
+		ControlPlane: plane, Deployments: plane,
+		Config: &config.Config{Auth: config.AuthConfig{SecretID: "fake-id", SecretKey: "fake-key"}},
+		WatchSignals: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(ctx)
+			cancel()
+			return ctx, func() { stopped = true }
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Handler.Run(t.Context(), command.Request{
+		ArgValues: map[string]string{"harness-id": "hns-test"},
+		Flags:     map[string]command.FlagValue{"no-open": {Bool: true}},
+	})
+	if !errors.Is(err, context.Canceled) || !stopped {
+		t.Fatalf("stopped=%t err=%v", stopped, err)
+	}
+}
+
 func TestWebBrowserAndOutput(t *testing.T) {
 	webConfig(t)
 	for _, noOpen := range []bool{false, true} {
@@ -89,7 +113,7 @@ func TestWebBrowserAndOutput(t *testing.T) {
 					"no-open": {Bool: noOpen}, "show-token": {Bool: showToken}, "affinity-id": {String: "conversation /+&?=中文"},
 				}}
 				var opened []string
-				result, err := runWeb(t.Context(), client, plane, req, func(address string) error {
+				result, err := runWeb(t.Context(), client, command.Deps{Deployments: plane}, req, func(address string) error {
 					opened = append(opened, address)
 					return nil
 				})
@@ -145,7 +169,7 @@ func TestWebBrowserFailureHidesCredentialURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	launches := 0
-	result, err := runWeb(t.Context(), client, plane, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}}, func(address string) error {
+	result, err := runWeb(t.Context(), client, command.Deps{Deployments: plane}, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}}, func(address string) error {
 		launches++
 		return fmt.Errorf("exec open %s: %s", address, testToken)
 	})
@@ -188,7 +212,7 @@ func TestWebReadsOverlap(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := runWeb(ctx, client, plane, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}, Flags: map[string]command.FlagValue{"no-open": {Bool: true}}}, func(string) error {
+		_, err := runWeb(ctx, client, command.Deps{Deployments: plane}, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}, Flags: map[string]command.FlagValue{"no-open": {Bool: true}}}, func(string) error {
 			return errors.New("unexpected browser launch")
 		})
 		done <- err
@@ -239,7 +263,7 @@ func TestWebReadFailureAndCancellationJoinPeer(t *testing.T) {
 			done := make(chan error, 1)
 			launches := 0
 			go func() {
-				_, err := runWeb(ctx, client, plane, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}}, func(string) error { launches++; return nil })
+				_, err := runWeb(ctx, client, command.Deps{Deployments: plane}, command.Request{ArgValues: map[string]string{"harness-id": "hns-test"}}, func(string) error { launches++; return nil })
 				done <- err
 			}()
 			if failedAction == "cancel" {

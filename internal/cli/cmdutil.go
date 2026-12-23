@@ -3,16 +3,17 @@ package cli
 import (
 	"fmt"
 	"io"
-	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
-	"github.com/spf13/cobra"
 )
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -241,30 +242,24 @@ func prepareResultFailure(result *CmdResult) {
 	}
 }
 
-func resultStatus(result *CmdResult) string {
-	switch {
-	// Generic errors and subprocess exits can share the partial-success code.
-	case result.Failure != nil && result.Failure.Kind != output.KindPartialSuccess:
-		return "failed"
-	case result.ExitCode == output.ExitPartialSuccess || result.Failure != nil:
-		return "partial"
-	case result.ExitCode != 0:
-		return "failed"
-	default:
-		return "succeeded"
-	}
-}
-
 func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
-	prepareResultFailure(result)
-	env := output.NewSuccessEnvelope(commandID, result.Data, config.GetBackend(), durationMs)
-	env.Status = resultStatus(result)
-	env.Failure = withIdempotencyHint(commandID, result.Failure)
-	if result.Warnings != nil {
-		env.Warnings = result.Warnings
+	response := &command.Result{
+		Data: result.Data, Warnings: result.Warnings, Effects: result.Effects,
+		Failure: result.Failure, ExitCode: result.ExitCode,
 	}
-	env.Meta.Effects = result.Effects
-	env.Meta.Extra = result.MetaExtra
+	if response.Failure != nil || len(response.Warnings) != 0 {
+		response = invocation.SanitizeDiagnostics(response, cliRedactor())
+		client.AttachFix(response.Failure)
+	}
+	// The CLI publishes API metadata such as raw action names verbatim.
+	response.MetaExtra = result.MetaExtra
+	def := command.Def{Spec: command.Spec{ID: commandID}}
+	if response.Failure != nil && response.Failure.Retryable {
+		if registered, ok := lookupDef(commandID); ok {
+			def = registered
+		}
+	}
+	env := invocation.BuildEnvelope(def, response, durationMs)
 	if commandID == "schema" {
 		env.ExitCodes = exitCodeTable()
 	}
@@ -279,15 +274,8 @@ func withIdempotencyHint(commandID string, failure *output.Failure) *output.Fail
 	if failure == nil || !failure.Retryable {
 		return failure
 	}
-	if def, ok := lookupDef(commandID); ok && strings.Contains(schemaFromDef(def).Idempotency, "client_token") {
-		copyFailure := *failure
-		if !strings.Contains(copyFailure.Hint, "--client-token") {
-			if copyFailure.Hint != "" {
-				copyFailure.Hint += " "
-			}
-			copyFailure.Hint += "Safe to retry with --client-token <stable-uuid> for duplicate creation protection."
-		}
-		return &copyFailure
+	if def, ok := lookupDef(commandID); ok {
+		return invocation.WithIdempotencyHint(def, failure)
 	}
 	return failure
 }

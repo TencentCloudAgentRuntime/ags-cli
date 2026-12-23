@@ -21,8 +21,10 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 func TestPromptRejectsOversizedStdinBeforeEndpointPreparation(t *testing.T) {
@@ -228,7 +230,14 @@ func TestPromptNDJSONIgnoresUpdatesAfterCompletion(t *testing.T) {
 	var stdout bytes.Buffer
 	sink := &updates{mode: renderNDJSON, events: output.NewNDJSONWriter(&stdout, "harness.prompt")}
 	sink.reset()
-	finish(renderNDJSON, sink, map[string]any{"SessionId": "sess-test"})
+	reply, calls := sink.freeze()
+	// A notification can arrive while failure diagnostics are being sanitized.
+	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
+		ToolCall: &acp.SessionUpdateToolCall{ToolCallId: "late", Status: acp.ToolCallStatusPending},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	finish(renderNDJSON, sink, map[string]any{"SessionId": "sess-test", "Reply": reply, "ToolCalls": calls})
 	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
 		AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock("late reply")},
 	}}); err != nil {
@@ -302,7 +311,7 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 						updates <- `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial reply"}}}}`
 						outcome := `"result":{"stopReason":"end_turn"}`
 						if tc.name == "rpc-error" {
-							outcome = `"error":{"code":-32603,"message":"remote prompt failed"}`
+							outcome = `"error":{"code":-32603,"message":"remote prompt failed for test-token"}`
 						}
 						updates <- fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,%s}`, message.ID, outcome)
 					case "cancel":
@@ -316,9 +325,15 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 			}))
 			defer server.Close()
 			ios, _, stdout, stderr := iostreams.Test()
-			deps := command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}}
+			var scope redact.SecretScope
+			defer scope.Close()
+			ctx = redact.WithScope(ctx, &scope)
+			deps := command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}, RedactScope: &scope}
 			client := harnesscli.Client{Endpoint: func(string) (acpclient.Endpoint, harnesscli.Target) {
-				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
+				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(ctx context.Context) (string, error) {
+					redact.Register(ctx, "test-token")
+					return "test-token", nil
+				}}, harnesscli.Target{}
 			},
 			}
 			req := command.Request{ArgValues: map[string]string{"harness-id": "hns-test", "text": "hello"}}
@@ -364,11 +379,15 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 				t.Fatalf("missing recovery identifiers: %v", data)
 			}
 			if tc.code != "" {
-				if result.ExitCode != output.ExitGenericError || result.Cause == nil || last.Failure == nil || last.Failure.Code != tc.code || last.Failure.Kind != tc.kind {
+				if result.ExitCode != output.ExitGenericError || result.Cause == nil || result.Failure == nil || result.Failure.Code != tc.code || last.Failure == nil || last.Failure.Code != tc.code || last.Failure.Kind != tc.kind {
 					t.Fatalf("failed result = %+v, event = %+v", result, last)
 				}
 				if !reflect.DeepEqual(last.Failure.Details, data) {
 					t.Fatalf("failure details lost: %v, want %v", last.Failure.Details, data)
+				}
+				if tc.name == "rpc-error" && (!strings.Contains(last.Failure.Message, "failed for [REDACTED]") ||
+					!strings.Contains(result.Failure.Message, "failed for test-token")) {
+					t.Fatalf("expected only the failed event to redact the token: event=%v result=%v", last.Failure, result.Failure)
 				}
 			} else if result.ExitCode != 0 || last.Failure != nil {
 				t.Fatalf("success result = %+v, event = %+v", result, last)
@@ -382,5 +401,42 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 				t.Fatalf("NDJSON wrote diagnostics to stderr: %s", stderr)
 			}
 		})
+	}
+}
+
+func TestPromptSignalLifecycle(t *testing.T) {
+	called, stopped := false, false
+	deps := command.Deps{Config: &config.Config{}, WatchSignals: func(ctx context.Context) (context.Context, context.CancelFunc) {
+		called = true
+		return ctx, func() { stopped = true }
+	}}
+	_, err := runPrompt(t.Context(), command.Request{ArgValues: map[string]string{"text": "hello"}}, deps, harnesscli.Client{})
+	if err == nil || !called || !stopped {
+		t.Fatalf("called=%t stopped=%t err=%v", called, stopped, err)
+	}
+}
+
+func TestPromptReplySurvivesToolUpdates(t *testing.T) {
+	sink := &updates{mode: renderNone}
+	sink.reset()
+	status := acp.ToolCallStatusCompleted
+	for _, update := range []acp.SessionUpdate{
+		{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock("hi")}},
+		{ToolCall: &acp.SessionUpdateToolCall{ToolCallId: "id", Status: acp.ToolCallStatusPending}},
+		{ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "id", Status: &status}},
+	} {
+		if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: update}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply, calls := sink.freeze()
+	late := acp.ToolCallStatusFailed
+	if err := sink.SessionUpdate(t.Context(), acp.SessionNotification{Update: acp.SessionUpdate{
+		ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "id", Status: &late},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if reply != "hi" || len(calls) != 1 || calls[0]["Status"] != string(acp.ToolCallStatusCompleted) {
+		t.Fatalf("reply=%q calls=%v", reply, calls)
 	}
 }

@@ -33,6 +33,14 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 			fmt.Sprintf("deleting harness %s requires confirmation", harnessID),
 			fmt.Sprintf("Re-run with --yes: agr harness delete %s --yes", harnessID))
 	}
+	const prompt = "\nProceed? [y/N] "
+	cancelled := func() *command.Result {
+		return &command.Result{Data: map[string]any{"Cancelled": true}, Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") }}
+	}
+	if needsPrompt && req.Input(env.Deps) == nil {
+		fmt.Fprintf(env.Deps.IO.ErrOut, "Harness %s and its revisions will be deleted.\n%s", harnessID, prompt)
+		return cancelled(), nil
+	}
 	harness, err := env.Client.Harness(ctx, harnessID)
 	if err != nil {
 		return nil, err
@@ -57,10 +65,9 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 	}
 	if needsPrompt {
 		describe(env.Deps.IO.ErrOut)
-		fmt.Fprint(env.Deps.IO.ErrOut, "\nProceed? [y/N] ")
-		var answer string
-		if _, err := fmt.Fscanln(env.Deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
-			return &command.Result{Data: map[string]any{"Cancelled": true}, Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") }}, nil
+		fmt.Fprint(env.Deps.IO.ErrOut, prompt)
+		if !req.ReadConfirmation(env.Deps) {
+			return cancelled(), nil
 		}
 	}
 	result, response, err := env.Execute(ctx, request)

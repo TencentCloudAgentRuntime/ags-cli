@@ -212,6 +212,9 @@ func ServeStdio(ctx context.Context, endpoint Endpoint, in io.Reader, out io.Wri
 		}
 	}()
 	bridge := NewBridge(endpoint, out)
+	if in == nil {
+		return bridge, io.EOF
+	}
 	bridge.out.stdioWrites = writes
 	return bridge, bridge.Run(ctx, bufio.NewReader(in))
 }

@@ -109,7 +109,8 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp co
 	if err := dataplaneproxy.ValidateListenAddress(address); err != nil {
 		return nil, err
 	}
-	if err := config.Validate(); err != nil {
+	cfg := config.Resolve(deps.Config)
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	if !isLoopbackAddress(address) {
@@ -132,7 +133,6 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp co
 	tokenLifecycle, cancelTokens := context.WithCancel(ctx)
 	defer cancelTokens()
 	token := deploymenttoken.NewTokenSource(tokenLifecycle, cp, deploymentID, runtime.Now)
-	cfg := config.Get()
 	domain := fmt.Sprintf("%s.agents.%s", cfg.Region, cfg.DataPlaneDomain())
 	listenAddress := net.JoinHostPort(address, strconv.Itoa(localPort))
 	var affinityOptions *dataplaneproxy.AffinityOptions

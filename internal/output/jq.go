@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -16,8 +17,7 @@ import (
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
-	env.markPreview()
-	CheckFailure(env.Command, env.Failure)
+	FinalizeEnvelope(env)
 	encoder := json.NewEncoder(w)
 
 	if jqExpr == "" {
@@ -38,6 +38,11 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 		return fmt.Errorf("invalid --jq expression: %w", err)
 	}
 
+	code, err := gojq.Compile(query)
+	if err != nil {
+		return fmt.Errorf("invalid --jq expression: %w", err)
+	}
+
 	var input any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -45,7 +50,7 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 		return fmt.Errorf("failed to parse JSON for --jq: %w", err)
 	}
 
-	iter := query.Run(normalizeJQNumbers(input))
+	iter := code.Run(normalizeJQNumbers(input))
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 
@@ -55,6 +60,12 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 			break
 		}
 		if e, isErr := v.(error); isErr {
+			// After acquiring credentials the CLI cannot safely echo gojq
+			// errors. Filters can transform values and gojq truncates them
+			// before the diagnostic redactor sees them.
+			if len(RuntimeSecrets()) != 0 {
+				return errors.New("--jq evaluation error: details [REDACTED] to protect credentials")
+			}
 			return fmt.Errorf("--jq evaluation error: %w", e)
 		}
 		if s, isStr := v.(string); isStr {

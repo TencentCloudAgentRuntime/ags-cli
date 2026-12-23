@@ -160,7 +160,7 @@ func TestWebInvalidTimeoutHasNoSideEffects(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = runWeb(t.Context(), client, plane, command.Request{Flags: map[string]command.FlagValue{"timeout": {String: timeout}}}, func(string) error { t.Fatal("invalid timeout launched browser"); return nil })
+		_, err = runWeb(t.Context(), client, command.Deps{Deployments: plane}, command.Request{Flags: map[string]command.FlagValue{"timeout": {String: timeout}}}, func(string) error { t.Fatal("invalid timeout launched browser"); return nil })
 		var failure *output.CLIError
 		if !errors.As(err, &failure) || failure.Failure.Code != "INVALID_TIMEOUT" {
 			t.Fatalf("err=%v", err)

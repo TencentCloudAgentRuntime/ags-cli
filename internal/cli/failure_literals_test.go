@@ -18,10 +18,10 @@ import (
 
 const cliModule = "github.com/TencentCloudAgentRuntime/ags-cli"
 
-// The only dynamic code source is the original SDK code. ClassifyCloudError
+// The only dynamic code source is the original SDK code. ClassifyCloudErrorWithConfig
 // records its provenance for strict checks. Its translations are still audited.
 var sdkPassthrough = codeSource{
-	cliModule + "/internal/client.ClassifyCloudError",
+	cliModule + "/internal/client.ClassifyCloudErrorWithConfig",
 	"(*github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors.TencentCloudSDKError).GetCode",
 }
 

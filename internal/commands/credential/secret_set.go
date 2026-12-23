@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Cloud API Action: SetManagedSecret
@@ -49,12 +50,16 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			"UserId":               req.Flags["user-id"].String,
 			"Scope":                scope,
 		}
+		var secret string
 		if s := req.Flags["secret"]; s.Changed {
 			if req.Flags["from-stdin"].Bool {
 				return nil, output.NewUsageError("CONFLICTING_INPUTS", "--secret and --from-stdin are mutually exclusive", "Provide the secret via --secret OR --from-stdin, not both.")
 			}
-			params["Secret"] = s.String
+			secret = s.String
 		} else if req.Flags["from-stdin"].Bool {
+			if req.Stdin == nil {
+				return nil, output.NewUsageError("INVALID_SECRET", "stdin is unavailable", "Pipe the secret to stdin or provide it via --secret.")
+			}
 			// LimitReader+ReadAll: reads all of stdin, detects overflow beyond
 			// the 65536-byte cap, and surfaces read errors instead of silently
 			// truncating. A single Read() on a pipe can return a partial buffer,
@@ -67,10 +72,12 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			if len(buf) > maxSecretBytes {
 				return nil, output.NewUsageError("INVALID_SECRET", fmt.Sprintf("secret exceeds the %d-byte limit", maxSecretBytes), "Provide a smaller secret value.")
 			}
-			params["Secret"] = string(buf)
+			secret = string(buf)
 		} else {
 			return nil, output.NewUsageError("MISSING_SECRET", "must provide --secret or --from-stdin", "Provide the secret via --secret or pipe it with --from-stdin.")
 		}
+		redact.Register(ctx, secret)
+		params["Secret"] = secret
 		if req.Flags["overwrite-allowed"].Bool {
 			params["OverwriteAllowed"] = true
 		}

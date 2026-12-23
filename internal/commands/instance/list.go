@@ -54,7 +54,7 @@ func listDef() command.Def {
 			return nil, err
 		}
 		if req.Flags["all"].Bool {
-			return listAllInstances(ctx, call.Executor, apiReq, deps.Spinner())
+			return listAllInstances(ctx, call.Executor, apiReq, deps)
 		}
 		result, err := call.Executor.Execute(ctx, apiReq)
 		if err != nil {
@@ -138,7 +138,8 @@ type instanceListExecutor interface {
 	Execute(context.Context, map[string]any) (*command.Result, error)
 }
 
-func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRequest map[string]any, sp *progress.Spinner) (*command.Result, error) {
+func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRequest map[string]any, deps command.Deps) (*command.Result, error) {
+	sp := deps.Spinner()
 	type pageMeta struct {
 		result   *command.Result
 		response apivalue.Object
@@ -160,7 +161,7 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 			request["Offset"] = offset
 			result, err := executor.Execute(pageCtx, request)
 			if err != nil {
-				return pagination.Page[apivalue.Object]{}, err
+				return pagination.Page[apivalue.Object]{}, client.ClassifyCloudErrorWithConfig(err, deps.Config)
 			}
 			response, err := apivalue.Decode(result.Data)
 			if err != nil {
@@ -193,9 +194,6 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 		request := cloneRequest(baseRequest)
 		seen := make(map[string]struct{}, idCount)
 		batches := (idCount-1)/allPageLimit + 1
-		if sp == nil {
-			sp = progress.Nop()
-		}
 		defer sp.Cleanup()
 		sp.StartAfter(pagination.DefaultProgressDelay, fmt.Sprintf("Fetching instances (batch 1/%d)...", batches))
 		opts.Spinner = progress.Nop()
@@ -215,7 +213,7 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 				if batch == 0 || ctx.Err() != nil {
 					return nil, err
 				}
-				return nil, output.WithContext(client.ClassifyCloudError(err), map[string]any{
+				return nil, output.WithContext(client.ClassifyCloudErrorWithConfig(err, deps.Config), map[string]any{
 					"PagesFetched": batch,
 					"ItemsFetched": rawItemsFetched,
 					"TotalPages":   batches,
@@ -250,7 +248,7 @@ func listAllInstances(ctx context.Context, executor instanceListExecutor, baseRe
 	last.response["TotalCount"] = int(total)
 	return instanceListResult(last.response, 0, intPtr(allPageLimit), first.result, listRenderOptions{
 		All:    true,
-		Region: config.GetRegion(),
+		Region: config.Resolve(deps.Config).Region,
 	})
 }
 

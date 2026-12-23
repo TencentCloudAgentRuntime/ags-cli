@@ -75,7 +75,8 @@ func runVNC(ctx context.Context, req command.Request, deps command.Deps, rt brow
 	if port <= 0 || port > 65535 {
 		return nil, output.NewUsageError("INVALID_PORT", fmt.Sprintf("invalid port: %d", port), "Provide a port between 1 and 65535.")
 	}
-	if err := config.Validate(); err != nil {
+	cfg := config.Resolve(deps.Config)
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	accessToken, err := rt.AcquireToken(ctx, instanceID)
@@ -83,7 +84,6 @@ func runVNC(ctx context.Context, req command.Request, deps command.Deps, rt brow
 		return nil, fmt.Errorf("failed to acquire access token: %w", err)
 	}
 
-	cfg := config.Get()
 	vncURL := buildVNCURL(instanceID, cfg.Region, cfg.DataPlaneDomain(), accessToken, port)
 	cdpURL := buildCDPURL(instanceID, cfg.Region, cfg.DataPlaneDomain(), accessToken, port)
 	data := map[string]any{

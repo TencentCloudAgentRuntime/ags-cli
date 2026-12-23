@@ -65,20 +65,20 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 		remotePath = req.Args[2]
 	}
 
-	reader, localSize, cleanup, err := uploadReader(localPath, req.Stdin)
+	reader, localSize, cleanup, err := uploadReader(localPath, req.Input(deps))
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
-	if err := config.Validate(); err != nil {
+	if err := deps.Config.Validate(); err != nil {
 		return nil, err
 	}
 	clients, err := deps.Sandbox(ctx, instanceID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
-	info, err := clients.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: sandbox.ResolveUser(req.Flags["user"].String, deps.Config.Sandbox.DefaultUser)})
+	info, err := clients.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: sandbox.ResolveUser(req.Flags["user"].String, config.Resolve(deps.Config).Sandbox.DefaultUser)})
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %w", err)
@@ -95,7 +95,7 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 func uploadReader(localPath string, stdin io.Reader) (io.Reader, int64, func(), error) {
 	if localPath == "-" {
 		if stdin == nil {
-			stdin = os.Stdin
+			return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", "stdin is unavailable", "Provide an existing local file path or pipe data to stdin.")
 		}
 		return stdin, -1, func() {}, nil
 	}

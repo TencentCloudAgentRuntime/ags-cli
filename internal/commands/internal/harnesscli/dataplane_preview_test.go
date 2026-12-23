@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 type preparePlane struct {
@@ -209,5 +211,27 @@ func TestStdioEndpointKeepsLazyToken(t *testing.T) {
 	}
 	if token, err := endpoint.Token(t.Context()); err != nil || token != "dpt-prefetched" || plane.tokenCalls.Load() != 1 {
 		t.Fatalf("stdio token=%q err=%v calls=%d", token, err, plane.tokenCalls.Load())
+	}
+}
+
+func TestPrepareEndpointUsesSnapshotAndScopedToken(t *testing.T) {
+	var scope redact.SecretScope
+	defer scope.Close()
+	before := output.RuntimeSecrets()
+	ctx := redact.WithScope(t.Context(), &scope)
+	plane := &preparePlane{}
+	deps := command.Deps{ControlPlane: plane, Deployments: plane, Config: &config.Config{
+		Region: "ap-singapore", Domain: "example.com", Auth: config.AuthConfig{SecretID: "id", SecretKey: "key"},
+	}}
+	client, err := NewClient(deps, "harness.prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, _, err := PrepareEndpoint(ctx, deps, client, "hns-test", "")
+	if err != nil || endpoint.URL != "https://8080-dpl-test.ap-singapore.agents.example.com/acp" {
+		t.Fatalf("endpoint=%q err=%v", endpoint.URL, err)
+	}
+	if redact.New(&scope).RedactString("dpt-prefetched") != "[REDACTED]" || !slices.Equal(before, output.RuntimeSecrets()) {
+		t.Fatal("prefetched token registered outside the request")
 	}
 }

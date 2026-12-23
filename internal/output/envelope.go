@@ -9,6 +9,12 @@ import (
 // PreviewNotice is shared by the text diagnostic and JSON envelopes.
 const PreviewNotice = "Experimental preview surface enabled (AGR_UNSTABLE_PREVIEW=1); no stability SLA."
 
+// FinalizeEnvelope applies the channel notice and validates the unfiltered failure.
+func FinalizeEnvelope(env *Envelope) {
+	env.markPreview()
+	CheckFailure(env.Command, env.Failure)
+}
+
 func (env *Envelope) markPreview() {
 	if apimeta.ActiveChannel() != apimeta.Preview {
 		return
