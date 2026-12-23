@@ -15,6 +15,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -57,6 +58,9 @@ func listDef() command.Def {
 			return listAllInstances(ctx, call.Executor, apiReq, deps)
 		}
 		result, err := call.Executor.Execute(ctx, apiReq)
+		if err == nil {
+			observe.Emit(ctx, observe.PageFetched, 1)
+		}
 		if err != nil {
 			return nil, err
 		}

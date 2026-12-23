@@ -16,10 +16,11 @@ import (
 // FieldContext identifies the command and API field currently being parsed.
 // Stdin is provided for parsers that accept "-" or other stream-backed inputs.
 type FieldContext struct {
-	Command string
-	Action  string
-	Field   string
-	Stdin   io.Reader
+	InputSource requestio.InputSource
+	Command     string
+	Action      string
+	Field       string
+	Stdin       io.Reader
 }
 
 // FieldInputs contains the collected CLI inputs for one API field, keyed by the
@@ -154,6 +155,9 @@ func parseJSONValue(ctx FieldContext, flag, value string, target any) error {
 }
 
 func readJSONFlagValue(ctx FieldContext, flag, value string) ([]byte, error) {
+	if err := ctx.InputSource.Check(value); err != nil {
+		return nil, err
+	}
 	switch {
 	case value == "-":
 		if ctx.Stdin == nil {

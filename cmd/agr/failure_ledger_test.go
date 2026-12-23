@@ -18,6 +18,9 @@ type failureRun func(*testing.T) string
 
 // A bulk delete can aggregate credential errors instead of propagating them.
 func (lane declaredFailuresRuleLane) expected(c failureCatalogCommand) string {
+	if c.Name == "mcp.serve" && lane.code == "INVALID_JQ_EXPRESSION" {
+		return "UNSUPPORTED_OUTPUT"
+	}
 	if lane.missingCredentials && !c.declares(lane.code) && c.declares("PARTIAL_DELETE_FAILED") {
 		return "PARTIAL_DELETE_FAILED"
 	}
@@ -29,6 +32,8 @@ func (lane declaredFailuresRuleLane) expected(c failureCatalogCommand) string {
 type failureBoundary struct{ commands, codes, reason string }
 
 var failureBoundaries = []failureBoundary{
+	{"mcp.serve", "INVALID_REQUEST_INPUT", "Defensive reservation for InlineOnly readers. Core schemas reject local references earlier. TestPlanRestrictsInputAtReader exercises the reader boundary."},
+	{"mcp.serve", "LOCAL_FILE_ACCESS_DISABLED OUTPUT_TOO_LARGE CONFIRMATION_REQUIRED INVALID_LOCAL_PATH", "MCP tool calls after the stdio handshake, exercised in mcpserver.TestStdio and TestCoreInputs"},
 	{"instance.mobile.connect", "TUNNEL_START_FAILED TUNNEL_EXITED TUNNEL_PROTOCOL_ERROR TUNNEL_READY_TIMEOUT", "child process startup and readiness protocol, exercised by TestDaemonFailureProcess"},
 	{"instance.create instance.debug instance.resume tool.create tool.fork", "WAIT_FAILED WAIT_PREEMPTED WAIT_TIMEOUT", "resourcewait polling and competing lifecycle transitions"},
 	{"deployment.delete instance.update tool.get tool.update", "WAIT_FAILED WAIT_TIMEOUT", "terminal status and deadline from the shared resource waiter"},

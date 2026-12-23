@@ -109,7 +109,9 @@ func createDef() command.Def {
 			resourcewait.OptionsFromDeps(deps),
 		)
 		if err != nil {
-			return nil, err
+			// The CLI renders the wait error alone. Embedded callers can also
+			// report the confirmed creation without issuing another mutation.
+			return mutationResult, err
 		}
 		return resourcewait.PreserveMutationMetadata(getResult(finalInstance), mutationResult), nil
 	})

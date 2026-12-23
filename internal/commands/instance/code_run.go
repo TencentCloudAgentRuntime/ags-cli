@@ -11,6 +11,7 @@ import (
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
@@ -104,6 +105,9 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 	}
 
 	runConfig := &toolcode.RunCodeConfig{Language: opts.Language}
+	if deps.MaxOutputBytes > 0 {
+		runConfig.MaxBufferSize = deps.MaxOutputBytes + 1
+	}
 	if opts.Stream {
 		callbacks := &toolcode.OnOutputConfig{
 			OnStdout: func(s string) { fmt.Fprint(deps.IO.Out, s) },
@@ -127,7 +131,12 @@ func runCode(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		return &command.Result{StreamDone: true}, nil
 	}
 
-	result, err := clients.Code.RunCode(ctx, codeStr, runConfig, nil)
+	var callbacks *toolcode.OnOutputConfig
+	if deps.Observer != nil {
+		report := func(data string) { observe.Emit(ctx, observe.ExecProgress, int64(len(data))) }
+		callbacks = &toolcode.OnOutputConfig{OnStdout: report, OnStderr: report}
+	}
+	result, err := clients.Code.RunCode(ctx, codeStr, runConfig, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "code.run", "InstanceId": instanceID})
 	if err != nil {
 		resolved.Cleanup(false)
@@ -218,6 +227,11 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 }
 
 func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts codeOptions) (string, error) {
+	if len(opts.Files) > 0 || opts.Code == "" {
+		if err := req.InputSource.RequireLocal(); err != nil {
+			return "", err
+		}
+	}
 	input := req.Input(deps)
 	stdinProvided := stdinHasData(input, deps)
 	sourceCount := 0

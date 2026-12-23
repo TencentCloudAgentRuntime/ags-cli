@@ -1,8 +1,10 @@
 package cli
 
 import (
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/spf13/cobra"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdschema"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
 
 // Test-only access to schema derivation and explain for external CLI tests.
@@ -12,7 +14,7 @@ var (
 	CommandSupportsJSONForTest       = commandSupportsJSON
 	GetAllSchemasForTest             = getAllSchemas
 	IsNDJSONAllowedCommandForTest    = isNDJSONAllowedCommand
-	RequestAcceptsClientTokenForTest = requestAcceptsClientToken
+	RequestAcceptsClientTokenForTest = cmdschema.AcceptsClientToken
 	WithIdempotencyHintForTest       = withIdempotencyHint
 )
 

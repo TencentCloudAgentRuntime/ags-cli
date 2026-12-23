@@ -12,9 +12,11 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // Globals snapshots one invocation after configuration and flag resolution.
@@ -100,6 +102,10 @@ type WaitOptions struct {
 // Deps contains execution-time services. Process-specific hooks such as ADB,
 // PTY and proxy constructors stay with the modules that use them.
 type Deps struct {
+	MaxOutputBytes int
+	InputSource    request.InputSource
+	Observer       observe.Observer
+
 	RedactScope *redact.SecretScope
 
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)

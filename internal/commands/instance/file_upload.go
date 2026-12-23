@@ -6,11 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
-
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -52,6 +48,9 @@ func fileUploadDef() command.Def {
 }
 
 func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
+	if err := req.InputSource.RequireLocal(); err != nil {
+		return nil, err
+	}
 	instanceID := req.ArgValues["instance-id"]
 	localPath := req.ArgValues["local-path"]
 	remotePath := req.ArgValues["remote-path"]
@@ -71,17 +70,9 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 	}
 	defer cleanup()
 
-	if err := deps.Config.Validate(); err != nil {
+	info, err := Upload(ctx, deps, instanceID, remotePath, req.Flags["user"].String, reader)
+	if err != nil {
 		return nil, err
-	}
-	clients, err := deps.Sandbox(ctx, instanceID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
-	}
-	info, err := clients.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: sandbox.ResolveUser(req.Flags["user"].String, config.Resolve(deps.Config).Sandbox.DefaultUser)})
-	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to upload file: %w", err)
 	}
 	data := map[string]any{
 		"Operation": "upload",
