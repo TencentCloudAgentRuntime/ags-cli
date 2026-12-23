@@ -217,10 +217,8 @@ func runCodeStreamNDJSON(ctx context.Context, deps command.Deps, opts codeOption
 }
 
 func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts codeOptions) (string, error) {
-	if req.Stdin == nil {
-		req.Stdin = deps.Stdin
-	}
-	stdinProvided := stdinHasData(req.Stdin, deps)
+	input := req.Input(deps)
+	stdinProvided := stdinHasData(input, deps)
 	sourceCount := 0
 	if opts.Code != "" {
 		sourceCount++
@@ -236,7 +234,7 @@ func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts code
 	}
 	stdin := io.Reader(nil)
 	if stdinProvided {
-		stdin = req.Stdin
+		stdin = input
 	}
 	codeStr, err := resolveCodeInput(stdin, opts.Code, opts.Files)
 	if err != nil {

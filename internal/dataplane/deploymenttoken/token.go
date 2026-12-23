@@ -141,6 +141,12 @@ func acquireToken(ctx context.Context, cp TokenGetter, deploymentID string) (api
 	if err != nil {
 		return nil, err
 	}
+	// A standalone service may own a scope even when lifecycle is unscoped.
+	if scoped, ok := cp.(interface {
+		TokenContext(context.Context) context.Context
+	}); ok {
+		ctx = scoped.TokenContext(ctx)
+	}
 	redact.Register(ctx, value.String("Token"))
 	return value, nil
 }

@@ -3,6 +3,8 @@ package invocation
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -114,5 +116,93 @@ func TestRunDistinguishesPartialAndFailed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInvocationDiagnosticBoundaries(t *testing.T) {
+	const token = "prefix-private-suffix"
+	for _, entry := range []string{"execute", "run"} {
+		for _, mode := range []string{"error", "cause", "classified"} {
+			t.Run(entry+"/"+mode, func(t *testing.T) {
+				var scope redact.SecretScope
+				defer scope.Close()
+				ctx := redact.WithScope(t.Context(), &scope)
+				raw := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+				wrapped := fmt.Errorf("auth: %w", raw)
+				def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(d command.Deps) (command.Runtime, error) {
+					return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+						if d.RedactScope != &scope || redact.Scope(ctx) != &scope {
+							t.Fatal("did not borrow the context scope")
+						}
+						redact.Register(ctx, token)
+						if mode == "error" {
+							return nil, wrapped
+						}
+						result := &command.Result{Cause: wrapped, ExitCode: output.ExitAuthOrPermission}
+						if mode == "classified" {
+							result.Failure = d.Classify(wrapped).Failure
+						}
+						return result, nil
+					})}, nil
+				}}
+				calls := 0
+				opts := Options{Globals: command.Globals{Token: "prefix-"}, Override: func(d *command.Deps) {
+					d.ClassifyError = func(err error) *output.CLIError {
+						calls++
+						return output.ClassifyError(err)
+					}
+				}}
+				if entry == "execute" {
+					deps := NewDeps(def.Spec.ID, opts)
+					defer deps.RedactScope.Close()
+					result, err := Execute(ctx, def, deps, func() (command.Request, error) { return command.Request{}, nil })
+					if mode != "error" {
+						if err != nil || result == nil {
+							t.Fatalf("expected result, got %v", err)
+						}
+						err = result.Cause
+					}
+					if err == nil || err.Error() != "rejected [REDACTED]" || errors.Unwrap(err) != nil {
+						t.Errorf("unsafe error: %v", err)
+					}
+				} else {
+					got := Run(ctx, def, command.Request{}, opts)
+					if got.ExitCode != output.ExitAuthOrPermission || got.Envelope.Failure.Message != "rejected [REDACTED]" {
+						t.Errorf("unexpected outcome: %+v", got.Envelope)
+					}
+					if mode != "error" && got.Result.Cause != wrapped {
+						t.Error("lost handler-owned cause")
+					}
+				}
+				if calls != 1 || raw.Failure.Message != "rejected "+token || redact.New(&scope).RedactString(token) != "[REDACTED]" {
+					t.Error("reclassified the error, modified its source, or closed a borrowed scope")
+				}
+			})
+		}
+	}
+}
+
+func TestOnlyExecuteAndRenderUsesRuntimeRenderer(t *testing.T) {
+	calls := 0
+	def := command.Def{Build: func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{
+			Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				return &command.Result{}, nil
+			}),
+			Renderer: command.RendererFunc(func(context.Context, *command.Result) error {
+				calls++
+				return nil
+			}),
+		}, nil
+	}}
+	request := func() (command.Request, error) { return command.Request{}, nil }
+	if _, err := Execute(t.Context(), def, command.Deps{}, request); err != nil {
+		t.Fatal(err)
+	}
+	if got := Run(t.Context(), def, command.Request{}, Options{}); got.ExitCode != 0 || calls != 0 {
+		t.Fatalf("unexpected result or rendering: exit=%d calls=%d", got.ExitCode, calls)
+	}
+	if _, err := ExecuteAndRender(t.Context(), def, command.Deps{}, request, nil); err != nil || calls != 1 {
+		t.Fatalf("runtime renderer without fallback: err=%v calls=%d", err, calls)
 	}
 }

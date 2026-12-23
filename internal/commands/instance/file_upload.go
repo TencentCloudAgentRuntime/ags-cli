@@ -65,10 +65,7 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 		remotePath = req.Args[2]
 	}
 
-	if req.Stdin == nil {
-		req.Stdin = deps.Stdin
-	}
-	reader, localSize, cleanup, err := uploadReader(localPath, req.Stdin)
+	reader, localSize, cleanup, err := uploadReader(localPath, req.Input(deps))
 	if err != nil {
 		return nil, err
 	}

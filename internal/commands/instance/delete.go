@@ -107,15 +107,13 @@ func deleteDef() command.Def {
 					return dryRunResult(ids, deps.IO.ErrOut), nil
 				}
 
-				// Confirmation prompt (unless --yes, --non-interactive, or non-TTY stdin).
-				if !skipConfirm && !deps.Globals.NonInteractive && deps.IO != nil && deps.IO.IsStdinTTY() {
+				if !skipConfirm && deps.NeedsDeleteConfirmation() {
 					fmt.Fprintf(deps.IO.ErrOut, "The following instances will be deleted:\n")
 					for _, id := range ids {
 						fmt.Fprintf(deps.IO.ErrOut, "  - %s\n", id)
 					}
 					fmt.Fprintf(deps.IO.ErrOut, "\nProceed? [y/N] ")
-					var answer string
-					if _, err := fmt.Fscanln(deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
+					if !req.ReadConfirmation(deps) {
 						return &command.Result{
 							Data: map[string]any{"Cancelled": true},
 							Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") },

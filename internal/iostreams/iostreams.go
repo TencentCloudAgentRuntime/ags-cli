@@ -67,3 +67,19 @@ func (s *IOStreams) SetStdinTTY(v bool) { s.isStdinTTY = v }
 
 // SetStderrTTY overrides stderr TTY detection (for tests).
 func (s *IOStreams) SetStderrTTY(v bool) { s.isStderrTTY = v }
+
+// Isolated returns a copy with safe output defaults. Missing input remains
+// unavailable and is distinct from an explicitly supplied empty stream.
+func (s *IOStreams) Isolated() *IOStreams {
+	var streams IOStreams
+	if s != nil {
+		streams = *s
+	}
+	if streams.Out == nil {
+		streams.Out = io.Discard
+	}
+	if streams.ErrOut == nil {
+		streams.ErrOut = io.Discard
+	}
+	return &streams
+}

@@ -122,7 +122,7 @@ func runADB(ctx context.Context, req command.Request, deps command.Deps, rt mobi
 		result.Data = map[string]any{"Stdout": stdout, "Stderr": stderr, "ExitCode": exitCode}
 		result.ExitCode = exitCode
 	} else {
-		exitCode, err := rt.RunADBStreaming(ctx, adbPath, fullArgs, deps.IO.In, deps.IO.Out, deps.IO.ErrOut)
+		exitCode, err := rt.RunADBStreaming(ctx, adbPath, fullArgs, req.Input(deps), deps.IO.Out, deps.IO.ErrOut)
 		if err != nil {
 			return nil, err
 		}

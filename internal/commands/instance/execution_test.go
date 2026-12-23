@@ -110,9 +110,14 @@ func TestInvocationExecutionFailures(t *testing.T) {
 					wantCode, wantExit = "TIMEOUT", output.ExitTimeout
 					dp.err = context.DeadlineExceeded
 				}
+				classifications := 0
 				got := invocation.Run(t.Context(), def, req, invocation.Options{
 					IO: streams, Config: config.Snapshot(), Globals: command.Globals{Output: format, IsJSON: format == "json", IsNDJSON: format == "ndjson"},
 					Override: func(d *command.Deps) {
+						d.ClassifyError = func(err error) *output.CLIError {
+							classifications++
+							return output.ClassifyError(err)
+						}
 						d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
 							if reason == "auth" {
 								return nil, output.NewAuthError(wantCode, "denied", "")
@@ -121,6 +126,9 @@ func TestInvocationExecutionFailures(t *testing.T) {
 						}
 					},
 				})
+				if reason != "" && classifications != 1 {
+					t.Errorf("classified a single stream error %d times", classifications)
+				}
 				if got.ExitCode != wantExit || got.Envelope.Status != "failed" || got.Envelope.Failure == nil || got.Envelope.Failure.Code != wantCode ||
 					got.Result == nil || got.Result.Failure == nil || got.Result.Failure.Code != wantCode || got.Result.StreamDone != (format != "json") || (got.Result.Cause != nil) != (reason != "") {
 					t.Fatalf("result=%+v envelope=%+v", got.Result, got.Envelope)

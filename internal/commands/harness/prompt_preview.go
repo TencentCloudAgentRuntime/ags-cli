@@ -182,7 +182,8 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 		}
 		failure.Failure.Details = data
 		if mode == renderNDJSON {
-			return sink.finishNDJSON(data, failure), nil
+			sink.finishNDJSON(data, deps.Redactor().SanitizeFailure(failure.Failure))
+			return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Failure: failure.Failure, Cause: failure}, nil
 		}
 		return nil, failure
 	}
@@ -208,7 +209,8 @@ func restore(ctx context.Context, session *acpclient.Session, sessionID, cwd str
 func finish(mode renderMode, sink *updates, data map[string]any) *command.Result {
 	switch mode {
 	case renderNDJSON:
-		return sink.finishNDJSON(data, nil)
+		sink.finishNDJSON(data, nil)
+		return &command.Result{StreamDone: true}
 	case renderText:
 		sink.endText()
 		fmt.Fprintf(sink.errOut, "\n[%s] session %s", data["StopReason"], data["SessionId"])
@@ -259,18 +261,17 @@ func (u *updates) reset() {
 	u.order = nil
 }
 
-func (u *updates) finishNDJSON(data map[string]any, failure *output.CLIError) *command.Result {
+func (u *updates) finishNDJSON(data map[string]any, failure *output.Failure) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	// Stop accepting updates before writing the terminal event. The SDK may
 	// still drain queued notifications while the connection is closing.
 	u.tools = nil
 	if failure != nil {
-		_ = u.events.WriteFailed(data, failure.Failure)
-		return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Failure: failure.Failure, Cause: failure}
+		_ = u.events.WriteFailed(data, failure)
+		return
 	}
 	_ = u.events.WriteCompleted(data)
-	return &command.Result{StreamDone: true}
 }
 
 func (u *updates) SessionUpdate(_ context.Context, notification acp.SessionNotification) error {

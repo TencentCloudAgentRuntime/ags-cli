@@ -100,13 +100,15 @@ type WaitOptions struct {
 // Deps contains execution-time services. Process-specific hooks such as ADB,
 // PTY and proxy constructors stay with the modules that use them.
 type Deps struct {
-	RedactScope  *redact.SecretScope
+	RedactScope *redact.SecretScope
+	// Present only on reusable dependencies returned by invocation.NewDeps.
+	direct *directServices
+
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
 	Globals      Globals
 	Config       *config.Config
 	IO           *iostreams.IOStreams
 	Stdin        io.Reader
-	defaultIO    *iostreams.IOStreams
 	Now          func() time.Time
 	NewSpinner   func() *progress.Spinner
 	Wait         *WaitOptions
@@ -134,12 +136,34 @@ type Deps struct {
 	UseProcessSecrets bool
 }
 
-// Classify applies the CLI's redaction policy when running under the root.
-func (d Deps) Classify(err error) *output.CLIError {
-	if d.ClassifyError != nil {
-		return d.ClassifyError(err)
+// Redactor matches fixed and dynamically registered secrets together, including
+// when a configured credential is a prefix of a longer token.
+func (d Deps) Redactor() redact.Redactor {
+	auth := config.Resolve(d.Config).Auth
+	secrets := []string{auth.SecretID, auth.SecretKey, auth.Token, d.Globals.SecretID, d.Globals.SecretKey, d.Globals.Token}
+	if d.UseProcessSecrets && d.RedactScope == nil {
+		secrets = append(secrets, output.RuntimeSecrets()...)
 	}
-	return client.ClassifyErrorWithConfig(err, d.Config)
+	return redact.New(d.RedactScope, secrets...)
+}
+
+// Classify applies the request's redaction policy after any custom classifier.
+func (d Deps) Classify(err error) *output.CLIError {
+	var classified *output.CLIError
+	if d.ClassifyError != nil {
+		classified = d.ClassifyError(err)
+	}
+	if classified == nil {
+		classified = client.ClassifyErrorWithConfig(err, d.Config)
+	}
+	if d.RedactScope == nil || classified == nil {
+		return classified
+	}
+	clean := *classified
+	// The original cause may still contain credentials via errors.Unwrap.
+	clean.Cause = nil
+	clean.Failure = d.Redactor().SanitizeFailure(classified.Failure)
+	return &clean
 }
 
 func (d Deps) Diagnostics() io.Writer {

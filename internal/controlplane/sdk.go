@@ -185,7 +185,11 @@ func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.
 
 // GetDeploymentToken retains the SDK-independent complete response in memory.
 func (s *SDK) GetDeploymentToken(ctx context.Context, deploymentID string) (apivalue.Object, error) {
-	return s.Call(ctx, "AcquireDeploymentToken", map[string]any{"DeploymentId": deploymentID})
+	result, err := s.Call(ctx, "AcquireDeploymentToken", map[string]any{"DeploymentId": deploymentID})
+	if err == nil && redact.Scope(ctx) != nil {
+		redact.Register(ctx, result.String("Token"))
+	}
+	return result, err
 }
 
 // IsDeploymentNotFound reports only the exact structured API terminal used by

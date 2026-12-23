@@ -58,8 +58,7 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 	if needsPrompt {
 		describe(env.Deps.IO.ErrOut)
 		fmt.Fprint(env.Deps.IO.ErrOut, "\nProceed? [y/N] ")
-		var answer string
-		if _, err := fmt.Fscanln(env.Deps.IO.In, &answer); err != nil || (answer != "y" && answer != "Y") {
+		if !req.ReadConfirmation(env.Deps) {
 			return &command.Result{Data: map[string]any{"Cancelled": true}, Text: func(w io.Writer) { fmt.Fprintln(w, "Cancelled.") }}, nil
 		}
 	}

@@ -12,6 +12,11 @@ import (
 
 type scopeKey struct{}
 
+type registration struct {
+	scope *SecretScope
+	also  *SecretScope
+}
+
 // SecretScope owns the dynamic credentials of one request. Close after all
 // diagnostics and stream tails have been processed. Late registrations are ignored.
 type SecretScope struct {
@@ -21,15 +26,26 @@ type SecretScope struct {
 }
 
 func WithScope(ctx context.Context, scope *SecretScope) context.Context {
-	if scope == nil || Scope(ctx) == scope {
+	r, _ := ctx.Value(scopeKey{}).(registration)
+	if scope == nil || (r.scope == scope && r.also == nil) {
 		return ctx
 	}
-	return context.WithValue(ctx, scopeKey{}, scope)
+	return context.WithValue(ctx, scopeKey{}, registration{scope: scope})
 }
 
 func Scope(ctx context.Context) *SecretScope {
-	s, _ := ctx.Value(scopeKey{}).(*SecretScope)
-	return s
+	r, _ := ctx.Value(scopeKey{}).(registration)
+	return r.scope
+}
+
+// WithDirectScope lets callers of a standalone service classify errors both
+// with their context and with the service's context-free Classify method.
+func WithDirectScope(ctx context.Context, direct *SecretScope) context.Context {
+	s := Scope(ctx)
+	if s == nil || s == direct {
+		return WithScope(ctx, direct)
+	}
+	return context.WithValue(ctx, scopeKey{}, registration{scope: s, also: direct})
 }
 
 // Register retains the single-run CLI behavior when no scope is installed.
@@ -37,11 +53,18 @@ func Register(ctx context.Context, secret string) {
 	if secret == "" {
 		return
 	}
-	s := Scope(ctx)
-	if s == nil {
+	r, _ := ctx.Value(scopeKey{}).(registration)
+	if r.scope == nil {
 		output.MaskSecret(secret)
 		return
 	}
+	r.scope.add(secret)
+	if r.also != nil {
+		r.also.add(secret)
+	}
+}
+
+func (s *SecretScope) add(secret string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {

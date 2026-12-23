@@ -11,7 +11,11 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 type fakeDeleteControlPlane struct {
@@ -65,9 +69,13 @@ func (f *fakeDeleteControlPlane) IsNotFound(err error) bool {
 	return errors.As(err, &cliErr) && cliErr.Failure != nil && cliErr.Failure.Kind == output.KindNotFound
 }
 
+func (cp *fakeDeleteControlPlane) nonInteractiveDeps() command.Deps {
+	return command.Deps{Globals: command.Globals{NonInteractive: true}, ToolDeletion: cp, Tools: cp, NotFound: cp}
+}
+
 func TestDeleteMultipleTools(t *testing.T) {
 	cp := &fakeDeleteControlPlane{}
-	runtime, err := deleteDef().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -90,7 +98,7 @@ func TestDeleteMultipleTools(t *testing.T) {
 
 func TestDeleteReturnsPartialSummary(t *testing.T) {
 	cp := &fakeDeleteControlPlane{fail: map[string]error{"sdt-b": errors.New("boom")}}
-	runtime, err := deleteDef().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -120,7 +128,7 @@ func TestDeleteReturnsPartialSummary(t *testing.T) {
 
 func TestDeleteRequestDeletesSingleTool(t *testing.T) {
 	cp := &fakeDeleteControlPlane{}
-	runtime, err := deleteDef().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -164,7 +172,7 @@ func TestDeleteRequiresControlPlane(t *testing.T) {
 
 func TestDeleteRequestDeleteReturnsControlPlaneError(t *testing.T) {
 	cp := &fakeDeleteControlPlane{fail: map[string]error{"sdt-a": errors.New("boom")}}
-	runtime, err := deleteDef().Build(command.Deps{ToolDeletion: cp, Tools: cp, NotFound: cp})
+	runtime, err := deleteDef().Build(cp.nonInteractiveDeps())
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -206,6 +214,7 @@ func TestResultFromSummaryWritesSuccessToStdoutAndWarningsToStderr(t *testing.T)
 		Summary{Deleted: 1, DeletedIDs: []string{"sdt-a"}},
 		[]string{"failed to delete sdt-b: boom"},
 		&stderr,
+		redact.Redactor{},
 	)
 	if result.Text == nil {
 		t.Fatal("expected text renderer")
@@ -218,6 +227,40 @@ func TestResultFromSummaryWritesSuccessToStdoutAndWarningsToStderr(t *testing.T)
 	}
 	if got := stderr.String(); got != "Warning: failed to delete sdt-b: boom\n" {
 		t.Fatalf("stderr = %q", got)
+	}
+}
+
+type rejectingToolDeleter struct{}
+
+func (rejectingToolDeleter) DeleteTool(ctx context.Context, id string) error {
+	if id == "sdt-a" {
+		return nil
+	}
+	redact.Register(ctx, "sample-token-auth")
+	return errors.New("rejected sample-token-auth")
+}
+
+func TestDeleteRedactsTextWarningsAfterRequest(t *testing.T) {
+	streams, _, stdout, stderr := iostreams.Test()
+	got := invocation.Run(t.Context(), deleteDef(), command.Request{Args: []string{"sdt-a", "sdt-b"}}, invocation.Options{
+		IO:      streams,
+		Config:  &config.Config{Auth: config.AuthConfig{Token: "sample-"}},
+		Globals: command.Globals{NonInteractive: true},
+		Override: func(d *command.Deps) {
+			d.ToolDeletion = rejectingToolDeleter{}
+		},
+	})
+	const safe = "failed to delete sdt-b: rejected [REDACTED]"
+	if got.ExitCode != output.ExitPartialSuccess || !slices.Contains(got.Envelope.Warnings, safe) {
+		t.Fatalf("unexpected partial result: %+v", got.Envelope)
+	}
+	if !slices.Equal(got.Result.Warnings, []string{"failed to delete sdt-b: rejected sample-token-auth"}) {
+		t.Fatalf("handler warnings changed: %q", got.Result.Warnings)
+	}
+	// Run has already released the token scope when the caller renders text.
+	got.Result.Text(stdout)
+	if stdout.String() != "Tool deleted: sdt-a\n" || stderr.String() != "Warning: "+safe+"\n" {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
 	}
 }
 
@@ -281,13 +324,9 @@ func TestDeleteWaitSubmitsAllDeletesBeforePollingForNotFound(t *testing.T) {
 		"sdt-a": true,
 		"sdt-b": true,
 	}}
-	runtime, err := deleteDef().Build(command.Deps{
-		ToolDeletion: cp, Tools: cp, NotFound: cp,
-		Wait: &resourcewait.Options{
-			Interval: time.Millisecond,
-			Timeout:  50 * time.Millisecond,
-		},
-	})
+	deps := cp.nonInteractiveDeps()
+	deps.Wait = &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}
+	runtime, err := deleteDef().Build(deps)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -315,13 +354,9 @@ func TestDeleteWaitSubmitsAllDeletesBeforePollingForNotFound(t *testing.T) {
 
 func TestDeleteWaitDoesNotTreatOtherGetErrorsAsDeleted(t *testing.T) {
 	cp := &fakeDeleteControlPlane{getErr: map[string]error{"sdt-a": errors.New("network down")}}
-	runtime, err := deleteDef().Build(command.Deps{
-		ToolDeletion: cp, Tools: cp, NotFound: cp,
-		Wait: &resourcewait.Options{
-			Interval: time.Millisecond,
-			Timeout:  50 * time.Millisecond,
-		},
-	})
+	deps := cp.nonInteractiveDeps()
+	deps.Wait = &resourcewait.Options{Interval: time.Millisecond, Timeout: 50 * time.Millisecond}
+	runtime, err := deleteDef().Build(deps)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

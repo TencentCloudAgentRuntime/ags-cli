@@ -9,6 +9,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 func TestSDKDeploymentWorkflowCapabilities(t *testing.T) {
@@ -33,9 +34,15 @@ func TestSDKDeploymentWorkflowCapabilities(t *testing.T) {
 	if err != nil || got.String("DeploymentId") != id {
 		t.Fatalf("GetDeployment() = (%v, %v)", got, err)
 	}
-	credential, err := sdk.GetDeploymentToken(context.Background(), id)
+	var scope redact.SecretScope
+	defer scope.Close()
+	credential, err := sdk.GetDeploymentToken(redact.WithScope(t.Context(), &scope), id)
 	if err != nil || credential.String("Token") != "dpt_secret" {
 		t.Fatalf("GetDeploymentToken() = (%#v, %v)", credential, err)
+	}
+
+	if redact.New(&scope).RedactString(credential.String("Token")) != "[REDACTED]" {
+		t.Fatal("deployment token was not registered in the caller's scope")
 	}
 
 	exact := output.NewNotFoundError("ResourceNotFound.Deployment", "missing", "hint")

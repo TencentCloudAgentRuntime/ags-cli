@@ -15,7 +15,7 @@ import (
 // go through this function for consistent user-facing output.
 //
 // Classification priority:
-//  1. Already a *output.CLIError → return as-is
+//  1. Already a *output.CLIError → preserve its classification and cause
 //  2. TencentCloud SDK error → ClassifyCloudError (kind/code/hint from API response)
 //  3. Generic Go error → output.ClassifyError (timeout/network/canceled/internal)
 func ClassifyError(err error) *output.CLIError { return ClassifyErrorWithConfig(err, nil) }
@@ -25,7 +25,6 @@ func ClassifyErrorWithConfig(err error, cfg *config.Config) *output.CLIError {
 		return nil
 	}
 
-	// If already classified, return directly.
 	var cliErr *output.CLIError
 	if errors.As(err, &cliErr) {
 		return attachFix(cliErr.WithCause(err))
@@ -45,13 +44,16 @@ func ClassifyErrorWithConfig(err error, cfg *config.Config) *output.CLIError {
 	return attachFix(output.ClassifyError(err))
 }
 
-// attachFix applies Fix to a CLIError wrapper.
+// WithCause can share the original error or its Failure across requests.
+// Attach the fix to a private copy of both.
 func attachFix(cliErr *output.CLIError) *output.CLIError {
 	if cliErr == nil || cliErr.Failure == nil {
 		return cliErr
 	}
-	AttachFix(cliErr.Failure)
-	return cliErr
+	classified := *cliErr
+	failure := *cliErr.Failure
+	classified.Failure = AttachFix(&failure)
+	return &classified
 }
 
 // AttachFix populates the Failure.Fix field with an actionable command based

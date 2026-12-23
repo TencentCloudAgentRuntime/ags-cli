@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -67,6 +68,25 @@ func TestClassifyErrorAlreadyCLIError(t *testing.T) {
 	}
 	if result.Failure.Fix == "" {
 		t.Fatal("expected Fix to be populated for not_found kind")
+	}
+}
+
+func TestClassifySharedCLIError(t *testing.T) {
+	cause := errors.New("denied")
+	shared := output.NewAuthError("AUTH_FAILED", "authentication failed", "").WithCause(cause)
+	wrapped := fmt.Errorf("request: %w", shared)
+	var wg sync.WaitGroup
+	for _, err := range []error{shared, wrapped} {
+		wg.Go(func() {
+			got := ClassifyError(err)
+			if got == shared || got.Failure == shared.Failure || got.Failure.Fix != "agr init / agr doctor" || !errors.Is(got, cause) {
+				t.Errorf("expected independent classification with fix and cause, got %#v", got)
+			}
+		})
+	}
+	wg.Wait()
+	if shared.Failure.Fix != "" || shared.Cause != cause {
+		t.Fatal("classification modified the shared error")
 	}
 }
 

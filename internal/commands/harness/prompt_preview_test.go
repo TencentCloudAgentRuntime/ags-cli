@@ -24,6 +24,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 func TestPromptRejectsOversizedStdinBeforeEndpointPreparation(t *testing.T) {
@@ -303,7 +304,7 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 						updates <- `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial reply"}}}}`
 						outcome := `"result":{"stopReason":"end_turn"}`
 						if tc.name == "rpc-error" {
-							outcome = `"error":{"code":-32603,"message":"remote prompt failed"}`
+							outcome = `"error":{"code":-32603,"message":"remote prompt failed for test-token"}`
 						}
 						updates <- fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,%s}`, message.ID, outcome)
 					case "cancel":
@@ -317,9 +318,15 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 			}))
 			defer server.Close()
 			ios, _, stdout, stderr := iostreams.Test()
-			deps := command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}}
+			var scope redact.SecretScope
+			defer scope.Close()
+			ctx = redact.WithScope(ctx, &scope)
+			deps := command.Deps{IO: ios, Globals: command.Globals{Output: "ndjson", IsNDJSON: true}, RedactScope: &scope}
 			client := harnesscli.Client{Endpoint: func(string) (acpclient.Endpoint, harnesscli.Target) {
-				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(context.Context) (string, error) { return "test-token", nil }}, harnesscli.Target{}
+				return acpclient.Endpoint{URL: server.URL, HTTP: server.Client(), AffinityHeader: "X-Tencent-Agr-Affinity-Id", Token: func(ctx context.Context) (string, error) {
+					redact.Register(ctx, "test-token")
+					return "test-token", nil
+				}}, harnesscli.Target{}
 			},
 			}
 			req := command.Request{ArgValues: map[string]string{"harness-id": "hns-test", "text": "hello"}}
@@ -370,6 +377,10 @@ func TestPromptNDJSONTerminalEvent(t *testing.T) {
 				}
 				if !reflect.DeepEqual(last.Failure.Details, data) {
 					t.Fatalf("failure details lost: %v, want %v", last.Failure.Details, data)
+				}
+				if tc.name == "rpc-error" && (!strings.Contains(last.Failure.Message, "failed for [REDACTED]") ||
+					!strings.Contains(result.Failure.Message, "failed for test-token")) {
+					t.Fatalf("expected only the failed event to redact the token: event=%v result=%v", last.Failure, result.Failure)
 				}
 			} else if result.ExitCode != 0 || last.Failure != nil {
 				t.Fatalf("success result = %+v, event = %+v", result, last)

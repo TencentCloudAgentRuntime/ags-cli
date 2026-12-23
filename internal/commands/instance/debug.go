@@ -163,7 +163,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		{"metadata", "Metadata"},
 	} {
 		if v := req.Flags[flagDef.flag].String; v != "" {
-			data, err := requestio.ReadFlagFrom(v, deps.IO.In)
+			data, err := requestio.ReadFlagFrom(v, req.Input(deps))
 			if err != nil {
 				return nil, err
 			}

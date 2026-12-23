@@ -4,13 +4,13 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
@@ -245,24 +245,53 @@ func (d Deps) Spinner() *progress.Spinner {
 	return progress.Nop()
 }
 
-// WithDefaults fills unset runtime dependencies with process defaults.
-// Stdin stays explicit so a handler cannot consume process input by accident.
+// WithDefaults fills missing services without implicitly opening process stdin.
+// Only the CLI adapter supplies system streams.
 func (d Deps) WithDefaults() Deps {
-	// Both the command tree and a module builder may apply defaults.
-	if d.Stdin == nil && d.IO != nil && d.IO != d.defaultIO {
+	if d.IO == nil || d.IO.Out == nil || d.IO.ErrOut == nil {
+		d.IO = d.IO.Isolated()
+	}
+	if d.Stdin == nil {
 		d.Stdin = d.IO.In
 	}
-	if d.IO == nil {
-		d.IO = iostreams.System()
-		d.defaultIO = d.IO
-	}
 	if d.Config == nil {
-		d.Config = config.Get()
+		d.Config = config.Snapshot()
 	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
 	return d
+}
+
+// Input resolves explicit input without reading the process terminal.
+func (r Request) Input(d Deps) io.Reader {
+	if r.Stdin != nil {
+		return r.Stdin
+	}
+	if d.Stdin != nil {
+		return d.Stdin
+	}
+	if d.IO != nil {
+		return d.IO.In
+	}
+	return nil
+}
+
+// NeedsDeleteConfirmation preserves the non-interactive behavior of instance,
+// tool and snapshot deletion for pipes. Missing stdin still requires consent.
+func (d Deps) NeedsDeleteConfirmation() bool {
+	return !d.Globals.NonInteractive && (d.IO == nil || d.IO.In == nil || d.IO.IsStdinTTY())
+}
+
+// ReadConfirmation accepts only y or Y. Missing or unreadable input declines.
+func (r Request) ReadConfirmation(d Deps) bool {
+	in := r.Input(d)
+	if in == nil {
+		return false
+	}
+	var answer string
+	_, err := fmt.Fscanln(in, &answer)
+	return err == nil && (answer == "y" || answer == "Y")
 }
 
 // HasRequest reports whether the caller supplied a non-empty raw request.

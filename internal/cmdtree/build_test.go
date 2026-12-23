@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -55,6 +56,59 @@ func TestBuildExecutesGeneratedAPIModule(t *testing.T) {
 	}
 	if rendered["Action"] != "DescribeSandboxToolList" {
 		t.Fatalf("rendered Action = %#v", rendered["Action"])
+	}
+}
+
+func TestBuildCommandMissingRequiredFlag(t *testing.T) {
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Spec.Flags = []command.FlagSpec{{Name: "provider-id", Type: command.FlagString, Required: true}}
+	cmd, err := BuildCommand(def, command.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	err = cmd.ExecuteContext(t.Context())
+	var usage *output.CLIError
+	if !errors.As(err, &usage) || usage.ExitCode != output.ExitUsage || usage.Failure == nil ||
+		usage.Failure.Code != "INVALID_USAGE" || !strings.Contains(usage.Failure.Message, "--provider-id") {
+		t.Fatalf("missing flag error = %#v", err)
+	}
+}
+
+func TestBuildCommandScopesHandlerAndRenderer(t *testing.T) {
+	def := simpleModule("probe", []string{"probe"}, nil)
+	var scope *redact.SecretScope
+	def.Build = func(deps command.Deps) (command.Runtime, error) {
+		scope = deps.RedactScope
+		return command.Runtime{
+			Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
+				if scope == nil || redact.Scope(ctx) != scope {
+					t.Fatal("missing handler scope")
+				}
+				redact.Register(ctx, "handler-token")
+				return &command.Result{Warnings: []string{"handler-token"}}, nil
+			}),
+			Renderer: command.RendererFunc(func(ctx context.Context, result *command.Result) error {
+				if redact.Scope(ctx) != scope || result.Warnings[0] != "[REDACTED]" {
+					t.Fatal("renderer did not receive scoped diagnostics")
+				}
+				redact.Register(ctx, "renderer-token")
+				return output.NewAuthError("AUTH_FAILED", "handler-token renderer-token", "")
+			}),
+		}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	if err := cmd.ExecuteContext(t.Context()); err == nil || err.Error() != "[REDACTED] [REDACTED]" {
+		t.Fatalf("renderer error = %v", err)
+	}
+	if redact.New(scope).RedactString("renderer-token") != "renderer-token" {
+		t.Error("scope still live after rendering")
 	}
 }
 
