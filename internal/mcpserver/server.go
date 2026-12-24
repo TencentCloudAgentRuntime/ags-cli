@@ -249,16 +249,45 @@ func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect
 	return clean
 }
 
+func cliAdvice(s string) bool {
+	return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
+}
+
+// Preserve the action when the catalog names a CLI command as the way to do it.
+var cliClauses = strings.NewReplacer(
+	"Run agr instance list to verify ", "Verify ",
+	"Run agr tool list to verify ", "Verify ",
+	" from agr instance list", "",
+	" from agr tool list", "",
+	" with agr pre-cache-image-task get", "",
+)
+
+const genericToolHint = "Check the tool input schema and server configuration."
+
+func withoutCLI(code, hint string) string {
+	var kept strings.Builder
+	for sentence := range strings.SplitAfterSeq(cliClauses.Replace(hint), ". ") {
+		if !cliAdvice(sentence) {
+			kept.WriteString(sentence)
+		}
+	}
+	if text := strings.TrimSpace(kept.String()); text != "" {
+		return text
+	}
+	if entry, ok := clouderror.LookupKnown(code); ok {
+		return entry.Meaning
+	}
+	return genericToolHint
+}
+
 func toolAdvice(id, clientToken string, f *output.Failure) {
-	cliAdvice := func(s string) bool {
-		return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
-	}
 	if cliAdvice(f.Fix) {
-		// Keep the cloud remediation when only the appended command is
-		// CLI-specific. Some fixes also require a CLI-only API call.
 		f.Hint = strings.TrimSuffix(f.Hint, " Run '"+f.Fix+"'.")
+		f.Fix = ""
 	}
-	if cliAdvice(f.Hint) {
+	if f.Code == "FILE_AUTH_FAILED" && f.Fix == "" && (strings.TrimSpace(f.Hint) == "" || cliAdvice(f.Hint)) {
+		f.Hint = "Pass an existing sandbox account in the user parameter, or verify the sandbox access token."
+	} else if cliAdvice(f.Hint) {
 		switch f.Code {
 		case "LOCAL_FILE_ACCESS_DISABLED":
 			f.Hint = "Use inline transfer or ask the server operator to authorize a local directory."
@@ -269,22 +298,23 @@ func toolAdvice(id, clientToken string, f *output.Failure) {
 		case "REMOTE_COMMAND_FAILED":
 			f.Hint = "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result."
 		default:
-			f.Hint = "Check the tool input schema and server configuration."
-			if strings.HasPrefix(f.Fix, "agr explain ") {
-				f.Hint = clouderror.Lookup(f.Code).Meaning
-			}
+			f.Hint = withoutCLI(f.Code, f.Hint)
 		}
 	}
-	if cliAdvice(f.Fix) {
-		f.Fix = ""
+	if id != "instance.create" || !f.Retryable {
+		return
 	}
-	if id == "instance.create" && f.Retryable {
-		if strings.TrimSpace(clientToken) == "" {
-			f.Hint = "Check whether the instance was created before retrying. Set a stable client_token to protect subsequent retries."
-		} else {
-			f.Hint = "Retry with the same client_token to prevent duplicate creation."
-		}
+	retry := "Retry with the same client_token to prevent duplicate creation."
+	if strings.TrimSpace(clientToken) == "" {
+		retry = "Check whether the instance was created before retrying. Set a stable client_token to protect subsequent retries."
 	}
+	// Replace boilerplate retry advice, but keep service-specific recovery steps.
+	const genericRetry = "Retry with exponential backoff up to three times. If the failure persists, contact support with the RequestId."
+	hint := strings.TrimSpace(f.Hint)
+	if entry, ok := clouderror.LookupKnown(f.Code); ok && hint != "" && hint != genericToolHint && hint != genericRetry && hint != entry.Meaning {
+		retry = hint + " " + retry
+	}
+	f.Hint = retry
 }
 
 // A lost reply does not imply that a mutation was rolled back. Only a

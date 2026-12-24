@@ -915,12 +915,12 @@ var errorDefinitions = map[string]errorDefinition{
 	},
 	"WAIT_FAILED": {
 		Kind: output.KindGenericError, ExitCode: output.ExitGenericError,
-		Meaning: "The awaited resource finished in a failed state. Failure.Details carries LastStatus and, when available, StatusReason.",
-		Fix:     []string{"Read StatusReason with the matching get command, fix the cause, then retry."},
+		Meaning: "The awaited resource finished in a failed state. Failure.Details includes LastStatus and, when available, StopReason for instances or StatusReason for tools.",
+		Fix:     []string{"Use the matching get command to check the failure reason, fix the cause, then retry."},
 	},
 	"WAIT_PREEMPTED": {
 		Kind: output.KindConflict, ExitCode: output.ExitConflict,
-		Meaning: "Another operation superseded the awaited one, so it will not complete as requested.",
+		Meaning: "Another operation superseded the awaited one. Failure.Details includes LastStatus and, when available, StopReason for instances or StatusReason for tools.",
 		Fix:     []string{"Inspect the resource to see which operation took effect, then retry if needed."},
 	},
 	"WAIT_REQUIRES_PUBLISH": {

@@ -11,7 +11,7 @@ import (
 )
 
 var _ = Describe("init", func() {
-	It("does not write the removed internal config key", func() {
+	It("omits the removed internal key and leaves the sandbox user commented out", func() {
 		tmpDir := GinkgoT().TempDir()
 		cfgPath := filepath.Join(tmpDir, "config.toml")
 
@@ -46,6 +46,8 @@ var _ = Describe("init", func() {
 		content, readErr := os.ReadFile(cfgPath)
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(string(content)).NotTo(ContainSubstring("internal = false"))
+		Expect(string(content)).To(ContainSubstring("[sandbox]\n# default_user = \"user\"\n"))
+		Expect(string(content)).NotTo(MatchRegexp(`(?m)^\s*default_user\s*=`))
 		Expect(strings.TrimSpace(string(content))).To(ContainSubstring(`cloud_endpoint = "ags.tencentcloudapi.com"`))
 	})
 

@@ -2,7 +2,6 @@ package instance
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -25,11 +24,9 @@ func resolveSandboxUser(req command.Request, cfg *config.Config) sandboxUser {
 	defaults := config.Resolve(cfg).Sandbox
 	return sandboxUser{
 		name:     sandbox.ResolveUser(flag.String, defaults.DefaultUser),
-		implicit: !flag.Changed && flag.String == "" && !defaults.HasDefaultUser(),
+		implicit: !flag.Changed && flag.String == "" && (defaults.DefaultUser == "" || defaults.DefaultUser == "user"),
 	}
 }
-
-const missingDefaultUser = "invalid username: 'user'"
 
 func (u sandboxUser) retryAsRoot(ctx context.Context, err error) bool {
 	if !u.implicit || err == nil || ctx.Err() != nil {
@@ -37,9 +34,9 @@ func (u sandboxUser) retryAsRoot(ctx context.Context, err error) bool {
 	}
 	var rpc *connect.Error
 	if errors.As(err, &rpc) {
-		return rpc.Code() == connect.CodeUnauthenticated && rpc.Message() == missingDefaultUser
+		return rpc.Code() == connect.CodeUnauthenticated && sandbox.IsUnknownDefaultUserBody([]byte(rpc.Message()))
 	}
-	return err.Error() == missingDefaultUser || err.Error() == "unauthenticated: "+missingDefaultUser
+	return sandbox.IsUnknownDefaultUserBody([]byte(strings.TrimPrefix(err.Error(), "unauthenticated: ")))
 }
 
 // The filesystem SDK returns "<status>: <body>" for HTTP errors. Only a
@@ -48,14 +45,9 @@ func classifyFileError(err error) error {
 	if err == nil {
 		return nil
 	}
-	body, unauthorized := strings.CutPrefix(err.Error(), "401:")
+	body, unauthorized := strings.CutPrefix(strings.TrimSpace(err.Error()), "401:")
 	if !unauthorized {
 		return err
-	}
-	message := strings.TrimSpace(body)
-	var response struct{ Message string }
-	if json.Unmarshal([]byte(message), &response) == nil {
-		message = response.Message
 	}
 	failure := &output.Failure{
 		Code: "FILE_AUTH_FAILED", Kind: output.KindAuthOrPermission,
@@ -63,8 +55,8 @@ func classifyFileError(err error) error {
 		Fix:     "Check the sandbox access token and the selected user.",
 		Details: map[string]any{"HTTPStatus": http.StatusUnauthorized},
 	}
-	if message == missingDefaultUser || message == "error looking up user 'user': user: unknown user user" {
-		failure.Message = missingDefaultUser
+	if sandbox.IsUnknownDefaultUserBody([]byte(body)) {
+		failure.Message = sandbox.UnknownDefaultUserMessage
 		failure.Fix = "Select an existing sandbox account with --user."
 	}
 	return output.NewCLIError(failure).WithCause(err)

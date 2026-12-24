@@ -263,6 +263,8 @@ func TestDebugExecUsesSourceArguments(t *testing.T) {
 		{"no configuration", nil, inspect},
 		{"image entrypoint", apivalue.Object{"Args": []string{"--serve"}, "Probe": nil}, inspect},
 		{"empty command", apivalue.Object{"Command": []string{}, "Args": []string{}}, inspect},
+		{"blank command", apivalue.Object{"Command": []string{" \t "}}, inspect},
+		{"padded command", apivalue.Object{"Command": []string{"  my app ", " arg "}}, "agr instance exec ins-debug -- 'my app' ' arg '"},
 		{"command alone", apivalue.Object{"Command": []string{"my app"}}, "agr instance exec ins-debug -- 'my app'"},
 		{"quoted arguments", apivalue.Object{
 			"Command": []any{"/bin/sh", "-c"},
@@ -408,7 +410,7 @@ func TestDebugCleansUpOnToolReadyFailure(t *testing.T) {
 				debugTool: apivalue.Object{"ToolId": "sdt-debug", "Status": "FAILED"},
 			}
 			if reason != "" {
-				cp.debugTool["StatusReason"] = reason
+				cp.debugTool["StatusReason"] = "  " + reason + "\n"
 			}
 			deps := debugDeps(cp)
 			runtime, err := debugDef().Build(deps)

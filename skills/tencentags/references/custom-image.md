@@ -5,7 +5,7 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkt
 ## Image build and entrypoint rules
 
 - **Build for `linux/amd64`**. Pass `--platform=linux/amd64` when building on Apple Silicon or ARM hosts. ARM64 images fail during image preheating and container startup. Verify the image architecture with `docker manifest inspect <image>` or `docker image inspect <image> --format '{{.Os}}/{{.Architecture}}'`.
-- **Embed `/usr/bin/envd` for runtime management**. Copy the binary into business images (`COPY --from=ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14 --chmod=755 /usr/bin/envd /usr/bin/envd`), start it on TCP `49983`, and declare port `49983` in `CustomConfiguration.Ports` when using `agr` exec/login/file or E2B SDK.
+- **Embed `/usr/bin/envd` for runtime management**. Copy the binary into business images (`COPY --from=ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d --chmod=755 /usr/bin/envd /usr/bin/envd`), start it on TCP `49983`, and declare port `49983` in `CustomConfiguration.Ports` when using `agr` exec/login/file or E2B SDK.
 - **Specify `CustomConfiguration.Command`**. AGS requires an explicit `Command` on `ToolType: custom`, even when the image defines `CMD` or `ENTRYPOINT`.
 - **Keep `Args` tokenized**. Pass each argument as a separate array element (for example `["-l", "-c", "/usr/bin/envd > /tmp/envd.log 2>&1 & exec <app>"]`). Merging flags and scripts into one element breaks startup.
 - **Keep PID 1 alive**. Background `envd` and `exec` the foreground server. If the foreground command exits immediately, creation fails with `FailedOperation.ContainerStart`.
@@ -14,7 +14,7 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkt
 
 ## Registry authentication and `RoleArn`
 
-- Match `CustomConfiguration.ImageRegistryType` to the source registry: `enterprise` (TCR Enterprise), `personal` (CCR Personal), or `system` (allowlisted system images).
+- Check `agr schema tool.create -o json` or `agr schema pre-cache-image-task.create -o json` for supported `ImageRegistryType` values for each API, and match the value to the source registry.
 - Private `enterprise` and `personal` registries require a tool-level `RoleArn` with registry pull permissions. On `AuthFailure.Registry`, check `agr explain AuthFailure.Registry -o json` and verify the CAM role and registry pull policy.
 
 ## Health probes

@@ -124,6 +124,7 @@ func explainCodeData(code string) ExplainData {
 	}
 	switch {
 	case strings.HasPrefix(upper, "DATA_PLANE_"):
+		base.Related = []string{"agr doctor"}
 		base.Kind = output.KindGenericError
 		base.ExitCode = output.ExitGenericError
 		base.Meaning = "The data-plane PTY session failed inside the sandbox. The suffix is the observed connect error code."

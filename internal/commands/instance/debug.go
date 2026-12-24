@@ -328,7 +328,7 @@ func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string)
 				"Attempts":     attempts,
 				"Elapsed":      time.Since(startedAt).Round(time.Millisecond).String(),
 			}
-			if reason := tool.String("StatusReason"); reason != "" {
+			if reason := strings.TrimSpace(tool.String("StatusReason")); reason != "" {
 				message += ": " + reason
 				details["StatusReason"] = reason
 			}
@@ -392,8 +392,10 @@ func connectionData(instanceID string, sourceConfig apivalue.Object) map[string]
 		Args    []string
 	}
 	example := "/bin/sh -c 'pwd && ls -la'"
-	if err := apivalue.Project(sourceConfig, &startup); err == nil && len(startup.Command) > 0 && startup.Command[0] != "" {
-		example = shellJoin(slices.Concat(startup.Command, startup.Args))
+	if err := apivalue.Project(sourceConfig, &startup); err == nil && len(startup.Command) > 0 {
+		if executable := strings.TrimSpace(startup.Command[0]); executable != "" {
+			example = shellJoin(slices.Concat([]string{executable}, startup.Command[1:], startup.Args))
+		}
 	}
 	return map[string]string{
 		"Exec":  fmt.Sprintf("agr instance exec %s -- %s", instanceID, example),

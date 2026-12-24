@@ -34,6 +34,14 @@ var catalog = sync.OnceValue(func() map[string]Entry {
 	if err := json.Unmarshal([]byte(catalogJSON), &entries); err != nil {
 		panic(err)
 	}
+	// The public catalog lists only specific OperationDenied subcodes.
+	entries = append(entries, Entry{
+		Code:    "OperationDenied",
+		Kind:    output.KindConflict,
+		Meaning: "The service denied the requested operation.",
+		Fix:     []string{"Check the resource state and operation prerequisites."},
+		Related: []string{"agr status"},
+	})
 	index := make(map[string]Entry, len(entries))
 	for _, entry := range entries {
 		entry.ExitCode = output.ExitCodeForKind(entry.Kind)
@@ -42,9 +50,24 @@ var catalog = sync.OnceValue(func() map[string]Entry {
 	return index
 })
 
-// Lookup returns an independent explanation. A family match keeps the
-// caller's spelling because the service owns the unknown suffix.
+// Lookup returns an independent explanation, with generic guidance for unknown codes.
 func Lookup(code string) Entry {
+	if entry, ok := LookupKnown(code); ok {
+		return entry
+	}
+	return Entry{
+		Code:     code,
+		Kind:     output.KindGenericError,
+		ExitCode: output.ExitCodeForKind(output.KindGenericError),
+		Meaning:  "This error code is not registered in AGR CLI.",
+		Fix:      []string{"Check the service message and retain the RequestId for support."},
+		Related:  []string{"agr status"},
+	}
+}
+
+// LookupKnown returns an independent explanation for a registered code or family.
+// Exact matches use canonical spelling. Family matches keep the caller's spelling.
+func LookupKnown(code string) (Entry, bool) {
 	key := strings.ToLower(code)
 	index := catalog()
 	entry, ok := index[key]
@@ -54,30 +77,17 @@ func Lookup(code string) Entry {
 			family = "resourceinsufficient.subnetip"
 		}
 		entry, ok = index[family]
-		switch {
-		case family == "operationdenied":
-			entry = Entry{
-				Kind:    output.KindConflict,
-				Meaning: "The service denied the requested operation.",
-				Fix:     []string{"Check the resource state and operation prerequisites."},
-				Related: []string{"agr status"},
-			}
-		case family == "failedoperation":
+		if !ok {
+			return Entry{}, false
+		}
+		if family == "failedoperation" {
 			// Specific operation failures can require configuration changes.
 			entry.Retryable = false
 			entry.Fix = []string{"Check the operation status and service message before retrying. Keep the RequestId for support."}
-		case !ok:
-			entry = Entry{
-				Kind:    output.KindGenericError,
-				Meaning: "This error code is not registered in AGR CLI.",
-				Fix:     []string{"Check the service message and retain the RequestId for support."},
-				Related: []string{"agr status"},
-			}
 		}
 		entry.Code = code
-		entry.ExitCode = output.ExitCodeForKind(entry.Kind)
 	}
 	entry.Fix = slices.Clone(entry.Fix)
 	entry.Related = slices.Clone(entry.Related)
-	return entry
+	return entry, true
 }

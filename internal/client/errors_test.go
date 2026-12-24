@@ -77,14 +77,17 @@ var _ = Describe("ClassifyCloudError", func() {
 	It("adds an STS refresh hint for token auth failures", func() {
 		config.SetToken("session-token")
 		defer config.SetToken("")
-		err := sdkerrors.NewTencentCloudSDKError("AuthFailure.TokenInvalidExpired", "token expired", "req-123")
+		for _, code := range []string{"AuthFailure.TokenInvalidExpired", "authfailure.tokeninvalidexpired", "AUTHFAILURE.InvalidToken"} {
+			err := sdkerrors.NewTencentCloudSDKError(code, "token expired", "req-123")
+			classified := ClassifyCloudError(err)
 
-		classified := ClassifyCloudError(err)
-
-		var cliErr *output.CLIError
-		Expect(errors.As(classified, &cliErr)).To(BeTrue())
-		Expect(cliErr.Failure.Hint).To(ContainSubstring("STS refresh"))
-		Expect(cliErr.Failure.Hint).To(ContainSubstring("retry"))
+			var cliErr *output.CLIError
+			Expect(errors.As(classified, &cliErr)).To(BeTrue())
+			Expect(cliErr.Failure.Code).To(Equal(code))
+			Expect(cliErr.Failure.Fix).To(Equal("agr doctor"))
+			Expect(cliErr.Failure.Hint).To(ContainSubstring("STS refresh"))
+			Expect(cliErr.Failure.Hint).To(ContainSubstring("retry"))
+		}
 	})
 
 	It("classifies RequestLimitExceeded subcodes as retryable rate limits", func() {

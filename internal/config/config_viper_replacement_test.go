@@ -134,6 +134,9 @@ default_user = "sandbox-user"
 	if cfg.Sandbox.DefaultUser != "sandbox-user" {
 		t.Fatalf("default_user = %q", cfg.Sandbox.DefaultUser)
 	}
+	if !config.Resolve(config.Snapshot()).Sandbox.HasDefaultUser() {
+		t.Fatal("snapshot lost the configured sandbox user")
+	}
 	if config.GetToken() != "file-token" {
 		t.Fatalf("token = %q", config.GetToken())
 	}
@@ -382,8 +385,11 @@ func TestConfigExplicitEmptyValueKeepsConfigSource(t *testing.T) {
 	path := writeConfig(t, "region = \"\"\noutput = \"\"\n[auth]\nsecret_id = \"\"\n[sandbox]\ndefault_user = \"\"\n", 0o600)
 	initOK(t, path)
 
-	if !config.Resolve(config.Snapshot()).Sandbox.HasDefaultUser() {
-		t.Fatal("snapshot lost explicitly configured sandbox.default_user")
+	if config.Resolve(config.Snapshot()).Sandbox.HasDefaultUser() {
+		t.Fatal("empty sandbox.default_user should leave the user unset")
+	}
+	if src := config.GetSource("default_user"); src != "config sandbox.default_user" {
+		t.Fatalf("empty default_user source = %q", src)
 	}
 
 	// An explicit empty value falls back to the default but keeps InConfig provenance.

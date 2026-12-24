@@ -37,6 +37,40 @@ func TestPublicCatalog(t *testing.T) {
 	}
 }
 
+func TestLookupKnown(t *testing.T) {
+	for _, tt := range []struct {
+		input, code, kind string
+		retryable         bool
+	}{
+		{"operationdenied", "OperationDenied", output.KindConflict, false},
+		{"operationdenied.concurrentquotagroupoperation", "OperationDenied.ConcurrentQuotaGroupOperation", output.KindConflict, true},
+		{"operationdenied.Other", "operationdenied.Other", output.KindConflict, false},
+		{"ResourceInsufficient.SubnetIP.Other", "ResourceInsufficient.SubnetIP.Other", output.KindConflict, false},
+		{"FailedOperation.Other", "FailedOperation.Other", output.KindGenericError, false},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			got, ok := LookupKnown(tt.input)
+			if !ok || got.Code != tt.code || got.Kind != tt.kind || got.ExitCode != output.ExitCodeForKind(tt.kind) || got.Retryable != tt.retryable {
+				t.Fatalf("LookupKnown(%q) = %+v, %t", tt.input, got, ok)
+			}
+			if !reflect.DeepEqual(Lookup(tt.input), got) {
+				t.Errorf("Lookup and LookupKnown disagree for %q", tt.input)
+			}
+		})
+	}
+}
+
+func TestLookupUnknown(t *testing.T) {
+	for _, code := range []string{"", "OperationDeniedOther", "Unknown.Subcode"} {
+		if got, ok := LookupKnown(code); ok || !reflect.DeepEqual(got, Entry{}) {
+			t.Errorf("LookupKnown(%q) = %+v, %t", code, got, ok)
+		}
+		if got := Lookup(code); got.Code != code || got.Kind != output.KindGenericError || got.ExitCode != output.ExitGenericError || len(got.Fix) == 0 {
+			t.Errorf("Lookup(%q) = %+v", code, got)
+		}
+	}
+}
+
 func TestLookupReturnsIndependentGuidance(t *testing.T) {
 	got := Lookup("AuthFailure.Registry")
 	got.Fix[0], got.Related[0] = "", ""

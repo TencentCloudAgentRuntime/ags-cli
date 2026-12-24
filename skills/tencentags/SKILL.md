@@ -15,7 +15,7 @@ description: >-
 # Tencent Cloud Agent Runtime (AGS)
 
 1. **MUST run preflight (self-update) first**. Execute once per session, and skip only when offline or `npx` is unavailable:
-   - Run `npx --yes skills check tencentags --json`.
-   - When `status == "outdated"` and `scope == "global"`, run `npx --yes skills update tencentags -g -y`.
-   - When `scope == "project"`, ask the user before running `npx --yes skills update tencentags -p -y`.
+   - Run `npx --yes skills ls --json` for project scope and `npx --yes skills ls -g --json` for global scope.
+   - When `tencentags` is listed in project scope, leave project files untouched and ask the user before running `npx --yes skills update tencentags -p -y`.
+   - Otherwise, when `tencentags` is listed in global scope, run `npx --yes skills update tencentags -g -y`.
 2. **MUST read [references/INDEX.md](references/INDEX.md) first**. Read `references/INDEX.md` before answering AGS questions or running AGS operations, and follow its document lookup and guardrail routing.

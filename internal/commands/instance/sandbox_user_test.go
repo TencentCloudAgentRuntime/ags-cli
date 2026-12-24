@@ -36,6 +36,7 @@ type envdPlane struct {
 	bodies        []string
 	firstRead     int64
 	partialOutput bool
+	stdoutAt      int
 }
 
 func (p *envdPlane) attempt(user string) error {
@@ -47,6 +48,18 @@ func (p *envdPlane) attempt(user string) error {
 }
 
 func (p *envdPlane) Run(_ context.Context, _ string, cfg *sdkcommand.ProcessConfig, callbacks *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return p.run("bash", cfg, callbacks)
+}
+
+func (p *envdPlane) runSh(_ context.Context, _ string, cfg *sdkcommand.ProcessConfig, callbacks *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return p.run("sh", cfg, callbacks)
+}
+
+func (p *envdPlane) run(shell string, cfg *sdkcommand.ProcessConfig, callbacks *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	p.shells = append(p.shells, shell)
+	if p.stdoutAt == len(p.shells) {
+		callbacks.OnStdout([]byte("partial"))
+	}
 	if p.partialOutput {
 		callbacks.OnStderr([]byte("partial"))
 	}
@@ -91,7 +104,7 @@ func (p *envdPlane) deps() command.Deps {
 		Config:    routingSnapshot(),
 		Instances: &fakeLoginControlPlane{instance: apivalue.Object{"Status": "RUNNING", "AuthMode": "NONE"}},
 		Sandbox: func(context.Context, string) (*sandbox.Clients, error) {
-			return &sandbox.Clients{Commands: p, Files: p}, nil
+			return &sandbox.Clients{Commands: p, RunSh: p.runSh, Files: p}, nil
 		},
 	}
 }
@@ -115,7 +128,9 @@ func TestSandboxUserFallback(t *testing.T) {
 		{"explicit user", command.FlagValue{String: "user", Changed: true}, "", []string{"user"}},
 		{"explicit root", command.FlagValue{String: "root", Changed: true}, "", []string{"root"}},
 		{"explicit empty", command.FlagValue{Changed: true}, "", []string{"user"}},
-		{"configured user", command.FlagValue{}, "user", []string{"user"}},
+		{"legacy configured user", command.FlagValue{}, "user", []string{"user", "root"}},
+		{"explicit legacy user", command.FlagValue{String: "user", Changed: true}, "user", []string{"user"}},
+		{"provided value", command.FlagValue{String: "user"}, "", []string{"user"}},
 		{"configured name", command.FlagValue{}, "alice", []string{"alice"}},
 		{"flag precedence", command.FlagValue{String: "user", Changed: true}, "root", []string{"user"}},
 	} {
@@ -142,7 +157,7 @@ func TestSandboxUserFallback(t *testing.T) {
 				case "download":
 					def = fileDownloadDef()
 					req.Args = append(req.Args, "/src", "-")
-					p.failures[0] = errors.New(`401: {"message":"invalid username: 'user'"}`)
+					p.failures[0] = errors.New(` 401: {"message":" invalid username: 'user' "} `)
 				}
 				got := invocation.Run(t.Context(), def, req, invocation.FromDeps(deps))
 				if !slices.Equal(p.users, tc.want) || (got.ExitCode == 0) != (len(tc.want) == 2) {
@@ -163,7 +178,7 @@ func TestSandboxFallbackProgress(t *testing.T) {
 		firstErr string
 		want     []observe.Event
 	}{
-		{execDef(), command.Request{Args: []string{"ins-test", "true"}, DashPos: 1}, missingDefaultUser,
+		{execDef(), command.Request{Args: []string{"ins-test", "true"}, DashPos: 1}, sandbox.UnknownDefaultUserMessage,
 			[]observe.Event{{Phase: observe.ExecProgress, Count: 4}}},
 		{fileUploadDef(), command.Request{Args: []string{"ins-test", "-", "/dst"}, Stdin: strings.NewReader("input")}, fileUnknownUser,
 			[]observe.Event{{Phase: observe.TransferRead, Count: 2}, {Phase: observe.TransferRead, Count: 5}, {Phase: observe.TransferSent}}},
@@ -217,17 +232,74 @@ func TestLoginShellFallback(t *testing.T) {
 	}
 }
 
+func TestExecFallbackMatrix(t *testing.T) {
+	missingUser := connect.NewError(connect.CodeUnauthenticated, errors.New("error looking up user 'user': user: unknown user user"))
+	missingShell := connect.NewError(connect.CodeInvalidArgument, errors.New("error starting command: fork/exec /bin/bash: no such file or directory"))
+	for _, tc := range []struct {
+		name          string
+		failures      []error
+		explicit      bool
+		stdoutAt      int
+		users, shells []string
+	}{
+		{"both available", nil, false, 0, []string{"user"}, []string{"bash"}},
+		{"missing user", []error{missingUser}, false, 0, []string{"user", "root"}, []string{"bash", "bash"}},
+		{"missing bash", []error{missingShell}, false, 0, []string{"user", "user"}, []string{"bash", "sh"}},
+		{"user then bash", []error{missingUser, missingShell}, false, 0, []string{"user", "root", "root"}, []string{"bash", "bash", "sh"}},
+		{"bash then user", []error{missingShell, missingUser}, false, 0, []string{"user", "user", "root"}, []string{"bash", "sh", "sh"}},
+		{"explicit user", []error{missingShell, missingUser}, true, 0, []string{"user", "user"}, []string{"bash", "sh"}},
+		{"stdout before missing bash", []error{missingShell}, false, 1, []string{"user"}, []string{"bash"}},
+		{"stdout on sh", []error{missingShell, missingUser}, false, 2, []string{"user", "user"}, []string{"bash", "sh"}},
+		{"repeated bash error", []error{missingShell, missingShell}, false, 0, []string{"user", "user"}, []string{"bash", "sh"}},
+		{"repeated user error", []error{missingUser, missingUser}, false, 0, []string{"user", "root"}, []string{"bash", "bash"}},
+		{"wrong cwd", []error{errors.New("starting /bin/bash: chdir /work: no such file or directory")}, false, 0, []string{"user"}, []string{"bash"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &envdPlane{failures: tc.failures, stdoutAt: tc.stdoutAt}
+			req := command.Request{Args: []string{"ins-test", "true"}, DashPos: 1}
+			if tc.explicit {
+				req.Flags = map[string]command.FlagValue{"user": {String: "user", Changed: true}}
+			}
+			got := invocation.Run(t.Context(), execDef(), req, invocation.FromDeps(p.deps()))
+			if !slices.Equal(p.users, tc.users) || !slices.Equal(p.shells, tc.shells) || (got.ExitCode == 0) != (len(tc.failures) < len(tc.shells)) {
+				t.Fatalf("users=%v shells=%v outcome=%+v", p.users, p.shells, got.Envelope)
+			}
+		})
+	}
+}
+
+func TestExecShellFallbackUnavailableOrCanceled(t *testing.T) {
+	missing := errors.New("/bin/bash: not found")
+	for _, tc := range []string{"unavailable", "canceled"} {
+		t.Run(tc, func(t *testing.T) {
+			p := &envdPlane{failures: []error{missing}}
+			clients := &sandbox.Clients{Commands: p}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc == "canceled" {
+				clients.RunSh = p.runSh
+				cancel()
+			}
+			opts := execOptions{User: sandboxUser{name: "user", implicit: true}}
+			_, err := opts.runCommand(ctx, clients, "true", nil, sdkcommand.OnOutputConfig{})
+			if !errors.Is(err, missing) || !slices.Equal(p.shells, []string{"bash"}) {
+				t.Fatalf("shells=%v err=%v", p.shells, err)
+			}
+		})
+	}
+}
+
 func TestExecStreamUserFallback(t *testing.T) {
 	for _, mode := range []string{"text", "ndjson"} {
 		t.Run(mode, func(t *testing.T) {
-			p := &envdPlane{failures: []error{errors.New("invalid username: 'user'")}}
+			p := &envdPlane{failures: []error{errors.New("invalid username: 'user'"), errors.New("/bin/bash: not found")}}
 			deps := p.deps()
 			streams, _, stdout, stderr := iostreams.Test()
 			deps.IO = streams
 			deps.Globals = command.Globals{Output: mode, IsNDJSON: mode == "ndjson"}
 			req := command.Request{Args: []string{"ins-test", "true"}, DashPos: 1, Flags: map[string]command.FlagValue{"stream": {Bool: true}}}
 			got := invocation.Run(t.Context(), execDef(), req, invocation.FromDeps(deps))
-			if got.ExitCode != 0 || !slices.Equal(p.users, []string{"user", "root"}) || stderr.Len() != 0 {
+			if got.ExitCode != 0 || !slices.Equal(p.users, []string{"user", "root", "root"}) || !slices.Equal(p.shells, []string{"bash", "bash", "sh"}) || stderr.Len() != 0 {
 				t.Fatalf("users=%v outcome=%+v stderr=%q", p.users, got.Envelope, stderr)
 			}
 			if mode == "text" {
@@ -258,6 +330,8 @@ func TestExecRejectsUnsafeRetries(t *testing.T) {
 		output bool
 	}{
 		{"after output", missing, true},
+		{"shell error after stderr", errors.New("/bin/bash: not found"), true},
+		{"wrong RPC status", connect.NewError(connect.CodePermissionDenied, missing), false},
 		{"wrong account", errors.New("invalid username: 'alice'"), false},
 		{"other auth error", connect.NewError(connect.CodeUnauthenticated, errors.New("invalid token")), false},
 		{"embedded error", errors.New("transport failure: invalid username: 'user'"), false},

@@ -20,6 +20,7 @@ CONFIG = json.loads(subprocess.check_output(
     input=WORKFLOW, text=True))
 # Psych uses YAML 1.1, where the unquoted `on` key is a boolean.
 TRIGGERS = CONFIG.get("on", CONFIG.get("true"))
+OFFLINE_UPDATE_TEST = "go test -v -race -count=1 -tags=agr_update_test -run '^TestUpdateOffline$' ./tests/root"
 
 
 def evaluate(expression, github, steps=None, matrix=None):
@@ -78,6 +79,7 @@ class CIRoutingTest(unittest.TestCase):
                 self.assertEqual(evaluate(CONFIG["jobs"]["changes"]["outputs"]["ci"], context(), steps), expected)
 
         filter_step = next(step for step in CONFIG["jobs"]["changes"]["steps"] if step.get("id") == "filter")
+        self.assertEqual(filter_step["with"]["predicate-quantifier"], "every")
         filters = json.loads(subprocess.check_output(
             ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
             input=filter_step["with"]["filters"], text=True))
@@ -125,6 +127,13 @@ class CIRoutingTest(unittest.TestCase):
                 self.assertEqual(content, profile + "\n")
                 profiles.add(content)
         self.assertEqual(len(profiles), len(axes["shard"]))
+
+    def test_offline_update_runs_on_linux_unit_shard(self):
+        steps = CONFIG["jobs"]["test"]["steps"]
+        checks = [step for step in steps if "TestUpdateOffline" in step.get("run", "")]
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0]["run"].strip(), OFFLINE_UPDATE_TEST)
+        self.assertEqual(checks[0]["if"], "matrix.shard == 'unit'")
 
     def test_single_binary_jobs(self):
         jobs = CONFIG["jobs"]
@@ -215,6 +224,7 @@ class MacOSRunnerTest(unittest.TestCase):
         cases = [
             ("Run macOS unit tests", "bash scripts/ci-tests.sh unit", continue_after_go),
             ("Run macOS scenario tests", "bash scripts/ci-tests.sh scenarios", continue_after_go),
+            ("Test offline update checks", OFFLINE_UPDATE_TEST, continue_after_go),
             ("Test one-line installer", "sh scripts/test-install.sh", continue_after_checkout),
         ]
         for name, command, expected_if in cases:
@@ -256,6 +266,7 @@ class MacOSRunnerTest(unittest.TestCase):
             setup_go_idx,
             names.index("Run macOS unit tests"),
             names.index("Run macOS scenario tests"),
+            names.index("Test offline update checks"),
             names.index("Test one-line installer"),
             names.index("Set up Go 1.26 for archive compatibility"),
             names.index("Test archived runner with Go 1.26"),

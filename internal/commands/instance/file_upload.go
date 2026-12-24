@@ -88,8 +88,7 @@ func uploadReader(localPath string, stdin io.Reader) (io.Reader, int64, func(), 
 		if stdin == nil {
 			return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", "stdin is unavailable", "Provide an existing local file path or pipe data to stdin.")
 		}
-		// Hide Seek even for *os.File. A pipe cannot be rewound.
-		return struct{ io.Reader }{stdin}, -1, func() {}, nil
+		return stdin, -1, func() {}, nil
 	}
 	info, err := os.Stat(localPath)
 	if err != nil {

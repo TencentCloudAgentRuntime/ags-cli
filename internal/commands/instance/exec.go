@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 
 	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
 
@@ -123,7 +124,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		report := func(data []byte) { observe.Emit(ctx, observe.ExecProgress, int64(len(data))) }
 		callbacks = sdkcommand.OnOutputConfig{OnStdout: report, OnStderr: report}
 	}
-	result, err := opts.runCommand(ctx, clients.Commands, cmdStr, envs, callbacks)
+	result, err := opts.runCommand(ctx, clients, cmdStr, envs, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
 		resolved.Cleanup(false)
@@ -200,7 +201,7 @@ func runExecStreamNDJSON(ctx context.Context, deps command.Deps, opts execOption
 		OnStdout: func(data []byte) { _ = nw.WriteStdout(string(data)) },
 		OnStderr: func(data []byte) { _ = nw.WriteStderr(string(data)) },
 	}
-	result, err := opts.runCommand(ctx, clients.Commands, cmdStr, envs, callbacks)
+	result, err := opts.runCommand(ctx, clients, cmdStr, envs, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
 		cliErr := deps.Classify(err)
@@ -245,13 +246,13 @@ func execOptionsFromRequest(req command.Request, cfg *config.Config) execOptions
 	}
 }
 
-func (opts execOptions) runCommand(ctx context.Context, commands sandbox.Commands, cmd string, envs map[string]string, callbacks sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+func (opts execOptions) runCommand(ctx context.Context, clients *sandbox.Clients, cmd string, envs map[string]string, callbacks sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
 	// Run can return a stream error after the remote command has produced
 	// output. Replaying it then could repeat side effects.
-	var sawOutput bool
+	var sawOutput atomic.Bool
 	observe := func(write func([]byte)) func([]byte) {
 		return func(data []byte) {
-			sawOutput = true
+			sawOutput.Store(true)
 			if write != nil {
 				write(data)
 			}
@@ -259,18 +260,27 @@ func (opts execOptions) runCommand(ctx context.Context, commands sandbox.Command
 	}
 	callbacks.OnStdout = observe(callbacks.OnStdout)
 	callbacks.OnStderr = observe(callbacks.OnStderr)
-	run := func(user string) (*sdkcommand.Result, error) {
-		proc := &sdkcommand.ProcessConfig{User: user, Envs: envs}
+	user := opts.User
+	run, fallback := clients.Commands.Run, clients.RunSh
+	for {
+		proc := &sdkcommand.ProcessConfig{User: user.name, Envs: envs}
 		if opts.Cwd != "" {
 			proc.Cwd = &opts.Cwd
 		}
-		return commands.Run(ctx, cmd, proc, &callbacks)
+		result, err := run(ctx, cmd, proc, &callbacks)
+		if err == nil || result != nil || sawOutput.Load() || ctx.Err() != nil {
+			return result, err
+		}
+		// Each transition consumes one fallback and preserves the other.
+		switch {
+		case user.retryAsRoot(ctx, err):
+			user = sandboxUser{name: "root"}
+		case fallback != nil && missingBash(err):
+			run, fallback = fallback, nil
+		default:
+			return nil, err
+		}
 	}
-	result, err := run(opts.User.name)
-	if result == nil && !sawOutput && opts.User.retryAsRoot(ctx, err) {
-		return run("root")
-	}
-	return result, err
 }
 
 func splitExecArgs(args []string, dashPos int) ([]string, []string) {

@@ -5,8 +5,8 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full guides on port r
 ## Access methods
 
 - **Interactive CLI and local operations (CAM AK/SK)**:
-  - Interactive PTY shell: `agr instance login <instance-id>`. It defaults to `user`, and you can pass `--user root` when needed. On minimal images, implicit `user` falls back to `root` and `/bin/bash` falls back to `/bin/sh`, while explicit `--user` is preserved.
-  - One-shot command or code: `agr instance exec <instance-id> -- <command...>` or `agr instance code run <instance-id> -c "print('hello')"`. Add `--create-temp-instance --tool-name <tool-name>` to run against a temporary instance.
+  - Interactive PTY shell: `agr instance login <instance-id>`. It defaults to `user`, and you can pass `--user root` when needed. On minimal images, both `agr instance login` and `agr instance exec` fall back from implicit `user` to `root` and from `/bin/bash` to `/bin/sh`, while explicit `--user` is preserved.
+  - One-shot command or code: `agr instance exec <instance-id> -- <command...>` or `agr instance code run <instance-id> -c "print('hello')"`. When using `--create-temp-instance --tool-name <tool-name>`, omit `<instance-id>` (for example `agr instance exec --create-temp-instance --tool-name <tool-name> -- <command...>`).
   - File transfer: `agr instance file upload <instance-id> <local-path> <remote-path>` and `agr instance file download <instance-id> <remote-path> <local-path>`.
   - Local port forward: `agr instance proxy <instance-id> <local-port>:<remote-port>`. This binds an instance port to localhost.
   - Custom image with broken or missing `envd`: `agr instance debug --tool-id <tool-id> --timeout 30m -o json` (see [custom-image.md](custom-image.md)).

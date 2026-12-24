@@ -119,6 +119,7 @@ func (s *Session) Connect(ctx context.Context, instanceID, user, shell string) (
 	if err != nil {
 		return 0, fmt.Errorf("failed to start PTY process: %w", err)
 	}
+	defer func() { _ = stream.Close() }()
 
 	// First event must be a StartEvent that gives us the PID
 	if !stream.Receive() {

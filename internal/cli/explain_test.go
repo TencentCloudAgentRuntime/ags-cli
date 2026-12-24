@@ -39,12 +39,21 @@ func TestExplainCompatibilityCodes(t *testing.T) {
 	if got := readExplainData(t, "INVALID_TOOL"); got.Kind != output.KindUsage || got.ExitCode != output.ExitUsage || len(got.AffectedCommands) != 0 {
 		t.Errorf("INVALID_TOOL explanation = %+v", got)
 	}
-	if got := readExplainData(t, "DATA_PLANE_INTERNAL"); got.Kind != output.KindGenericError || !slices.Contains(got.AffectedCommands, "instance.login") {
+	if got := readExplainData(t, "DATA_PLANE_INTERNAL"); got.Kind != output.KindGenericError || !slices.Contains(got.AffectedCommands, "instance.login") || len(got.Related) == 0 {
 		t.Errorf("legacy DATA_PLANE_INTERNAL explanation = %+v", got)
 	}
 	for _, code := range []string{"AUTH_FAILED", "4", "AuthFailure.SignatureFailure", "UnauthorizedOperation"} {
 		if got := readExplainData(t, code); got.Kind != output.KindAuthOrPermission || got.ExitCode != output.ExitAuthOrPermission || !slices.Contains(got.AffectedCommands, "instance.list") {
 			t.Errorf("%s explanation = %+v", code, got)
+		}
+	}
+}
+
+func TestExplainWaitReasons(t *testing.T) {
+	for _, code := range []string{"WAIT_FAILED", "WAIT_PREEMPTED"} {
+		got := readExplainData(t, code)
+		if !strings.Contains(got.Meaning, "StopReason") || !strings.Contains(got.Meaning, "StatusReason") {
+			t.Errorf("%s missing instance or tool reason in %q", code, got.Meaning)
 		}
 	}
 }

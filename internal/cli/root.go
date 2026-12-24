@@ -541,7 +541,7 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 		fmt.Fprintln(w, "Retryable: yes")
 	}
 	// Auto-suggest "agr explain" for non-usage errors with a known code.
-	if failure.Code != "" && failure.Kind != output.KindUsage && failure.Fix != "agr explain "+failure.Code {
+	if failure.Code != "" && failure.Kind != output.KindUsage && !strings.EqualFold(failure.Fix, "agr explain "+failure.Code) {
 		fmt.Fprintf(w, "\n  → Use \"agr explain %s\" for fix suggestions.\n", failure.Code)
 	}
 }

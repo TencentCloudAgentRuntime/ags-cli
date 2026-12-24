@@ -77,10 +77,10 @@ func ClassifyCloudErrorWithConfig(err error, cfg *config.Config) (result error) 
 	entry := clouderror.Lookup(code)
 	hint := strings.Join(entry.Fix, " ")
 	fix := "agr explain " + entry.Code
-	switch entry.Code {
-	case "AuthFailure.SecretIdNotFound", "AuthFailure.InvalidSecretId", "AuthFailure.SignatureFailure":
+	switch strings.ToLower(entry.Code) {
+	case "authfailure.secretidnotfound", "authfailure.invalidsecretid", "authfailure.signaturefailure":
 		fix = "agr doctor"
-	case "AuthFailure.TokenInvalidExpired", "AuthFailure.TokenFailure", "AuthFailure.InvalidToken", "AuthFailure.TokenExpired", "AuthFailure.TokenInvalid":
+	case "authfailure.tokeninvalidexpired", "authfailure.tokenfailure", "authfailure.invalidtoken", "authfailure.tokenexpired", "authfailure.tokeninvalid":
 		if config.Resolve(cfg).Auth.Token != "" {
 			hint = "Session token may have expired. Run your STS refresh script and retry."
 			fix = "agr doctor"

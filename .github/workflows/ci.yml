@@ -216,6 +216,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         run: bash scripts/ci-tests.sh scenarios
 
+      - name: Test offline update checks
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        run: go test -v -race -count=1 -tags=agr_update_test -run '^TestUpdateOffline$' ./tests/root
+
       - name: Test one-line installer
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: sh scripts/test-install.sh

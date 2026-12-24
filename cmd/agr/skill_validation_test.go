@@ -2,12 +2,18 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -16,6 +22,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
@@ -156,12 +163,12 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 		{
 			name:    "hardcoded individual reference filename in SKILL.md",
 			content: "---\nname: tencentags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and [custom](references/custom-image.md).\n",
-			wantErr: "must not hardcode individual reference file",
+			wantErr: "SKILL.md line 6 must not hardcode individual reference file",
 		},
 		{
 			name:    "hardcoded individual reference filename in inline code in SKILL.md",
 			content: "---\nname: tencentags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and `references/triage.md`.\n",
-			wantErr: "must not hardcode individual reference file",
+			wantErr: "SKILL.md line 6 must not hardcode individual reference file",
 		},
 	}
 	for _, tc := range frontmatterCases {
@@ -206,6 +213,13 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 			wantErr: "duplicate link",
 		},
 		{
+			name: "absolute path to existing index",
+			mutate: func(files map[string]string) {
+				files["SKILL.md"] += "[idx](/references/INDEX.md)\n"
+			},
+			wantErr: "SKILL.md line 11: link \"/references/INDEX.md\" must be relative",
+		},
+		{
 			name: "broken relative link inside reference doc",
 			mutate: func(files map[string]string) {
 				files["references/topic.md"] += "\nSee [gone](gone.md).\n"
@@ -227,6 +241,52 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("flags placeholder does not declare a positional argument", func(t *testing.T) {
+		synthetic := &cobra.Command{Use: "agr"}
+		leaf := &cobra.Command{Use: "check [flags]", Run: func(*cobra.Command, []string) {}}
+		leaf.Flags().Int("count", 0, "")
+		leaf.Flags().String("input", "", "")
+		synthetic.AddCommand(leaf)
+		if err := validateAGRInvocation(synthetic, "agr check --count -1 --input -"); err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range []string{"agr check extra", "agr check --count 1 extra", "agr check -- extra"} {
+			if err := validateAGRInvocation(synthetic, raw); err == nil || !strings.Contains(err.Error(), "unexpected subcommand or argument") {
+				t.Errorf("%q: expected unexpected argument error, got %v", raw, err)
+			}
+		}
+	})
+
+	t.Run("only shell fences contribute commands", func(t *testing.T) {
+		check := func(tags []string, want ...agrInvocation) {
+			t.Helper()
+			for _, tag := range tags {
+				doc := "```" + tag + "\nagr bogus\n```\nRun `agr status`."
+				if got := extractAGRInvocations("topic.md", doc); !slices.Equal(got, want) {
+					t.Errorf("fence %q: got %v, want %v", tag, got, want)
+				}
+			}
+		}
+		inside := agrInvocation{file: "topic.md", line: 2, raw: "agr bogus"}
+		after := agrInvocation{file: "topic.md", line: 4, raw: "agr status"}
+		check([]string{"", "sh", "bash", "zsh", "shell", "console", "BASH title=example"}, inside, after)
+		check([]string{
+			"json", "yaml", "yml", "python", "py", "dockerfile", "toml", "dotenv", "text", "txt",
+			"http", "markdown", "md", "js", "ts", "javascript", "typescript", "go", "unknown",
+		}, after)
+	})
+
+	t.Run("known explain targets", func(t *testing.T) {
+		for _, code := range []string{
+			"<code>", "<error-code>", "exit-codes", "INVALID_USAGE", "auth_failed", "255",
+			"DATA_PLANE_UNAVAILABLE", "ClientError.NetworkError", "AuthFailure.Registry",
+		} {
+			if err := validateAGRInvocation(root, "agr explain -o json "+code); err != nil {
+				t.Errorf("explain %q: %v", code, err)
+			}
+		}
+	})
 
 	commandCases := []struct {
 		name    string
@@ -252,6 +312,46 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 			name:    "unknown agr schema target",
 			snippet: "Inspect `agr schema tool.nonexistent -o json`.\n",
 			wantErr: "unknown schema target",
+		},
+		{
+			name:    "unknown CLI explain code",
+			snippet: "Run `agr explain NOT_A_REAL_ERROR_CODE`.\n",
+			wantErr: "unknown explain target",
+		},
+		{
+			name:    "unknown explain target after flags",
+			snippet: "Run `agr explain -o json NotARealFamily.Missing`.\n",
+			wantErr: "unknown explain target",
+		},
+		{
+			name:    "flag consumed as long flag value",
+			snippet: "Run `agr instance debug --tool-id --not-a-real-flag`.\n",
+			wantErr: "requires a value before \"--not-a-real-flag\"",
+		},
+		{
+			name:    "flag consumed as short flag value",
+			snippet: "Run `agr status -o -x`.\n",
+			wantErr: "requires a value before \"-x\"",
+		},
+		{
+			name:    "triple backtick inline command",
+			snippet: "```agr bogus```\n",
+			wantErr: "unknown agr command",
+		},
+		{
+			name:    "inline triple backticks do not hide following commands",
+			snippet: "```agr status```\nRun `agr bogus`.\n",
+			wantErr: "references/topic.md:4:",
+		},
+		{
+			name:    "unknown subcommand inside inline substitution",
+			snippet: "Check `id=$(agr instance bogus --tool-id sdt-123)`.\n",
+			wantErr: "unknown subcommand",
+		},
+		{
+			name:    "unknown command in inline substitution pipeline",
+			snippet: "Check `id=$(agr bogus -o json | jq .id)`.\n",
+			wantErr: "unknown agr command",
 		},
 		{
 			name:    "unknown flag on valid command",
@@ -312,8 +412,10 @@ func validateSkillFrontmatter(skillDir string) error {
 		return err
 	}
 
+	// Keep YAML diagnostics and body references on their original SKILL.md lines.
+	bodyOffset := strings.Count(frontmatter, "\n") + 3 // Last YAML line and both delimiters.
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(frontmatter), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte("---\n"+frontmatter), &doc); err != nil {
 		return fmt.Errorf("parse SKILL.md frontmatter YAML: %w", err)
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
@@ -364,14 +466,14 @@ func validateSkillFrontmatter(skillDir string) error {
 			continue
 		}
 		if strings.HasPrefix(cleaned, "references/") && strings.HasSuffix(cleaned, ".md") {
-			return fmt.Errorf("SKILL.md line %d must not hardcode individual reference file %q; point to references/INDEX.md instead", link.line, target)
+			return fmt.Errorf("SKILL.md line %d must not hardcode individual reference file %q; point to references/INDEX.md instead", bodyOffset+link.line, target)
 		}
 	}
 	if !hasIndexPointer {
 		return fmt.Errorf("SKILL.md must point to references/INDEX.md")
 	}
 	if badRef, lineNum := findHardcodedReferenceFile(body); badRef != "" {
-		return fmt.Errorf("SKILL.md line %d must not hardcode individual reference file %q; point to references/INDEX.md instead", lineNum, badRef)
+		return fmt.Errorf("SKILL.md line %d must not hardcode individual reference file %q; point to references/INDEX.md instead", bodyOffset+lineNum, badRef)
 	}
 	return nil
 }
@@ -517,6 +619,9 @@ func validateSkillReferenceIndex(skillDir string) error {
 			if isExternalURL(target) || target == "" {
 				continue
 			}
+			if strings.HasPrefix(target, "/") {
+				return fmt.Errorf("%s line %d: link %q must be relative", filepath.ToSlash(relDoc), link.line, link.target)
+			}
 			resolved, err := filepath.Abs(filepath.Join(filepath.Dir(docPath), target))
 			if err != nil {
 				return err
@@ -542,18 +647,13 @@ type markdownLink struct {
 func extractMarkdownLinks(content string) []markdownLink {
 	var links []markdownLink
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
-	inFence := false
-	fenceChar := byte(0)
-	fenceLen := 0
+	var fence markdownFence
 
 	lineNum := 0
 	for line := range strings.SplitSeq(normalized, "\n") {
 		lineNum++
 		trimmed := strings.TrimSpace(line)
-		if isFenceToggle(trimmed, &inFence, &fenceChar, &fenceLen) {
-			continue
-		}
-		if inFence {
+		if fence.toggle(trimmed) || fence.marker != "" {
 			continue
 		}
 		stripped := stripInlineCodeSpans(line)
@@ -672,11 +772,23 @@ func extractAGRInvocations(file, content string) []agrInvocation {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 
-	inFence := false
-	fenceChar := byte(0)
-	fenceLen := 0
+	var fence markdownFence
 	var contBuf strings.Builder
 	contStartLine := 0
+
+	collect := func(logical string, line int) {
+		record := func(seg string) {
+			if cmd, ok := trimToAGRInvocation(seg); ok {
+				results = append(results, agrInvocation{file: file, line: line, raw: cmd})
+			}
+		}
+		for _, seg := range splitShellSegments(logical) {
+			record(seg)
+			for _, sub := range extractCommandSubstitutions(seg) {
+				record(sub)
+			}
+		}
+	}
 
 	flushFenceLine := func() {
 		if contBuf.Len() == 0 {
@@ -687,26 +799,20 @@ func extractAGRInvocations(file, content string) []agrInvocation {
 		if logical == "" || strings.HasPrefix(logical, "#") {
 			return
 		}
-		for _, seg := range splitShellSegments(logical) {
-			if cmd, ok := trimToAGRInvocation(seg); ok {
-				results = append(results, agrInvocation{file: file, line: contStartLine, raw: cmd})
-			}
-			for _, sub := range extractCommandSubstitutions(seg) {
-				if cmd, ok := trimToAGRInvocation(sub); ok {
-					results = append(results, agrInvocation{file: file, line: contStartLine, raw: cmd})
-				}
-			}
-		}
+		collect(logical, contStartLine)
 	}
 
 	for idx, line := range lines {
 		lineNum := idx + 1
 		trimmed := strings.TrimSpace(line)
-		if isFenceToggle(trimmed, &inFence, &fenceChar, &fenceLen) {
+		if fence.toggle(trimmed) {
 			flushFenceLine()
 			continue
 		}
-		if inFence {
+		if fence.marker != "" {
+			if !fence.shell {
+				continue
+			}
 			if contBuf.Len() == 0 {
 				contStartLine = lineNum
 			}
@@ -721,18 +827,19 @@ func extractAGRInvocations(file, content string) []agrInvocation {
 		}
 
 		for _, span := range extractInlineCodeSpans(line) {
-			for _, seg := range splitShellSegments(span) {
-				if cmd, ok := trimToAGRInvocation(seg); ok {
-					results = append(results, agrInvocation{file: file, line: lineNum, raw: cmd})
-				}
-			}
+			collect(span, lineNum)
 		}
 	}
 	flushFenceLine()
 	return results
 }
 
-func isFenceToggle(trimmed string, inFence *bool, fenceChar *byte, fenceLen *int) bool {
+type markdownFence struct {
+	marker string
+	shell  bool
+}
+
+func (f *markdownFence) toggle(trimmed string) bool {
 	if len(trimmed) < 3 {
 		return false
 	}
@@ -747,19 +854,21 @@ func isFenceToggle(trimmed string, inFence *bool, fenceChar *byte, fenceLen *int
 	if count < 3 {
 		return false
 	}
-	if !*inFence {
-		*inFence = true
-		*fenceChar = ch
-		*fenceLen = count
+	info := trimmed[count:]
+	if f.marker != "" {
+		if !strings.HasPrefix(trimmed, f.marker) || info != "" {
+			return false
+		}
+		*f = markdownFence{}
 		return true
 	}
-	if ch == *fenceChar && count >= *fenceLen && strings.TrimSpace(trimmed[count:]) == "" {
-		*inFence = false
-		*fenceChar = 0
-		*fenceLen = 0
-		return true
+	if strings.Contains(info, "`") {
+		return false
 	}
-	return false
+	f.marker = trimmed[:count]
+	tags := strings.Fields(info)
+	f.shell = len(tags) == 0 || slices.Contains([]string{"sh", "bash", "zsh", "shell", "console"}, strings.ToLower(tags[0]))
+	return true
 }
 
 func extractInlineCodeSpans(line string) []string {
@@ -789,6 +898,7 @@ func splitShellSegments(input string) []string {
 	var cur strings.Builder
 	inSingle := false
 	inDouble := false
+	subDepth := 0
 	flush := func() {
 		if s := strings.TrimSpace(cur.String()); s != "" {
 			segments = append(segments, s)
@@ -809,12 +919,23 @@ func splitShellSegments(input string) []string {
 		case r == '"' && !inSingle:
 			inDouble = !inDouble
 			cur.WriteRune(r)
-		case !inSingle && !inDouble && (r == ';' || r == '|' || r == '→'):
+		// Keep pipelines inside $(...) intact until extractCommandSubstitutions.
+		case inSingle || inDouble:
+			cur.WriteRune(r)
+		case r == '(' && (subDepth > 0 || i > 0 && runes[i-1] == '$'):
+			subDepth++
+			cur.WriteRune(r)
+		case subDepth > 0:
+			if r == ')' {
+				subDepth--
+			}
+			cur.WriteRune(r)
+		case r == ';' || r == '|' || r == '→':
 			if r == '|' && i+1 < len(runes) && runes[i+1] == '|' {
 				i++
 			}
 			flush()
-		case !inSingle && !inDouble && r == '&' && i+1 < len(runes) && runes[i+1] == '&':
+		case r == '&' && i+1 < len(runes) && runes[i+1] == '&':
 			i++
 			flush()
 		default:
@@ -930,7 +1051,7 @@ func validateAGRInvocation(root *cobra.Command, raw string) error {
 
 	// Placeholder command pattern such as `agr <command> --generate-skeleton`.
 	if isPlaceholderToken(args[idx]) {
-		return validateRemainingFlags(root, root, args[idx+1:])
+		return validateCommandArgs(root, root, args[idx+1:])
 	}
 
 	curr := root
@@ -957,10 +1078,7 @@ func validateAGRInvocation(root *cobra.Command, raw string) error {
 		if curr.HasAvailableSubCommands() {
 			return fmt.Errorf("unknown subcommand %q under %q", tok, curr.CommandPath())
 		}
-		if !strings.ContainsAny(curr.Use, "<[") {
-			return fmt.Errorf("unexpected subcommand or argument %q on %q", tok, curr.CommandPath())
-		}
-		// Leaf command accepts positional arguments; stop subcommand descent.
+		// Validate leaf arguments together, including those following flags.
 		break
 	}
 
@@ -973,26 +1091,23 @@ func validateAGRInvocation(root *cobra.Command, raw string) error {
 		return fmt.Errorf("%q is a command group and requires a subcommand", curr.CommandPath())
 	}
 
-	// Validate concrete `agr schema <command-id>` targets against the live command tree.
-	if curr.Name() == "schema" && len(remaining) > 0 {
-		target := firstPositionalArg(root, curr, remaining)
-		if target != "" && !isPlaceholderToken(target) {
-			if !hasPublicCommandID(root, target) {
-				return fmt.Errorf("unknown schema target %q", target)
-			}
-		}
-	}
-
-	return validateRemainingFlags(root, curr, remaining)
+	return validateCommandArgs(root, curr, remaining)
 }
 
-func validateRemainingFlags(root, cmd *cobra.Command, args []string) error {
+func validateCommandArgs(root, cmd *cobra.Command, args []string) error {
+	var target string
 	for i := 0; i < len(args); {
 		tok := args[i]
 		if tok == "--" {
-			return nil
+			if target == "" && i+1 < len(args) {
+				target = args[i+1]
+			}
+			break
 		}
 		if !strings.HasPrefix(tok, "-") || tok == "-" || isPlaceholderToken(tok) {
+			if target == "" {
+				target = tok
+			}
 			i++
 			continue
 		}
@@ -1002,8 +1117,81 @@ func validateRemainingFlags(root, cmd *cobra.Command, args []string) error {
 		}
 		i += consumed
 	}
+	if cmd == root || target == "" || isPlaceholderToken(target) {
+		return nil
+	}
+	// Usage may include [flags] or explicit flag values such as --name <name>.
+	usage, _, _ := strings.Cut(cmd.Use, " --")
+	if !strings.ContainsAny(strings.ReplaceAll(usage, "[flags]", ""), "<[") {
+		return fmt.Errorf("unexpected subcommand or argument %q on %q", target, cmd.CommandPath())
+	}
+	switch cmd.CommandPath() {
+	case "agr schema":
+		if !hasPublicCommandID(root, target) {
+			return fmt.Errorf("unknown schema target %q", target)
+		}
+	case "agr explain":
+		return validateExplainTarget(strings.TrimSpace(target))
+	}
 	return nil
 }
+
+func validateExplainTarget(code string) error {
+	upper := strings.ToUpper(code)
+	// Mirror the exit aliases and special cases in cli.explainCodeData.
+	switch upper {
+	case "EXIT-CODES", "0", "1", "2", "4", "255", "CLIENTERROR.NETWORKERROR":
+		return nil
+	}
+	if _, known := clouderror.LookupKnown(code); known || strings.HasPrefix(upper, "DATA_PLANE_") {
+		return nil
+	}
+	codes, err := skillCLIExplainCodes()
+	if err != nil {
+		return err
+	}
+	if !codes[upper] {
+		return fmt.Errorf("unknown explain target %q", code)
+	}
+	return nil
+}
+
+// The CLI registry is private. Read just its keys once, including explain-only codes.
+var skillCLIExplainCodes = sync.OnceValues(func() (map[string]bool, error) {
+	path := filepath.Join("..", "..", "internal", "cli", "error_codes.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("read CLI explain codes: %w", err)
+	}
+	for node := range ast.Preorder(file) {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || spec.Names[0].Name != "errorDefinitions" || len(spec.Values) != 1 {
+			continue
+		}
+		registry, ok := spec.Values[0].(*ast.CompositeLit)
+		if !ok {
+			break
+		}
+		codes := make(map[string]bool, len(registry.Elts))
+		for _, elem := range registry.Elts {
+			entry, ok := elem.(*ast.KeyValueExpr)
+			if !ok {
+				return nil, fmt.Errorf("unexpected entry in CLI errorDefinitions")
+			}
+			key, ok := entry.Key.(*ast.BasicLit)
+			if !ok || key.Kind != token.STRING {
+				return nil, fmt.Errorf("expected string literal key in CLI errorDefinitions")
+			}
+			code, err := strconv.Unquote(key.Value)
+			if err != nil {
+				return nil, err
+			}
+			codes[code] = true
+		}
+		return codes, nil
+	}
+	return nil, fmt.Errorf("cannot find CLI errorDefinitions in %s", path)
+})
 
 func validateFlagToken(root, cmd *cobra.Command, args []string, idx int) (int, error) {
 	tok := args[idx]
@@ -1016,8 +1204,8 @@ func validateFlagToken(root, cmd *cobra.Command, args []string, idx int) (int, e
 		if flag == nil {
 			return 0, fmt.Errorf("unknown flag --%s on %q", flagName, cmd.CommandPath())
 		}
-		if !hasEq && flag.NoOptDefVal == "" && idx+1 < len(args) {
-			return 2, nil
+		if !hasEq && flag.NoOptDefVal == "" {
+			return consumeFlagValue(args, idx)
 		}
 		return 1, nil
 	}
@@ -1036,13 +1224,24 @@ func validateFlagToken(root, cmd *cobra.Command, args []string, idx int) (int, e
 			if pos+1 < len(shortCluster) {
 				return 1, nil
 			}
-			if idx+1 < len(args) {
-				return 2, nil
-			}
-			return 1, nil
+			return consumeFlagValue(args, idx)
 		}
 	}
 	return 1, nil
+}
+
+func consumeFlagValue(args []string, idx int) (int, error) {
+	if idx+1 == len(args) {
+		// Documentation can mention a flag on its own.
+		return 1, nil
+	}
+	value := args[idx+1]
+	if value != "-" && strings.HasPrefix(value, "-") {
+		if n, err := strconv.ParseFloat(value, 64); err != nil || math.IsInf(n, 0) {
+			return 0, fmt.Errorf("flag %s requires a value before %q", args[idx], value)
+		}
+	}
+	return 2, nil
 }
 
 func lookupLongFlag(root, cmd *cobra.Command, name string) *pflag.Flag {
@@ -1069,24 +1268,6 @@ func lookupShortFlag(root, cmd *cobra.Command, short string) *pflag.Flag {
 		return f
 	}
 	return nil
-}
-
-func firstPositionalArg(root, cmd *cobra.Command, args []string) string {
-	for i := 0; i < len(args); {
-		tok := args[i]
-		if tok == "--" {
-			return ""
-		}
-		if !strings.HasPrefix(tok, "-") || tok == "-" {
-			return tok
-		}
-		consumed, err := validateFlagToken(root, cmd, args, i)
-		if err != nil {
-			return ""
-		}
-		i += consumed
-	}
-	return ""
 }
 
 func findPublicChild(parent *cobra.Command, token string) (*cobra.Command, bool) {

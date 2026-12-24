@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -91,6 +92,9 @@ var _ = Describe("agr update command", func() {
 func buildUpdateCLI(t *testing.T, tags string) *testutil.CLI {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "agr")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags="+tags, "-o", bin, "../../cmd/agr")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build agr: %v\n%s", err, out)

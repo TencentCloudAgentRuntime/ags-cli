@@ -883,6 +883,118 @@ func TestToolFailureAdvice(t *testing.T) {
 	}
 }
 
+func TestToolAdviceWithoutCLI(t *testing.T) {
+	for _, tc := range []struct {
+		code, hint, fix, want string
+	}{
+		{"FILE_AUTH_FAILED", "", "Select an existing sandbox account with --user.", "user parameter"},
+		{"LOCAL_ERROR", "Check the account. Run agr status.", "agr explain LOCAL_ERROR", "Check the account."},
+		{"LOCAL_ERROR", "Run agr status.", "agr explain LOCAL_ERROR", "Check the tool input schema"},
+		{"AuthFailure", "Run agr doctor.", "agr explain AuthFailure", "could not authenticate"},
+	} {
+		f := &output.Failure{Code: tc.code, Hint: tc.hint, Fix: tc.fix}
+		toolAdvice("instance.file.download", "", f)
+		if f.Fix != "" || !strings.Contains(f.Hint, tc.want) || strings.Contains(f.Hint, "agr ") || strings.Contains(f.Hint, "--") {
+			t.Errorf("%s: got %+v, want hint containing %q", tc.code, f, tc.want)
+		}
+	}
+}
+
+func TestToolAdviceCloudRemediation(t *testing.T) {
+	for code, want := range map[string]string{
+		"LimitExceeded":                            "Release idle instances or request a quota increase.",
+		"LimitExceeded.APIKeyQuota":                "Remove unused API keys",
+		"LimitExceeded.CPU":                        "reduce CPU requests",
+		"LimitExceeded.Deployment":                 "Remove unused deployments",
+		"LimitExceeded.Memory":                     "reduce memory requests",
+		"LimitExceeded.PausedInstance":             "Resume or remove unused paused instances",
+		"LimitExceeded.PreCacheImageCleanupPolicy": "Remove unused policies. Disabled policies also count toward the limit.",
+		"LimitExceeded.RecordLabelCount":           "Reduce the number of labels",
+		"LimitExceeded.SandboxInstance":            "request a higher instance quota",
+		"LimitExceeded.SandboxTool":                "Remove unused tools",
+		"LimitExceeded.Volume":                     "Release unused volumes",
+		"LimitExceeded.VolumeTemplate":             "Remove unused volume templates",
+		"ResourceInsufficient.AllocatableQuota":    "Release unused allocations",
+		"ResourceNotFound.SandboxTool":             "Verify the tool ID and region.",
+		"ResourceNotFound.SandboxInstance":         "Verify the instance ID and region.",
+		"InvalidParameter.ToolId":                  "Copy a valid ToolId",
+		"InvalidParameterValue.InstanceID":         "Copy a valid instance ID",
+		"FailedOperation.PrecacheFailed":           "verify the image targets linux/amd64",
+	} {
+		f := command.Deps{}.Classify(sdkerrors.NewTencentCloudSDKError(code, "failed", "request")).Failure
+		toolAdvice("instance.create", "", f)
+		if f.Fix != "" || !strings.Contains(f.Hint, want) || strings.Contains(f.Hint, "agr ") || strings.Contains(f.Hint, "--") {
+			t.Errorf("%s: got %+v, want hint containing %q", code, f, want)
+		}
+	}
+}
+
+func TestToolAdviceCreateRetry(t *testing.T) {
+	for _, token := range []string{"", "stable"} {
+		f := command.Deps{}.Classify(sdkerrors.NewTencentCloudSDKError("ResourceUnavailable.SandboxTool", "busy", "request")).Failure
+		toolAdvice("instance.create", token, f)
+		if !strings.HasPrefix(f.Hint, "Inspect StatusReason and use an ACTIVE tool. ") || !strings.Contains(f.Hint, "client_token") ||
+			strings.Contains(f.Hint, "same client_token") != (token != "") || strings.Contains(f.Hint, "agr ") || f.Fix != "" {
+			t.Errorf("token=%q: %+v", token, f)
+		}
+	}
+	for _, hint := range []string{"", "Check the tool input schema and server configuration.", "Retry with exponential backoff up to three times. If the failure persists, contact support with the RequestId."} {
+		f := &output.Failure{Code: "InternalError", Hint: hint, Retryable: true}
+		toolAdvice("instance.create", "stable", f)
+		if f.Hint != "Retry with the same client_token to prevent duplicate creation." {
+			t.Errorf("generic hint %q: %+v", hint, f)
+		}
+	}
+}
+
+func TestDataTransportUnauthorizedTokenCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body, wantToken string
+	}{
+		{"missing user", "/files", "invalid username: 'user'\n", "cached"},
+		{"missing user JSON", "/files", `{"message":"error looking up user 'user': user: unknown user user"}`, "cached"},
+		{"rejected", "/files", "token expired", "fresh"},
+		{"long rejection", "/files", "token rejected: " + strings.Repeat("x", 8<<10), "fresh"},
+		{"other endpoint", "/execute", "invalid username: 'user'", "fresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			source := sandbox.NewMemoryTokens(t.Context())
+			key := sandbox.TokenKey{Instance: "ins-1"}
+			getToken := func(value string) string {
+				token, err := source.Token(t.Context(), key, func(context.Context) (string, error) { return value, nil })
+				if err != nil {
+					t.Fatal(err)
+				}
+				return token
+			}
+			ctx := context.WithValue(t.Context(), callKey{}, transfer{key: key, source: source})
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Access-Token", getToken("cached"))
+			transport := dataTransport{base: server.Client().Transport}
+			resp, err := transport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || string(body) != tc.body {
+				t.Fatalf("body changed: got %d bytes, want %d, err=%v", len(body), len(tc.body), err)
+			}
+			if got := getToken("fresh"); got != tc.wantToken {
+				t.Errorf("token=%q, want %q", got, tc.wantToken)
+			}
+		})
+	}
+}
+
 func TestDataTransportRedirectAndUnauthorized(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

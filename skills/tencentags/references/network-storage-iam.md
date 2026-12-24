@@ -16,9 +16,10 @@ Run `agr schema tool.create -o json` and `agr schema instance.create -o json` fo
 - AGS uses the service-linked role `AGS_QCSLinkedRoleInSandboxTool` for platform resource bindings and a tool-level CAM `RoleArn` (`qcs::cam::uin/<owner-uin>:roleName/<role-name>`, trusted by the `ags` service) whenever a sandbox accesses account-owned resources.
 - Supply `RoleArn` for any tool that uses:
   - COS `StorageMounts`
-  - Non-`system` `Image` storage mounts (including `agr instance debug`, which injects an image mount)
+  - Private or non-allowlisted `Image` storage mounts (including `agr instance debug`, which injects an image mount)
   - Private `enterprise` or `personal` container registries
   - CLS log delivery (`LogConfiguration.CLSConfig`)
+- In the CLI, `agr tool create --storage-mounts` enforces `--role-arn` for all storage mount backends.
 - Scope CAM policies to the specific COS bucket, TCR repository, or CLS topic in the target region.
 
 ## Storage mounts (COS, CFS, and Image)
@@ -27,11 +28,11 @@ Run `agr schema tool.create -o json` and `agr schema instance.create -o json` fo
   - Tool-level `StorageMounts` declares the backend, `Name`, default `MountPath`, and default `ReadOnly` (at most 10 mounts per tool and 10 resolved mounts per instance).
   - Instance-level `MountOptions` references an existing `StorageMount.Name` on the tool to override `MountPath`, append a relative `SubPath` for per-session isolation, or tighten `ReadOnly` from `false` to `true`. A tool-level `ReadOnly: true` mount stays read-only on all instances.
   - When referencing the same `StorageMount.Name` multiple times in `MountOptions`, give each entry a unique `MountPath` and distinct relative `SubPath`.
-- **Path rules**. `MountPath` must be absolute without `//`, `.`, or `..`. Root `/`, system paths (`/bin`, `/etc`, `/tmp`, `/usr`, `/var`), and bare `/home`, `/data`, `/workspace`, `/mnt` are rejected. Mount subdirectories such as `/workspace/data` or `/mnt/assets`. `SubPath` must be relative (no leading `/`, `.`, `..`, or `//`).
+- **Path rules**. `MountPath` must be absolute without `//`, `.`, or `..`, and must not target `/` or system paths (`/bin`, `/etc`, `/tmp`, `/usr`, `/var`); prefer dedicated subdirectories such as `/workspace/data` or `/mnt/assets`. Instance-level `MountOptions[].SubPath` must be relative without a leading `/`, `.`, `..`, or `//`. Tool-level `StorageSource.Image.SubPath` specifies a path inside the image, such as `/usr/bin/envd` or `/usr/bin`.
 - **Backend rules**:
   - **COS**. COS mounts require `RoleArn`. Writes persist directly to the bucket path.
   - **CFS**. CFS mounts bind through a PrivateLink endpoint service created automatically on first attachment. Ensure the configured CFS `Path` exists and keep that endpoint service intact while tools use the filesystem. Remove any external consumers of that endpoint before deleting the last referencing tool.
-  - **Image**. Image mounts require a tag or digest, plus `RoleArn` for non-`system` images. In-sandbox writes stay local to the instance and do not write back to the registry.
+  - **Image**. Image mounts require a tag or digest, plus `RoleArn` for private or non-allowlisted images. In-sandbox writes stay local to the instance and do not write back to the registry.
 - **Mount updates**. `agr tool update` updates only `Reference`, `ImageRegistryType`, and `SubPath` on existing `Image` mounts, and rejects changes to `MountPath`, `ReadOnly`, or COS/CFS mount definitions. Create a new tool to change default mounts.
 
 ## CLS log delivery
