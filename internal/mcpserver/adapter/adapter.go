@@ -172,6 +172,14 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	if spec.ID == "instance.code.run" && strings.TrimSpace(flags["code"].(string)) == "" {
 		return nil, invalid("provide non-empty inline code")
 	}
+	if (spec.ID == "identity.update" || spec.ID == "identity.create") && flags["tags"] != nil {
+		for _, item := range flags["tags"].([]any) {
+			key, _, ok := strings.Cut(item.(string), "=")
+			if !ok || strings.TrimSpace(key) == "" {
+				return nil, invalid("each tag must use key=value format")
+			}
+		}
+	}
 	req, err := cmdtree.BuildRequestFrom(spec, positional, tail, dash, flags)
 	if err != nil {
 		return nil, invalid(err.Error())

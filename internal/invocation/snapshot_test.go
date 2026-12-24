@@ -22,6 +22,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
@@ -405,5 +406,43 @@ func TestInjectedControlPlaneCredential(t *testing.T) {
 	}
 	if d.Redactor().RedactString("private-response public-name") != "[REDACTED] public-name" {
 		t.Fatal("injected response missed request redaction")
+	}
+}
+
+func TestInlineOverrideConfigIsolation(t *testing.T) {
+	prevCfg := *config.Get()
+	t.Cleanup(func() { *config.Get() = prevCfg })
+	prevTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+
+	var gotHost string
+	http.DefaultTransport = snapshotTransport(func(req *http.Request) (*http.Response, error) {
+		gotHost = req.URL.Host
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"Response":{"InstanceSet":[],"TotalCount":0,"RequestId":"req-1"}}`)),
+		}, nil
+	})
+
+	d, release := NewDeps(t.Context(), "instance.list", Options{
+		InputSource:  requestio.InlineOnly,
+		WatchSignals: context.WithCancel,
+		Override: func(d *command.Deps) {
+			d.Config = &config.Config{
+				Region:        "ap-guangzhou",
+				CloudEndpoint: "request.example.test",
+				Auth:          config.AuthConfig{SecretID: "id", SecretKey: "key"},
+			}
+		},
+	})
+	defer release()
+
+	config.Get().CloudEndpoint = "after.example.test"
+	if _, err := d.ControlPlane.Call(t.Context(), "DescribeSandboxInstanceList", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if gotHost != "request.example.test" {
+		t.Fatalf("request sent to %q, want request.example.test", gotHost)
 	}
 }

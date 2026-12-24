@@ -274,6 +274,11 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 			f.Hint = "Check the tool input schema and server configuration."
 		}
 	}
+	if f.Code == "PARTIAL_DELETE_FAILED" {
+		f.Fix = ""
+		f.Retryable = false
+		f.Hint = "Some deletions may already have been accepted before waiting failed. Inspect Warnings and check remote resource status for Data.FailedIds before retrying."
+	}
 	if p.ClientTokenIdempotent && f.Retryable && !forkSourceLookup(p, f) {
 		if strings.TrimSpace(clientToken) == "" {
 			f.Hint = "Check whether creation succeeded before retrying. Set a stable client_token to protect subsequent retries."

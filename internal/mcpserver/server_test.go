@@ -1251,6 +1251,87 @@ func TestSearchSelectable(t *testing.T) {
 	})
 }
 
+func TestMCPIdentityTagValidation(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			id, action string
+			base       map[string]any
+		}{
+			{"identity.update", "UpdateWorkloadIdentity", map[string]any{"workload_identity_id": "wi-review"}},
+			{"identity.create", "CreateWorkloadIdentity", map[string]any{"name": "wi-review"}},
+		} {
+			t.Run(tc.id, func(t *testing.T) {
+				p := core(t, Options{Include: []string{tc.id}})[0]
+				calls := 0
+				var gotTags []map[string]string
+				opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+					calls++
+					if action != tc.action {
+						t.Fatalf("unexpected action %s", action)
+					}
+					var req struct{ Tags []map[string]string }
+					if err := json.Unmarshal(payload, &req); err != nil {
+						t.Fatal(err)
+					}
+					gotTags = req.Tags
+					return []byte(`{"Response":{"WorkloadIdentityId":"wi-review"}}`), nil
+				})
+				bad := maps.Clone(tc.base)
+				bad["tags"] = []string{"env=prod", "team:runtime"}
+				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+					t.Fatalf("malformed tags: calls=%d failure=%+v", calls, env.Failure)
+				}
+				bad["tags"] = []string{"=missing-key"}
+				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+					t.Fatalf("empty key tag: calls=%d failure=%+v", calls, env.Failure)
+				}
+				good := maps.Clone(tc.base)
+				good["tags"] = []string{"env=prod", "team=runtime=2026"}
+				if env := callTool(t, p, opts, good); env.Failure != nil || calls != 1 {
+					t.Fatalf("valid tags: calls=%d failure=%+v", calls, env.Failure)
+				}
+				want := []map[string]string{{"Key": "env", "Value": "prod"}, {"Key": "team", "Value": "runtime=2026"}}
+				if len(gotTags) != len(want) || gotTags[0]["Key"] != want[0]["Key"] || gotTags[0]["Value"] != want[0]["Value"] ||
+					gotTags[1]["Key"] != want[1]["Key"] || gotTags[1]["Value"] != want[1]["Value"] {
+					t.Fatalf("tags = %#v, want %#v", gotTags, want)
+				}
+			})
+		}
+	})
+}
+
+func TestMCPToolDeletePartialWaitHint(t *testing.T) {
+	p := core(t, Options{Include: []string{"tool.delete"}})[0]
+	synctest.Test(t, func(t *testing.T) {
+		opts := mockOptions(func(ctx context.Context, action, _ string, payload []byte) ([]byte, error) {
+			var req struct {
+				ToolId  string
+				ToolIds []string
+			}
+			_ = json.Unmarshal(payload, &req)
+			switch action {
+			case "DeleteSandboxTool":
+				if req.ToolId == "sdt-accepted" {
+					return []byte(`{"Response":{"RequestId":"req-del"}}`), nil
+				}
+				return nil, sdkerrors.NewTencentCloudSDKError("FailedOperation.Conflict", "tool busy", "")
+			case "DescribeSandboxToolList":
+				<-ctx.Done()
+				return nil, ctx.Err()
+			default:
+				t.Fatalf("unexpected action %s", action)
+				return nil, nil
+			}
+		})
+		env := callTool(t, p, opts, map[string]any{"tool_id": []string{"sdt-accepted", "sdt-rejected"}, "confirm": true, "wait": true})
+		f := env.Failure
+		if env.Status != "partial" || f == nil || f.Code != "PARTIAL_DELETE_FAILED" || f.Retryable || f.Fix != "" ||
+			strings.Contains(f.Hint, "retry failed tool IDs") || !strings.Contains(f.Hint, "check remote resource status") {
+			t.Fatalf("unexpected partial delete response: status=%s failure=%+v", env.Status, f)
+		}
+	})
+}
+
 func mockOptions(send controlplane.RawAPISender) invocation.Options {
 	return invocation.Options{
 		Config:       &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}},
