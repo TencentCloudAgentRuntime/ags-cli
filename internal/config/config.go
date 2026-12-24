@@ -40,7 +40,13 @@ type AuthConfig struct {
 
 // SandboxConfig holds sandbox command defaults.
 type SandboxConfig struct {
-	DefaultUser string `toml:"default_user"`
+	DefaultUser       string `toml:"default_user"`
+	defaultUserInFile bool
+}
+
+// HasDefaultUser preserves an explicit empty setting across config snapshots.
+func (s SandboxConfig) HasDefaultUser() bool {
+	return s.DefaultUser != "" || s.defaultUserInFile
 }
 
 const (
@@ -201,6 +207,7 @@ func Init() error {
 		*field.target(nextCfg) = text
 	}
 
+	nextCfg.Sandbox.defaultUserInFile = fileKeys["sandbox.default_user"]
 	applyDefaults(nextCfg)
 	resolved = nextCfg
 	return nil
