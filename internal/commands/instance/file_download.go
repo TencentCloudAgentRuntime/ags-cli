@@ -9,8 +9,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -30,7 +28,7 @@ func fileDownloadDef() command.Def {
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "FileDownloadResult"},
-		Failures:     []string{"INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
+		Failures:     []string{"INVALID_LOCAL_PATH", "STDOUT_CONFLICT", "FILE_AUTH_FAILED"},
 	}
 	return command.Def{
 		Spec:   spec,
@@ -75,7 +73,21 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 	}
 	dlCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	reader, err := clients.Files.Read(dlCtx, remotePath, &filesystem.ReadConfig{User: sandbox.ResolveUser(req.Flags["user"].String, config.Resolve(deps.Config).Sandbox.DefaultUser)})
+	user := resolveSandboxUser(req, deps.Config)
+	read := func(name string) (io.Reader, error) {
+		reader, err := clients.Files.Read(dlCtx, remotePath, &filesystem.ReadConfig{User: name})
+		if err != nil {
+			if closer, ok := reader.(io.Closer); ok {
+				_ = closer.Close()
+			}
+			return nil, classifyFileError(err)
+		}
+		return reader, nil
+	}
+	reader, err := read(user.name)
+	if user.retryAsRoot(ctx, err) {
+		reader, err = read("root")
+	}
 	if closer, ok := reader.(io.Closer); ok {
 		defer func() { _ = closer.Close() }()
 	}

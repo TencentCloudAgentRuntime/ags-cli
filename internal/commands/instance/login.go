@@ -13,7 +13,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/pty"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -24,7 +23,7 @@ import (
 // non-nil only when the data-plane session itself fails (transport, auth,
 // envd RPC) and never just because the remote shell returned non-zero.
 type Session interface {
-	Connect(ctx context.Context, instanceID, user string) (int, error)
+	Connect(ctx context.Context, instanceID, user, shell string) (int, error)
 }
 
 // LoginDeps contains data-plane and terminal dependencies that tests can
@@ -128,15 +127,34 @@ func runLogin(ctx context.Context, req command.Request, deps command.Deps, rt Lo
 		}
 	}
 	session := rt.NewSession(accessToken, cfg.DataPlaneRegionDomain())
-	exitCode, err := session.Connect(ctx, instanceID, sandbox.ResolveUser(req.Flags["user"].String, cfg.Sandbox.DefaultUser))
-	if err != nil {
-		return nil, classifySessionError(err)
+	user := resolveSandboxUser(req, cfg)
+	shell := "/bin/bash"
+	for {
+		exitCode, err := session.Connect(ctx, instanceID, user.name, shell)
+		if err == nil {
+			// Preserve the remote exit status, including a nonzero exit after Ctrl-C.
+			return &command.Result{StreamDone: true, ExitCode: exitCode}, nil
+		}
+		var streamErr *pty.StreamError
+		switch {
+		case ctx.Err() != nil || errors.As(err, &streamErr):
+			return nil, classifySessionError(err)
+		case user.retryAsRoot(ctx, err):
+			user = sandboxUser{name: "root"}
+		case shell == "/bin/bash" && missingBash(err):
+			shell = "/bin/sh"
+		default:
+			return nil, classifySessionError(err)
+		}
 	}
-	// A clean remote shell exit (typed `exit`, possibly inheriting 130 from a
-	// Ctrl-C'd command) is not a CLI error: propagate the exit code as the
-	// process exit status without rendering an error envelope, mirroring how
-	// `ssh` reports the remote shell's status.
-	return &command.Result{StreamDone: true, ExitCode: exitCode}, nil
+}
+
+func missingBash(err error) bool {
+	msg := err.Error()
+	return msg == "/bin/bash: no such file or directory" || msg == "/bin/bash: not found" ||
+		strings.HasSuffix(msg, " /bin/bash: no such file or directory") ||
+		strings.HasSuffix(msg, " /bin/bash: not found") ||
+		strings.HasSuffix(msg, `exec: "/bin/bash": executable file not found in $PATH`)
 }
 
 func classifySessionError(err error) error {

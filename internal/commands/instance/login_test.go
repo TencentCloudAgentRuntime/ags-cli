@@ -227,7 +227,7 @@ type fakeSession struct {
 	err        error
 }
 
-func (f *fakeSession) Connect(_ context.Context, instanceID, user string) (int, error) {
+func (f *fakeSession) Connect(_ context.Context, instanceID, user, shell string) (int, error) {
 	f.instanceID = instanceID
 	f.user = user
 	return f.exitCode, f.err

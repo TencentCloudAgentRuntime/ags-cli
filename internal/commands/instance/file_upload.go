@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -9,8 +10,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -33,7 +32,7 @@ func fileUploadDef() command.Def {
 			DataType: "FileUploadResult",
 			Effects:  []string{"update:instance"},
 		},
-		Failures: []string{"INVALID_LOCAL_PATH"},
+		Failures: []string{"INVALID_LOCAL_PATH", "FILE_AUTH_FAILED"},
 	}
 
 	return command.Def{
@@ -78,7 +77,29 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
 	}
-	info, err := clients.Files.Write(ctx, remotePath, reader, &filesystem.WriteConfig{User: sandbox.ResolveUser(req.Flags["user"].String, config.Resolve(deps.Config).Sandbox.DefaultUser)})
+	user := resolveSandboxUser(req, deps.Config)
+	write := func(name string, src io.Reader) (*filesystem.WriteInfo, error) {
+		info, err := clients.Files.Write(ctx, remotePath, src, &filesystem.WriteConfig{User: name})
+		return info, classifyFileError(err)
+	}
+	// A pipe can implement io.Seeker and still reject Seek. Replay the
+	// consumed prefix followed by any unread input, even after a partial read.
+	var consumed bytes.Buffer
+	seeker, seekable := reader.(io.Seeker)
+	replayInput := localPath == "-" || !seekable
+	first := reader
+	if replayInput && user.implicit {
+		first = io.TeeReader(reader, &consumed)
+	}
+	info, err := write(user.name, first)
+	if user.retryAsRoot(ctx, err) {
+		if replayInput {
+			reader = io.MultiReader(&consumed, reader)
+		} else if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("failed to rewind local file: %w", err)
+		}
+		info, err = write("root", reader)
+	}
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %w", err)

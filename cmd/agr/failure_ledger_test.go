@@ -111,6 +111,9 @@ func failureTriggers(t *testing.T) map[failurePair]failureRun {
 	for code, value := range map[string]string{"INVALID_JSON_FLAG": "{", "INVALID_REQUEST_INPUT": "@" + missingInputPath} {
 		add(failurePair{"instance.debug", code}, func(t *testing.T) string { return runDebugInputFailure(t, value) })
 	}
+	for _, id := range []string{"instance.file.upload", "instance.file.download"} {
+		add(failurePair{id, "FILE_AUTH_FAILED"}, func(t *testing.T) string { return runFileAuthFailure(t, id) })
+	}
 	local(failurePair{"init", "MISSING_CLOUD_CREDENTIALS"}, nil, nil)
 	local(failurePair{"config.set", "CONFIG_INIT_FAILED"}, []string{"output", "json"}, []string{"HOME=", "USERPROFILE="})
 	local(failurePair{"tool.delete", "PARTIAL_DELETE_FAILED"}, []string{"id", "--yes"}, nil)

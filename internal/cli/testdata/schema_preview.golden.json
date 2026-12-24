@@ -5499,6 +5499,7 @@
         "Failures": [
           "INVALID_LOCAL_PATH",
           "STDOUT_CONFLICT",
+          "FILE_AUTH_FAILED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -5551,6 +5552,7 @@
         ],
         "Failures": [
           "INVALID_LOCAL_PATH",
+          "FILE_AUTH_FAILED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",

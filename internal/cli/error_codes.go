@@ -258,6 +258,14 @@ var errorDefinitions = map[string]errorDefinition{
 			"Run: agr doctor",
 		},
 	},
+	"FILE_AUTH_FAILED": {
+		Kind: output.KindAuthOrPermission, ExitCode: output.ExitAuthOrPermission,
+		Meaning: "The sandbox file endpoint rejected the access token or sandbox user (HTTP 401).",
+		Fix: []string{
+			"Check the sandbox access token and the data-plane domain.",
+			"Use --user to select an account that exists in the sandbox image.",
+		},
+	},
 	"FLAG_CONFLICT": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "Mutually exclusive flags were combined.",
