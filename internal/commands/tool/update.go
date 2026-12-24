@@ -38,17 +38,19 @@ func updateDef() command.Def {
 		if !rawRequest && len(apiReq) <= 1 {
 			return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", toolUpdateRequiredFlagMessage(api), "Provide at least one field to update.")
 		}
+		wait := resourcewait.Requested(req)
+		getter := deps.Tools
+		if wait && getter == nil {
+			return nil, fmt.Errorf("tool.update --wait requires GetTool support")
+		}
 		result, err := call.Executor.Execute(ctx, apiReq)
 		if err != nil {
 			return nil, err
 		}
 		toolID, _ := apiReq["ToolId"].(string)
+		result.Effects = append(result.Effects, output.Effect{Kind: "update", Resource: "tool", Id: toolID})
 		applyUpdateResultText(result, toolID)
-		if resourcewait.Requested(req) {
-			getter := deps.Tools
-			if getter == nil {
-				return nil, fmt.Errorf("tool.update --wait requires GetTool support")
-			}
+		if wait {
 			tool, err := resourcewait.WaitForToolWithPolicy(
 				ctx,
 				toolID,
@@ -57,7 +59,6 @@ func updateDef() command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				result.Effects = append(result.Effects, output.Effect{Kind: "update", Resource: "tool", Id: toolID})
 				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(tool), result), nil

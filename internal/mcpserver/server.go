@@ -262,6 +262,14 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 	}
 	if cliAdvice(f.Hint) {
 		switch f.Code {
+		case "WAIT_TIMEOUT":
+			f.Hint = "The operation may still be running. Check the current resource status before retrying."
+		case "WAIT_FAILED":
+			f.Hint = "Inspect Failure.Details.LastStatus and StatusReason before retrying."
+		case "WAIT_PREEMPTED":
+			f.Hint = "Another operation changed the resource state. Check its current status before retrying."
+		case "ResourceInUse":
+			f.Hint = "Check which resources still reference this resource and remove those references before retrying."
 		case "LOCAL_FILE_ACCESS_DISABLED":
 			f.Hint = "Use inline transfer or ask the server operator to authorize a local directory."
 		case "CLIENT_TOKEN_CONFLICT":

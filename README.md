@@ -793,7 +793,7 @@ agr api call StopSandboxInstance --request - < stop.json
 credentials and region snapshot in-process. **stdout** is reserved exclusively for
 MCP JSON-RPC frames; startup errors go to **stderr**. A config default of
 `output = "json"` does not block startup. Explicit `-o json`, `-o ndjson`,
-`--jq`, and `--generate-skeleton` are rejected. `--debug-log` is ignored.
+`--jq`, and `--generate-skeleton` are rejected. `--debug` and `--debug-log` are ignored.
 
 Configure Claude Desktop or another IDE MCP host to launch `agr` on demand:
 

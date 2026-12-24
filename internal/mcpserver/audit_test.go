@@ -278,6 +278,17 @@ func auditRun(t *testing.T, p adapter.Plan, args map[string]any, opts invocation
 		t.Fatal(err)
 	}
 	env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+	// Check both result channels, even when validation or execution failed.
+	data, marshalErr := json.Marshal(env)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	if bytes.Contains(data, []byte(inlineMarker)) {
+		t.Errorf("%s leaked file content in the envelope", p.Def.Spec.ID)
+	}
+	if err != nil && strings.Contains(err.Error(), inlineMarker) {
+		t.Errorf("%s leaked file content in the error", p.Def.Spec.ID)
+	}
 	if err != nil {
 		return output.ClassifyError(err).Failure.Code
 	}
@@ -357,9 +368,22 @@ func auditInline(t *testing.T, p adapter.Plan, path string) {
 		}
 		for _, probe := range []string{"@" + path, "-"} {
 			args := maps.Clone(base)
-			if key == "local_path" {
-				delete(args, "inline")
-				delete(args, "content")
+			// Replace mutually exclusive selectors with a complete alternate input.
+			switch p.Def.Spec.ID {
+			case "instance.file.download", "instance.file.upload":
+				if key == "local_path" {
+					delete(args, "inline")
+					delete(args, "content")
+				}
+			case "instance.create":
+				if key == "tool_name" || key == "snapshot_id" || key == "source_instance_id" {
+					delete(args, "tool_id")
+				}
+			case "pre-cache-image-task.get":
+				if key == "image" || key == "image_digest" || key == "image_registry_type" {
+					delete(args, "pre_cache_image_id")
+					args["image"], args["image_digest"], args["image_registry_type"] = "nginx:latest", "sha256:unit", "personal"
+				}
 			}
 			args[key] = probe
 			opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
@@ -439,31 +463,74 @@ func TestAuditRuntimeInlineAndDeps(t *testing.T) {
 	})
 }
 
-// Normalize flag spelling to API member names before exact exemptions.
-// Token and RoleArn also match ShowToken, TokenHub and StorageRoleArn.
-var riskName = regexp.MustCompile(`(?i)secret|token|credential|role[-_]?arn|vnc|(?:download|upload)[-_]?url|approve|reject|api[-_]?key|password|private[-_]?key|from[-_]?stdin`)
+var riskName = regexp.MustCompile(`(?i)secret|token|credential|role[-_]?arn|vnc|(?:download|upload)[-_]?url|approve|reject|api[-_]?key|password|private[-_]?key|from[-_]?stdin|header|authorization|cookie|(?:pre)?signed[-_]?url|access[-_]?key|passphrase|cert|ssh|source[-_]?config`)
 
-func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def) {
-	check := func(name string) {
+// Review individual signals, including the declaring object for API fields.
+// A command's exposure tier never authorizes new fields.
+var reviewedRiskSignals = map[string][]string{
+	// Key management lists only masked keys and metadata.
+	"apikey.delete": {"id.apikey"},
+	"apikey.list":   {"id.apikey", "DescribeAPIKeyListResponse.APIKeySet"},
+
+	// Affinity uses a header name, not the header value.
+	"deployment.create": {"AffinityConfiguration.HeaderName"},
+	"deployment.get":    {"AffinityConfiguration.HeaderName"},
+	"deployment.list":   {"AffinityConfiguration.HeaderName"},
+	"deployment.update": {"AffinityConfiguration.HeaderName"},
+
+	// Provider sources reference credentials and TokenHub keys by ID.
+	"model-provider.get":           {"OpenAICompatibleSource.Credential", "CredentialReference.CredentialProviderId", "ModelProviderSource.TokenHub", "TokenHubSource.ApiKeyId"},
+	"model-provider.list":          {"OpenAICompatibleSource.Credential", "CredentialReference.CredentialProviderId", "ModelProviderSource.TokenHub", "TokenHubSource.ApiKeyId"},
+	"model-provider.revision.get":  {"OpenAICompatibleSource.Credential", "CredentialReference.CredentialProviderId", "ModelProviderSource.TokenHub", "TokenHubSource.ApiKeyId"},
+	"model-provider.revision.list": {"OpenAICompatibleSource.Credential", "CredentialReference.CredentialProviderId", "ModelProviderSource.TokenHub", "TokenHubSource.ApiKeyId"},
+
+	// Registry credential IDs and storage role ARNs identify existing resources.
+	"pre-cache-image-task.create": {"ImageRegistryConfig.CredentialId"},
+	"tool.create":                 {"flag.RoleArn", "CreateSandboxToolRequest.RoleArn"},
+	"tool.fork":                   {"flag.RoleArn", "CreateSandboxToolRequest.RoleArn"},
+	"tool.list":                   {"SandboxTool.RoleArn"},
+	"volume.create":               {"flag.StorageRoleArn", "CreateVolumeRequest.StorageRoleArn", "Volume.StorageRoleArn"},
+	"volume.list":                 {"Volume.StorageRoleArn"},
+	"volume-template.create":      {"flag.StorageRoleArn", "CreateVolumeTemplateRequest.StorageRoleArn", "VolumeTemplate.StorageRoleArn"},
+	"volume-template.list":        {"VolumeTemplate.StorageRoleArn"},
+}
+
+func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def, observed map[string]map[string]bool) {
+	id := d.Spec.ID
+	selectable := policy.Classify(d) != policy.AlwaysDenied
+	check := func(prefix, name string) {
+		// Idempotency and pagination tokens, output limits and auth mode
+		// are metadata. Match the full normalized name, never a substring.
 		switch name {
 		case "ClientToken", "NextToken", "MaxOutputTokens", "AuthMode":
 			return
 		}
-		if riskName.MatchString(name) && !policy.ExplicitlyReviewed(d.Spec.ID) {
-			t.Errorf("%s: review risk %s", d.Spec.ID, name)
+		if !selectable || !riskName.MatchString(name) {
+			return
+		}
+		signal := prefix + name
+		if observed[id] == nil {
+			observed[id] = make(map[string]bool)
+		}
+		observed[id][signal] = true
+		if !slices.Contains(reviewedRiskSignals[id], signal) {
+			t.Errorf("%s: review risk %s", id, signal)
 		}
 	}
-	for part := range strings.SplitSeq(d.Spec.ID, ".") {
-		check(part)
+	for part := range strings.SplitSeq(id, ".") {
+		check("id.", part)
+	}
+	for _, a := range d.Spec.Args {
+		check("arg.", cmdschema.ArgName(a.Name))
 	}
 	for _, f := range d.Spec.Flags {
-		check(cmdschema.ArgName(f.Name))
+		check("flag.", cmdschema.ArgName(f.Name))
 	}
 	action, ok := apimeta.ActionForCommand(d.Spec.ID)
 	if d.API != nil {
 		action = d.API.Action
 	} else if !ok {
-		if policy.Classify(d) != policy.AlwaysDenied && !policy.ExplicitlyReviewed(d.Spec.ID) {
+		if selectable && !policy.ExplicitlyReviewed(id) {
 			t.Errorf("%s: selectable command without an API schema requires explicit review", d.Spec.ID)
 		}
 		return
@@ -488,7 +555,7 @@ func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def) {
 			return
 		}
 		for _, m := range obj.Members {
-			check(m.Name)
+			check(name+".", m.Name)
 			if spec.Objects[m.Member] != nil || m.Type == "object" {
 				visit(m.Member)
 			}
@@ -500,6 +567,7 @@ func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def) {
 
 func TestAuditPolicyAndRisk(t *testing.T) {
 	seen := map[string]bool{}
+	observed := map[string]map[string]bool{}
 	channels := 0
 	testchannel.Both(t, func(t *testing.T) {
 		channels++
@@ -517,7 +585,7 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 		for d := range testRegistry(t).All() {
 			id := d.Spec.ID
 			seen[id] = true
-			auditRisk(t, spec, d)
+			auditRisk(t, spec, d, observed)
 			// Missing effects deny implicit selection, but must still fail this audit.
 			if d.Source == command.SourceBuiltin || d.Spec.Hidden || !d.Spec.SupportsJSON || d.Spec.LocalOnly {
 				continue
@@ -539,6 +607,17 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 	if channels < 2 {
 		return
 	}
+	for id, signals := range reviewedRiskSignals {
+		if len(signals) == 0 {
+			t.Errorf("empty risk review for %s", id)
+		}
+		for _, signal := range signals {
+			if !observed[id][signal] {
+				t.Errorf("stale risk exception %s: %s", id, signal)
+			}
+			delete(observed[id], signal)
+		}
+	}
 	for _, id := range policy.ExplicitIDs() {
 		if !seen[id] {
 			t.Errorf("stale policy ID %s", id)
@@ -552,52 +631,78 @@ const internalPath = "github.com/TencentCloudAgentRuntime/ags-cli/internal/"
 // and closures. Command-owned subprocess and signal calls belong exclusively
 // to the denied workflows named below.
 var boundaryAllowlist = map[string]int{
-	"apicli/parsers.readJSONFlagValue -> os.ReadFile":                   1,
-	"commands/deployment.waitForSignal -> os/signal.NotifyContext":      1, // deployment.proxy
-	"commands/harness.acpDef -> os/signal.NotifyContext":                1, // harness.acp
-	"commands/harness.runtimeOf -> os/signal.NotifyContext":             1, // harness.proxy
-	"commands/harness.watchSignals -> os/signal.NotifyContext":          1, // harness.prompt
-	"commands/instance.NewTunnelCommand -> os/exec.Command":             1, // instance.mobile.connect
-	"commands/instance.OpenTunnelLog -> os.MkdirAll":                    1,
-	"commands/instance.OpenTunnelLog -> os.OpenFile":                    1,
-	"commands/instance.resolveCodeInput -> os.ReadFile":                 1,
-	"commands/instance.uploadReader -> os.Open":                         1,
-	"commands/instance.uploadReader -> os.Stat":                         1,
-	"commands/instance.waitForSignal -> os/signal.NotifyContext":        1, // instance.mobile.connect
-	"commands/instance.writeDownloadResult -> os.Create":                1,
-	"commands/internal/harnesscli.TextFlag -> os.ReadFile":              1,
-	"dataplane/mobileadb.ConnectWithRetry -> os/exec.Command":           1,
-	"dataplane/mobileadb.Require -> os.Lstat":                           1,
-	"dataplane/mobileadb.Run -> os/exec.Command":                        1,
-	"dataplane/mobileadb.RunStreamingContext -> os/exec.CommandContext": 1,
-	"dataplane/pty.*Session.Connect -> os.Stdin":                        3,
-	"dataplane/pty.*Session.Connect -> os.Stdout":                       1,
-	"dataplane/pty.startResizeWatcher -> os/signal.Notify":              1,
-	"dataplane/pty.termSize -> os.Stdout":                               1,
-	"dataplane/token.*Cache.loadLocked -> os.Lstat":                     1,
-	"dataplane/token.*Cache.loadLocked -> os.ReadFile":                  1,
-	"dataplane/token.*Cache.loadLocked -> os.Rename":                    1,
-	"dataplane/token.*Cache.readUnlocked -> os.Lstat":                   1,
-	"dataplane/token.*Cache.readUnlocked -> os.ReadFile":                1,
-	"dataplane/token.*Cache.saveLocked -> os.CreateTemp":                1,
-	"dataplane/token.*Cache.saveLocked -> os.Lstat":                     1,
-	"dataplane/token.*Cache.saveLocked -> os.Remove":                    4,
-	"dataplane/token.*Cache.saveLocked -> os.Rename":                    1,
-	"dataplane/token.NewCache -> os.MkdirAll":                           1,
-	"dataplane/tunnelstore.*Store.loadLocked -> os.Lstat":               1,
-	"dataplane/tunnelstore.*Store.loadLocked -> os.ReadFile":            1,
-	"dataplane/tunnelstore.*Store.loadLocked -> os.Rename":              1,
-	"dataplane/tunnelstore.*Store.saveLocked -> os.CreateTemp":          1,
-	"dataplane/tunnelstore.*Store.saveLocked -> os.Lstat":               1,
-	"dataplane/tunnelstore.*Store.saveLocked -> os.Remove":              4,
-	"dataplane/tunnelstore.*Store.saveLocked -> os.Rename":              1,
-	"dataplane/tunnelstore.NewStore -> os.MkdirAll":                     1,
-	"dataplane/tunnelstore.isOurTunnelProcess -> os/exec.Command":       1,
-	"dataplane/webshell.*manager.UploadTTYD -> os.Open":                 1,
-	"dataplane/webshell.validateTTYDBinary -> os.Open":                  1,
-	"dataplane/webshell.validateTTYDBinary -> os.Stat":                  1,
-	"request.readFlagFrom -> os.ReadFile":                               1,
-	"utils.OpenBrowser -> os/exec.Command":                              1,
+	"apicli/parsers.readJSONFlagValue -> os.ReadFile":                                    1,
+	"command.Deps.WithDefaults -> config.Snapshot":                                       1, // CLI fallback, gated by NewDeps for inline requests
+	"commands/deployment.waitForSignal -> os/signal.NotifyContext":                       1, // deployment.proxy
+	"commands/harness.acpDef -> os/signal.NotifyContext":                                 1, // harness.acp
+	"commands/harness.runtimeOf -> os/signal.NotifyContext":                              1, // harness.proxy
+	"commands/harness.watchSignals -> os/signal.NotifyContext":                           1, // harness.prompt
+	"commands/harness.webDef -> utils.OpenBrowser":                                       1, // harness.web
+	"commands/instance.NewTunnelCommand -> os/exec.Command":                              1, // instance.mobile.connect
+	"commands/instance.OpenTunnelLog -> os.MkdirAll":                                     1,
+	"commands/instance.OpenTunnelLog -> os.OpenFile":                                     1,
+	"commands/instance.defaultMobileADBDeps -> dataplane/mobileadb.Require":              1,
+	"commands/instance.defaultMobileADBDeps -> dataplane/mobileadb.RunBufferedContext":   1,
+	"commands/instance.defaultMobileADBDeps -> dataplane/mobileadb.RunStreamingContext":  1,
+	"commands/instance.defaultMobileADBDeps -> dataplane/tunnelstore.NewStore":           1,
+	"commands/instance.defaultMobileConnectDeps -> dataplane/mobileadb.ConnectWithRetry": 1,
+	"commands/instance.defaultMobileConnectDeps -> dataplane/mobileadb.Require":          1,
+	"commands/instance.defaultMobileConnectDeps -> dataplane/tunnelstore.NewStore":       1,
+	"commands/instance.defaultMobileStoreDeps -> dataplane/mobileadb.Require":            1,
+	"commands/instance.defaultMobileStoreDeps -> dataplane/tunnelstore.NewStore":         1,
+	"commands/instance.makeStateChangeHandler -> dataplane/tunnelstore.NewStore":         1, // hidden mobile tunnel
+	"commands/instance.resolveCodeInput -> os.ReadFile":                                  1,
+	"commands/instance.runMobileADB -> dataplane/mobileadb.Run":                          1,
+	"commands/instance.uploadReader -> os.Open":                                          1,
+	"commands/instance.uploadReader -> os.Stat":                                          1,
+	"commands/instance.waitForSignal -> os/signal.NotifyContext":                         1, // instance.mobile.connect
+	"commands/instance.writeDownloadResult -> os.Create":                                 1,
+	"commands/internal/harnesscli.TextFlag -> os.ReadFile":                               1,
+	"dataplane/mobileadb.ConnectWithRetry -> os/exec.Command":                            1,
+	"dataplane/mobileadb.Require -> os.Lstat":                                            1,
+	"dataplane/mobileadb.Run -> os/exec.Command":                                         1,
+	"dataplane/mobileadb.RunBuffered -> dataplane/mobileadb.RunBufferedContext":          1,
+	"dataplane/mobileadb.RunBufferedContext -> dataplane/mobileadb.RunStreamingContext":  1,
+	"dataplane/mobileadb.RunStreaming -> dataplane/mobileadb.RunStreamingContext":        1,
+	"dataplane/mobileadb.RunStreamingContext -> os/exec.CommandContext":                  1,
+	"dataplane/pty.*Session.Connect -> os.Stdin":                                         3,
+	"dataplane/pty.*Session.Connect -> os.Stdout":                                        1,
+	"dataplane/pty.startResizeWatcher -> os/signal.Notify":                               1,
+	"dataplane/pty.termSize -> os.Stdout":                                                1,
+	"dataplane/token.*Cache.loadLocked -> os.Lstat":                                      1,
+	"dataplane/token.*Cache.loadLocked -> os.ReadFile":                                   1,
+	"dataplane/token.*Cache.loadLocked -> os.Rename":                                     1,
+	"dataplane/token.*Cache.readUnlocked -> os.Lstat":                                    1,
+	"dataplane/token.*Cache.readUnlocked -> os.ReadFile":                                 1,
+	"dataplane/token.*Cache.saveLocked -> os.CreateTemp":                                 1,
+	"dataplane/token.*Cache.saveLocked -> os.Lstat":                                      1,
+	"dataplane/token.*Cache.saveLocked -> os.Remove":                                     4,
+	"dataplane/token.*Cache.saveLocked -> os.Rename":                                     1,
+	"dataplane/token.NewCache -> os.MkdirAll":                                            1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.Lstat":                                1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.ReadFile":                             1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.Rename":                               1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.CreateTemp":                           1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Lstat":                                1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Remove":                               4,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Rename":                               1,
+	"dataplane/tunnelstore.NewStore -> os.MkdirAll":                                      1,
+	"dataplane/tunnelstore.isOurTunnelProcess -> os.Readlink":                            1,
+	"dataplane/tunnelstore.isOurTunnelProcess -> os/exec.Command":                        1,
+	"dataplane/webshell.*manager.UploadTTYD -> os.Open":                                  1,
+	"dataplane/webshell.validateTTYDBinary -> os.Open":                                   1,
+	"dataplane/webshell.validateTTYDBinary -> os.Stat":                                   1,
+	"invocation.BuildEnvelope -> config.GetBackend":                                      1, // constant cloud backend
+	"iostreams.System -> os.Stderr":                                                      2,
+	"iostreams.System -> os.Stdin":                                                       2,
+	"iostreams.System -> os.Stdout":                                                      2,
+	"output.RenderEnvelopeToStdout -> os.Stdout":                                         1, // CLI renderer
+	"request.InputSource.ParseJSONFlagValue -> request.ParseJSONFlagValue":               1,
+	"request.InputSource.ReadFlagFrom -> request.ReadFlagFrom":                           1,
+	"request.MergePositional -> request.ReadFlagFrom":                                    1,
+	"request.ParseFlag -> request.ReadFlagFrom":                                          1,
+	"request.readFlagFrom -> os.ReadFile":                                                1,
+	"utils.OpenBrowser -> os/exec.Command":                                               1,
 }
 
 func TestAuditStaticBoundaries(t *testing.T) {
@@ -613,7 +718,12 @@ func TestAuditStaticBoundaries(t *testing.T) {
 		if target != runtime.GOOS {
 			cfg.Env = append(cfg.Env, "GOOS="+target, "GOARCH=amd64", "CGO_ENABLED=0")
 		}
-		pkgs, err := packages.Load(cfg, "./internal/commands/...", "./internal/apicli/...", "./internal/request", "./internal/cmdtree", "./internal/utils", "./internal/dataplane/...")
+		pkgs, err := packages.Load(cfg,
+			"./internal/commands/...", "./internal/apicli/...", "./internal/request", "./internal/cmdtree", "./internal/utils", "./internal/dataplane/...",
+			"./internal/controlplane/...", "./internal/cloudapi/...", "./internal/client/...", "./internal/invocation/...",
+			"./internal/command/...", "./internal/overlay/...", "./internal/pagination/...", "./internal/progress/...",
+			"./internal/output/...", "./internal/iostreams/...", "./internal/mcpserver/adapter/...",
+		)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -653,7 +763,10 @@ func TestAuditStaticBoundaries(t *testing.T) {
 	}
 	testchannel.Both(t, func(t *testing.T) {
 		reg := testRegistry(t)
-		for _, id := range []string{"instance.mobile.connect", "deployment.proxy", "harness.acp", "harness.proxy", "harness.prompt"} {
+		for _, id := range []string{
+			"instance.mobile.connect", "instance.mobile.adb", "instance.mobile.disconnect", "instance.mobile.list", "instance.mobile.tunnel",
+			"deployment.proxy", "harness.acp", "harness.proxy", "harness.prompt", "harness.web", "instance.login", "instance.proxy",
+		} {
 			if d, ok := reg.Lookup(id); ok && policy.Classify(d) != policy.AlwaysDenied {
 				t.Errorf("%s owns process or signal calls", id)
 			}
@@ -675,12 +788,9 @@ func auditDecl(p *packages.Package, decl ast.Decl, sites map[token.Position]stri
 			if obj == nil || obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
 				return true
 			}
-			symbol := obj.Pkg().Path() + "." + obj.Name()
-			switch symbol {
-			case "os.Open", "os.OpenFile", "os.Create", "os.CreateTemp", "os.ReadFile", "os.WriteFile", "os.Stat", "os.Lstat", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll", "os.Rename",
-				"os/exec.Command", "os/exec.CommandContext", "os.Stdin", "os.Stdout", "os.Stderr", "os/signal.Notify", "os/signal.NotifyContext",
-				internalPath + "config.Get", internalPath + "config.Load", internalPath + "config.Validate":
-				sites[p.Fset.PositionFor(id.Pos(), false)] = caller + " -> " + strings.TrimPrefix(symbol, internalPath)
+			if boundaryReference(obj) {
+				symbol := strings.TrimPrefix(obj.Pkg().Path(), internalPath) + "." + obj.Name()
+				sites[p.Fset.PositionFor(id.Pos(), false)] = caller + " -> " + symbol
 			}
 			return true
 		})
@@ -700,4 +810,28 @@ func auditDecl(p *packages.Package, decl ast.Decl, sites map[token.Position]stri
 			}
 		}
 	}
+}
+
+// The caller has already checked package scope. Count wrapper references
+// too, including when a function is passed to a runtime as a callback.
+func boundaryReference(obj types.Object) bool {
+	if obj.Pkg().Path() == internalPath+"config" {
+		switch obj.(type) {
+		case *types.Func, *types.Var:
+			return obj.Name() != "Resolve"
+		}
+		return false
+	}
+	switch obj.Pkg().Path() + "." + obj.Name() {
+	case "os.Open", "os.OpenFile", "os.Create", "os.CreateTemp", "os.ReadFile", "os.WriteFile", "os.Stat", "os.Lstat", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll", "os.Rename",
+		"os.OpenRoot", "os.DirFS", "os.ReadDir", "os.Readlink", "os.MkdirTemp", "os.Symlink", "os.Link", "os.StartProcess", "os.Exit", "os.Setenv",
+		"path/filepath.Walk", "path/filepath.WalkDir", "os/exec.Command", "os/exec.CommandContext", "os.Stdin", "os.Stdout", "os.Stderr", "os/signal.Notify", "os/signal.NotifyContext",
+		internalPath + "iostreams.System", internalPath + "utils.OpenBrowser", internalPath + "dataplane/tunnelstore.NewStore",
+		internalPath + "request.ReadFlagFrom", internalPath + "request.ParseFlag", internalPath + "request.ParseJSONFlagValue", internalPath + "request.MergePositional",
+		internalPath + "dataplane/mobileadb.ConnectWithRetry", internalPath + "dataplane/mobileadb.Require", internalPath + "dataplane/mobileadb.Run",
+		internalPath + "dataplane/mobileadb.RunStreaming", internalPath + "dataplane/mobileadb.RunStreamingContext",
+		internalPath + "dataplane/mobileadb.RunBuffered", internalPath + "dataplane/mobileadb.RunBufferedContext":
+		return true
+	}
+	return false
 }

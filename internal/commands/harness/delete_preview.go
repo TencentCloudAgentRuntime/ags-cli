@@ -75,9 +75,13 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 		return nil, err
 	}
 	plan["RequestId"] = response.String("RequestId")
+	plan["Status"] = "DELETING"
 	result.Data = plan
+	result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "harness", Id: harnessID})
+	if deploymentID != "" {
+		result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "deployment", Id: deploymentID})
+	}
 	if !resourcewait.Requested(req) {
-		plan["Status"] = "DELETING"
 		result.Text = func(w io.Writer) {
 			fmt.Fprintf(w, "Deletion of harness %s accepted.\n%s\n", harnessID, keeps)
 			env.Next("agr harness get %s   # DELETING until the Deployment is removed", harnessID)
@@ -87,10 +91,6 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 	options := resourcewait.OptionsFromDeps(env.Deps)
 	options.IsNotFound = harnesscli.IsNotFound
 	if _, err := resourcewait.WaitForHarnessDeletion(ctx, harnessID, env.Client.HarnessGetter(), options); err != nil {
-		result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "harness", Id: harnessID})
-		if deploymentID != "" {
-			result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "deployment", Id: deploymentID})
-		}
 		return result, err
 	}
 	plan["Status"] = "DELETED"

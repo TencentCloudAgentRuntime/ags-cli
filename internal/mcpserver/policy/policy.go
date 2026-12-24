@@ -51,10 +51,25 @@ var reviewed = map[string]Tier{
 	"instance.mobile.connect":             AlwaysDenied,
 	"model-provider.create":               AlwaysDenied,
 	"model-provider.update":               AlwaysDenied,
-	"registry.record.create":              AlwaysDenied,
-	"registry.record.update":              AlwaysDenied,
 	"registry.skill-package.download-url": AlwaysDenied,
 	"registry.skill-package.upload-url":   AlwaysDenied,
+
+	// DescribeCredentialProviderList returns open JSON without an api.json response schema.
+	"credential.provider.get":  AlwaysDenied,
+	"credential.provider.list": AlwaysDenied,
+
+	// Private records can carry plaintext isSecret values in Version.Descriptors
+	// and unredacted Version.SourceConfig, including in mutation responses.
+	"registry.record.create":       AlwaysDenied,
+	"registry.record.update":       AlwaysDenied,
+	"registry.record.get":          AlwaysDenied,
+	"registry.record.version.list": AlwaysDenied,
+	"registry.record.sync":         AlwaysDenied,
+	"registry.record.cancel":       AlwaysDenied,
+	"registry.record.approve":      AlwaysDenied,
+	"registry.record.reject":       AlwaysDenied,
+	// Preview fetches an outbound HTTP URL and returns the untrusted remote Body.
+	"registry.record.preview": AlwaysDenied,
 
 	// Two-step workflow logs cleanup failures to stderr and uses string-typed JSON flags.
 	"instance.debug": AlwaysDenied,
@@ -69,8 +84,6 @@ var reviewed = map[string]Tier{
 
 	"apikey.delete":               OptInOnly,
 	"apikey.list":                 OptInOnly,
-	"credential.provider.get":     OptInOnly,
-	"credential.provider.list":    OptInOnly,
 	"deployment.create":           OptInOnly,
 	"identity.create":             OptInOnly,
 	"identity.delete":             OptInOnly,
@@ -78,8 +91,6 @@ var reviewed = map[string]Tier{
 	"identity.list":               OptInOnly,
 	"identity.update":             OptInOnly,
 	"pre-cache-image-task.create": OptInOnly,
-	"registry.record.approve":     OptInOnly,
-	"registry.record.reject":      OptInOnly,
 	"tool.create":                 OptInOnly,
 	"tool.fork":                   OptInOnly,
 	"volume-template.create":      OptInOnly,

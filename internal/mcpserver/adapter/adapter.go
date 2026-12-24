@@ -172,12 +172,22 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	if spec.ID == "instance.code.run" && strings.TrimSpace(flags["code"].(string)) == "" {
 		return nil, invalid("provide non-empty inline code")
 	}
-	if (spec.ID == "identity.update" || spec.ID == "identity.create") && flags["tags"] != nil {
-		for _, item := range flags["tags"].([]any) {
-			key, _, ok := strings.Cut(item.(string), "=")
-			if !ok || strings.TrimSpace(key) == "" {
-				return nil, invalid("each tag must use key=value format")
-			}
+	// The CLI parsers skip malformed entries. Reject the entire MCP input
+	// before a partial tag replacement or an unintentionally broader query.
+	var pairs []any
+	var label string
+	switch spec.ID {
+	case "identity.create", "identity.update":
+		pairs, _ = flags["tags"].([]any)
+		label = "tag"
+	case "identity.list":
+		pairs, _ = flags["filter"].([]any)
+		label = "filter"
+	}
+	for _, item := range pairs {
+		key, _, ok := strings.Cut(item.(string), "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return nil, invalid("each " + label + " must use key=value format")
 		}
 	}
 	req, err := cmdtree.BuildRequestFrom(spec, positional, tail, dash, flags)
@@ -211,7 +221,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 				failure.Hint = "The tool was created. Check the returned ToolId via the CLI or console before retrying."
 			}
 		default:
-			failure.Hint = "The operation was accepted. Check the remote state using the returned ID before retrying."
+			failure.Hint = "The operation was accepted. Inspect Meta.Effects or the resource ID and check the remote state before retrying."
 		}
 		result.Failure = failure
 	}

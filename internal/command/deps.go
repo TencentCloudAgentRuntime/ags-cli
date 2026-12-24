@@ -162,7 +162,11 @@ func (d Deps) Classify(err error) *output.CLIError {
 		classified = d.ClassifyError(err)
 	}
 	if classified == nil {
-		classified = client.ClassifyErrorWithConfig(err, d.Config)
+		cfg := d.Config
+		if cfg == nil && d.InputSource == request.InlineOnly {
+			cfg = &config.Config{}
+		}
+		classified = client.ClassifyErrorWithConfig(err, cfg)
 	}
 	if classified == nil || (d.RedactScope == nil && !d.UseProcessSecrets) {
 		return classified

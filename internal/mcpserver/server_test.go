@@ -101,7 +101,12 @@ func TestExposure(t *testing.T) {
 			t.Fatal(got)
 		}
 		reg := testRegistry(t)
-		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "instance.debug", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", ""} {
+		for _, id := range []string{
+			"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "instance.debug", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", "",
+			"credential.provider.get", "credential.provider.list",
+			"registry.record.approve", "registry.record.reject", "registry.record.get", "registry.record.version.list",
+			"registry.record.sync", "registry.record.cancel", "registry.record.preview",
+		} {
 			if _, err := plans(reg, Options{Include: []string{id}}); err == nil {
 				t.Errorf("allowed %q", id)
 			}
@@ -786,8 +791,11 @@ func TestMCPWaitTimeout(t *testing.T) {
 						return
 					}
 					data, _ := env.Data.(map[string]any)
+					if tc.id == "harness.delete" && data["Status"] != "DELETING" {
+						t.Fatalf("missing accepted deletion state: %v", data)
+					}
 					if data["RequestId"] != "req-accepted" || env.Meta == nil || !slices.Equal(env.Meta.Effects, tc.effects) ||
-						f.Fix != "" || !strings.Contains(f.Hint, "returned ID") {
+						f.Fix != "" || !strings.Contains(f.Hint, "Meta.Effects or the resource ID") {
 						t.Fatalf("data=%v meta=%+v failure=%+v", env.Data, env.Meta, f)
 					}
 				})
@@ -1344,5 +1352,113 @@ func mockOptions(send controlplane.RawAPISender) invocation.Options {
 				return nil, err
 			}
 		},
+	}
+}
+
+func TestMCPIdentityFilterValidation(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		p := core(t, Options{Include: []string{"identity.list"}})[0]
+		calls := 0
+		opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+			calls++
+			var req struct {
+				Filters []struct {
+					Name   string
+					Values []string
+				}
+			}
+			if err := json.Unmarshal(payload, &req); err != nil {
+				t.Fatal(err)
+			}
+			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 2 ||
+				req.Filters[0].Name != "tag-key" || !slices.Equal(req.Filters[0].Values, []string{"env"}) ||
+				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) {
+				t.Fatalf("unexpected %s filters: %+v", action, req.Filters)
+			}
+			return []byte(`{"Response":{"WorkloadIdentitySet":[]}}`), nil
+		})
+		for _, filters := range [][]string{{"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
+			env := callTool(t, p, opts, map[string]any{"filter": filters})
+			if env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+				t.Fatalf("invalid filters %q: calls=%d failure=%+v", filters, calls, env.Failure)
+			}
+		}
+		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b"}})
+		if env.Failure != nil || calls != 1 {
+			t.Fatalf("valid filters: calls=%d failure=%+v", calls, env.Failure)
+		}
+	})
+}
+
+func TestMCPListToolsStringHints(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		fields := map[string]string{
+			"tool.create":                 "tool-type",
+			"gpu.resource.list":           "state",
+			"pre-cache-image-task.create": "idle-ttl",
+		}
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			fields["model-provider.list"] = "type"
+			fields["harness.tool.list"] = "type"
+		}
+		ctx := t.Context()
+		info := &mcp.Implementation{Name: "agr-test", Version: "1"}
+		server := mcp.NewServer(info, nil)
+		plans := core(t, Options{Include: slices.Sorted(maps.Keys(fields))})
+		for _, p := range plans {
+			server.AddTool(p.Tool, toolHandler(ctx, info, p, invocation.Options{}, nil))
+		}
+		st, ct := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ss.Close() }()
+		cs, err := mcp.NewClient(info, nil).Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cs.Close() }()
+		list, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range plans {
+			name := p.Tool.Name
+			i := slices.IndexFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+			if i < 0 {
+				t.Fatalf("missing %s", name)
+			}
+			flag := fields[p.Def.Spec.ID]
+			j := slices.IndexFunc(p.Def.Spec.Flags, func(f command.FlagSpec) bool { return f.Name == flag })
+			if j < 0 || len(p.Def.Spec.Flags[j].Values) == 0 {
+				t.Fatalf("missing source values for %s.%s", name, flag)
+			}
+			props := list.Tools[i].InputSchema.(map[string]any)["properties"].(map[string]any)
+			prop := props[propertyName(flag)].(map[string]any)
+			if prop["type"] != "string" || prop["enum"] != nil {
+				t.Errorf("unexpected constraint for %s.%s: %v", name, flag, prop)
+			}
+			for _, value := range p.Def.Spec.Flags[j].Values {
+				if !strings.Contains(prop["description"].(string), value) {
+					t.Errorf("%s.%s missing hint %q", name, flag, value)
+				}
+			}
+		}
+	})
+}
+
+func TestMCPToolAdvice(t *testing.T) {
+	for code, want := range map[string]string{
+		"WAIT_TIMEOUT":   "still be running",
+		"WAIT_FAILED":    "LastStatus",
+		"WAIT_PREEMPTED": "current status",
+		"ResourceInUse":  "references",
+	} {
+		f := &output.Failure{Code: code, Hint: "Run agr example --help", Fix: "Retry with --wait"}
+		toolAdvice(adapter.Plan{}, "", f)
+		if !strings.Contains(f.Hint, want) || f.Fix != "" {
+			t.Errorf("%s: %+v", code, f)
+		}
 	}
 }

@@ -88,25 +88,30 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	if opts.services == nil {
 		sdk = wireServices(id, &d, opts.UseDiskCache, opts.TokenSource)
 	}
+	prevCfg := d.Config
 	if opts.Override != nil {
 		opts.Override(&d)
 		// Ownership is fixed before any services can be captured.
 		d.RedactScope, d.UseProcessSecrets = scope, opts.UseProcessSecrets
 		if d.Config != nil {
 			d.Config = config.Resolve(d.Config)
-			if sdk != nil {
-				sdk.Config = d.Config
-			}
-			if raw, ok := d.RawAPI.(controlplane.RawAPIClient); ok {
-				raw.Config = d.Config
-				d.RawAPI = raw
-			}
 		}
 	}
 	// Preserve missing inline dependencies for runHandler to reject. In
 	// particular, an override must never fall back to the process config.
 	if d.InputSource != requestio.InlineOnly || d.Config != nil && d.IO != nil {
 		d = d.WithDefaults()
+	}
+	if opts.Override != nil {
+		// Only services still sharing the original snapshot follow the
+		// final defaults. Preserve an explicit service-specific override.
+		if sdk != nil && sdk.Config == prevCfg {
+			sdk.Config = d.Config
+		}
+		if raw, ok := d.RawAPI.(controlplane.RawAPIClient); ok && raw.Config == prevCfg {
+			raw.Config = d.Config
+			d.RawAPI = raw
+		}
 	}
 	if opts.Override != nil || opts.services != nil {
 		bindOverrides(&d, sdk)

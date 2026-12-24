@@ -126,6 +126,13 @@ func Project(def command.Def) (Plan, error) {
 			for _, v := range values {
 				prop.Enum = append(prop.Enum, v)
 			}
+			// String hints can include prose. Keep them descriptive and avoid
+			// repeating values already documented in the flag's usage.
+			if len(prop.Enum) == 0 && slices.ContainsFunc(f.Values, func(v string) bool {
+				return !strings.Contains(desc, v)
+			}) {
+				prop.Description += " Values: " + strings.Join(f.Values, ", ")
+			}
 		}
 		for _, example := range f.Examples {
 			if !strings.Contains(example, " @") {

@@ -712,7 +712,7 @@ agr api call StopSandboxInstance --request - < stop.json
 `agr mcp serve` 启动 **stable** 模式的 stdio MCP 服务器，在进程内复用已配置的 AGR
 凭据与地域快照。**stdout** 专用于 MCP JSON-RPC 帧，启动错误写到 **stderr**。配置里
 默认 `output = "json"` 不会阻止启动；显式传 `-o json`、`-o ndjson`、`--jq`、
-`--generate-skeleton` 会被拒绝。`--debug-log` 会被忽略。
+`--generate-skeleton` 会被拒绝。`--debug` 与 `--debug-log` 会被忽略。
 
 在 Claude Desktop 或其它 IDE MCP Host 中按需拉起 `agr`：
 

@@ -446,3 +446,52 @@ func TestInlineOverrideConfigIsolation(t *testing.T) {
 		t.Fatalf("request sent to %q, want request.example.test", gotHost)
 	}
 }
+
+func TestOverrideConfigOwnership(t *testing.T) {
+	for _, id := range []string{"instance.list", "api.call"} {
+		t.Run(id, func(t *testing.T) {
+			serviceConfig := func(d command.Deps) *config.Config {
+				if id == "api.call" {
+					return d.RawAPI.(controlplane.RawAPIClient).Config
+				}
+				return d.ControlPlane.(*controlplane.SDK).Config
+			}
+			t.Run("reset to defaults", func(t *testing.T) {
+				d, release := NewDeps(t.Context(), id, Options{
+					Config:   &config.Config{CloudEndpoint: "original.example.test"},
+					Override: func(d *command.Deps) { d.Config = nil },
+				})
+				defer release()
+				if d.Config == nil || serviceConfig(d) != d.Config {
+					t.Fatal("service did not follow the defaulted request configuration")
+				}
+			})
+			t.Run("explicit service config", func(t *testing.T) {
+				custom := &config.Config{CloudEndpoint: "custom.example.test"}
+				d, release := NewDeps(t.Context(), id, Options{
+					Config: &config.Config{CloudEndpoint: "original.example.test"},
+					Override: func(d *command.Deps) {
+						if id == "api.call" {
+							d.RawAPI = controlplane.RawAPIClient{Config: custom}
+						} else {
+							d.ControlPlane.(*controlplane.SDK).Config = custom
+						}
+					},
+				})
+				defer release()
+				if serviceConfig(d) != custom || d.Config.CloudEndpoint != "original.example.test" {
+					t.Fatal("explicit service configuration was not preserved independently")
+				}
+			})
+		})
+	}
+}
+
+func TestInlineClassificationWithoutConfig(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_TOKEN", "mock-host-token")
+	d := command.Deps{InputSource: requestio.InlineOnly}
+	err := sdkerrors.NewTencentCloudSDKError("AuthFailure.TokenFailure", "invalid", "request")
+	if hint := d.Classify(err).Failure.Hint; strings.Contains(hint, "Session token") {
+		t.Fatalf("inline classification used host credentials: %s", hint)
+	}
+}
