@@ -19,6 +19,7 @@ type Plan struct {
 	Tool                  *mcp.Tool
 	schema                *js.Resolved
 	HasList, HasGet       bool
+	HasToolGet            bool
 	CreatesResource       bool
 	ClientTokenIdempotent bool
 }

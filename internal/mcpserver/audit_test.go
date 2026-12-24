@@ -103,15 +103,27 @@ func auditInput(p adapter.Plan) map[string]any {
 		}
 	}
 	switch p.Def.Spec.ID {
-	case "instance.create", "instance.debug":
+	case "harness.revision.diff":
+		args["from"], args["to"] = "live", "draft"
+	case "identity.update":
+		args["name"] = "audit-1"
+	case "instance.create":
 		args["tool_id"] = "sdt-1"
 	case "instance.file.upload":
 		args["content"] = "test"
 	case "instance.file.download":
 		args["inline"] = true
+	case "model-provider.revision.get":
+		args["revision"] = "1"
+	case "pre-cache-image-cleanup-policy.create", "pre-cache-image-cleanup-policy.update":
+		args["idle_ttl"] = "1h"
+	case "pre-cache-image-task.get":
+		args["pre_cache_image_id"] = "pcimg-1"
 	case "tool.create":
 		args["tool_type"] = "code-interpreter"
 		args["network_configuration"] = map[string]any{"NetworkMode": "SANDBOX"}
+	case "tool.update":
+		args["description"] = "audit-1"
 	}
 	return args
 }
@@ -132,7 +144,8 @@ func auditProperties(t *testing.T, p adapter.Plan, args map[string]any) {
 	members := map[string]string{}
 	for _, arg := range d.Spec.Args {
 		key := propertyName(arg.Name)
-		if slices.Contains(reserved, key) && !(key == "local_path" && (d.Spec.ID == "instance.file.upload" || d.Spec.ID == "instance.file.download")) {
+		isFileLocalPath := key == "local_path" && (d.Spec.ID == "instance.file.upload" || d.Spec.ID == "instance.file.download")
+		if slices.Contains(reserved, key) && !isFileLocalPath {
 			t.Errorf("reserved argument %s", key)
 		}
 		members[cmdschema.ArgName(arg.Name)] = key
@@ -282,6 +295,14 @@ func auditInline(t *testing.T, p adapter.Plan, path string) {
 	if policy.Delete(p.Def) {
 		base["confirm"] = true
 	}
+	var reached bool
+	opts := mockOptions(func(context.Context, string, string, []byte) ([]byte, error) {
+		reached = true
+		return nil, errors.New("mock transport")
+	})
+	if code := auditRun(t, p, base, opts); !reached {
+		t.Fatalf("baseline %v did not reach mock transport: %s", base, code)
+	}
 	for key, prop := range p.Tool.InputSchema.(*js.Schema).Properties {
 		structured := prop.Type == "array" || prop.Type == "object"
 		if !structured && prop.Type != "string" {
@@ -327,6 +348,35 @@ func TestAuditRuntimeInlineAndDeps(t *testing.T) {
 		eachSelectable(t, func(t *testing.T, p adapter.Plan) {
 			auditInline(t, p, path)
 		})
+		checkRejected := func(t *testing.T, opts invocation.Options) {
+			t.Helper()
+			def := command.Def{Build: func(command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+					t.Fatal("unsafe inline invocation reached handler")
+					return nil, nil
+				})}, nil
+			}}
+			_, err := invocation.Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
+			if err == nil {
+				t.Fatal("expected dependency rejection")
+			}
+		}
+		t.Run("direct-nil-config", func(t *testing.T) {
+			id, source := config.Get().Auth.SecretID, config.GetSource("secret_id")
+			t.Cleanup(func() {
+				config.SetSecretID(id)
+				config.SetSource("secret_id", source)
+			})
+			const processID = "mock-process-id"
+			config.SetSecretID(processID)
+			opts := invocation.Options{InputSource: request.InlineOnly, Config: nil, WatchSignals: context.WithCancel}
+			checkRejected(t, opts)
+			deps, release := invocation.NewDeps(t.Context(), "", opts)
+			defer release()
+			if deps.Config != nil || deps.Redactor().RedactString(processID) != processID {
+				t.Fatal("inline dependencies inherited process configuration")
+			}
+		})
 		for name, override := range map[string]func(*command.Deps){
 			"config":  func(d *command.Deps) { d.Config = nil },
 			"io":      func(d *command.Deps) { d.IO = nil },
@@ -335,17 +385,8 @@ func TestAuditRuntimeInlineAndDeps(t *testing.T) {
 			"io-in":   func(d *command.Deps) { d.IO.In = strings.NewReader("") },
 		} {
 			t.Run(name, func(t *testing.T) {
-				def := command.Def{Build: func(command.Deps) (command.Runtime, error) {
-					return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
-						t.Fatal("unsafe inline invocation reached handler")
-						return nil, nil
-					})}, nil
-				}}
 				opts := invocation.Options{Config: &config.Config{}, InputSource: request.InlineOnly, WatchSignals: context.WithCancel, Override: override}
-				_, err := invocation.Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
-				if err == nil {
-					t.Fatal("expected dependency rejection")
-				}
+				checkRejected(t, opts)
 			})
 		}
 	})
@@ -375,6 +416,9 @@ func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def) {
 	if d.API != nil {
 		action = d.API.Action
 	} else if !ok {
+		if policy.Classify(d) != policy.AlwaysDenied && !policy.ExplicitlyReviewed(d.Spec.ID) {
+			t.Errorf("%s: selectable command without an API schema requires explicit review", d.Spec.ID)
+		}
 		return
 	}
 	binding, ok := spec.Actions[action]

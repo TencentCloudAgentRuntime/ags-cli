@@ -176,7 +176,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	start := time.Now()
 	result, err := invocation.Execute(ctx, def, opts, func() (command.Request, error) { return req, nil })
 	if err != nil {
-		if spec.ID != "instance.create" || result == nil || len(result.Effects) == 0 {
+		if result == nil || len(result.Effects) == 0 {
 			return nil, err
 		}
 		failure := output.ClassifyError(err).Failure
@@ -184,12 +184,23 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 			failure = output.ClassifyError(output.WithContext(ctx.Err(), failure.Details)).Failure
 		}
 		failure.Retryable = false
-		if p.HasGet {
-			failure.Hint = "The instance was created. Check its status with agr_instance_get using the returned InstanceId before retrying."
-		} else {
-			failure.Hint = "The instance was created. Check the returned InstanceId via the CLI or console before retrying."
-		}
 		failure.Fix = ""
+		switch spec.ID {
+		case "instance.create":
+			if p.HasGet {
+				failure.Hint = "The instance was created. Check its status with agr_instance_get using the returned InstanceId before retrying."
+			} else {
+				failure.Hint = "The instance was created. Check the returned InstanceId via the CLI or console before retrying."
+			}
+		case "tool.create", "tool.fork":
+			if p.HasToolGet {
+				failure.Hint = "The tool was created. Check its status with agr_tool_get using the returned ToolId before retrying."
+			} else {
+				failure.Hint = "The tool was created. Check the returned ToolId via the CLI or console before retrying."
+			}
+		default:
+			failure.Hint = "The operation already took effect before waiting completed. Check the remote state using the returned ID before retrying."
+		}
 		result.Failure = failure
 	}
 	if result == nil {

@@ -69,7 +69,7 @@ func createDef() command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				return nil, err
+				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(tool), result), nil
 		}

@@ -101,12 +101,12 @@ func TestExposure(t *testing.T) {
 			t.Fatal(got)
 		}
 		reg := testRegistry(t)
-		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", ""} {
+		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "instance.debug", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", ""} {
 			if _, err := plans(reg, Options{Include: []string{id}}); err == nil {
 				t.Errorf("allowed %q", id)
 			}
 		}
-		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download", "tool.fork", "instance.debug"} {
+		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download", "tool.fork"} {
 			if _, err := plans(reg, Options{ReadOnly: true, Include: []string{id}}); err == nil {
 				t.Errorf("read-only allowed %q", id)
 			}
@@ -132,7 +132,7 @@ func TestExposure(t *testing.T) {
 				}
 			}
 		}
-		ids := []string{"tool.fork", "instance.debug", "session.list", "instance.exec"}
+		ids := []string{"tool.fork", "session.list", "instance.exec"}
 		ps := core(t, Options{Include: append(ids, "tool.fork")})
 		if len(ps) != len(ids) {
 			t.Fatal("not exact replacement")
@@ -627,6 +627,83 @@ func TestCreateWaitTimeoutKeepsInstance(t *testing.T) {
 	})
 }
 
+func TestToolWaitTimeoutKeepsCreation(t *testing.T) {
+	for _, id := range []string{"tool.create", "tool.fork"} {
+		for _, tc := range []struct {
+			name, token, hint string
+			withGet           bool
+		}{
+			{"without-token", "", "CLI or console", false},
+			{"with-token", "stable-token", "agr_tool_get", true},
+		} {
+			t.Run(id+"/"+tc.name, func(t *testing.T) {
+				include := []string{id}
+				if tc.withGet {
+					include = append(include, "tool.get")
+				}
+				p := core(t, Options{Include: include})[0]
+				args := map[string]any{"tool_name": "new-tool", "wait": true}
+				if id == "tool.fork" {
+					args["source_tool_id"] = "sdt-source"
+				} else {
+					args["tool_type"] = "code-interpreter"
+					args["network_configuration"] = map[string]any{"NetworkMode": "SANDBOX"}
+				}
+				if tc.token != "" {
+					args["client_token"] = tc.token
+				}
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					var creates, polls int
+					opts := mockOptions(func(ctx context.Context, action, _ string, payload []byte) ([]byte, error) {
+						switch action {
+						case "DescribeSandboxToolList":
+							if id == "tool.fork" && bytes.Contains(payload, []byte("sdt-source")) {
+								return []byte(`{"Response":{"SandboxToolSet":[{"ToolId":"sdt-source","ToolType":"code-interpreter","NetworkConfiguration":{"NetworkMode":"SANDBOX"}}]}}`), nil
+							}
+							polls++
+							<-ctx.Done()
+							return nil, ctx.Err()
+						case "CreateSandboxTool":
+							creates++
+							var req struct{ ClientToken string }
+							if json.Unmarshal(payload, &req) != nil || req.ClientToken != tc.token {
+								t.Fatalf("unexpected create request: %s", payload)
+							}
+							return []byte(`{"Response":{"ToolId":"sdt-new"}}`), nil
+						default:
+							t.Fatalf("unexpected action %s", action)
+							return nil, nil
+						}
+					})
+					handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+					res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+					if err != nil || !res.IsError || creates != 1 || polls != 1 {
+						t.Fatalf("creates=%d polls=%d result=%v err=%v", creates, polls, res, err)
+					}
+					var env output.Envelope
+					if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+						t.Fatal(err)
+					}
+					f := env.Failure
+					if env.Status != "failed" || f == nil || f.Code != "WAIT_TIMEOUT" || f.Retryable || f.Fix != "" ||
+						!strings.Contains(f.Hint, tc.hint) || !strings.Contains(f.Hint, "ToolId") {
+						t.Fatalf("status=%s failure=%+v", env.Status, f)
+					}
+					effect := output.Effect{Kind: "create", Resource: "tool", Id: "sdt-new"}
+					data, _ := env.Data.(map[string]any)
+					if data["ToolId"] != effect.Id || env.Meta == nil || !slices.Contains(env.Meta.Effects, effect) {
+						t.Fatalf("lost creation: data=%v meta=%+v", env.Data, env.Meta)
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestSearchDescriptionAndDataKeys(t *testing.T) {
 	ps := core(t, Options{})
 	p := ps[len(ps)-1]
@@ -721,12 +798,19 @@ func TestOptInCreateLostResponse(t *testing.T) {
 		}{
 			{"deployment.create", "", false, inspect},
 			{"session.create", "", false, inspect},
-			{"instance.debug", "stable-token", false, inspect},
 			{"tool.create", "", false, "Creation may have succeeded. Check the remote state before retrying. Set a stable client_token for future requests."},
 			{"tool.create", "stable-token", true, "Creation may have succeeded. Retry with the same client_token."},
 		} {
 			p := core(t, Options{Include: []string{tc.id}})[0]
-			for _, code := range []string{"NETWORK_ERROR", "TIMEOUT"} {
+			t.Run(tc.id+"/WAIT_TIMEOUT/"+tc.token, func(t *testing.T) {
+				f := &output.Failure{Code: "WAIT_TIMEOUT", Retryable: true, Fix: "Retry the request."}
+				toolAdvice(p, tc.token, f)
+				adjustRetry(p, tc.token, f)
+				if f.Retryable || f.Fix != "" || !strings.Contains(f.Hint, "remote state") {
+					t.Fatalf("unsafe wait timeout: %+v", f)
+				}
+			})
+			for _, code := range []string{"NETWORK_ERROR", "ClientError.NetworkError", "TIMEOUT", "CANCELED"} {
 				t.Run(tc.id+"/"+code+"/"+tc.token, func(t *testing.T) {
 					f := &output.Failure{Code: code, Retryable: true, Fix: "Retry the request."}
 					toolAdvice(p, tc.token, f)

@@ -56,6 +56,9 @@ var reviewed = map[string]Tier{
 	"registry.skill-package.download-url": AlwaysDenied,
 	"registry.skill-package.upload-url":   AlwaysDenied,
 
+	// Two-step workflow logs cleanup failures to stderr and uses string-typed JSON flags.
+	"instance.debug": AlwaysDenied,
+
 	// Full harness configurations can include plaintext MCP header values.
 	"harness.get":              AlwaysDenied,
 	"harness.list":             AlwaysDenied,
@@ -74,7 +77,6 @@ var reviewed = map[string]Tier{
 	"identity.get":                OptInOnly,
 	"identity.list":               OptInOnly,
 	"identity.update":             OptInOnly,
-	"instance.debug":              OptInOnly,
 	"pre-cache-image-task.create": OptInOnly,
 	"registry.record.approve":     OptInOnly,
 	"registry.record.reject":      OptInOnly,
@@ -82,6 +84,12 @@ var reviewed = map[string]Tier{
 	"tool.fork":                   OptInOnly,
 	"volume-template.create":      OptInOnly,
 	"volume.create":               OptInOnly,
+
+	// Handwritten workflows without api.json schemas. MCP header values are redacted or absent.
+	"harness.status":        OptInOnly,
+	"harness.revision.diff": OptInOnly,
+	"harness.tool.get":      OptInOnly,
+	"harness.tool.list":     OptInOnly,
 
 	// Provider metadata contains credential references and TokenHub key IDs only.
 	"model-provider.get":           OptInOnly,

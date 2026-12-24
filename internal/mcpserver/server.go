@@ -62,6 +62,7 @@ func plans(reg *command.Registry, o Options) ([]adapter.Plan, error) {
 	for i := range out {
 		out[i].HasList = seen["agr_instance_list"]
 		out[i].HasGet = seen["agr_instance_get"]
+		out[i].HasToolGet = seen["agr_tool_get"]
 	}
 	return out, nil
 }
@@ -282,6 +283,13 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 // token sent on the original create can protect a retry from duplication.
 func adjustRetry(p adapter.Plan, clientToken string, failure *output.Failure) {
 	switch failure.Code {
+	case "WAIT_TIMEOUT":
+		if p.CreatesResource || p.ClientTokenIdempotent {
+			failure.Retryable = false
+			failure.Fix = ""
+			failure.Hint = "Creation succeeded. Inspect the remote state before retrying."
+		}
+		return
 	case "TIMEOUT", "CANCELED", "NETWORK_ERROR", "ClientError.NetworkError":
 	default:
 		return

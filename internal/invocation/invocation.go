@@ -78,7 +78,11 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 		d = *opts.services
 	}
 	d.Observer, d.InputSource, d.MaxOutputBytes = opts.Observer, opts.InputSource, opts.MaxOutputBytes
-	d.Config, d.Globals, d.IO = config.Resolve(opts.Config), opts.Globals, opts.IO.Isolated()
+	d.Config, d.Globals, d.IO = opts.Config, opts.Globals, opts.IO.Isolated()
+	// Inline requests must never inherit the process configuration.
+	if d.Config != nil || d.InputSource != requestio.InlineOnly {
+		d.Config = config.Resolve(d.Config)
+	}
 	d.WatchSignals, d.RedactScope, d.UseProcessSecrets = opts.WatchSignals, scope, opts.UseProcessSecrets
 	var sdk *controlplane.SDK
 	if opts.services == nil {
