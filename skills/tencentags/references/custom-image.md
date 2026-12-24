@@ -1,50 +1,51 @@
-# Custom Container Images and Cloud Debugging
+# Custom container images and cloud debugging
 
-Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkthroughs and `agr schema tool.create -o json` (or `agr tool create --generate-skeleton`) for exact request fields.
+Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkthroughs and run `agr schema tool.create -o json` (or `agr tool create --generate-skeleton`) for exact request fields.
 
-## Image Build and Entrypoint Invariants
+## Image build and entrypoint rules
 
-- **Build for `linux/amd64`**: always pass `--platform=linux/amd64` when building on Apple Silicon or ARM hosts; ARM64 images fail at container start.
-- **Embed `/usr/bin/envd` for management**: copy the executable into business images (`COPY --from=ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14 --chmod=755 /usr/bin/envd /usr/bin/envd`), start it listening on TCP `49983`, and declare port `49983` in `CustomConfiguration.Ports` whenever using `agr` exec/login/file or E2B SDK.
-- **Always specify `CustomConfiguration.Command`**: AGS rejects `ToolType: custom` without an explicit `Command`, even if the image defines `CMD` or `ENTRYPOINT`.
-- **Keep `Args` tokenized**: pass each argument as a separate array item (for example `["-l", "-c", "/usr/bin/envd > /tmp/envd.log 2>&1 & exec <app>"]`); merging `-l -c "..."` into a single array element breaks startup.
-- **Keep PID 1 alive**: when launching both `envd` and a business process, background `envd` and `exec` the foreground server. If the foreground command exits immediately, creation fails with `FailedOperation.ContainerStart`.
-- **Pin image tags and users**: include an explicit tag or `@sha256` digest in `CustomConfiguration.Image`. `envd` resolves command and file users from `/etc/passwd` and requires existing working directories; run `envd` as `root` when operations require `chown` or multiple users. For large images, preheat with `agr pre-cache-image-task create`.
+- **Build for `linux/amd64`**. Pass `--platform=linux/amd64` when building on Apple Silicon or ARM hosts. ARM64 images fail during image preheating and container startup. Verify the image architecture with `docker manifest inspect <image>` or `docker image inspect <image> --format '{{.Os}}/{{.Architecture}}'`.
+- **Embed `/usr/bin/envd` for runtime management**. Copy the binary into business images (`COPY --from=ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14 --chmod=755 /usr/bin/envd /usr/bin/envd`), start it on TCP `49983`, and declare port `49983` in `CustomConfiguration.Ports` when using `agr` exec/login/file or E2B SDK.
+- **Specify `CustomConfiguration.Command`**. AGS requires an explicit `Command` on `ToolType: custom`, even when the image defines `CMD` or `ENTRYPOINT`.
+- **Keep `Args` tokenized**. Pass each argument as a separate array element (for example `["-l", "-c", "/usr/bin/envd > /tmp/envd.log 2>&1 & exec <app>"]`). Merging flags and scripts into one element breaks startup.
+- **Keep PID 1 alive**. Background `envd` and `exec` the foreground server. If the foreground command exits immediately, creation fails with `FailedOperation.ContainerStart`.
+- **Pin tags and users**. Include an explicit tag or `@sha256` digest in `CustomConfiguration.Image`. `envd` resolves users from `/etc/passwd` and requires existing working directories. Run `envd` as `root` when commands require `chown` or multiple users.
+- **Preheat large images**. Run `agr pre-cache-image-task create` before scaling out large custom images. Inspect task status with `agr pre-cache-image-task list -o json` or `agr pre-cache-image-task get --pre-cache-image-id <pre-cache-image-id> -o json`.
 
-## Registry Authentication and `RoleArn`
+## Registry authentication and `RoleArn`
 
 - Match `CustomConfiguration.ImageRegistryType` to the source registry: `enterprise` (TCR Enterprise), `personal` (CCR Personal), or `system` (allowlisted system images).
-- Private `enterprise` and `personal` registries require `RoleArn` on the tool with registry pull permissions. Omitting it fails validation; invalid registry credentials or missing pull grants fail with `AuthFailure.Registry`—inspect the CAM role and registry permissions via `agr explain AuthFailure.Registry` rather than running `agr doctor`.
+- Private `enterprise` and `personal` registries require a tool-level `RoleArn` with registry pull permissions. On `AuthFailure.Registry`, check `agr explain AuthFailure.Registry` and verify the CAM role and registry pull policy.
 
-## Health Probe Traps
+## Health probes
 
-- **`Probe.SuccessThreshold` must equal `1`**: any other value is rejected at validation time.
-- **Match probe port and bind address**: `Probe.HttpGet.Port` must match a declared entry in `CustomConfiguration.Ports`, and the target process must listen on `0.0.0.0` (or `127.0.0.1:49983/health` for `envd`).
-- **Size startup budgets realistically**: keep `ReadyTimeoutMs`, `ProbePeriodMs`, and `FailureThreshold` large enough for cold starts so slow initializers do not trip `FailedOperation.ContainerProbe`.
+- **Set `Probe.SuccessThreshold` to `1`**. Any other value fails validation.
+- **Match port and bind address**. `Probe.HttpGet.Port` must match a declared entry in `CustomConfiguration.Ports`, and the target process must listen on `0.0.0.0` (or `127.0.0.1:49983/health` for `envd`).
+- **Size startup budgets for cold starts**. Set `ReadyTimeoutMs`, `ProbePeriodMs`, and `FailureThreshold` high enough so slow initializers do not fail with `FailedOperation.ContainerProbe`.
 
-## Cloud Debugging with `agr instance debug`
+## Cloud debugging with `agr instance debug`
 
-When a custom tool fails startup (`FailedOperation.ContainerStart`) or probes (`FailedOperation.ContainerProbe`), reproduce inside the same image, environment, network, and mounts without guessing:
+When a custom tool fails startup (`FailedOperation.ContainerStart`) or probes (`FailedOperation.ContainerProbe`), reproduce inside the same image, environment, network, and mounts:
 
-1. Verify prerequisites: the source tool must have `RoleArn` configured (required for the injected `/envd` image mount) and must not already define mount name `envd` or mount path `/envd`.
-2. Launch a debug instance—the JSON output directly returns `ToolId`, `InstanceId`, `SourceCommand`, `SourceArgs`, `SourceProbe`, a ready-to-run `Connection.Exec` command, and ordered `CleanupCommands`:
+1. **Check prerequisites**. The source tool must have `RoleArn` configured for the injected `/envd` image mount, and it must not define mount name `envd` or mount path `/envd`.
+2. **Start a debug instance**. JSON output returns `ToolId`, `InstanceId`, `SourceCommand`, `SourceArgs`, `SourceProbe`, a runnable `Connection.Exec` command, and ordered `CleanupCommands`:
    ```bash
    agr instance debug --tool-id <tool-id> --timeout 30m -o json
    ```
-3. Inspect `SourceCommand`, `SourceArgs`, and `SourceProbe` from the result (or via `agr tool get <tool-id> -o json`), then run the suggested `Connection.Exec` command inside the debug instance to see real stderr and exit codes (default user `user` and `/bin/bash` automatically fall back to `root` and `/bin/sh` on minimal images unless `--user` is explicitly set):
+3. **Inspect and reproduce**. Review `SourceCommand`, `SourceArgs`, and `SourceProbe` (or run `agr tool get <tool-id> -o json`), then run `Connection.Exec` inside the debug instance to see real stderr and exit codes:
    ```bash
    agr instance exec <debug-instance-id> -- <original-command...>
    ```
-   Use `agr instance login <debug-instance-id>` for interactive inspection, and curl `http://127.0.0.1:<port><path>` from inside the container to verify health probes directly.
-4. Execute the returned `CleanupCommands` in order when done:
+   Use `agr instance login <debug-instance-id>` for interactive inspection, and curl `http://127.0.0.1:<port><path>` inside the container to test health probes directly.
+4. **Clean up in order**. Run `CleanupCommands` when done:
    ```bash
    agr instance delete <debug-instance-id> --yes --wait
    agr tool delete <debug-tool-id> --yes --wait
    ```
 
-## No-Shell, `distroless`, and `scratch` Boundary
+## No-shell, `distroless`, and `scratch` images
 
-`agr instance debug` relies on `/envd` launching commands inside the container, which requires a POSIX shell (`/bin/sh`) or compatible userland. For `scratch` or `distroless` images without a shell:
+`agr instance debug` runs commands through `/envd`, which requires a POSIX shell (`/bin/sh`) or compatible userland. For `scratch` or `distroless` images without a shell:
 
 - Reproduce startup exits and probe responses locally with `docker run --platform=linux/amd64`.
-- Attach CLS logging (`LogConfiguration.CLSConfig` on a `PUBLIC` or `VPC` custom tool) to capture container stdout/stderr in cloud runs.
+- Attach CLS logging (`LogConfiguration.CLSConfig` on a `PUBLIC` or `VPC` custom tool) to capture container stdout and stderr in cloud runs.

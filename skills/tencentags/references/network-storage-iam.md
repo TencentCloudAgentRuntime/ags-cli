@@ -1,46 +1,46 @@
-# Networking, Storage Mounts, IAM, and CLS Logging
+# Networking, storage mounts, IAM, and CLS logging
 
-Run `agr schema tool.create -o json` and `agr schema instance.create -o json` for exact JSON field shapes; fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for cross-cloud VPC, CAM, COS, CFS, and CLS walkthroughs.
+Run `agr schema tool.create -o json` and `agr schema instance.create -o json` for exact JSON fields. Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for cross-cloud VPC, CAM, COS, CFS, and CLS walkthroughs.
 
-## VPC Networking and Immutability
+## VPC networking and immutability
 
-- **Choose egress mode deliberately**: `SANDBOX` (isolated, no external or VPC egress), `PUBLIC` (internet egress), or `VPC` (private VPC egress). Omit `VpcConfig` completely in `PUBLIC` and `SANDBOX` modes.
-- **VPC single-subnet rule**: in `VPC` mode, supply `VpcConfig.SubnetIds` and `VpcConfig.SecurityGroupIds` together in the same request, and provide **exactly one** subnet ID in `SubnetIds`. VPC ID is inferred from the subnet; do not supply `VpcId`. Verify the subnet has free IP addresses and security group rules permit required traffic.
+- **Egress modes**. Choose `SANDBOX` (no external or VPC egress), `PUBLIC` (internet egress), or `VPC` (private VPC egress). Omit `VpcConfig` in `PUBLIC` and `SANDBOX` modes.
+- **VPC single-subnet rule**. In `VPC` mode, supply `VpcConfig.SubnetIds` and `VpcConfig.SecurityGroupIds` together, with **one** subnet ID in `SubnetIds`. AGS infers the VPC ID from the subnet; omit `VpcId`. Confirm the subnet has free IP addresses and security group rules allow required traffic.
 - **Immutability boundaries**:
-  - Running instances cannot switch `NetworkMode` in place (`agr instance update` only updates `--timeout` and `--metadata`). Start new instances after changing tool networking.
-  - `ToolName`, `ToolType`, and `RoleArn` cannot be changed in place via `agr tool update`; when changing immutable settings or when a tool rejects an in-place `NetworkMode` change, create a replacement tool with `agr tool create` or `agr tool fork` and migrate traffic.
-- **`NetworkMode` vs `--auth-mode`**: `NetworkMode` controls outbound traffic; instance `--auth-mode` (`DEFAULT`, `TOKEN`, `PUBLIC`, `NONE`) independently controls inbound port authentication.
+  - Running instances keep their `NetworkMode` for life. `agr instance update` changes only `--timeout` and `--metadata`. Create new instances after changing tool networking.
+  - `ToolName`, `ToolType`, and `RoleArn` are immutable in `agr tool update`. To change immutable settings or when a tool rejects an in-place `NetworkMode` change, create a replacement tool with `agr tool create` or `agr tool fork` and migrate traffic.
+- **Outbound egress and inbound authentication**. `NetworkMode` controls outbound traffic. Instance `--auth-mode` (`DEFAULT`, `TOKEN`, `PUBLIC`, `NONE`) independently controls inbound port authentication.
 
-## CAM Service Role and `RoleArn`
+## CAM service role and `RoleArn`
 
-- AGS relies on the service-linked role `AGS_QCSLinkedRoleInSandboxTool` for platform resource bindings and on a tool-level CAM `RoleArn` (`qcs::cam::uin/<owner-uin>:roleName/<role-name>`, trusted by the `ags` service) whenever a sandbox accesses account-owned resources.
-- Supply `RoleArn` whenever a tool uses any of:
+- AGS uses the service-linked role `AGS_QCSLinkedRoleInSandboxTool` for platform resource bindings and a tool-level CAM `RoleArn` (`qcs::cam::uin/<owner-uin>:roleName/<role-name>`, trusted by the `ags` service) whenever a sandbox accesses account-owned resources.
+- Supply `RoleArn` for any tool that uses:
   - COS `StorageMounts`
-  - Non-`system` `Image` storage mounts (or `agr instance debug`, which injects an image mount)
+  - Non-`system` `Image` storage mounts (including `agr instance debug`, which injects an image mount)
   - Private `enterprise` or `personal` container registries
   - CLS log delivery (`LogConfiguration.CLSConfig`)
-- Attach least-privilege CAM policies scoped to the specific COS bucket, TCR repository, or CLS topic in the target region.
+- Scope CAM policies to the specific COS bucket, TCR repository, or CLS topic in the target region.
 
-## Storage Mounts (COS, CFS, and Image)
+## Storage mounts (COS, CFS, and Image)
 
 - **Two-layer inheritance**:
-  - Tool-level `StorageMounts` declares the storage backend, `Name`, default `MountPath`, and default `ReadOnly` (at most 10 mounts per tool and 10 resolved mounts per instance).
-  - Instance-level `MountOptions` only references an existing `StorageMount.Name` on the tool to override `MountPath`, append a relative `SubPath` (for per-session isolation), or tighten `ReadOnly` from `false` to `true`. Instances can never relax a tool-level `ReadOnly: true` mount back to writable.
-  - When referencing the same `StorageMount.Name` multiple times in `MountOptions`, give every entry an explicit unique `MountPath` and distinct relative `SubPath`.
-- **Path rules**: `MountPath` must be absolute without `//`, `.`, or `..`. Root `/`, system paths (`/bin`, `/etc`, `/tmp`, `/usr`, `/var`), and bare `/home`, `/data`, `/workspace`, `/mnt` are rejected—mount subdirectories such as `/workspace/data` or `/mnt/assets`. `SubPath` must be relative (no leading `/`, `.`, `..`, or `//`).
-- **Backend-specific traps**:
-  - **COS**: requires `RoleArn`; writes persist directly to the bucket path.
-  - **CFS**: binds via a PrivateLink endpoint service created automatically on first attachment. Keep that endpoint service intact while tools use the CFS filesystem, ensure the configured CFS `Path` exists, and remove external consumers of that endpoint before deleting the last referencing tool.
-  - **Image**: requires a tag or digest (and `RoleArn` for non-`system` images); treat as read-only seed data—in-sandbox writes are never written back to the registry.
-- **Updating mounts**: `agr tool update` only updates `Reference`, `ImageRegistryType`, and `SubPath` on existing `Image` mounts and rejects changes to `MountPath`, `ReadOnly`, or COS/CFS mount definitions. Create a new tool to change default mounts.
+  - Tool-level `StorageMounts` declares the backend, `Name`, default `MountPath`, and default `ReadOnly` (at most 10 mounts per tool and 10 resolved mounts per instance).
+  - Instance-level `MountOptions` references an existing `StorageMount.Name` on the tool to override `MountPath`, append a relative `SubPath` for per-session isolation, or tighten `ReadOnly` from `false` to `true`. A tool-level `ReadOnly: true` mount stays read-only on all instances.
+  - When referencing the same `StorageMount.Name` multiple times in `MountOptions`, give each entry a unique `MountPath` and distinct relative `SubPath`.
+- **Path rules**. `MountPath` must be absolute without `//`, `.`, or `..`. Root `/`, system paths (`/bin`, `/etc`, `/tmp`, `/usr`, `/var`), and bare `/home`, `/data`, `/workspace`, `/mnt` are rejected. Mount subdirectories such as `/workspace/data` or `/mnt/assets`. `SubPath` must be relative (no leading `/`, `.`, `..`, or `//`).
+- **Backend rules**:
+  - **COS**. COS mounts require `RoleArn`. Writes persist directly to the bucket path.
+  - **CFS**. CFS mounts bind through a PrivateLink endpoint service created automatically on first attachment. Ensure the configured CFS `Path` exists and keep that endpoint service intact while tools use the filesystem. Remove any external consumers of that endpoint before deleting the last referencing tool.
+  - **Image**. Image mounts require a tag or digest, plus `RoleArn` for non-`system` images. In-sandbox writes stay local to the instance and do not write back to the registry.
+- **Mount updates**. `agr tool update` updates only `Reference`, `ImageRegistryType`, and `SubPath` on existing `Image` mounts, and rejects changes to `MountPath`, `ReadOnly`, or COS/CFS mount definitions. Create a new tool to change default mounts.
 
-## CLS Log Delivery
+## CLS log delivery
 
-- `LogConfiguration.CLSConfig` is supported only on `ToolType: custom` and is rejected when `NetworkMode` is `SANDBOX` (the log shipper requires `PUBLIC` or `VPC` egress).
-- Grant the tool's `RoleArn` CLS `pushLog` permissions on the `TopicId` in the same region. On `AuthFailure.CLSPushLog`, verify the role's CLS policy and topic region via `agr explain AuthFailure.CLSPushLog` instead of running `agr doctor`.
-- Main container stdout/stderr is collected automatically once CLS is enabled; `LogSources.Files` only accepts flat file paths directly under `/logs/` (no subdirectories, max 10 files).
+- `LogConfiguration.CLSConfig` applies only to `ToolType: custom` and requires `PUBLIC` or `VPC` `NetworkMode` (rejected in `SANDBOX` mode).
+- Grant the tool's `RoleArn` CLS `pushLog` permission on the `TopicId` in the same region. On `AuthFailure.CLSPushLog`, check `agr explain AuthFailure.CLSPushLog` and verify the role's CLS policy and topic region.
+- Main container stdout and stderr are collected automatically once CLS is enabled. `LogSources.Files` accepts only flat file paths directly under `/logs/` (no subdirectories, at most 10 files).
 
-## Deletion Boundaries
+## Deletion boundaries
 
-- `agr tool delete` fails with `ResourceInUse.SandboxTool` while active instances still reference the tool. List and remove them first (`agr instance list --tool-id <tool-id> -o json`, then `agr instance delete <instance-id> --wait`, then `agr tool delete <tool-id> --wait`).
-- Deleting an instance or a tool **never** deletes underlying COS objects, CFS filesystem data, CLS topics, or container registry images; clean up external cloud storage separately if data retention is no longer desired.
+- `agr tool delete` fails with `ResourceInUse.SandboxTool` while active instances reference the tool. List and remove dependent instances first with `agr instance list --tool-id <tool-id> -o json` and `agr instance delete <instance-id> --yes --wait`, then run `agr tool delete <tool-id> --yes --wait`.
+- Deleting an instance or tool preserves underlying COS objects, CFS filesystem data, CLS topics, and container registry images. Clean up external cloud storage separately if data is no longer needed.

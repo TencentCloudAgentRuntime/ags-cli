@@ -1,8 +1,28 @@
-# AGS Reference Index
+# AGS knowledge index
 
-Read the single file whose trigger matches the current task; fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full official guides or cross-cloud walkthroughs.
+## Mandatory retrieval
 
-- [custom-image.md](custom-image.md) — Custom container images, TCR/CCR registry auth, `envd`, `RoleArn`, `Probe.SuccessThreshold=1`, and `agr instance debug`. Use when building or debugging `ToolType: custom` images, startup exits, health-probe failures, or private registry pulls; exclude built-in tool types without custom containers.
-- [network-storage-iam.md](network-storage-iam.md) — VPC single-subnet networking, CAM `AGS_QCSLinkedRoleInSandboxTool`, COS/CFS/Image storage mounts, and CLS logging. Use when configuring `NetworkConfiguration`, `StorageMounts`, `MountOptions`, `LogConfiguration`, or tool-vs-data deletion boundaries; exclude custom image entrypoints or probes.
-- [triage.md](triage.md) — Failure triage for quotas, subnet IPs, tool states, `StatusReason`/`StopReason`, and debug cleanup. Use when commands fail with `LimitExceeded.*`, `ResourceInsufficient.SubnetIP`, `ResourceUnavailable.*`, `ResourceInUse.*`, `WAIT_FAILED`, or stale tool/instance state; exclude first-time SDK setup.
-- [e2b-sdk.md](e2b-sdk.md) — E2B Python/JS SDK and hosted Code MCP integration with `AGS API Key` and regional domains. Use when connecting application code, Cursor, or Claude Desktop via `E2B_DOMAIN`/`E2B_API_KEY` or `mcp.<region>.tencentags.com`; exclude CAM control-plane operations managed by `agr`.
+- **MUST fetch official docs first**. Run `curl -fsSL https://dl.tencentags.com/agr-docs/zh/llms.txt`, select the relevant `.md` pages, and read them as the authoritative source before answering or designing integrations. Use `https://dl.tencentags.com/agr-docs/zh/llms-full.txt` to search for specific fields. Skip only when offline.
+- **Runnable templates**. Browse `https://github.com/TencentCloudAgentRuntime/ags-cookbook` for complete sample projects.
+
+## Core invariants
+
+- **Access paths and credentials**. Choose the access method that fits the caller and keep the three credential layers separate:
+  - Direct HTTP/WSS port URLs use an instance-scoped Sandbox Token.
+  - E2B SDK (v2.0+) and hosted Code MCP use an account-level AGS API Key.
+  - `agr` CLI, local stdio MCP, and Tencent Cloud API/Console use Tencent Cloud CAM AK/SK (with optional STS token).
+- **CLI checks and live contracts**. When using `agr`, check `command -v agr`, `agr update -o json`, and `agr status -o json`. If an update is available, advise upgrading through `install.sh` or Homebrew. Inspect `agr schema <dotted-command> -o json` (for example `agr schema tool.create -o json`), `agr <command> --generate-skeleton`, and `agr explain <code>` for exact flags, request fields, and error semantics.
+- **Operational safety**. Apply these rules on every mutation:
+  - Pass `--wait` on asynchronous mutations and set an explicit `--timeout` on temporary instances.
+  - Delete temporary and debug resources when finished.
+  - Manage CLI configuration and state files under `~/.agr/` through `agr` commands. Do not edit them by hand.
+  - Keep credentials out of logs and commits, and ask the user before deleting persistent resources or changing production.
+
+## Local guardrails
+
+You **MUST** read every matching guardrail file below alongside official docs before answering or running commands. These files cover current CLI contracts, SDK overrides, and production constraints:
+
+- [access-and-sdk.md](access-and-sdk.md): Interactive shell (`agr instance login`, `agr instance exec`), port forwarding (`agr instance proxy`), direct HTTP/WSS port URLs and Sandbox Token, E2B SDK v2.0+, AGS API Key lifecycle, hosted Code MCP, and local stdio `agr mcp serve`.
+- [custom-image.md](custom-image.md): Custom container images (`linux/amd64`), TCR/CCR registry authentication, `envd`, `RoleArn`, `Probe.SuccessThreshold=1`, image preheating, and cloud debugging with `agr instance debug`.
+- [network-storage-iam.md](network-storage-iam.md): VPC single-subnet networking, CAM `AGS_QCSLinkedRoleInSandboxTool` and `RoleArn`, COS/CFS/Image storage mounts, CLS logging, and deletion boundaries.
+- [triage.md](triage.md): Failure layer classification, retry rules, quotas and subnet IP exhaustion, tool/instance states, image architecture and preheating failures, `StatusReason`/`StopReason`, and debug cleanup.
