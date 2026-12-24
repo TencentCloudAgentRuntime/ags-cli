@@ -3,6 +3,7 @@
 ## Mandatory retrieval
 
 - **MUST fetch official docs first**. Run `curl -fsSL https://dl.tencentags.com/agr-docs/zh/llms.txt`, select the relevant `.md` pages, and read them as the authoritative source before answering or designing integrations. Use `https://dl.tencentags.com/agr-docs/zh/llms-full.txt` to search for specific fields. Skip only when offline.
+- **Embedded document images**. When fetching `qcloudimg.tencent-cloud.cn` image links from official docs with `curl`, pass `-A "Mozilla/5.0"` because the image CDN rejects the default `curl` User-Agent with HTTP 403.
 - **Runnable templates**. Browse `https://github.com/TencentCloudAgentRuntime/ags-cookbook` for complete sample projects.
 
 ## Core invariants
