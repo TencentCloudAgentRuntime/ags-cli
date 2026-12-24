@@ -58,11 +58,19 @@ func TestFailureLiteralsRegistered(t *testing.T) {
 	}
 }
 
+func TestCloudCodesRequireSDKProvenance(t *testing.T) {
+	for _, code := range []string{"FailedOperation.ContainerStart", "LimitExceeded.CPU", "ResourceInsufficient.SubnetIP"} {
+		if err := checkFailureLiteral(code); err == nil {
+			t.Errorf("accepted %s as a CLI failure literal", code)
+		}
+	}
+}
+
 func checkFailureLiteral(code string) error {
 	if def, ok := errorDefinitions[code]; !ok || def.ExplainOnly {
 		return fmt.Errorf("unregistered CLI failure %q", code)
 	}
-	data, _ := explainCodeData(code)
+	data := explainCodeData(code)
 	if data.Kind == "" || data.ExitCode == 0 || data.Meaning == "" || len(data.Fix) == 0 || strings.Contains(data.Meaning, "not registered") {
 		return fmt.Errorf("incomplete explanation for %q", code)
 	}

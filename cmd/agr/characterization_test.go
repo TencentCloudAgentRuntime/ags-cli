@@ -1394,7 +1394,7 @@ func TestCharacterization_ExplainCoversCLIOwnedFailureCodes(t *testing.T) {
 		},
 		{
 			code:     "ResourceNotFound.SandboxTool",
-			contains: []string{"RESOURCENOTFOUND.SANDBOXTOOL (kind: not_found, exit: 1", "agr tool list", "tool.delete"},
+			contains: []string{"ResourceNotFound.SandboxTool (kind: not_found, exit: 1", "agr tool list", "tool.delete"},
 			excludes: []string{"agr instance list"},
 		},
 		{
@@ -1750,4 +1750,35 @@ func mustCommandDataJSON(t *testing.T, args ...string) string {
 		t.Fatalf("decode envelope for %v: %v\n%s", args, err, output)
 	}
 	return string(env.Data)
+}
+
+func TestCloudFailureTextAndJSON(t *testing.T) {
+	for _, code := range []string{"LimitExceeded.CPU", "ResourceInsufficient.SubnetIP", "AuthFailure.Registry", "InvalidParameterValue.Probe"} {
+		t.Run(code, func(t *testing.T) {
+			server, _ := cleanupPolicyServer(t, func(string, map[string]any) string {
+				return `{"Response":{"Error":{"Code":"` + code + `","Message":"service failure"},"RequestId":"req-test"}}`
+			})
+			fix := "agr explain " + code
+			for _, format := range []string{"json", "text"} {
+				stdout, stderr, err := runTokenCLI(t, server, t.TempDir(), nil, []string{"tool", "list", "-o", format})
+				if err == nil || strings.Contains(stdout+stderr, "agr doctor") || strings.Contains(strings.ToLower(stdout+stderr), "wait and retry") {
+					t.Fatalf("unexpected %s failure: %v %s %s", format, err, stdout, stderr)
+				}
+				if format == "json" {
+					var env struct {
+						Failure struct {
+							Code, Hint, Fix string
+							Retryable       bool
+						}
+					}
+					if json.Unmarshal([]byte(stdout), &env) != nil || stderr != "" || env.Failure.Code != code ||
+						env.Failure.Retryable || !strings.Contains(env.Failure.Hint, fix) || env.Failure.Fix != fix {
+						t.Fatalf("unexpected JSON diagnostics: %s %s", stdout, stderr)
+					}
+				} else if !strings.Contains(stderr, "Fix: "+fix) || !strings.Contains(stderr, "Hint: ") || strings.Count(stderr, fix) != 1 {
+					t.Fatalf("unexpected text diagnostics: %s", stderr)
+				}
+			}
+		})
+	}
 }

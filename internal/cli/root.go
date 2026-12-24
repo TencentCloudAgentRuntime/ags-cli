@@ -502,8 +502,13 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 			fmt.Fprintf(w, "%s: %v\n", field, value)
 		}
 	}
-	if failure.Hint != "" {
-		fmt.Fprintf(w, "Hint: %s\n", failure.Hint)
+	// JSON consumers can read Hint independently. Text shows the command on its own Fix line.
+	hint := failure.Hint
+	if failure.Fix != "" {
+		hint = strings.Replace(hint, " Run '"+failure.Fix+"'.", "", 1)
+	}
+	if hint != "" {
+		fmt.Fprintf(w, "Hint: %s\n", hint)
 	}
 	if hint, ok := failure.Details["FilterHint"].(string); ok && hint != "" && hint != failure.Hint {
 		fmt.Fprintf(w, "FilterHint: %s\n", hint)
@@ -515,7 +520,7 @@ func writeFailureText(w io.Writer, failure *output.Failure) {
 		fmt.Fprintln(w, "Retryable: yes")
 	}
 	// Auto-suggest "agr explain" for non-usage errors with a known code.
-	if failure.Code != "" && failure.Kind != output.KindUsage {
+	if failure.Code != "" && failure.Kind != output.KindUsage && failure.Fix != "agr explain "+failure.Code {
 		fmt.Fprintf(w, "\n  → Use \"agr explain %s\" for fix suggestions.\n", failure.Code)
 	}
 }
