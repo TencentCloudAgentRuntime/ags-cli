@@ -1,0 +1,920 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
+	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
+
+	js "github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/adapter"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/policy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+)
+
+func core(t *testing.T, o Options) []adapter.Plan {
+	t.Helper()
+	registry, err := commands.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := plans(registry, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
+}
+
+func TestToolSnapshots(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		tools := []*mcp.Tool{}
+		for _, p := range core(t, Options{}) {
+			tools = append(tools, p.Tool)
+		}
+		if len(tools) != 11 {
+			t.Fatal(len(tools))
+		}
+		b, err := json.MarshalIndent(tools, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join("testdata", "tools_"+string(apimeta.ActiveChannel())+".golden.json")
+		b = append(b, '\n')
+		if os.Getenv("UPDATE_GOLDEN") == "1" {
+			if err := os.WriteFile(file, b, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(want, b) {
+			t.Fatalf("review changed %s then regenerate with UPDATE_GOLDEN=1: %v", file, err)
+		}
+	})
+}
+
+func TestExposure(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		got := []string{}
+		for _, p := range core(t, Options{ReadOnly: true}) {
+			if !p.Tool.Annotations.ReadOnlyHint {
+				t.Fatal(p.Tool.Name)
+			}
+			got = append(got, p.Tool.Name)
+		}
+		if !slices.Equal(got, []string{"agr_instance_get", "agr_instance_list", "agr_tool_get", "agr_tool_list", "agr_search"}) {
+			t.Fatal(got)
+		}
+		reg, err := commands.Registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "apikey.create", "harness.endpoint", "instance.rm", "missing", "tool.fork", "instance.debug", "session.list", "agr_search", ""} {
+			if _, err := plans(reg, Options{Include: []string{id}}); err == nil {
+				t.Errorf("allowed %q", id)
+			}
+		}
+		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download"} {
+			if _, err := plans(reg, Options{ReadOnly: true, Include: []string{id}}); err == nil {
+				t.Errorf("read-only allowed %q", id)
+			}
+		}
+		if p := core(t, Options{Include: []string{"instance.exec", "instance.exec"}}); len(p) != 1 || p[0].Tool.Name != "agr_instance_exec" {
+			t.Fatal("not exact replacement")
+		}
+		for id, want := range map[string]policy.Tier{"tool.fork": policy.OptInOnly, "volume.create": policy.OptInOnly, "instance.debug": policy.OptInOnly, "credential.provider.create": policy.OptInOnly, "identity.token.create": policy.AlwaysDenied, "mystery": policy.AlwaysDenied, "credential.oauth2.acquire": policy.AlwaysDenied} {
+			if got := policy.Classify(command.Def{Spec: command.Spec{ID: id, SupportsJSON: true}}); got != want {
+				t.Errorf("%s tier %d", id, got)
+			}
+		}
+	})
+}
+
+func computerTimeout(n json.Number) map[string]any {
+	return map[string]any{"WAAConfiguration": map[string]any{"InitScript": map[string]any{"TimeoutSeconds": n}}}
+}
+
+func TestCoreInputs(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		sentinel := filepath.Join(t.TempDir(), "sentinel")
+		if err := os.WriteFile(sentinel, []byte(`[{"Name":"secret","Values":["sentinel"]}]`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var calls atomic.Int32
+		opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "id", SecretKey: "key"}}, Globals: command.Globals{NonInteractive: true, IsJSON: true}, WatchSignals: context.WithCancel,
+			Override: func(d *command.Deps) {
+				d.ControlPlane.(*controlplane.SDK).RawSender = func(context.Context, string, string, []byte) ([]byte, error) {
+					calls.Add(1)
+					return nil, errors.New("unexpected request")
+				}
+				d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
+					calls.Add(1)
+					return nil, errors.New("unexpected sandbox")
+				}
+			}}
+		run := func(p adapter.Plan, args map[string]any) string {
+			t.Helper()
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+			if err != nil {
+				return output.ClassifyError(err).Failure.Code
+			}
+			if env.Failure != nil {
+				return env.Failure.Code
+			}
+			return ""
+		}
+		for _, p := range core(t, Options{}) {
+			name := p.Def.Spec.ID
+			props := p.Tool.InputSchema.(*js.Schema).Properties
+			args := map[string]any{}
+			for _, key := range p.Tool.InputSchema.(*js.Schema).Required {
+				args[key] = "ins-1"
+			}
+			switch name {
+			case "instance.delete":
+				args["confirm"] = true
+				args["instance_id"] = []string{"ins-1"}
+			case "instance.exec":
+				args["command"] = []string{"true"}
+			case "instance.create":
+				args["tool_id"] = "sdt-1"
+			case "instance.file.upload":
+				args["content"] = ""
+			case "instance.file.download":
+				args["inline"] = true
+			}
+			// JSON inputs must arrive as structured values. TestInlineOnlyReaders
+			// separately exercises the underlying readers without schema validation.
+			for k, prop := range props {
+				if prop.Type != "array" && prop.Type != "object" {
+					continue
+				}
+				for _, probe := range []string{"@" + sentinel, "-"} {
+					bad := maps.Clone(args)
+					bad[k] = probe
+					if got := run(p, bad); got != "INVALID_USAGE" {
+						t.Errorf("%s.%s %s got %s", name, k, probe, got)
+					}
+				}
+			}
+			for _, key := range []string{"request", "stream", "generate_skeleton", "yes", "create_temp_instance", "cleanup", "file", "unknown", "instance-id", "s"} {
+				bad := maps.Clone(args)
+				bad[key] = "value"
+				if got := run(p, bad); got != "INVALID_USAGE" {
+					t.Errorf("%s.%s got %s", name, key, got)
+				}
+			}
+			switch name {
+			case "instance.delete":
+				delete(args, "confirm")
+				if got := run(p, args); got != "CONFIRMATION_REQUIRED" {
+					t.Error(got)
+				}
+				args["dry_run"] = true
+				if got := run(p, args); got != "" {
+					t.Error(got)
+				}
+			case "instance.create":
+				for _, n := range []json.Number{"1.00000000000000001", "1e-1000000"} {
+					args["computer_configuration"] = computerTimeout(n)
+					if got := run(p, args); got != "INVALID_REQUEST_JSON" {
+						t.Errorf("nested timeout %s: %s", n, got)
+					}
+				}
+			case "instance.code.run":
+				if run(p, map[string]any{"instance_id": "ins-abc", "code": 42}) != "INVALID_USAGE" {
+					t.Error("accepted numeric code")
+				}
+				args["code"] = "  "
+				if run(p, args) != "INVALID_USAGE" {
+					t.Error("blank code")
+				}
+			case "instance.exec":
+				if run(p, map[string]any{"instance_id": "ins-abc", "command": []any{"echo", 42}}) != "INVALID_USAGE" {
+					t.Error("accepted numeric command argument")
+				}
+				args["instance_id"] = "other.test/path"
+				if run(p, args) != "INVALID_USAGE" {
+					t.Error("unsafe instance ID")
+				}
+			case "instance.list":
+				for _, v := range []any{0.25, json.Number("9223372036854775808"), "1"} {
+					if run(p, map[string]any{"offset": v}) != "INVALID_USAGE" {
+						t.Error(v)
+					}
+				}
+			case "instance.file.download", "instance.file.upload":
+				if name == "instance.file.upload" && run(p, map[string]any{"instance_id": "ins-abc", "remote_path": "/remote", "content": 123}) != "INVALID_USAGE" {
+					t.Error("accepted numeric content")
+				}
+				args["local_path"] = filepath.Join(t.TempDir(), "dest")
+				if run(p, args) != "INVALID_USAGE" {
+					t.Error("two file modes")
+				}
+				delete(args, "content")
+				delete(args, "inline")
+				if got := run(p, args); got != "LOCAL_FILE_ACCESS_DISABLED" {
+					t.Error(got)
+				}
+				args["encoding"] = "base64"
+				if run(p, args) != "INVALID_USAGE" {
+					t.Error("encoding for local path")
+				}
+				delete(args, "local_path")
+				if run(p, args) != "INVALID_USAGE" {
+					t.Error("no file mode")
+				}
+				if name == "instance.file.download" {
+					args["inline"] = true
+					args["overwrite"] = false
+					if run(p, args) != "INVALID_USAGE" {
+						t.Error("overwrite inline")
+					}
+				}
+			}
+		}
+		if calls.Load() != 0 {
+			t.Errorf("preflight reached cloud %d times", calls.Load())
+		}
+	})
+}
+
+func TestDescriptorRoundTrip(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		p := core(t, Options{Include: []string{"instance.create"}})[0]
+		var seen string
+		opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "id", SecretKey: "key"}}, WatchSignals: context.WithCancel, Override: func(d *command.Deps) {
+			d.ControlPlane.(*controlplane.SDK).RawSender = func(_ context.Context, action, endpoint string, raw []byte) ([]byte, error) {
+				seen = string(raw)
+				return []byte(`{"Response":{"Instance":{"InstanceId":"ins-a","AuthMode":"NONE"}}}`), nil
+			}
+		}}
+		raw := json.RawMessage(`{"tool_id":"sdt-x","metadata":[{"Name":"k","Value":"v"}]}`)
+		preview := apimeta.ActiveChannel() == apimeta.Preview
+		if preview {
+			raw = json.RawMessage(`{"tool_id":"sdt-x","metadata":[{"Name":"k","Value":"v"}],"auto_pause":false}`)
+		}
+		env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+		if err != nil || env.Failure != nil || !strings.Contains(seen, `"Metadata":[{`) || preview != strings.Contains(seen, `"AutoPause":false`) {
+			t.Fatalf("request=%s, err=%v, env=%+v", seen, err, env)
+		}
+		seen = ""
+		opts.WatchSignals = nil
+		env, err = p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+		if err == nil || env != nil || seen != "" {
+			t.Fatalf("missing deps: %v %+v", err, env)
+		}
+	})
+}
+
+func TestOversizedResponsePreservesCompletedEffects(t *testing.T) {
+	p := core(t, Options{Include: []string{"instance.delete"}})[0]
+	const (
+		cfgSecret   = "cfg-secret-oversized-meta"
+		scopeSecret = "scope-secret-oversized-meta"
+	)
+	scope := &redact.SecretScope{}
+	defer scope.Close()
+	redact.Register(redact.WithScope(t.Context(), scope), scopeSecret)
+	deps := command.Deps{
+		Config:      &config.Config{Auth: config.AuthConfig{SecretKey: cfgSecret}},
+		RedactScope: scope,
+	}
+
+	env := output.NewSuccessEnvelope("instance.delete", nil, config.GetBackend(), 0)
+	env.Meta.Effects = []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-" + cfgSecret}}
+	env.Failure = &output.Failure{Code: "ERR_" + scopeSecret}
+	failure := deps.Classify(fsguard.TooLarge()).Failure
+	summary := oversizedResponse(p, env, failure, deps.Redactor())
+
+	wantEffects := []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-[REDACTED]"}}
+	if !slices.Equal(summary.Meta.Effects, wantEffects) || summary.Failure.Retryable {
+		t.Fatalf("unexpected fallback effects: %+v", summary.Meta)
+	}
+	if got := summary.Meta.Extra["OriginalFailureCode"]; got != "ERR_[REDACTED]" {
+		t.Fatalf("OriginalFailureCode = %v, want ERR_[REDACTED]", got)
+	}
+	if env.Meta.Effects[0].Id != "ins-"+cfgSecret {
+		t.Fatalf("oversizedResponse mutated input effects: %+v", env.Meta.Effects)
+	}
+	summary.Meta.Effects[0].Id = "mutated"
+	if env.Meta.Effects[0].Id != "ins-"+cfgSecret {
+		t.Fatalf("oversizedResponse aliased input effects slice")
+	}
+
+	// End-to-end toolHandler check: oversized response redacts both static and scoped secrets in metadata.
+	p.Def.Build = func(d command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			redact.Register(ctx, scopeSecret)
+			f := &output.Failure{Code: "ERR_" + cfgSecret, Kind: output.KindGenericError, Message: "failed"}
+			f.RecordSDKCode(f.Code)
+			return &command.Result{
+				Data:    map[string]any{"Text": strings.Repeat("<", 2<<20)},
+				Effects: []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-" + cfgSecret + "-" + scopeSecret}},
+				Failure: f,
+			}, nil
+		})}, nil
+	}
+	opts := invocation.Options{
+		Config:       &config.Config{Auth: config.AuthConfig{SecretKey: cfgSecret}},
+		WatchSignals: context.WithCancel,
+	}
+	handler := toolHandler(t.Context(), &mcp.Implementation{Name: "agr", Version: "test"}, p, opts, &fsguard.Guard{})
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"instance_id":["ins-done"],"confirm":true}`)}}
+	res, err := handler(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(res.StructuredContent.(json.RawMessage))
+	if strings.Contains(raw, cfgSecret) || strings.Contains(raw, scopeSecret) {
+		t.Fatalf("oversized fallback leaked secret: %s", raw)
+	}
+	var got output.Envelope
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Failure == nil || got.Failure.Code != "OUTPUT_TOO_LARGE" || got.Failure.Retryable {
+		t.Fatalf("unexpected failure: %+v", got.Failure)
+	}
+	if got.Meta == nil || len(got.Meta.Effects) != 1 || got.Meta.Effects[0].Id != "ins-[REDACTED]-[REDACTED]" {
+		t.Fatalf("unexpected redacted effects: %+v", got.Meta)
+	}
+	if got.Meta.Extra["OriginalFailureCode"] != "ERR_[REDACTED]" {
+		t.Fatalf("unexpected OriginalFailureCode: %+v", got.Meta.Extra)
+	}
+}
+
+func TestDeadlinePreservesCompletedEffects(t *testing.T) {
+	p := core(t, Options{Include: []string{"instance.delete"}})[0]
+	effect := output.Effect{Kind: "delete", Resource: "instance", Id: "ins-done"}
+	p.Def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("expected expired deadline, got %v", ctx.Err())
+			}
+			return &command.Result{Effects: []output.Effect{effect}, Warnings: []string{"already deleted"}}, nil
+		})}, nil
+	}
+	opts := invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}
+	handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"instance_id":["ins-done"],"confirm":true}`)}}
+	res, err := handler(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || env.Meta == nil || !slices.Contains(env.Meta.Effects, effect) || !slices.Contains(env.Warnings, "already deleted") {
+		t.Fatalf("deadline lost completed effect: %+v", env)
+	}
+}
+
+func TestPlanRestrictsInputAtReader(t *testing.T) {
+	// Exercise the adapter with a string flag whose handler really does
+	// dereference local sources. A pre-validation string scan must not pass.
+	var seen string
+	p, err := adapter.Project(command.Def{
+		Spec: command.Spec{ID: "test.read", Flags: []command.FlagSpec{{Name: "payload", Type: command.FlagString}}},
+		Build: func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{Handler: command.HandlerFunc(func(_ context.Context, req command.Request) (*command.Result, error) {
+				seen = req.Flags["payload"].String
+				_, err := req.InputSource.ReadFlagFrom(seen, req.Stdin)
+				return &command.Result{}, err
+			})}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"@" + path, "-"} {
+		raw, err := json.Marshal(map[string]string{"payload": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}
+		_, err = p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+		if seen != value || err == nil || output.ClassifyError(err).Failure.Code != "INVALID_REQUEST_INPUT" {
+			t.Fatalf("input %q reached reader as %q, err=%v", value, seen, err)
+		}
+	}
+}
+
+type submittedExecution struct {
+	sandbox.Commands
+	sandbox.Files
+	submitted bool
+	cancel    context.CancelFunc
+}
+
+func (s *submittedExecution) wait(ctx context.Context) error {
+	s.submitted = ctx.Err() == nil
+	if s.cancel != nil {
+		s.cancel()
+		return errors.New("transport closed")
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (s *submittedExecution) Run(ctx context.Context, _ string, _ *sdkcommand.ProcessConfig, _ *sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	return nil, s.wait(ctx)
+}
+func (s *submittedExecution) RunCode(ctx context.Context, _ string, _ *code.RunCodeConfig, _ *code.OnOutputConfig) (*code.Execution, error) {
+	return nil, s.wait(ctx)
+}
+
+func (s *submittedExecution) Write(ctx context.Context, _ string, _ io.Reader, _ *filesystem.WriteConfig) (*filesystem.WriteInfo, error) {
+	return nil, s.wait(ctx)
+}
+
+var executionCases = []struct{ op, args string }{
+	{"file.upload", `{"instance_id":"ins-1","remote_path":"/test","content":"hello"}`},
+	{"exec", `{"instance_id":"ins-1","command":["touch","marker"]}`},
+	{"code.run", `{"instance_id":"ins-1","code":"write()"}`},
+}
+
+func TestExecutionTimeoutBeforeSubmission(t *testing.T) {
+	for _, tc := range executionCases {
+		for _, stage := range []string{"http_request", "remote_connect"} {
+			t.Run(tc.op+"/"+stage, func(t *testing.T) {
+				p := core(t, Options{Include: []string{"instance." + tc.op}})[0]
+				synctest.Test(t, func(t *testing.T) {
+					opts := invocation.Options{
+						Config:       &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}},
+						WatchSignals: context.WithCancel, TokenSource: sandbox.NewMemoryTokens(t.Context()),
+						Override: func(d *command.Deps) {
+							if stage == "remote_connect" {
+								d.Sandbox = func(ctx context.Context, id string) (*sandbox.Clients, error) {
+									<-ctx.Done()
+									return nil, output.WithContext(ctx.Err(), map[string]any{"Stage": "remote_connect", "InstanceId": id})
+								}
+								return
+							}
+							d.ControlPlane.(*controlplane.SDK).RawSender = func(ctx context.Context, action, endpoint string, payload []byte) ([]byte, error) {
+								<-ctx.Done()
+								return nil, ctx.Err()
+							}
+						},
+					}
+					handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+					res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(tc.args)}})
+					if err != nil || !res.IsError {
+						t.Fatalf("result=%+v err=%v", res, err)
+					}
+					var env output.Envelope
+					if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+						t.Fatal(err)
+					}
+					f := env.Failure
+					if tc.op == "file.upload" && (f == nil || f.Hint != "Operation was not submitted. Check the connection before retrying.") {
+						t.Fatalf("upload hint: %+v", f)
+					}
+					if f == nil || f.Code != "TIMEOUT" || !f.Retryable || f.Details["Stage"] != stage || f.Details["InstanceId"] != "ins-1" ||
+						stage == "http_request" && f.Details["Operation"] != "AcquireSandboxInstanceToken" ||
+						!strings.Contains(f.Hint, "retry") || strings.Contains(f.Hint+f.Fix, "--timeout") || strings.Contains(f.Hint+f.Fix, "Execution may still be running") {
+						t.Fatalf("pre-submission failure: %+v", f)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestExecutionInterruptedAfterSubmission(t *testing.T) {
+	for _, tc := range executionCases {
+		for _, want := range []string{"TIMEOUT", "CANCELED"} {
+			t.Run(tc.op+"/"+want, func(t *testing.T) {
+				p := core(t, Options{Include: []string{"instance." + tc.op}})[0]
+				synctest.Test(t, func(t *testing.T) {
+					remote := &submittedExecution{}
+					parent, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if want == "CANCELED" {
+						remote.cancel = cancel
+					}
+					opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}}, WatchSignals: context.WithCancel, Override: func(d *command.Deps) {
+						d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
+							return &sandbox.Clients{Commands: remote, Code: remote, Files: remote}, nil
+						}
+					}}
+					handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+					res, err := handler(parent, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(tc.args)}})
+					if err != nil || !remote.submitted || !res.IsError {
+						t.Fatalf("submitted=%t result=%+v err=%v", remote.submitted, res, err)
+					}
+					var env output.Envelope
+					if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+						t.Fatal(err)
+					}
+					f := env.Failure
+					subject := "Execution"
+					if tc.op == "file.upload" {
+						subject = "Operation"
+					}
+					if f == nil || f.Code != want || f.Retryable ||
+						f.Details["Stage"] != "remote_execute" || f.Details["Operation"] != tc.op || f.Details["InstanceId"] != "ins-1" ||
+						f.Hint != subject+" may still be running. Inspect the remote state on the instance before retrying." || strings.Contains(f.Hint+f.Fix, "Safe to retry") || strings.Contains(f.Hint+f.Fix, "--timeout") {
+						t.Fatalf("unsafe retry: %+v", f)
+					}
+				})
+			})
+		}
+	}
+}
+
+func withCreatePlan(t *testing.T, check func(*testing.T, adapter.Plan, string, string)) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, listHint, getHint string
+		include                 []string
+	}{
+		{"default", "agr_instance_list", "agr_instance_get", nil},
+		{"create-only", "CLI or console", "CLI or console", []string{"instance.create"}},
+		{"with-list", "agr_instance_list", "CLI or console", []string{"instance.create", "instance.list"}},
+		{"with-get", "CLI or console", "agr_instance_get", []string{"instance.create", "instance.get"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, p := range core(t, Options{Include: tc.include}) {
+				if p.Def.Spec.ID == "instance.create" {
+					check(t, p, tc.listHint, tc.getHint)
+					return
+				}
+			}
+			t.Fatal("missing instance.create")
+		})
+	}
+}
+
+func TestCreateWaitTimeoutKeepsInstance(t *testing.T) {
+	withCreatePlan(t, func(t *testing.T, p adapter.Plan, _, getHint string) {
+		synctest.Test(t, func(t *testing.T) {
+			var creates, polls int
+			opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}}, WatchSignals: context.WithCancel, Override: func(d *command.Deps) {
+				d.ControlPlane.(*controlplane.SDK).RawSender = func(ctx context.Context, action, endpoint string, payload []byte) ([]byte, error) {
+					switch action {
+					case "StartSandboxInstance":
+						creates++
+						return []byte(`{"Response":{"Instance":{"InstanceId":"ins-1","Status":"STARTING"}}}`), nil
+					case "DescribeSandboxInstanceList":
+						polls++
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return nil, errors.New("unexpected action")
+				}
+			}}
+			env, err := p.Run(t.Context(), json.RawMessage(`{"tool_id":"sdt-1","wait":true}`), opts, &fsguard.Guard{})
+			effect := output.Effect{Kind: "create", Resource: "instance", Id: "ins-1"}
+			if err != nil || creates != 1 || polls != 1 || env.Status != "failed" ||
+				env.Failure.Code != "WAIT_TIMEOUT" || env.Failure.Retryable || !strings.Contains(env.Failure.Hint, getHint) || !strings.Contains(env.Failure.Hint, "InstanceId") ||
+				getHint == "CLI or console" && strings.Contains(env.Failure.Hint, "agr_instance_get") ||
+				!slices.Contains(env.Meta.Effects, effect) || env.Data.(map[string]any)["InstanceId"] != "ins-1" {
+				t.Fatalf("created %d, polls %d: %+v %v", creates, polls, env, err)
+			}
+		})
+	})
+}
+
+func TestSearchDescriptionAndDataKeys(t *testing.T) {
+	ps := core(t, Options{})
+	p := ps[len(ps)-1]
+	opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "ID", SecretKey: "InstanceId"}}, WatchSignals: context.WithCancel}
+	handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+	for _, q := range []string{"temporary", "existing instance"} {
+		res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"query":"` + q + `"}`)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env struct{ Data []map[string]any }
+		if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, match := range env.Data {
+			if match["ID"] == nil {
+				t.Fatalf("missing ID: %v", match)
+			}
+			if match["ID"] == "instance.exec" || match["ID"] == "instance.code.run" {
+				found++
+				if !strings.Contains(match["Summary"].(string), "Requires an existing instance") {
+					t.Fatal(match)
+				}
+			}
+		}
+		if q == "temporary" && found != 0 || q != "temporary" && found != 2 {
+			t.Fatalf("%q: %v", q, env.Data)
+		}
+	}
+	for _, bad := range []bool{false, true} {
+		p.Def.Build = func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				if bad {
+					return &command.Result{Data: make(chan int)}, nil
+				}
+				return &command.Result{Data: map[string]any{"InstanceId": "ID", "ID": "InstanceId"}}, nil
+			})}, nil
+		}
+		res, err := toolHandler(t.Context(), nil, p, opts, nil)(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+		if bad {
+			if err == nil || res != nil {
+				t.Fatal("unencodable data reported success")
+			}
+		} else if err != nil || !bytes.Contains(res.StructuredContent.(json.RawMessage), []byte(`"ID":"[REDACTED]","InstanceId":"[REDACTED]"`)) {
+			t.Fatalf("%+v %v", res, err)
+		}
+	}
+}
+
+func TestInstallDataTransportOnce(t *testing.T) {
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	installDataTransport()
+	first := http.DefaultTransport
+	installDataTransport()
+	if first != http.DefaultTransport || first.(*dataTransport).base != original {
+		t.Fatal("nested data transport")
+	}
+}
+
+type compressedResponse struct {
+	closed bool
+}
+
+func (b *compressedResponse) Read([]byte) (int, error) { return 0, errors.New("unexpected read") }
+func (b *compressedResponse) Close() error             { b.closed = true; return errors.New("close failed") }
+func (b *compressedResponse) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Header: http.Header{"Connect-Content-Encoding": {"gzip"}}, Body: b}, nil
+}
+
+func TestCompressedResponseCloseError(t *testing.T) {
+	body := &compressedResponse{}
+	transport := dataTransport{base: body}
+	req, err := http.NewRequestWithContext(context.WithValue(t.Context(), callKey{}, transfer{}), http.MethodGet, "https://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Access-Token", "test")
+	if _, err := transport.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "compressed") || !body.closed {
+		t.Fatalf("closed=%v error=%v", body.closed, err)
+	}
+}
+
+func TestCreateLostResponse(t *testing.T) {
+	withCreatePlan(t, func(t *testing.T, p adapter.Plan, listHint, _ string) {
+		for _, token := range []string{"", "stable-token"} {
+			for _, code := range []string{"CANCELED", "TIMEOUT", "NETWORK_ERROR"} {
+				t.Run(code+"/"+token, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						calls := 0
+						opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}}, WatchSignals: context.WithCancel, Override: func(d *command.Deps) {
+							d.ControlPlane.(*controlplane.SDK).RawSender = func(ctx context.Context, action, _ string, payload []byte) ([]byte, error) {
+								calls++
+								var req struct{ ClientToken string }
+								if action != "StartSandboxInstance" || json.Unmarshal(payload, &req) != nil || req.ClientToken != token {
+									t.Fatalf("unexpected %s: %s", action, payload)
+								}
+								switch code {
+								case "CANCELED":
+									cancel()
+								case "TIMEOUT":
+									<-ctx.Done()
+								}
+								return nil, &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}
+							}
+						}}
+						args := map[string]string{"tool_id": "sdt-1"}
+						if token != "" {
+							args["client_token"] = token
+						}
+						raw, _ := json.Marshal(args)
+						handler := toolHandler(ctx, nil, p, opts, nil)
+						res, err := handler(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+						if err != nil || !res.IsError || calls != 1 {
+							t.Fatalf("calls=%d result=%v err=%v", calls, res, err)
+						}
+						var env output.Envelope
+						if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+							t.Fatal(err)
+						}
+						want := listHint
+						if token != "" {
+							want = "same client_token"
+						}
+						f := env.Failure
+						if f.Code != code || f.Retryable != (token != "") || f.Fix != "" || !strings.Contains(f.Hint, want) || strings.Contains(f.Hint, "--client-token") ||
+							listHint == "CLI or console" && strings.Contains(f.Hint, "agr_instance_list") {
+							t.Fatalf("unsafe retry: %+v", f)
+						}
+					})
+				})
+			}
+		}
+	})
+}
+
+func TestCreateWaitCanceledTransport(t *testing.T) {
+	p := core(t, Options{Include: []string{"instance.create"}})[0]
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}}, WatchSignals: context.WithCancel, Override: func(d *command.Deps) {
+		d.ControlPlane.(*controlplane.SDK).RawSender = func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			if action == "StartSandboxInstance" {
+				return []byte(`{"Response":{"Instance":{"InstanceId":"ins-1","Status":"STARTING"}}}`), nil
+			}
+			if action != "DescribeSandboxInstanceList" {
+				t.Fatalf("unexpected %s", action)
+			}
+			return nil, &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}
+		}
+	}}
+	// Cancel after the waiter has returned a wrapped transport error, before
+	// the adapter classifies the outcome.
+	opts.Observer = func(e observe.Event) {
+		if e.Phase == observe.Completed {
+			cancel()
+		}
+	}
+	env, err := p.Run(ctx, json.RawMessage(`{"tool_id":"sdt-1","wait":true}`), opts, nil)
+	if err != nil || env.Failure.Code != "CANCELED" || env.Failure.Details["Operation"] != "DescribeSandboxInstanceList" || env.Data.(map[string]any)["InstanceId"] != "ins-1" || len(env.Meta.Effects) != 1 {
+		t.Fatalf("lost canceled creation: %+v err=%v", env.Failure, err)
+	}
+}
+
+func TestFrameSizePerRequest(t *testing.T) {
+	info := &mcp.Implementation{Name: "agr", Version: "test"}
+	id, err := jsonrpc.MakeID("probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &mcp.CallToolRequest{ID: id, Params: &mcp.CallToolParamsRaw{Meta: mcp.Meta{mcp.MetaKeyProtocolVersion: perRequestVersion}}}
+	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}
+	size, err := frameSize(info, req, result)
+	if err != nil || result.GetMeta() != nil {
+		t.Fatalf("modified result: %+v err=%v", result, err)
+	}
+	want := `{"jsonrpc":"2.0","id":"probe","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"agr","version":"test"}},"content":[{"type":"text","text":"ok"}],"resultType":"complete"}}` + "\n"
+	if size != len(want) {
+		t.Fatalf("size=%d want=%d", size, len(want))
+	}
+}
+
+func TestToolFailureAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		id, code     string
+		cause        error
+		capacityHint string
+	}{
+		{"instance.create", "RequestLimitExceeded", sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "rate limited", "request"), ""},
+		{"instance.create", "ResourceInsufficient", sdkerrors.NewTencentCloudSDKError("ResourceInsufficient", "busy", "request"), "capacity"},
+		{"instance.create", "ResourceInsufficient.SubnetIP", sdkerrors.NewTencentCloudSDKError("ResourceInsufficient.SubnetIP", "busy", "request"), "subnet"},
+		{"instance.create", "LimitExceeded.Instance", sdkerrors.NewTencentCloudSDKError("LimitExceeded.Instance", "busy", "request"), "quota"},
+		{"instance.create", "DNS_ERROR", &net.DNSError{Err: "unavailable"}, ""},
+		{"instance.list", "TIMEOUT", context.DeadlineExceeded, ""},
+		{"instance.list", "INTERNAL_ERROR", errors.New("unexpected"), ""},
+	} {
+		p := core(t, Options{Include: []string{tc.id}})[0]
+		for _, asResult := range []bool{false, true} {
+			p.Def.Build = func(d command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+					if asResult {
+						return &command.Result{Failure: d.Classify(tc.cause).Failure}, nil
+					}
+					return nil, tc.cause
+				})}, nil
+			}
+			opts := invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}
+			handler := toolHandler(t.Context(), nil, p, opts, nil)
+			inputs := []string{`{}`}
+			if tc.id == "instance.create" {
+				inputs = []string{`{"tool_id":"sdt-1"}`, `{"tool_id":"sdt-1","client_token":"stable"}`}
+			}
+			for _, input := range inputs {
+				res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(input)}})
+				if err != nil || !res.IsError {
+					t.Fatalf("%s: %v %v", tc.code, res, err)
+				}
+				var env output.Envelope
+				if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+					t.Fatal(err)
+				}
+				f := env.Failure
+				if f == nil || f.Code != tc.code || strings.Contains(f.Hint+f.Fix, "--") || strings.Contains(f.Hint+f.Fix, "agr ") || strings.Contains(f.Hint+f.Fix, "-o ") {
+					t.Fatalf("%s result=%t: %+v", tc.code, asResult, f)
+				}
+				if tc.capacityHint != "" {
+					if f.Retryable || f.Kind != output.KindConflict || strings.Contains(f.Hint, "client_token") || !strings.Contains(f.Hint, tc.capacityHint) {
+						t.Errorf("%s result=%t: %+v", input, asResult, f)
+					}
+				} else if tc.id == "instance.create" && (!f.Retryable || !strings.Contains(f.Hint, "client_token") || strings.Contains(f.Hint, "same client_token") != strings.Contains(input, "client_token")) {
+					t.Errorf("%s result=%t: %+v", input, asResult, f)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		id, input, wantHint string
+		failure             *output.Failure
+	}{
+		{"instance.code.run", `{"instance_id":"ins-1","code":"x"}`, "Inspect Data.Error in the tool result.", output.RemoteCodeFailure()},
+		{"instance.exec", `{"instance_id":"ins-1","command":["sh"]}`, "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result.", output.RemoteCommandFailure()},
+	} {
+		p := core(t, Options{Include: []string{tc.id}})[0]
+		p.Def.Build = func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				return &command.Result{Failure: tc.failure}, nil
+			})}, nil
+		}
+		handler := toolHandler(t.Context(), nil, p, invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}, nil)
+		res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(tc.input)}})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s: %v %v", tc.id, res, err)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Failure == nil || env.Failure.Hint != tc.wantHint || strings.Contains(env.Failure.Hint+env.Failure.Fix, "-o ") {
+			t.Fatalf("%s: got %+v, want hint %q", tc.id, env.Failure, tc.wantHint)
+		}
+	}
+}
+
+func TestDataTransportRedirectAndUnauthorized(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/other", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: &dataTransport{base: server.Client().Transport}}
+	get := func(path string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), callKey{}, transfer{}), http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Access-Token", "test")
+		return client.Do(req)
+	}
+	if resp, err := get("/redirect"); err == nil || !strings.Contains(err.Error(), "sandbox redirects are disabled") || calls.Load() != 1 {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		t.Fatalf("redirect calls=%d err=%v", calls.Load(), err)
+	}
+	resp, err := get("/unauthorized")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal(resp.Status)
+	}
+}

@@ -46,7 +46,7 @@ func (JSONRequestSource) Read(req command.Request) (map[string]any, bool, error)
 	if !ok || !flag.Changed || strings.TrimSpace(flag.String) == "" {
 		return nil, false, nil
 	}
-	raw, err := requestio.ReadFlagFrom(flag.String, req.Stdin)
+	raw, err := req.InputSource.ReadFlagFrom(flag.String, req.Stdin)
 	if err != nil {
 		return nil, false, err
 	}
@@ -138,10 +138,10 @@ func (b *RequestBuilder) Build(req command.Request) (map[string]any, error) {
 			parserID = defaultParser(field)
 		}
 		value, ok, err := b.parsers.Parse(parserID, parsers.FieldContext{
-			Command: b.desc.Spec.ID,
-			Action:  b.desc.Action,
-			Field:   field.Name,
-			Stdin:   req.Stdin,
+			Command:     b.desc.Spec.ID,
+			Action:      b.desc.Action,
+			Field:       field.Name,
+			InputSource: req.InputSource, Stdin: req.Stdin,
 		}, inputs)
 		if err != nil {
 			return nil, err

@@ -70,6 +70,12 @@ func TestInvalidPreviewConfigScope(t *testing.T) {
 				os.Args = append(os.Args, "INVALID_CONFIG")
 			}
 			exit := execute()
+			if id == "mcp.serve" {
+				if stdout.Len() != 0 || !strings.Contains(stderr.String(), "Code: INVALID_CONFIG") || exit != 2 || !slices.Contains(data.AffectedCommands, id) {
+					t.Fatalf("stdio preflight: exit=%d stdout=%q stderr=%q", exit, stdout.String(), stderr.String())
+				}
+				continue
+			}
 			var env output.Envelope
 			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
 				t.Fatalf("%s: %v, stderr %s", id, err, &stderr)

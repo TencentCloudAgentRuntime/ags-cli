@@ -65,7 +65,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			params["CustomState"] = state.String
 		}
 		if custom := req.Flags["custom-parameters"]; custom.Changed {
-			parameters, err := parseObjectArrayFlag("custom-parameters", custom.String, "Key", req.Stdin)
+			parameters, err := parseObjectArrayFlag("custom-parameters", custom.String, "Key", req.Stdin, req.InputSource)
 			if err != nil {
 				return nil, err
 			}

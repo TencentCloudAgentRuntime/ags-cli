@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
@@ -20,8 +23,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 var (
@@ -107,8 +108,20 @@ func init() {
 			exitWithDebugLog(output.ExitUsage)
 		}
 
+		directMCP := false
+		if cmd == mcpGroup || cmd == serveCmd {
+			target, _, _ := findTarget(os.Args[1:])
+			directMCP = mcpIntent(os.Args[1:], target)
+		}
+		if directMCP && !flags.Changed("output") {
+			defaultHelp(cmd, args)
+			return
+		}
 		if effectiveOutput() == "json" {
 			if err := renderJSONHelp(cmd); err != nil {
+				if directMCP {
+					exitWithDebugLog(writeMCPFailure("help", err))
+				}
 				exitWithDebugLog(renderCommandError(cmd, "help", err, nil))
 			}
 			return
@@ -256,6 +269,10 @@ func resetInvocation(cmd *cobra.Command) error {
 		rootCmd.RemoveCommand(cmd)
 		return nil
 	}
+	if canonicalCommandID(cmd) == "mcp.serve" {
+		cmd.ResetFlags()
+		return cmdtree.RegisterLeafFlags(cmd, serveSpec)
+	}
 	if def, ok := commandRegistry.Lookup(canonicalCommandID(cmd)); ok {
 		// Array flags also have private append state. Recreate just the local
 		// flag set, keeping the already installed Args and RunE wrappers.
@@ -304,6 +321,13 @@ func execute() int {
 	}()
 
 	initConfig()
+	// Cobra only propagates the root context on the first execution.
+	if raw.target != rootCmd && rootCmd.Context() != nil {
+		raw.target.SetContext(rootCmd.Context())
+	}
+	if mcpIntent(args, raw.target) {
+		return executeMCP(raw)
+	}
 	preview := apimeta.ActiveChannel() == apimeta.Preview
 	startDebugLog()
 	defer closeDebugLog()
@@ -324,9 +348,6 @@ func execute() int {
 		updateCh = updatecheck.Start(Version)
 	}
 
-	if raw.target != rootCmd && rootCmd.Context() != nil {
-		raw.target.SetContext(rootCmd.Context())
-	}
 	cmd, err := rootCmd.ExecuteC()
 	previousCommand = cmd
 	if err != nil {
@@ -620,7 +641,11 @@ func (raw rawArgs) inferRequestedCommandID() string {
 	case "help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return commands[0]
 	}
-	return strings.Join(commands, ".")
+	id := strings.Join(commands, ".")
+	if id == serveSpec.ID {
+		return "agr"
+	}
+	return id
 }
 
 func suppressPreviewWatermark(raw rawArgs) bool {
@@ -737,8 +762,9 @@ func parseRawArgs(args []string, allowUnknown bool) rawArgs {
 }
 
 // recoverFlagArgs salvages flags for error rendering. Treat each token as a
-// unit so an unknown shorthand invalidates the entire cluster.
-func (raw *rawArgs) recoverFlagArgs(flags *pflag.FlagSet, args []string) {
+// unit so an unknown shorthand invalidates the entire cluster. Report when
+// the first positional could instead be an unknown flag's value.
+func (raw *rawArgs) recoverFlagArgs(flags *pflag.FlagSet, args []string) (ambiguous bool) {
 	raw.flags = nil
 	for len(args) > 0 {
 		arg := args[0]
@@ -764,8 +790,12 @@ func (raw *rawArgs) recoverFlagArgs(flags *pflag.FlagSet, args []string) {
 		if err != nil {
 			raw.flags = raw.flags[:before]
 		}
+		if len(raw.positionals) == 0 {
+			ambiguous = err != nil && !strings.Contains(arg, "=")
+		}
 		args = args[width:]
 	}
+	return ambiguous
 }
 
 type rawFlagValue struct {
@@ -796,6 +826,10 @@ func (raw rawArgs) hasEnabledHelpFlag() bool {
 		}
 	}
 	return enabled
+}
+
+func (raw rawArgs) hasFlag(name string) bool {
+	return slices.ContainsFunc(raw.flags, func(f rawFlag) bool { return f.name == name })
 }
 
 func (raw rawArgs) flagValue(name string) string {

@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
@@ -369,6 +370,7 @@ func waitFor[T any](
 			// within the existing wait deadline rather than abandoning an
 			// in-flight server mutation.
 			if client.IsRequestLimitExceeded(err) {
+				observe.Emit(ctx, observe.WaitThrottled, int64(attempts))
 				delay := jitteredInterval(interval, options.Interval, options.JitterFraction)
 				setWaitProgress(lastStatus)
 				if waitErr := waitForNextPoll(waitCtx, delay); waitErr != nil {
@@ -383,6 +385,7 @@ func waitFor[T any](
 		value, _ := apivalue.Decode(resource)
 		lastStatus = strings.TrimSpace(value.String("Status"))
 		reason := strings.TrimSpace(value.String(reasonField))
+		observe.Emit(ctx, observe.WaitPoll, int64(attempts))
 		if policy.IsInProgress != nil && policy.IsInProgress(lastStatus) {
 			inProgressObserved = true
 		}

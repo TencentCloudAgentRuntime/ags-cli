@@ -16,6 +16,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -82,6 +83,9 @@ func promptText(req command.Request) (string, error) {
 	if text != "-" {
 		return text, nil
 	}
+	if err := req.InputSource.RequireLocal(); err != nil {
+		return "", err
+	}
 	if req.Stdin == nil {
 		return "", output.NewUsageError("INVALID_PROMPT_INPUT", "stdin is not available", "Pass the prompt as an argument instead.")
 	}
@@ -137,7 +141,7 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	case deps.Globals.IsJSON:
 		mode = renderNone
 	}
-	sink := &updates{mode: mode, out: deps.IO.Out, errOut: deps.IO.ErrOut, events: output.NewNDJSONWriter(deps.IO.Out, "harness.prompt")}
+	sink := &updates{ctx: ctx, mode: mode, out: deps.IO.Out, errOut: deps.IO.ErrOut, events: output.NewNDJSONWriter(deps.IO.Out, "harness.prompt")}
 	session, err := acpclient.Connect(signalCtx, endpoint, sink)
 	if err != nil {
 		return nil, connectFailure(err, harnessID)
@@ -243,6 +247,7 @@ const (
 
 // updates collects streamed reply text and tool activity from session/update.
 type updates struct {
+	ctx    context.Context
 	mode   renderMode
 	out    io.Writer
 	errOut io.Writer
@@ -279,11 +284,13 @@ func (u *updates) freeze() (string, []map[string]any) {
 
 func (u *updates) SessionUpdate(_ context.Context, notification acp.SessionNotification) error {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if u.tools == nil {
+		u.mu.Unlock()
 		// Ignore replayed history before reset and late updates after finishing.
 		return nil
 	}
+	defer observe.Emit(u.ctx, observe.ExecProgress, 0)
+	defer u.mu.Unlock()
 	if u.mode == renderNDJSON {
 		_ = u.events.WriteEvent("update", acpclient.Raw(notification.Update))
 	}

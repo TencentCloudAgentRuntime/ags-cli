@@ -22,6 +22,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -152,6 +153,38 @@ func TestSandboxUserFallback(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSandboxFallbackProgress(t *testing.T) {
+	for _, tc := range []struct {
+		def      command.Def
+		req      command.Request
+		firstErr string
+		want     []observe.Event
+	}{
+		{execDef(), command.Request{Args: []string{"ins-test", "true"}, DashPos: 1}, missingDefaultUser,
+			[]observe.Event{{Phase: observe.ExecProgress, Count: 4}}},
+		{fileUploadDef(), command.Request{Args: []string{"ins-test", "-", "/dst"}, Stdin: strings.NewReader("input")}, fileUnknownUser,
+			[]observe.Event{{Phase: observe.TransferRead, Count: 2}, {Phase: observe.TransferRead, Count: 5}, {Phase: observe.TransferSent}}},
+		{fileDownloadDef(), command.Request{Args: []string{"ins-test", "/src", "-"}}, fileUnknownUser,
+			[]observe.Event{{Phase: observe.TransferRead, Count: 10}, {Phase: observe.TransferWritten}, {Phase: observe.Cleanup}}},
+	} {
+		t.Run(tc.def.Spec.ID, func(t *testing.T) {
+			p := &envdPlane{failures: []error{errors.New(tc.firstErr)}, firstRead: 2}
+			deps := p.deps()
+			deps.IO, _, _, _ = iostreams.Test()
+			var events []observe.Event
+			deps.Observer = func(e observe.Event) {
+				if e.Phase != observe.Started && e.Phase != observe.Completed {
+					events = append(events, e)
+				}
+			}
+			got := invocation.Run(t.Context(), tc.def, tc.req, invocation.FromDeps(deps))
+			if got.ExitCode != 0 || !slices.Equal(p.users, []string{"user", "root"}) || !slices.Equal(events, tc.want) {
+				t.Fatalf("users=%v events=%v want=%v outcome=%+v", p.users, events, tc.want, got.Envelope)
+			}
+		})
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
-	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // RawCallResult re-exports the control-plane raw response shape used by this
@@ -60,7 +59,7 @@ func callDef() command.Def {
 					if !flag.Changed || strings.TrimSpace(flag.String) == "" {
 						return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "--request is required for 'agr api call'", "Provide a JSON object via --request, --request @file, or --request -.")
 					}
-					raw, err := requestio.ReadFlagFrom(flag.String, req.Stdin)
+					raw, err := req.InputSource.ReadFlagFrom(flag.String, req.Stdin)
 					if err != nil {
 						return nil, err
 					}

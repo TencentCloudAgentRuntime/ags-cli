@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // Def describes one command. Cobra and schema use the same public Spec.
@@ -168,6 +169,8 @@ type FlagValue struct {
 
 // Request is the normalized command invocation passed to command handlers.
 type Request struct {
+	InputSource request.InputSource
+
 	CommandID    string
 	Path         []string
 	Args         []string

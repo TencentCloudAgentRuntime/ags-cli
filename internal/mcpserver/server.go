@@ -1,0 +1,351 @@
+// Package mcpserver owns the dedicated stdio process and its tool sessions.
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/adapter"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/policy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/progress"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+)
+
+const perRequestVersion = "2026-07-28"
+
+type Options struct {
+	Config             *config.Config
+	Version            string
+	Include, AllowDirs []string
+	ReadOnly           bool
+}
+
+func plans(reg *command.Registry, o Options) ([]adapter.Plan, error) {
+	defs, err := policy.Select(reg, o.Include, o.ReadOnly)
+	if err != nil {
+		return nil, err
+	}
+	var out []adapter.Plan
+	seen := map[string]bool{}
+	for _, d := range defs {
+		p, err := adapter.Project(d)
+		if err != nil {
+			return nil, fmt.Errorf("project %s: %w", d.Spec.ID, err)
+		}
+		if seen[p.Tool.Name] || len(p.Tool.Name) > 64 || p.Tool.Name == "agr_search" {
+			return nil, fmt.Errorf("invalid tool name %q", p.Tool.Name)
+		}
+		seen[p.Tool.Name] = true
+		out = append(out, p)
+	}
+	if len(o.Include) == 0 {
+		p, err := adapter.Search(defs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	for i := range out {
+		out[i].HasList = seen["agr_instance_list"]
+		out[i].HasGet = seen["agr_instance_get"]
+	}
+	return out, nil
+}
+
+// ServeStdio is called once, before starting any background services.
+func ServeStdio(ctx context.Context, reg *command.Registry, o Options) error {
+	tools, err := plans(reg, o)
+	if err != nil {
+		return startupError(err)
+	}
+	guard, err := fsguard.Open(o.AllowDirs)
+	if err != nil {
+		return startupError(err)
+	}
+	defer guard.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	opts := invocation.Options{
+		Config:         config.Resolve(o.Config),
+		TokenSource:    sandbox.NewMemoryTokens(ctx),
+		WatchSignals:   context.WithCancel,
+		Globals:        command.Globals{IsJSON: true, Output: "json", NonInteractive: true, NoColor: true},
+		MaxOutputBytes: outputLimit,
+	}
+	info := &mcp.Implementation{Name: "agr", Version: o.Version}
+	server := mcp.NewServer(info, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Logger:       slog.New(slog.DiscardHandler),
+	})
+	for _, p := range tools {
+		server.AddTool(p.Tool, toolHandler(ctx, info, p, opts, guard))
+	}
+	installDataTransport()
+	return runStdio(ctx, server)
+}
+
+func startupError(err error) error {
+	return output.NewUsageError("INVALID_USAGE", err.Error(), "Run agr mcp serve --help for supported options.")
+}
+
+func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.Plan, base invocation.Options, g *fsguard.Guard) mcp.ToolHandler {
+	return func(parent context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		timeout := 11 * time.Minute
+		if p.Def.Spec.ID == "instance.exec" || p.Def.Spec.ID == "instance.code.run" {
+			timeout = 2 * time.Minute
+		}
+		ctx, stop := context.WithTimeout(parent, timeout)
+		defer stop()
+		detach := context.AfterFunc(lifetime, stop)
+		defer detach()
+		ctx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		var target struct {
+			ID          string `json:"instance_id"`
+			ClientToken string `json:"client_token"`
+		}
+		_ = json.Unmarshal(req.Params.Arguments, &target)
+		ctx = context.WithValue(ctx, callKey{}, transfer{sandbox.Key(base.Config, target.ID), base.TokenSource, cancel})
+		opts := base
+		opts.RedactScope = &redact.SecretScope{}
+		defer opts.RedactScope.Close()
+		deps := command.Deps{Config: opts.Config, RedactScope: opts.RedactScope}
+		r := deps.Redactor()
+		observer, finish := progress.Start(ctx, req.Params.GetProgressToken(), r, req.Session.NotifyProgress)
+		defer finish()
+		opts.Observer = observer
+		env, err := p.Run(ctx, req.Params.Arguments, opts, g)
+		// Cancellation can race with a completed side effect or interrupt a
+		// batch. Keep the command's summary, warnings and effects in that case.
+		hasResult := env != nil && (env.Status == "partial" || env.Data != nil || env.Meta != nil && len(env.Meta.Effects) > 0)
+		if ctx.Err() != nil && !hasResult {
+			// The SDK may translate a canceled RPC into a transport error. Keep
+			// the observed boundary when normalizing it to the context outcome.
+			var details map[string]any
+			if err != nil {
+				details = deps.Classify(err).Failure.Details
+			}
+			err = output.WithContext(ctx.Err(), details)
+		}
+		if errors.Is(context.Cause(ctx), errBudget) {
+			err = fsguard.TooLarge()
+		}
+		if err != nil {
+			failure := deps.Classify(err).Failure
+			id := p.Def.Spec.ID
+			// Protocol-only rejections are declared by mcp.serve. Keep the
+			// target visible without changing the CLI's business failure sets.
+			switch failure.Code {
+			case "CONFIRMATION_REQUIRED", "INVALID_REQUEST_INPUT", "INVALID_LOCAL_PATH", "LOCAL_FILE_ACCESS_DISABLED", "OUTPUT_TOO_LARGE":
+				id = "mcp.serve"
+			}
+			env = output.NewFailedEnvelope(id, failure, config.GetBackend(), 0)
+			if id == "mcp.serve" {
+				env.Meta.Extra = map[string]any{"Tool": p.Tool.Name}
+			}
+			output.FinalizeEnvelope(env)
+		}
+		// Both returned errors and command results can carry CLI diagnostics.
+		if f := env.Failure; f != nil {
+			toolAdvice(p.Def.Spec.ID, target.ClientToken, f)
+			if !hasResult {
+				adjustRetry(p.Def.Spec.ID, target.ClientToken, p.HasList, f)
+			}
+		}
+		// File content is a byte transport, even when it happens to look like
+		// credentials. Sanitize metadata and all other data, including remote logs.
+		var content any
+		if p.Def.Spec.ID == "instance.file.download" {
+			if data, ok := env.Data.(map[string]any); ok {
+				content = data["Content"]
+				delete(data, "Content")
+			}
+		}
+		env.Data, err = r.SanitizeData(env.Data)
+		if err != nil {
+			return nil, errors.New("cannot encode tool data")
+		}
+		if data, ok := env.Data.(map[string]any); ok && content != nil {
+			data["Content"] = content
+		}
+		if env.Meta != nil && len(env.Meta.Effects) > 0 {
+			env.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
+		}
+		result, err := toolResult(env)
+		if err != nil {
+			return nil, err
+		}
+		size, err := frameSize(info, req, result)
+		if err != nil {
+			return nil, errors.New("cannot encode tool response")
+		}
+		if size > mcp.DefaultMaxLineLength {
+			failure := deps.Classify(fsguard.TooLarge()).Failure
+			summary := oversizedResponse(p, env, failure, r)
+			fallback, err := toolResult(summary)
+			if err != nil {
+				return nil, err
+			}
+			size, err := frameSize(info, req, fallback)
+			if err != nil {
+				return nil, errors.New("cannot encode tool response")
+			}
+			if size > mcp.DefaultMaxLineLength {
+				return nil, errors.New("response exceeds frame limit")
+			}
+			return fallback, nil
+		}
+		return result, nil
+	}
+}
+
+func oversizedResponse(p adapter.Plan, env *output.Envelope, failure *output.Failure, r redact.Redactor) *output.Envelope {
+	failure.Retryable = false
+	if p.Def.Spec.ID == "instance.file.download" {
+		failure.Hint = `Use encoding: "base64" or download to an authorized local_path.`
+	} else {
+		failure.Hint = "The operation completed before its output exceeded the MCP frame limit. Inspect the remote state or reduce output size before retrying."
+	}
+	summary := output.NewFailedEnvelope("mcp.serve", failure, config.GetBackend(), 0)
+	summary.Meta.Extra = map[string]any{
+		"Tool":            p.Tool.Name,
+		"OriginalCommand": env.Command,
+		"OriginalStatus":  env.Status,
+	}
+	if env.Failure != nil && env.Failure.Code != "" {
+		summary.Meta.Extra["OriginalFailureCode"] = r.RedactString(env.Failure.Code)
+	}
+	if env.Meta != nil && len(env.Meta.Effects) > 0 {
+		summary.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
+	}
+	output.FinalizeEnvelope(summary)
+	return summary
+}
+
+func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect {
+	clean := make([]output.Effect, len(effects))
+	for i, effect := range effects {
+		clean[i] = output.Effect{
+			Kind:     r.RedactString(effect.Kind),
+			Resource: r.RedactString(effect.Resource),
+			Id:       r.RedactString(effect.Id),
+		}
+	}
+	return clean
+}
+
+func toolAdvice(id, clientToken string, f *output.Failure) {
+	cliAdvice := func(s string) bool {
+		return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
+	}
+	if cliAdvice(f.Fix) {
+		// Keep the cloud remediation when only the appended command is
+		// CLI-specific. Some fixes also require a CLI-only API call.
+		f.Hint = strings.TrimSuffix(f.Hint, " Run '"+f.Fix+"'.")
+	}
+	if cliAdvice(f.Hint) {
+		switch f.Code {
+		case "LOCAL_FILE_ACCESS_DISABLED":
+			f.Hint = "Use inline transfer or ask the server operator to authorize a local directory."
+		case "CLIENT_TOKEN_CONFLICT":
+			f.Hint = "Use a different client_token only for a new instance."
+		case "REMOTE_CODE_FAILED":
+			f.Hint = "Inspect Data.Error in the tool result."
+		case "REMOTE_COMMAND_FAILED":
+			f.Hint = "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result."
+		default:
+			f.Hint = "Check the tool input schema and server configuration."
+			if strings.HasPrefix(f.Fix, "agr explain ") {
+				f.Hint = clouderror.Lookup(f.Code).Meaning
+			}
+		}
+	}
+	if cliAdvice(f.Fix) {
+		f.Fix = ""
+	}
+	if id == "instance.create" && f.Retryable {
+		if strings.TrimSpace(clientToken) == "" {
+			f.Hint = "Check whether the instance was created before retrying. Set a stable client_token to protect subsequent retries."
+		} else {
+			f.Hint = "Retry with the same client_token to prevent duplicate creation."
+		}
+	}
+}
+
+// A lost reply does not imply that a mutation was rolled back. Only a
+// token sent on the original create can protect a retry from duplication.
+func adjustRetry(id, clientToken string, hasList bool, failure *output.Failure) {
+	switch failure.Code {
+	case "TIMEOUT", "CANCELED", "NETWORK_ERROR", "ClientError.NetworkError":
+	default:
+		return
+	}
+	switch id {
+	case "instance.exec", "instance.code.run", "instance.file.upload":
+		failure.Fix = ""
+		subject := "Execution"
+		if id == "instance.file.upload" {
+			subject = "Operation"
+		}
+		switch failure.Details["Stage"] {
+		case "http_request", "remote_connect":
+			failure.Retryable = true
+			failure.Hint = subject + " was not submitted. Check the connection before retrying."
+		default:
+			// Missing or unfamiliar stages cannot rule out submission.
+			failure.Retryable = false
+			failure.Hint = subject + " may still be running. Inspect the remote state on the instance before retrying."
+		}
+	case "instance.create":
+		failure.Fix = ""
+		failure.Retryable = strings.TrimSpace(clientToken) != ""
+		if failure.Retryable {
+			failure.Hint = "The instance may have been created. Retry with the same client_token."
+		} else if hasList {
+			failure.Hint = "The instance may have been created. Check existing instances with agr_instance_list before retrying."
+		} else {
+			failure.Hint = "The instance may have been created. Check existing instances via the CLI or console before retrying."
+		}
+	}
+}
+
+func toolResult(env *output.Envelope) (*mcp.CallToolResult, error) {
+	b, err := json.Marshal(env)
+	if err != nil {
+		return nil, errors.New("cannot encode tool result")
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: json.RawMessage(b), IsError: env.Status != "succeeded"}, nil
+}
+
+// Count both the escaped text and structured result. Encode the actual
+// request ID, with a single-byte placeholder accounting for the final LF.
+func frameSize(info *mcp.Implementation, req *mcp.CallToolRequest, result *mcp.CallToolResult) (int, error) {
+	header, err := jsonrpc.EncodeMessage(&jsonrpc.Response{ID: req.ID, Result: json.RawMessage("0")})
+	if err != nil {
+		return 0, err
+	}
+	size := len(header)
+	// v1.9.1 annotates completed per-request results after the handler.
+	probe := *result
+	if v, _ := req.Params.GetMeta()[mcp.MetaKeyProtocolVersion].(string); v == perRequestVersion {
+		probe.SetMeta(mcp.Meta{mcp.MetaKeyServerInfo: info})
+		size += len(`,"resultType":"complete"`)
+	}
+	encoded, err := json.Marshal(&probe)
+	return size + len(encoded), err
+}

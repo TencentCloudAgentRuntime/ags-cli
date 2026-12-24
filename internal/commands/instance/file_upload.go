@@ -1,13 +1,10 @@
 package instance
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
-
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -51,6 +48,9 @@ func fileUploadDef() command.Def {
 }
 
 func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
+	if err := req.InputSource.RequireLocal(); err != nil {
+		return nil, err
+	}
 	instanceID := req.ArgValues["instance-id"]
 	localPath := req.ArgValues["local-path"]
 	remotePath := req.ArgValues["remote-path"]
@@ -70,39 +70,9 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 	}
 	defer cleanup()
 
-	if err := deps.Config.Validate(); err != nil {
+	info, err := Upload(ctx, req, deps, instanceID, remotePath, reader)
+	if err != nil {
 		return nil, err
-	}
-	clients, err := deps.Sandbox(ctx, instanceID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
-	}
-	user := resolveSandboxUser(req, deps.Config)
-	write := func(name string, src io.Reader) (*filesystem.WriteInfo, error) {
-		info, err := clients.Files.Write(ctx, remotePath, src, &filesystem.WriteConfig{User: name})
-		return info, classifyFileError(err)
-	}
-	// A pipe can implement io.Seeker and still reject Seek. Replay the
-	// consumed prefix followed by any unread input, even after a partial read.
-	var consumed bytes.Buffer
-	seeker, seekable := reader.(io.Seeker)
-	replayInput := localPath == "-" || !seekable
-	first := reader
-	if replayInput && user.implicit {
-		first = io.TeeReader(reader, &consumed)
-	}
-	info, err := write(user.name, first)
-	if user.retryAsRoot(ctx, err) {
-		if replayInput {
-			reader = io.MultiReader(&consumed, reader)
-		} else if _, err := seeker.Seek(0, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("failed to rewind local file: %w", err)
-		}
-		info, err = write("root", reader)
-	}
-	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.upload", "InstanceId": instanceID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to upload file: %w", err)
 	}
 	data := map[string]any{
 		"Operation": "upload",
@@ -118,7 +88,8 @@ func uploadReader(localPath string, stdin io.Reader) (io.Reader, int64, func(), 
 		if stdin == nil {
 			return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", "stdin is unavailable", "Provide an existing local file path or pipe data to stdin.")
 		}
-		return stdin, -1, func() {}, nil
+		// Hide Seek even for *os.File. A pipe cannot be rewound.
+		return struct{ io.Reader }{stdin}, -1, func() {}, nil
 	}
 	info, err := os.Stat(localPath)
 	if err != nil {

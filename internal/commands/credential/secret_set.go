@@ -57,6 +57,9 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			}
 			secret = s.String
 		} else if req.Flags["from-stdin"].Bool {
+			if err := req.InputSource.RequireLocal(); err != nil {
+				return nil, err
+			}
 			if req.Stdin == nil {
 				return nil, output.NewUsageError("INVALID_SECRET", "stdin is unavailable", "Pipe the secret to stdin or provide it via --secret.")
 			}
@@ -82,7 +85,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			params["OverwriteAllowed"] = true
 		}
 		if meta := req.Flags["metadata"]; meta.Changed {
-			metadata, err := parseObjectArrayFlag("metadata", meta.String, "Name", req.Stdin)
+			metadata, err := parseObjectArrayFlag("metadata", meta.String, "Name", req.Stdin, req.InputSource)
 			if err != nil {
 				return nil, err
 			}

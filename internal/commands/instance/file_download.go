@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
-
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -46,6 +44,9 @@ func fileDownloadDef() command.Def {
 }
 
 func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
+	if err := req.InputSource.RequireLocal(); err != nil {
+		return nil, err
+	}
 	instanceID := req.ArgValues["instance-id"]
 	remotePath := req.ArgValues["remote-path"]
 	localPath := req.ArgValues["local-path"]
@@ -67,35 +68,9 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 			"cannot use -o json with stdout download (-)",
 			"Use a file path instead of - when using -o json.")
 	}
-	clients, err := deps.Sandbox(ctx, instanceID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err)
-	}
-	dlCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	user := resolveSandboxUser(req, deps.Config)
-	read := func(name string) (io.Reader, error) {
-		reader, err := clients.Files.Read(dlCtx, remotePath, &filesystem.ReadConfig{User: name})
-		if err != nil {
-			if closer, ok := reader.(io.Closer); ok {
-				_ = closer.Close()
-			}
-			return nil, classifyFileError(err)
-		}
-		return reader, nil
-	}
-	reader, err := read(user.name)
-	if user.retryAsRoot(ctx, err) {
-		reader, err = read("root")
-	}
-	if closer, ok := reader.(io.Closer); ok {
-		defer func() { _ = closer.Close() }()
-	}
-	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "file.download", "InstanceId": instanceID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to read remote file: %w", err)
-	}
-	return writeDownloadResult(reader, -1, remotePath, localPath, deps.IO.Out)
+	return Download(ctx, req, deps, instanceID, remotePath, func(reader io.Reader) (*command.Result, error) {
+		return writeDownloadResult(reader, -1, remotePath, localPath, deps.IO.Out)
+	})
 }
 
 func writeDownloadResult(reader io.Reader, size int64, remotePath, localPath string, stdout io.Writer) (*command.Result, error) {

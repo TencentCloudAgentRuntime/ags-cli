@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
@@ -1001,7 +1003,9 @@ func TestWaitForInstanceTerminalStatusAfterThrottle(t *testing.T) {
 	for _, status := range []string{"RUNNING", "FAILED"} {
 		opts := OptionsFromDeps(command.Deps{Wait: &Options{Interval: time.Millisecond}})
 		calls := 0
-		_, err := WaitForInstance(t.Context(), "id", func(context.Context, string) (apivalue.Object, error) {
+		var events []observe.Event
+		ctx := observe.WithObserver(t.Context(), func(e observe.Event) { events = append(events, e) })
+		_, err := WaitForInstance(ctx, "id", func(context.Context, string) (apivalue.Object, error) {
 			calls++
 			switch calls {
 			case 1:
@@ -1009,9 +1013,16 @@ func TestWaitForInstanceTerminalStatusAfterThrottle(t *testing.T) {
 			case 2:
 				return nil, sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", "id")
 			default:
-				return apivalue.Object{"Status": status}, nil
+				return apivalue.Object{"Status": status, "StopReason": "container exited"}, nil
 			}
 		}, opts)
+		want := []observe.Event{{Phase: observe.WaitPoll, Count: 1}, {Phase: observe.WaitThrottled, Count: 2}, {Phase: observe.WaitPoll, Count: 3}}
+		if !slices.Equal(events, want) {
+			t.Fatalf("events=%v want=%v", events, want)
+		}
+		if err != nil && output.ClassifyError(err).Failure.Details["StopReason"] != "container exited" {
+			t.Fatalf("missing stop reason: %v", err)
+		}
 		if (err != nil) != (status == "FAILED") || calls != 3 {
 			t.Fatalf("status=%s calls=%d err=%v", status, calls, err)
 		}

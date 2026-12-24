@@ -55,7 +55,7 @@ A provider must be DISABLED before deletion.`,
 			hasUpdate = true
 		}
 		if cfg := req.Flags["provider-config"]; cfg.Changed {
-			config, err := parseObjectArrayFlag("provider-config", cfg.String, "Key", req.Stdin)
+			config, err := parseObjectArrayFlag("provider-config", cfg.String, "Key", req.Stdin, req.InputSource)
 			if err != nil {
 				return nil, err
 			}

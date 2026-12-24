@@ -35,8 +35,8 @@ description: >-
 ## Invariants
 
 - **Three auth layers**:
-  - CAM AK/SK (+ optional STS token) for `agr` control-plane commands.
-  - `AGS API Key` for E2B SDK and Code MCP clients.
+  - CAM AK/SK (+ optional STS token) for `agr` control-plane commands, including calls through the local stdio MCP server (`agr mcp serve --read-only` for queries).
+  - `AGS API Key` for E2B SDK and hosted Code MCP clients.
   - Short-lived `Sandbox Token` for instance data-plane access.
 - **Secrets and blast radius**: keep credentials out of logs, output, and commits; confirm with the user before deleting persistent resources or changing production; pass an explicit `--timeout` on temporary instances.
 - **Filesystem boundaries**: keep Skill files read-only outside global `npx --yes skills update tencentags -g -y` (leave project-level Skill directories untouched for user confirmation), and keep `~/.agr/` strictly owned by `agr` without writing files there.

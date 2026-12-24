@@ -6759,6 +6759,83 @@
         "SupportsRequest": true
       },
       {
+        "CreatesResource": false,
+        "Examples": [
+          "agr mcp serve --read-only",
+          "agr mcp serve --include instance.list --include instance.get"
+        ],
+        "Failures": [
+          "INVALID_USAGE",
+          "INVALID_JQ_EXPRESSION",
+          "NDJSON_REQUIRES_STREAM"
+        ],
+        "Idempotency": "none",
+        "Interactive": false,
+        "Kind": "group",
+        "Mutation": false,
+        "Name": "mcp",
+        "Output": "CommandGroup",
+        "RequestSchema": null,
+        "RequiresAuth": false,
+        "Subcommands": [
+          "mcp.serve"
+        ],
+        "Summary": "Connect an MCP host to AGR",
+        "SupportsDryRun": false,
+        "SupportsJq": true,
+        "SupportsJson": true,
+        "SupportsNdjson": false,
+        "SupportsRequest": false
+      },
+      {
+        "CreatesResource": false,
+        "Examples": [
+          "agr mcp serve",
+          "agr mcp serve --read-only",
+          "agr mcp serve --include instance.list --include tool.get",
+          "agr mcp serve --allow-dir /workspace"
+        ],
+        "Failures": [
+          "CONFIRMATION_REQUIRED",
+          "LOCAL_FILE_ACCESS_DISABLED",
+          "OUTPUT_TOO_LARGE",
+          "INVALID_REQUEST_INPUT",
+          "INVALID_LOCAL_PATH",
+          "INVALID_USAGE",
+          "UNSUPPORTED_OUTPUT"
+        ],
+        "Flags": [
+          {
+            "Description": "Only expose audited read-only tools",
+            "Name": "read-only",
+            "Type": "bool"
+          },
+          {
+            "Description": "Expose only the listed canonical command IDs (repeatable, replaces the default set)",
+            "Name": "include",
+            "Type": "string_array"
+          },
+          {
+            "Description": "Trust a local directory for uploads and downloads (repeatable, disabled by default)",
+            "Name": "allow-dir",
+            "Type": "string_array"
+          }
+        ],
+        "Idempotency": "none",
+        "Interactive": false,
+        "Kind": "command",
+        "Mutation": false,
+        "Name": "mcp.serve",
+        "RequestSchema": null,
+        "RequiresAuth": false,
+        "Summary": "Serve AGR tools over MCP stdio",
+        "SupportsDryRun": false,
+        "SupportsJq": false,
+        "SupportsJson": false,
+        "SupportsNdjson": false,
+        "SupportsRequest": false
+      },
+      {
         "Aliases": [
           "mp"
         ],

@@ -12,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 )
@@ -118,6 +119,9 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 			OnStdout: func(data []byte) { fmt.Fprint(deps.IO.Out, string(data)) },
 			OnStderr: func(data []byte) { fmt.Fprint(deps.IO.ErrOut, string(data)) },
 		}
+	} else if deps.Observer != nil {
+		report := func(data []byte) { observe.Emit(ctx, observe.ExecProgress, int64(len(data))) }
+		callbacks = sdkcommand.OnOutputConfig{OnStdout: report, OnStderr: report}
 	}
 	result, err := opts.runCommand(ctx, clients.Commands, cmdStr, envs, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})

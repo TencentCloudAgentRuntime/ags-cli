@@ -27,7 +27,10 @@ var newTokenCache = func() (instanceTokenCache, error) {
 
 // Connector uses the SDK's snapshot for both token acquisition and routing.
 // A nil SDK retains the CLI's process configuration and cache behavior.
-type Connector struct{ SDK *controlplane.SDK }
+type Connector struct {
+	SDK         *controlplane.SDK
+	TokenSource TokenSource
+}
 
 func (c Connector) token(ctx context.Context, id string, requireCache bool) (string, error) {
 	sdk := c.SDK
@@ -35,6 +38,9 @@ func (c Connector) token(ctx context.Context, id string, requireCache bool) (str
 		sdk = &controlplane.SDK{}
 	}
 	ctx = sdk.TokenContext(ctx)
+	if c.TokenSource != nil {
+		return c.memoryToken(ctx, sdk, id)
+	}
 	var cache instanceTokenCache
 	if sdk.Config == nil || sdk.UseDiskCache {
 		var err error

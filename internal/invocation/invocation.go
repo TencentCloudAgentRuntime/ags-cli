@@ -18,20 +18,27 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
 
 // Options can be reused across requests. Mutable inputs such as streams and
 // custom services must be safe for the caller's chosen concurrency model.
 type Options struct {
+	InputSource    requestio.InputSource
+	Observer       observe.Observer
+	MaxOutputBytes int
+
 	Config  *config.Config
 	Globals command.Globals
 	IO      *iostreams.IOStreams
 	// Run and Execute borrow an explicitly supplied scope and close their own.
 	RedactScope *redact.SecretScope
+	TokenSource sandbox.TokenSource
 	// UseDiskCache shares ~/.agr/tokens.json, keyed only by instance ID.
 	// Enable it only for a single-profile CLI, never across config snapshots.
 	UseDiskCache bool
@@ -47,6 +54,7 @@ type Options struct {
 // tree). Missing services stay absent to avoid accidental live requests.
 func FromDeps(d command.Deps) Options {
 	return Options{
+		Observer: d.Observer, MaxOutputBytes: d.MaxOutputBytes, InputSource: d.InputSource,
 		Config: d.Config, Globals: d.Globals, IO: d.IO, WatchSignals: d.WatchSignals,
 		RedactScope: d.RedactScope, UseProcessSecrets: d.UseProcessSecrets, services: &d,
 	}
@@ -69,11 +77,12 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	if opts.services != nil {
 		d = *opts.services
 	}
+	d.Observer, d.InputSource, d.MaxOutputBytes = opts.Observer, opts.InputSource, opts.MaxOutputBytes
 	d.Config, d.Globals, d.IO = config.Resolve(opts.Config), opts.Globals, opts.IO.Isolated()
 	d.WatchSignals, d.RedactScope, d.UseProcessSecrets = opts.WatchSignals, scope, opts.UseProcessSecrets
 	var sdk *controlplane.SDK
 	if opts.services == nil {
-		sdk = wireServices(id, &d, opts.UseDiskCache)
+		sdk = wireServices(id, &d, opts.UseDiskCache, opts.TokenSource)
 	}
 	if opts.Override != nil {
 		opts.Override(&d)
@@ -87,7 +96,7 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	return d, release
 }
 
-func wireServices(id string, d *command.Deps, useDiskCache bool) *controlplane.SDK {
+func wireServices(id string, d *command.Deps, useDiskCache bool, source sandbox.TokenSource) *controlplane.SDK {
 	d.NewSpinner = func() *progress.Spinner {
 		g := d.Globals
 		return progress.NewForCLI(d.IO.ErrOut, g.IsJSON || g.IsNDJSON, g.NonInteractive, d.IO.IsStderrTTY(), g.NoColor)
@@ -99,7 +108,7 @@ func wireServices(id string, d *command.Deps, useDiskCache bool) *controlplane.S
 			d.Stderr("%s", d.Redactor().RedactString(fmt.Sprintf(format, args...)))
 		},
 	}
-	connector := sandbox.Connector{SDK: sdk}
+	connector := sandbox.Connector{SDK: sdk, TokenSource: source}
 	d.Sandbox = connector.Connect
 	d.AcquireInstanceToken = connector.AcquireInstanceToken
 	d.GetCachedTokenOrAcquire = connector.GetCachedTokenOrAcquire
@@ -175,7 +184,14 @@ func runHandler(ctx context.Context, def command.Def, deps command.Deps, request
 	if err != nil {
 		return nil, nil, err
 	}
+	req.InputSource = deps.InputSource
 	req.Stdin = req.Input(deps)
+	if req.InputSource == requestio.InlineOnly && (deps.Config == nil || deps.IO == nil || deps.WatchSignals == nil || deps.Stdin != nil || deps.IO.In != nil || req.Stdin != nil) {
+		return nil, nil, fmt.Errorf("incomplete or unsafe inline invocation dependencies")
+	}
+	ctx = observe.WithObserver(ctx, deps.Observer)
+	observe.Emit(ctx, observe.Started, 0)
+	defer observe.Emit(ctx, observe.Completed, 0)
 	result, err := runtime.Handler.Run(ctx, req)
 	return result, runtime.Renderer, err
 }
