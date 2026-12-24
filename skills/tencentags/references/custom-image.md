@@ -10,12 +10,12 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkt
 - **Keep `Args` tokenized**. Pass each argument as a separate array element (for example `["-l", "-c", "/usr/bin/envd > /tmp/envd.log 2>&1 & exec <app>"]`). Merging flags and scripts into one element breaks startup.
 - **Keep PID 1 alive**. Background `envd` and `exec` the foreground server. If the foreground command exits immediately, creation fails with `FailedOperation.ContainerStart`.
 - **Pin tags and users**. Include an explicit tag or `@sha256` digest in `CustomConfiguration.Image`. `envd` resolves users from `/etc/passwd` and requires existing working directories. Run `envd` as `root` when commands require `chown` or multiple users.
-- **Preheat large images**. Run `agr pre-cache-image-task create` before scaling out large custom images. Inspect task status with `agr pre-cache-image-task list -o json` or `agr pre-cache-image-task get --pre-cache-image-id <pre-cache-image-id> -o json`.
+- **Preheat large images**. Run `agr pre-cache-image-task create` before scaling out large custom images. For preheating failures, follow [triage.md](triage.md).
 
 ## Registry authentication and `RoleArn`
 
 - Match `CustomConfiguration.ImageRegistryType` to the source registry: `enterprise` (TCR Enterprise), `personal` (CCR Personal), or `system` (allowlisted system images).
-- Private `enterprise` and `personal` registries require a tool-level `RoleArn` with registry pull permissions. On `AuthFailure.Registry`, check `agr explain AuthFailure.Registry` and verify the CAM role and registry pull policy.
+- Private `enterprise` and `personal` registries require a tool-level `RoleArn` with registry pull permissions. On `AuthFailure.Registry`, check `agr explain AuthFailure.Registry -o json` and verify the CAM role and registry pull policy.
 
 ## Health probes
 

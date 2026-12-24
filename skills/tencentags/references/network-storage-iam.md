@@ -37,7 +37,7 @@ Run `agr schema tool.create -o json` and `agr schema instance.create -o json` fo
 ## CLS log delivery
 
 - `LogConfiguration.CLSConfig` applies only to `ToolType: custom` and requires `PUBLIC` or `VPC` `NetworkMode` (rejected in `SANDBOX` mode).
-- Grant the tool's `RoleArn` CLS `pushLog` permission on the `TopicId` in the same region. On `AuthFailure.CLSPushLog`, check `agr explain AuthFailure.CLSPushLog` and verify the role's CLS policy and topic region.
+- Grant the tool's `RoleArn` CLS `pushLog` permission on the `TopicId` in the same region. On `AuthFailure.CLSPushLog`, check `agr explain AuthFailure.CLSPushLog -o json` and verify the role's CLS policy and topic region.
 - Main container stdout and stderr are collected automatically once CLS is enabled. `LogSources.Files` accepts only flat file paths directly under `/logs/` (no subdirectories, at most 10 files).
 
 ## Deletion boundaries

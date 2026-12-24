@@ -11,7 +11,7 @@
   - Direct HTTP/WSS port URLs use an instance-scoped Sandbox Token.
   - E2B SDK (v2.0+) and hosted Code MCP use an account-level AGS API Key.
   - `agr` CLI, local stdio MCP, and Tencent Cloud API/Console use Tencent Cloud CAM AK/SK (with optional STS token).
-- **CLI checks and live contracts**. When using `agr`, check `command -v agr`, `agr update -o json`, and `agr status -o json`. If an update is available, advise upgrading through `install.sh` or Homebrew. Inspect `agr schema <dotted-command> -o json` (for example `agr schema tool.create -o json`), `agr <command> --generate-skeleton`, and `agr explain <code>` for exact flags, request fields, and error semantics.
+- **CLI checks and live contracts**. When using `agr`, check `command -v agr`, `agr update -o json`, and `agr status -o json`. If an update is available, advise upgrading through `install.sh` or Homebrew. Verify flags, selectors, request schemas, and error semantics with `agr <command> --help`, `agr schema <dotted-command> -o json` (for example `agr schema tool.create -o json`), `agr <command> --generate-skeleton`, and `agr explain <code> -o json` before emitting CLI commands.
 - **Operational safety**. Apply these rules on every mutation:
   - Pass `--wait` on asynchronous mutations and set an explicit `--timeout` on temporary instances.
   - Delete temporary and debug resources when finished.
@@ -23,6 +23,6 @@
 You **MUST** read every matching guardrail file below alongside official docs before answering or running commands. These files cover current CLI contracts, SDK overrides, and production constraints:
 
 - [access-and-sdk.md](access-and-sdk.md): Interactive shell (`agr instance login`, `agr instance exec`), port forwarding (`agr instance proxy`), direct HTTP/WSS port URLs and Sandbox Token, E2B SDK v2.0+, AGS API Key lifecycle, hosted Code MCP, and local stdio `agr mcp serve`.
-- [custom-image.md](custom-image.md): Custom container images (`linux/amd64`), TCR/CCR registry authentication, `envd`, `RoleArn`, `Probe.SuccessThreshold=1`, image preheating, and cloud debugging with `agr instance debug`.
-- [network-storage-iam.md](network-storage-iam.md): VPC single-subnet networking, CAM `AGS_QCSLinkedRoleInSandboxTool` and `RoleArn`, COS/CFS/Image storage mounts, CLS logging, and deletion boundaries.
-- [triage.md](triage.md): Failure layer classification, retry rules, quotas and subnet IP exhaustion, tool/instance states, image architecture and preheating failures, `StatusReason`/`StopReason`, and debug cleanup.
+- [custom-image.md](custom-image.md): Building and debugging custom container images (`linux/amd64`, `envd`, entrypoint, TCR/CCR registry authentication, `RoleArn`, `Probe.SuccessThreshold=1`, preheating, and `agr instance debug`).
+- [network-storage-iam.md](network-storage-iam.md): VPC single-subnet networking, CAM `AGS_QCSLinkedRoleInSandboxTool` and `RoleArn`, COS/CFS/Image storage mounts and immutability, CLS logging, and deletion boundaries.
+- [triage.md](triage.md): Evidence-first failure diagnosis by inspecting the failing task or resource record first, image architecture and preheating failures, capacity ceilings, and retry rules.
