@@ -81,14 +81,14 @@ func TestBackoffIntervalDoesNotOverflow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		calls := 0
-		_, err := waitFor(t.Context(), "instance", "ins-1",
-			func(context.Context, string) (string, error) {
+		_, err := WaitForInstanceWithPolicy(t.Context(), "ins-1",
+			func(context.Context, string) (apivalue.Object, error) {
 				calls++
 				if calls > 2 {
 					t.Fatalf("unexpected third poll at %s", time.Since(start))
 				}
-				return "STARTING", nil
-			}, func(status string) string { return status }, nil, InstancePolicy(OperationCreate),
+				return apivalue.Object{"Status": "STARTING"}, nil
+			}, InstancePolicy(OperationCreate),
 			Options{Interval: capInterval, Timeout: capInterval + time.Second},
 		)
 		if err == nil || output.ClassifyError(err).Failure.Code != "WAIT_TIMEOUT" || calls != 2 {
@@ -664,12 +664,7 @@ func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testin
 			"ins-1",
 			func(context.Context, string) (apivalue.Object, error) {
 				calls++
-				return nil, output.NewCLIError(&output.Failure{
-					Code:      "LimitExceeded.Quota",
-					Kind:      output.KindRateLimit,
-					Message:   "quota exceeded",
-					Retryable: true,
-				})
+				return nil, sdkerrors.NewTencentCloudSDKError("LimitExceeded.Quota", "quota exceeded", "req-1")
 			},
 			InstancePolicy(OperationCreate),
 			Options{
@@ -678,8 +673,10 @@ func TestWaitRateLimitRespectsDeadlineAndDoesNotRetryNonThrottleErrors(t *testin
 				Timeout:         200 * time.Millisecond,
 			},
 		)
-		if err == nil {
-			t.Fatal("expected quota error to fail immediately")
+		var cliErr *output.CLIError
+		if !errors.As(err, &cliErr) || cliErr.Failure.Code != "LimitExceeded.Quota" || cliErr.Failure.Retryable ||
+			cliErr.Failure.Details["RequestId"] != "req-1" || cliErr.Failure.Fix != "agr explain LimitExceeded.Quota" {
+			t.Fatalf("lost quota failure while polling: %#v", cliErr)
 		}
 		if calls != 1 {
 			t.Fatalf("calls = %d, want 1 (non-throttle error must not retry)", calls)
@@ -832,14 +829,12 @@ func TestWaitForProgressLineFollowsStatusTransitions(t *testing.T) {
 		var stderr syncBuffer
 		statuses := []string{"STARTING", "STARTING", "PAUSING", "PAUSED"}
 		calls := 0
-		_, err := waitFor(t.Context(), "instance", "ins-1",
-			func(context.Context, string) (string, error) {
+		_, err := WaitForInstanceWithPolicy(t.Context(), "ins-1",
+			func(context.Context, string) (apivalue.Object, error) {
 				status := statuses[calls]
 				calls++
-				return status, nil
+				return apivalue.Object{"Status": status}, nil
 			},
-			func(status string) string { return status },
-			nil,
 			InstancePolicy(OperationPause),
 			Options{
 				InitialInterval: 500 * time.Millisecond,
@@ -875,18 +870,16 @@ func TestWaitForProgressUpdatesWhilePollBlocks(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			calls := 0
-			_, err := waitFor(t.Context(), "instance", "ins-1",
-				func(context.Context, string) (string, error) {
+			_, err := WaitForInstanceWithPolicy(t.Context(), "ins-1",
+				func(context.Context, string) (apivalue.Object, error) {
 					calls++
 					if calls == 1 {
-						return "PAUSING", nil
+						return apivalue.Object{"Status": "PAUSING"}, nil
 					}
 					close(polling)
 					time.Sleep(3 * time.Second)
-					return "PAUSED", nil
+					return apivalue.Object{"Status": "PAUSED"}, nil
 				},
-				func(status string) string { return status },
-				nil,
 				InstancePolicy(OperationPause),
 				Options{
 					Interval:   500 * time.Millisecond,
@@ -926,10 +919,10 @@ func TestWaitForProgressUpdatesWhilePollBlocks(t *testing.T) {
 func TestWaitForProgressStaysSilentBeforeDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stderr syncBuffer
-		_, err := waitFor(t.Context(), "tool", "tool-1",
-			func(context.Context, string) (string, error) { return "ACTIVE", nil },
-			func(status string) string { return status },
-			nil,
+		_, err := WaitForToolWithPolicy(t.Context(), "tool-1",
+			func(context.Context, string) (apivalue.Object, error) {
+				return apivalue.Object{"Status": "ACTIVE"}, nil
+			},
 			ToolPolicy(OperationCreate),
 			Options{
 				Interval:   time.Second,
@@ -951,14 +944,12 @@ func TestWaitForProgressClearsLineOnFailure(t *testing.T) {
 		var stderr syncBuffer
 		statuses := []string{"STARTING", "FAILED"}
 		calls := 0
-		_, err := waitFor(t.Context(), "instance", "ins-1",
-			func(context.Context, string) (string, error) {
+		_, err := WaitForInstanceWithPolicy(t.Context(), "ins-1",
+			func(context.Context, string) (apivalue.Object, error) {
 				status := statuses[calls]
 				calls++
-				return status, nil
+				return apivalue.Object{"Status": status}, nil
 			},
-			func(status string) string { return status },
-			nil,
 			InstancePolicy(OperationCreate),
 			Options{
 				InitialInterval: 500 * time.Millisecond,
@@ -982,10 +973,10 @@ func TestWaitForProgressClearsLineOnFailure(t *testing.T) {
 func TestWaitForProgressClearsLineOnTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stderr syncBuffer
-		_, err := waitFor(t.Context(), "instance", "ins-1",
-			func(context.Context, string) (string, error) { return "STARTING", nil },
-			func(status string) string { return status },
-			nil,
+		_, err := WaitForInstanceWithPolicy(t.Context(), "ins-1",
+			func(context.Context, string) (apivalue.Object, error) {
+				return apivalue.Object{"Status": "STARTING"}, nil
+			},
 			InstancePolicy(OperationCreate),
 			Options{
 				InitialInterval: 500 * time.Millisecond,

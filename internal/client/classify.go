@@ -67,13 +67,15 @@ func AttachFix(failure *output.Failure) *output.Failure {
 	case output.KindNotFound:
 		failure.Fix = "agr instance list / agr tool list"
 	case output.KindAuthOrPermission:
-		failure.Fix = "agr init / agr doctor"
+		if failure.Code == "MISSING_CLOUD_CREDENTIALS" || failure.Code == "AUTH_FAILED" {
+			failure.Fix = "agr init / agr doctor"
+		} else if failure.Code != "" {
+			failure.Fix = "agr explain " + failure.Code
+		}
 	case output.KindNetwork:
 		failure.Fix = "agr doctor"
 	case output.KindTimeout:
-		failure.Fix = "retry with longer --timeout or check agr doctor"
-	case output.KindRateLimit:
-		failure.Fix = "wait and retry"
+		failure.Fix = "Check the operation's outcome before retrying."
 	}
 	return failure
 }

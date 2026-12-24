@@ -57,7 +57,7 @@ func TestInvalidPreviewConfigScope(t *testing.T) {
 		SetIOStreams(&iostreams.IOStreams{In: strings.NewReader(""), Out: &stdout, ErrOut: &stderr})
 		rootCmd.SetOut(&stdout)
 		rootCmd.SetErr(&stderr)
-		data, _ := explainCodeData("INVALID_CONFIG")
+		data := explainCodeData("INVALID_CONFIG")
 		ids := buildSchemaCatalog(rootCmd).allCommands
 		if !slices.Contains(ids, "instance.list") || !slices.Contains(ids, "config.set") {
 			t.Fatal("incomplete command catalog")

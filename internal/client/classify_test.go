@@ -116,8 +116,8 @@ func TestClassifyErrorSDKAuth(t *testing.T) {
 	if result.Failure.Kind != output.KindAuthOrPermission {
 		t.Fatalf("Kind = %q, want auth", result.Failure.Kind)
 	}
-	if result.Failure.Fix == "" {
-		t.Fatal("expected Fix to be populated for auth kind")
+	if result.Failure.Fix != "agr doctor" || !strings.Contains(result.Failure.Hint, "agr doctor") {
+		t.Fatalf("invalid local credentials: %+v", result.Failure)
 	}
 }
 
@@ -133,8 +133,8 @@ func TestClassifyErrorSDKRateLimit(t *testing.T) {
 	if !result.Failure.Retryable {
 		t.Fatal("expected Retryable=true")
 	}
-	if result.Failure.Fix != "wait and retry" {
-		t.Fatalf("Fix = %q, want 'wait and retry'", result.Failure.Fix)
+	if result.Failure.Fix != "agr explain RequestLimitExceeded" {
+		t.Fatalf("Fix = %q", result.Failure.Fix)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestAttachFixNotFound(t *testing.T) {
 }
 
 func TestAttachFixAuth(t *testing.T) {
-	cliErr := &output.CLIError{Failure: &output.Failure{Kind: output.KindAuthOrPermission}}
+	cliErr := &output.CLIError{Failure: &output.Failure{Code: "MISSING_CLOUD_CREDENTIALS", Kind: output.KindAuthOrPermission}}
 	result := attachFix(cliErr)
 	if result.Failure.Fix != "agr init / agr doctor" {
 		t.Fatalf("Fix = %q", result.Failure.Fix)
@@ -236,7 +236,7 @@ func TestAttachFixNetwork(t *testing.T) {
 func TestAttachFixTimeout(t *testing.T) {
 	cliErr := &output.CLIError{Failure: &output.Failure{Kind: output.KindTimeout}}
 	result := attachFix(cliErr)
-	if result.Failure.Fix != "retry with longer --timeout or check agr doctor" {
+	if !strings.Contains(result.Failure.Fix, "outcome") || strings.Contains(result.Failure.Fix, "agr doctor") {
 		t.Fatalf("Fix = %q", result.Failure.Fix)
 	}
 }
@@ -244,7 +244,7 @@ func TestAttachFixTimeout(t *testing.T) {
 func TestAttachFixRateLimit(t *testing.T) {
 	cliErr := &output.CLIError{Failure: &output.Failure{Kind: output.KindRateLimit}}
 	result := attachFix(cliErr)
-	if result.Failure.Fix != "wait and retry" {
+	if result.Failure.Fix != "" {
 		t.Fatalf("Fix = %q", result.Failure.Fix)
 	}
 }

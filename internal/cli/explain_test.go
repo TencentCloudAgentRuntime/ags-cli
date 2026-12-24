@@ -23,7 +23,7 @@ import (
 func TestExplainCloudNetworkErrorMatchesClassification(t *testing.T) {
 	const code = "ClientError.NetworkError"
 	classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "Fail to get response", ""))
-	explained := readExplainData(t, strings.ToUpper(code))
+	explained := readExplainData(t, code)
 	if explained.Kind != classified.Failure.Kind || explained.ExitCode != classified.ExitCode || explained.Retryable != classified.Failure.Retryable {
 		t.Fatalf("explain=%#v classified=%#v exit=%d", explained, classified.Failure, classified.ExitCode)
 	}
@@ -42,7 +42,7 @@ func TestExplainCompatibilityCodes(t *testing.T) {
 	if got := readExplainData(t, "DATA_PLANE_INTERNAL"); got.Kind != output.KindGenericError || !slices.Contains(got.AffectedCommands, "instance.login") {
 		t.Errorf("legacy DATA_PLANE_INTERNAL explanation = %+v", got)
 	}
-	for _, code := range []string{"AUTH_FAILED", "4", "AUTHFAILURE.SIGNATUREFAILURE", "UNAUTHORIZEDOPERATION"} {
+	for _, code := range []string{"AUTH_FAILED", "4", "AuthFailure.SignatureFailure", "UnauthorizedOperation"} {
 		if got := readExplainData(t, code); got.Kind != output.KindAuthOrPermission || got.ExitCode != output.ExitAuthOrPermission || !slices.Contains(got.AffectedCommands, "instance.list") {
 			t.Errorf("%s explanation = %+v", code, got)
 		}
@@ -453,5 +453,44 @@ func TestExplainCacheFollowsDescriptorReplacement(t *testing.T) {
 	}
 	if got := readExplainData(t, "TOOL_NOT_FOUND").AffectedCommands; len(before) == 0 || !slices.Equal(got, before) {
 		t.Fatalf("restored index = %v, want %v", got, before)
+	}
+}
+
+func TestExplainCloudCodesCLI(t *testing.T) {
+	for _, tc := range []struct {
+		input, code, kind, fix string
+		retryable              bool
+	}{
+		{"missing_cloud_credentials", "MISSING_CLOUD_CREDENTIALS", "auth", "agr init", false},
+		{"FailedOperation.ContainerStart", "FailedOperation.ContainerStart", "error", "startup command", false},
+		{"failedoperation.containerstart", "FailedOperation.ContainerStart", "error", "startup command", false},
+		{"AUTHFAILURE.CLSPUSHLOG", "AuthFailure.CLSPushLog", "auth", "CLS write", false},
+		{"FailedOperation.Timeout", "FailedOperation.Timeout", "timeout", "resource state", false},
+		{"FailedOperation.ImagePrepare", "FailedOperation.ImagePrepare", "error", "registry", false},
+		{"limitexceeded.cpu", "LimitExceeded.CPU", "conflict", "DescribeQuotaOverview", false},
+		{"LimitExceeded.Memory", "LimitExceeded.Memory", "conflict", "idle instances", false},
+		{"LimitExceeded.NewCapacity", "LimitExceeded.NewCapacity", "conflict", "DescribeQuotaOverview", false},
+		{"resourceinsufficient.subnetip", "ResourceInsufficient.SubnetIP", "conflict", "expand the subnet", false},
+		{"ResourceInsufficient.SubnetIP.NewPool", "ResourceInsufficient.SubnetIP.NewPool", "conflict", "expand the subnet", false},
+		{"ReQuEsTLimitExceeded.NewRate", "ReQuEsTLimitExceeded.NewRate", "rate_limit", "backoff", true},
+		{"ResourceNotFound.Other", "ResourceNotFound.Other", "not_found", "resource ID", false},
+		{"RequestLimitExceededOther", "RequestLimitExceededOther", "error", "RequestId", false},
+		{"ClientError.NetworkError", "ClientError.NetworkError", "network", "agr doctor", false},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			result := runSchemaCLI(t, "explain", tc.input, "-o", "json")
+			var env struct{ Data cli.ExplainData }
+			if result.exitCode != 0 || len(result.stderr) != 0 || json.Unmarshal(result.stdout, &env) != nil {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
+			}
+			d := env.Data
+			if d.Code != tc.code || d.Kind != tc.kind || d.ExitCode != output.ExitCodeForKind(tc.kind) || d.Retryable != tc.retryable ||
+				d.Meaning == "" || !strings.Contains(strings.Join(d.Fix, " "), tc.fix) || len(d.Related) == 0 {
+				t.Fatalf("unexpected explanation: %+v", d)
+			}
+			if tc.fix != "agr init" && tc.fix != "agr doctor" && strings.Contains(string(result.stdout), "agr doctor") {
+				t.Fatalf("cloud error referred to doctor: %s", result.stdout)
+			}
+		})
 	}
 }

@@ -99,7 +99,7 @@ func TestShortCredentialDiagnostics(t *testing.T) {
 func TestFailureDetailKeys(t *testing.T) {
 	// Only fixed names at the root of Failure.Details are part of the contract.
 	// The same strings in values, nested keys or metadata remain credentials.
-	for _, key := range []string{"Field", "Stage", "RequestId", "Operation", "Target", "StatusCode", "HTTPStatus", "LogPath", "ResourceId", "PlatformRequestId"} {
+	for _, key := range []string{"Field", "Stage", "RequestId", "Operation", "Target", "StatusCode", "HTTPStatus", "LogPath", "ResourceId", "StatusReason", "StopReason", "PlatformRequestId"} {
 		r := New(nil, key)
 		details := map[string]any{
 			key:              key,
