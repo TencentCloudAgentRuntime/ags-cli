@@ -58,7 +58,8 @@ jobs:
           filters: |
             code:
               - '**'
-              - '!**/*.md'
+              # Nested Markdown can be a skill or an embedded error catalog.
+              - '!*.md'
               - '!docs/**'
               - '!man/**'
             changelog:
@@ -146,6 +147,10 @@ jobs:
         env:
           CI_TEST_SHARD: ${{ matrix.shard }}
         run: bash scripts/ci-tests.sh "$CI_TEST_SHARD"
+
+      - name: Test offline update checks
+        if: matrix.shard == 'unit'
+        run: go test -v -race -count=1 -tags=agr_update_test -run '^TestUpdateOffline$' ./tests/root
 
   archive-compatibility:
     name: Archived Runner Go 1.26 (ubuntu-latest)

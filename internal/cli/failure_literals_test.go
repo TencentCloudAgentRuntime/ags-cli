@@ -28,7 +28,7 @@ var sdkPassthrough = codeSource{
 type codeSource struct{ caller, callee string }
 
 func TestFailureLiteralsRegistered(t *testing.T) {
-	// Type-check a complementary build, including the strict-only startup code.
+	// The complementary build covers strict startup and offline update checks.
 	// A new build constraint must never silently remove a file from this guard.
 	other := "windows"
 	if runtime.GOOS == "windows" {
@@ -78,7 +78,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 	cfg := &packages.Config{Dir: dir, Mode: packages.LoadAllSyntax, Fset: token.NewFileSet(), Env: append(os.Environ(), "GOWORK=off")}
 	if target != "" {
 		cfg.Env = append(cfg.Env, "GOOS="+target, "GOARCH=amd64", "CGO_ENABLED=0")
-		cfg.BuildFlags = []string{"-tags=agr_strict_failures"}
+		cfg.BuildFlags = []string{"-tags=agr_strict_failures,agr_update_test"}
 	}
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {

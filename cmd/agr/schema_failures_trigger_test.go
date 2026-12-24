@@ -1540,9 +1540,9 @@ var stableFailureTriggers = map[string]failureTrigger{
 		env:  fakeCloudCredentials,
 	}),
 	"UPDATE_CHECK_FAILED": declaredFailureCLITrigger("update", cliInvocation{
-		// A closed loopback port fails the VERSION fetch without network access.
+		// Route the VERSION request through a closed loopback proxy.
 		args: commandArgs("update"),
-		env:  []string{"_TEST_VERSION_URL=http://127.0.0.1:1/version"},
+		env:  []string{"HTTPS_PROXY=http://" + closedLoopbackEndpoint},
 	}),
 
 	// ── in-process module triggers ───────────────────────────────────────

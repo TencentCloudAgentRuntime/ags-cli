@@ -2,10 +2,14 @@ package root_test
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -80,41 +84,45 @@ var _ = Describe("agr update command", func() {
 		result.ExpectSuccess()
 		Expect(result.Stderr).NotTo(ContainSubstring("Update available"))
 	})
-
-	// Offline test using a local httptest server via _TEST_VERSION_URL.
-	// This verifies the full update flow without depending on real network.
-	// Uses cli.ExtraEnv instead of os.Setenv to avoid race conditions in
-	// parallel test execution.
-	It("checks for updates using mock server (offline)", func() {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, "v99.0.0\n")
-		}))
-		defer ts.Close()
-
-		cli.ExtraEnv = append(cli.ExtraEnv, "_TEST_VERSION_URL="+ts.URL)
-
-		result := cli.Run(context.Background(), "update")
-		result.ExpectSuccess()
-		Expect(result.Stdout).To(ContainSubstring("Current:"))
-		Expect(result.Stdout).To(ContainSubstring("Latest:"))
-		Expect(result.Stdout).To(ContainSubstring("v99.0.0"))
-		Expect(result.Stdout).To(ContainSubstring("Update available"))
-	})
-
-	It("returns JSON envelope with mock server (offline)", func() {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, "v99.0.0\n")
-		}))
-		defer ts.Close()
-
-		cli.ExtraEnv = append(cli.ExtraEnv, "_TEST_VERSION_URL="+ts.URL)
-
-		result := cli.Run(context.Background(), "--output", "json", "update")
-		result.ExpectSuccess()
-		env := result.Envelope()
-		Expect(env.Command).To(Equal("update"))
-		Expect(env.Status).To(Equal("succeeded"))
-		Expect(env.Data["latest"]).To(Equal("v99.0.0"))
-		Expect(env.Data["update_available"]).To(BeTrue())
-	})
 })
+
+// The live suite requires credentials. Build a separate CLI for offline checks
+// and pass the build tags explicitly to the child go build.
+func buildUpdateCLI(t *testing.T, tags string) *testutil.CLI {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "agr")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags="+tags, "-o", bin, "../../cmd/agr")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build agr: %v\n%s", err, out)
+	}
+	return &testutil.CLI{BinaryPath: bin, Home: t.TempDir()}
+}
+
+func TestUpdateIgnoresTestVersionURL(t *testing.T) {
+	cli := buildUpdateCLI(t, "")
+	override := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request to _TEST_VERSION_URL: %s %s", r.Method, r.URL)
+	}))
+	defer override.Close()
+
+	// Observe the HTTPS destination without forwarding traffic to the CDN.
+	var connected atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "dl.tencentags.com:443" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.Host)
+		} else {
+			connected.Store(true)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	cli.ExtraEnv = []string{"_TEST_VERSION_URL=" + override.URL, "HTTPS_PROXY=" + proxy.URL, "NO_PROXY=", "no_proxy="}
+	result := cli.Run(t.Context(), "update", "-o", "json")
+	if !connected.Load() || result.ExitCode == 0 {
+		t.Fatalf("expected failed connection to official version server: %s", result.Diagnostics())
+	}
+	var env testutil.Envelope
+	if err := json.Unmarshal([]byte(result.Stdout), &env); err != nil || env.Failure == nil || env.Failure.Code != "UPDATE_CHECK_FAILED" {
+		t.Fatalf("expected UPDATE_CHECK_FAILED: %s", result.Diagnostics())
+	}
+}
