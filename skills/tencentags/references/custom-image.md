@@ -27,19 +27,19 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkt
 When a custom tool fails startup (`FailedOperation.ContainerStart`) or probes (`FailedOperation.ContainerProbe`), reproduce inside the same image, environment, network, and mounts without guessing:
 
 1. Verify prerequisites: the source tool must have `RoleArn` configured (required for the injected `/envd` image mount) and must not already define mount name `envd` or mount path `/envd`.
-2. Launch a debug instance and record both returned IDs (`ToolId` and `InstanceId`):
+2. Launch a debug instance—the JSON output directly returns `ToolId`, `InstanceId`, `SourceCommand`, `SourceArgs`, `SourceProbe`, a ready-to-run `Connection.Exec` command, and ordered `CleanupCommands`:
    ```bash
    agr instance debug --tool-id <tool-id> --timeout 30m -o json
    ```
-3. Read the original entrypoint and probe config with `agr tool get <tool-id> -o json`, then run the exact original command inside the debug instance to see real stderr and exit codes:
+3. Inspect `SourceCommand`, `SourceArgs`, and `SourceProbe` from the result (or via `agr tool get <tool-id> -o json`), then run the suggested `Connection.Exec` command inside the debug instance to see real stderr and exit codes (default user `user` and `/bin/bash` automatically fall back to `root` and `/bin/sh` on minimal images unless `--user` is explicitly set):
    ```bash
-   agr instance exec <debug-instance-id> --user root -- <original-command...>
+   agr instance exec <debug-instance-id> -- <original-command...>
    ```
-   Use `agr instance login <debug-instance-id> --user root` for interactive inspection, and curl `http://127.0.0.1:<port><path>` from inside the container to verify health probes directly.
-4. Remove both temporary debug resources in order when done:
+   Use `agr instance login <debug-instance-id>` for interactive inspection, and curl `http://127.0.0.1:<port><path>` from inside the container to verify health probes directly.
+4. Execute the returned `CleanupCommands` in order when done:
    ```bash
-   agr instance delete <debug-instance-id> --wait --ignore-not-found
-   agr tool delete <debug-tool-id> --wait
+   agr instance delete <debug-instance-id> --yes --wait
+   agr tool delete <debug-tool-id> --yes --wait
    ```
 
 ## No-Shell, `distroless`, and `scratch` Boundary
