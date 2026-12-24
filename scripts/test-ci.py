@@ -55,7 +55,7 @@ class CIRoutingTest(unittest.TestCase):
     def test_large_pr_cannot_skip_required_tests(self):
         changes = CONFIG["jobs"]["changes"]
         filter_step = next(step for step in changes["steps"] if step.get("id") == "filter")
-        docs_only = dict(filter=dict(outputs=dict(code="false", changelog="false")))
+        docs_only = dict(filter=dict(outputs=dict(code="false", changelog="false", skills="false")))
         for count in (2999, 3000, 3001):
             with self.subTest(changed_files=count):
                 github = context(changed_files=count)
@@ -69,11 +69,23 @@ class CIRoutingTest(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, count < 3000)
 
     def test_small_pr_preserves_code_changelog_and_docs_routing(self):
-        for code, changelog, expected in [("false", "false", False),
-                                          ("true", "false", True), ("false", "true", True)]:
-            with self.subTest(code=code, changelog=changelog):
-                steps = dict(filter=dict(outputs=dict(code=code, changelog=changelog)))
+        for code, changelog, skills, expected in [("false", "false", "false", False),
+                                                  ("true", "false", "false", True),
+                                                  ("false", "true", "false", True),
+                                                  ("false", "false", "true", True)]:
+            with self.subTest(code=code, changelog=changelog, skills=skills):
+                steps = dict(filter=dict(outputs=dict(code=code, changelog=changelog, skills=skills)))
                 self.assertEqual(evaluate(CONFIG["jobs"]["changes"]["outputs"]["ci"], context(), steps), expected)
+
+        filter_step = next(step for step in CONFIG["jobs"]["changes"]["steps"] if step.get("id") == "filter")
+        filters = json.loads(subprocess.check_output(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+            input=filter_step["with"]["filters"], text=True))
+        self.assertEqual(filters, {
+            "code": ["**", "!**/*.md", "!docs/**", "!man/**"],
+            "changelog": ["CHANGELOG*.md"],
+            "skills": ["skills/**"],
+        })
 
     def test_main_tag_and_manual_runs_always_validate(self):
         changes = CONFIG["jobs"]["changes"]
