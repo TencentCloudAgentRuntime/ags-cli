@@ -3335,7 +3335,8 @@
       {
         "CreatesResource": true,
         "Examples": [
-          "agr instance debug"
+          "agr instance debug --tool-id sdt-xxxx",
+          "agr instance debug --tool-name my-tool -o json --jq '.Data | {SourceCommand, SourceArgs, SourceProbe, Exec: .Connection.Exec, CleanupCommands}'"
         ],
         "Failures": [
           "CONFLICTING_FLAGS",
