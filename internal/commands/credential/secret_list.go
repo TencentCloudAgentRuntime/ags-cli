@@ -29,6 +29,7 @@ func secretListDef() command.Def {
 			{Name: "offset", Usage: "Pagination offset", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
+		Output:       command.OutputSpec{Effects: []string{"read:secret"}},
 	}
 	return apicli.Workflow(spec, secretGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{

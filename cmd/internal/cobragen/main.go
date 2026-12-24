@@ -314,6 +314,49 @@ func outputEffects(id string) []string {
 		return []string{"update:model-provider", "create:model-provider-revision"}
 	case "model-provider.delete":
 		return []string{"delete:model-provider"}
+
+	case "apikey.list":
+		return []string{"read:apikey"}
+	case "deployment.get", "deployment.list":
+		return []string{"read:deployment"}
+	case "event.list":
+		return []string{"read:event"}
+	case "harness.engine.list":
+		return []string{"read:harness-engine"}
+	case "harness.get", "harness.list":
+		return []string{"read:harness"}
+	case "harness.revision.get", "harness.revision.list":
+		return []string{"read:harness-revision"}
+	case "instance.list", "instance.lookup":
+		return []string{"read:instance"}
+	case "model-provider.get", "model-provider.list":
+		return []string{"read:model-provider"}
+	case "model-provider.revision.get", "model-provider.revision.list":
+		return []string{"read:model-provider-revision"}
+	case "pre-cache-image-task.get", "pre-cache-image-task.list":
+		return []string{"read:pre-cache-image-task"}
+	case "registry.audit-log.list":
+		return []string{"read:registry-audit-log"}
+	case "registry.get", "registry.list":
+		return []string{"read:registry"}
+	case "registry.record.get", "registry.record.list", "registry.record.preview":
+		return []string{"read:registry-record"}
+	case "registry.record.version.list":
+		return []string{"read:registry-record-version"}
+	case "registry.skill-package.download-url":
+		return []string{"read:registry-skill-package"}
+	case "session.event.list":
+		return []string{"read:event"}
+	case "session.get", "session.list":
+		return []string{"read:session"}
+	case "session.space.get", "session.space.list":
+		return []string{"read:session-space"}
+	case "tool.list":
+		return []string{"read:tool"}
+	case "volume.list":
+		return []string{"read:volume"}
+	case "volume-template.list":
+		return []string{"read:volume-template"}
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func normalizeNumbers(v any) (any, error) {
 	return v, nil
 }
 
-// Convert numeric flags to the command's exact Go types before validation.
+// Convert numeric inputs to the command's exact Go types before validation.
 func (p Plan) decode(raw json.RawMessage) (map[string]any, error) {
 	args := map[string]any{}
 	if len(raw) > 0 {
@@ -136,6 +137,9 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 			if a.AfterDash {
 				dash = len(positional)
 			}
+			if n, ok := value.(int); ok {
+				value = strconv.Itoa(n)
+			}
 			values := []any{value}
 			if a.Repeatable {
 				values = value.([]any)
@@ -158,12 +162,33 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	}
 	flags := map[string]any{}
 	for _, f := range spec.Flags {
-		if v, ok := args[snake(f.Name)]; ok {
+		// Some non-interactive delete handlers still require explicit CLI consent.
+		if f.Name == "yes" && args["confirm"] == true {
+			flags[f.Name] = true
+		} else if v, ok := args[snake(f.Name)]; ok {
 			flags[f.Name] = v
 		}
 	}
 	if spec.ID == "instance.code.run" && strings.TrimSpace(flags["code"].(string)) == "" {
 		return nil, invalid("provide non-empty inline code")
+	}
+	// The CLI parsers skip malformed entries. Reject the entire MCP input
+	// before a partial tag replacement or an unintentionally broader query.
+	var pairs []any
+	var label string
+	switch spec.ID {
+	case "identity.create", "identity.update":
+		pairs, _ = flags["tags"].([]any)
+		label = "tag"
+	case "identity.list":
+		pairs, _ = flags["filter"].([]any)
+		label = "filter"
+	}
+	for _, item := range pairs {
+		key, _, ok := strings.Cut(item.(string), "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return nil, invalid("each " + label + " must use key=value format")
+		}
 	}
 	req, err := cmdtree.BuildRequestFrom(spec, positional, tail, dash, flags)
 	if err != nil {
@@ -173,7 +198,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	start := time.Now()
 	result, err := invocation.Execute(ctx, def, opts, func() (command.Request, error) { return req, nil })
 	if err != nil {
-		if spec.ID != "instance.create" || result == nil || len(result.Effects) == 0 {
+		if result == nil || len(result.Effects) == 0 {
 			return nil, err
 		}
 		failure := output.ClassifyError(err).Failure
@@ -181,12 +206,23 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 			failure = output.ClassifyError(output.WithContext(ctx.Err(), failure.Details)).Failure
 		}
 		failure.Retryable = false
-		if p.HasGet {
-			failure.Hint = "The instance was created. Check its status with agr_instance_get using the returned InstanceId before retrying."
-		} else {
-			failure.Hint = "The instance was created. Check the returned InstanceId via the CLI or console before retrying."
-		}
 		failure.Fix = ""
+		switch spec.ID {
+		case "instance.create":
+			if p.HasGet {
+				failure.Hint = "The instance was created. Check its status with agr_instance_get using the returned InstanceId before retrying."
+			} else {
+				failure.Hint = "The instance was created. Check the returned InstanceId via the CLI or console before retrying."
+			}
+		case "tool.create", "tool.fork":
+			if p.HasToolGet {
+				failure.Hint = "The tool was created. Check its status with agr_tool_get using the returned ToolId before retrying."
+			} else {
+				failure.Hint = "The tool was created. Check the returned ToolId via the CLI or console before retrying."
+			}
+		default:
+			failure.Hint = "The operation was accepted. Inspect Meta.Effects or the resource ID and check the remote state before retrying."
+		}
 		result.Failure = failure
 	}
 	if result == nil {

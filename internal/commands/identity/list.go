@@ -29,7 +29,7 @@ func listDef() command.Def {
 			{Name: "offset", Usage: "Pagination offset (default 0)", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "WorkloadIdentityList"},
+		Output:       command.OutputSpec{DataType: "WorkloadIdentityList", Effects: []string{"read:identity"}},
 	}
 	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{

@@ -143,7 +143,11 @@ type Deps struct {
 // Redactor matches fixed and dynamically registered secrets together, including
 // when a configured credential is a prefix of a longer token.
 func (d Deps) Redactor() redact.Redactor {
-	auth := config.Resolve(d.Config).Auth
+	// A rejected inline request can still reach the diagnostic redactor.
+	var auth config.AuthConfig
+	if d.Config != nil || d.InputSource != request.InlineOnly {
+		auth = config.Resolve(d.Config).Auth
+	}
 	secrets := []string{auth.SecretID, auth.SecretKey, auth.Token, d.Globals.SecretID, d.Globals.SecretKey, d.Globals.Token}
 	if d.UseProcessSecrets && d.RedactScope == nil {
 		secrets = append(secrets, output.RuntimeSecrets()...)
@@ -158,7 +162,11 @@ func (d Deps) Classify(err error) *output.CLIError {
 		classified = d.ClassifyError(err)
 	}
 	if classified == nil {
-		classified = client.ClassifyErrorWithConfig(err, d.Config)
+		cfg := d.Config
+		if cfg == nil && d.InputSource == request.InlineOnly {
+			cfg = &config.Config{}
+		}
+		classified = client.ClassifyErrorWithConfig(err, cfg)
 	}
 	if classified == nil || (d.RedactScope == nil && !d.UseProcessSecrets) {
 		return classified

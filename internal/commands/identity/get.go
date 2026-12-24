@@ -20,6 +20,7 @@ func getDef() command.Def {
 		Examples:     []string{"agr identity get wi-xxxx", "agr identity get wi-xxxx -o json"},
 		Args:         []command.ArgSpec{{Name: "workload-identity-id", Description: "Workload Identity ID", Required: true}},
 		SupportsJSON: true,
+		Output:       command.OutputSpec{Effects: []string{"read:identity"}},
 		Failures:     []string{"IDENTITY_NOT_FOUND"},
 	}
 	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {

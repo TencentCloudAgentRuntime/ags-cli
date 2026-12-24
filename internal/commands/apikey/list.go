@@ -17,6 +17,7 @@ func listDef() command.Def {
 	spec.Output = command.OutputSpec{
 		DataType:    "APIKeyListData",
 		Description: "API key list with normalized items.",
+		Effects:     []string{"read:apikey"},
 	}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		apiReq, err := call.Builder.Build(req)

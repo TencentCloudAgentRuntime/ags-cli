@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // transitionDef sends a single mutation before optionally waiting for its outcome.
@@ -30,11 +31,17 @@ func transitionDef(op resourcewait.Operation) command.Def {
 		if err != nil {
 			return nil, err
 		}
+		wait := resourcewait.Requested(req)
+		getter := deps.Instances
+		if wait && getter == nil {
+			return nil, fmt.Errorf("%s --wait requires GetInstance support", id)
+		}
 		result, err := call.Executor.Execute(ctx, apiReq)
 		if err != nil {
 			return nil, err
 		}
 		instanceID := instanceID(req, apiReq)
+		result.Effects = append(result.Effects, output.Effect{Kind: "update", Resource: "instance", Id: instanceID})
 		var text string
 		switch op {
 		case resourcewait.OperationPause:
@@ -48,11 +55,7 @@ func transitionDef(op resourcewait.Operation) command.Def {
 			text = fmt.Sprintf("Instance updated: %s", instanceID)
 		}
 		result.Text = func(w io.Writer) { fmt.Fprintln(w, text) }
-		if resourcewait.Requested(req) {
-			getter := deps.Instances
-			if getter == nil {
-				return nil, fmt.Errorf("%s --wait requires GetInstance support", id)
-			}
+		if wait {
 			instance, err := resourcewait.WaitForInstanceWithPolicy(
 				ctx,
 				instanceID,
@@ -61,7 +64,7 @@ func transitionDef(op resourcewait.Operation) command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				return nil, err
+				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(instance), result), nil
 		}

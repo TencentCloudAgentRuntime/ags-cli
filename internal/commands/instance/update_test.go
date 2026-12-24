@@ -30,6 +30,7 @@ func TestUpdateInstanceAndRendersText(t *testing.T) {
 	if cp.action != "UpdateSandboxInstance" || cp.request["InstanceId"] != "ins-unit" || cp.request["Timeout"] != "10m" {
 		t.Fatalf("action=%q request=%#v", cp.action, cp.request)
 	}
+	assertInstanceEffect(t, result)
 	var text bytes.Buffer
 	result.Text(&text)
 	if !strings.Contains(text.String(), "Instance updated: ins-unit") {
@@ -57,6 +58,7 @@ func TestUpdateWaitsAfterUpdatingExactlyOnce(t *testing.T) {
 	if cp.calls != 1 || cp.getCalls != 1 {
 		t.Fatalf("Call = %d, GetInstance = %d", cp.calls, cp.getCalls)
 	}
+	assertInstanceEffect(t, result)
 	if result.Data.(map[string]any)["Status"] != "RUNNING" {
 		t.Fatalf("result = %#v", result.Data)
 	}

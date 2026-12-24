@@ -63,6 +63,9 @@ func TestUpdateWaitsAfterUpdatingExactlyOnce(t *testing.T) {
 	if cp.calls != 1 || cp.getCalls != 1 || cp.request["ToolId"] != toolID {
 		t.Fatalf("Call = %d, GetTool = %d, request = %#v", cp.calls, cp.getCalls, cp.request)
 	}
+	if want := (output.Effect{Kind: "update", Resource: "tool", Id: "sdt-unit"}); len(result.Effects) != 1 || result.Effects[0] != want {
+		t.Fatalf("effects = %+v, want %+v", result.Effects, want)
+	}
 	tool := result.Data.(map[string]any)
 	if tool["Status"] != "ACTIVE" || tool["ToolId"] != toolID {
 		t.Fatalf("result = %#v, want active tool %q", tool, toolID)
@@ -75,7 +78,7 @@ func TestUpdateBuildsUpdateRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
-	_, err = runtime.Handler.Run(context.Background(), command.Request{
+	result, err := runtime.Handler.Run(t.Context(), command.Request{
 		Args:      []string{"sdt-unit"},
 		ArgValues: map[string]string{"tool-id": "sdt-unit"},
 		Flags: map[string]command.FlagValue{
@@ -87,6 +90,9 @@ func TestUpdateBuildsUpdateRequest(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
+	}
+	if want := (output.Effect{Kind: "update", Resource: "tool", Id: "sdt-unit"}); len(result.Effects) != 1 || result.Effects[0] != want {
+		t.Fatalf("effects = %+v, want %+v", result.Effects, want)
 	}
 	if cp.action != "UpdateSandboxTool" {
 		t.Fatalf("action = %q", cp.action)
@@ -383,3 +389,25 @@ func TestUpdateRequiresToolIDBeforeUpdating(t *testing.T) {
 }
 
 var _ apicli.ControlPlane = (*fakeUpdateControlPlane)(nil)
+
+func TestToolWaitRequiresGetterBeforeMutation(t *testing.T) {
+	for _, def := range []command.Def{createDef(), updateDef()} {
+		t.Run(def.Spec.ID, func(t *testing.T) {
+			cp := &fakeUpdateControlPlane{}
+			rt, err := def.Build(command.Deps{ControlPlane: cp})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := command.Request{Flags: minRequiredFlags()}
+			if def.Spec.ID == "tool.update" {
+				req.ArgValues = map[string]string{"tool-id": "sdt-unit"}
+				req.Flags = map[string]command.FlagValue{"description": {String: "updated", Changed: true}}
+			}
+			req.Flags["wait"] = command.FlagValue{Bool: true}
+			_, err = rt.Handler.Run(t.Context(), req)
+			if err == nil || !strings.Contains(err.Error(), "GetTool") || cp.calls != 0 {
+				t.Fatalf("calls=%d err=%v", cp.calls, err)
+			}
+		})
+	}
+}

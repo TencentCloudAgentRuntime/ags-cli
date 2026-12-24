@@ -21,6 +21,7 @@ func listDef() command.Def {
 	spec.Output = command.OutputSpec{
 		DataType:    "ToolList",
 		Description: "Tool list with normalized items and pagination metadata.",
+		Effects:     []string{"read:tool"},
 	}
 	spec.Failures = []string{"INVALID_PAGINATION"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {

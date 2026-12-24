@@ -22,7 +22,7 @@ func providerGetDef() command.Def {
 		Examples:     []string{"agr credential provider get agc-xxxx", "agr credential provider get agc-xxxx -o json"},
 		Args:         []command.ArgSpec{{Name: "provider-id", Description: "Provider ID", Required: true}},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "CredentialProvider"},
+		Output:       command.OutputSpec{DataType: "CredentialProvider", Effects: []string{"read:credential-provider"}},
 		Failures:     []string{"PROVIDER_NOT_FOUND"},
 	}
 	return apicli.Workflow(spec, providerGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {

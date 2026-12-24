@@ -25,7 +25,7 @@ func getDef() command.Def {
 		Args:         []command.ArgSpec{{Name: "instance-id", Required: true}},
 		Flags:        []command.FlagSpec{resourcewait.Flag()},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "Instance"},
+		Output:       command.OutputSpec{DataType: "Instance", Effects: []string{"read:instance"}},
 		Failures:     append([]string{"INSTANCE_NOT_FOUND", "MISSING_REQUIRED_ARG"}, resourcewait.StatusFailureCodes()...),
 	}
 	return command.Def{

@@ -29,6 +29,7 @@ func TestResumeInstanceAndRendersText(t *testing.T) {
 	if cp.action != "ResumeSandboxInstance" || cp.request["InstanceId"] != "ins-unit" {
 		t.Fatalf("action=%q request=%#v", cp.action, cp.request)
 	}
+	assertInstanceEffect(t, result)
 	var text bytes.Buffer
 	result.Text(&text)
 	if !strings.Contains(text.String(), "Instance resumed: ins-unit") {
@@ -53,6 +54,7 @@ func TestResumeWaitsAfterResumingExactlyOnce(t *testing.T) {
 	if cp.calls != 1 || cp.getCalls != 1 {
 		t.Fatalf("Call = %d, GetInstance = %d", cp.calls, cp.getCalls)
 	}
+	assertInstanceEffect(t, result)
 	if result.Data.(map[string]any)["Status"] != "RUNNING" {
 		t.Fatalf("result = %#v", result.Data)
 	}
