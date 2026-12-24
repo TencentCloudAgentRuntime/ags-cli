@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 const (
 	envdMountName     = "envd"
 	envdMountPath     = "/envd"
-	envdImageRef      = "ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14"
+	envdImageRef      = "ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d"
 	envdImageSubPath  = "/usr/bin/envd"
 	envdRegistryType  = "personal"
 	debugPortName     = "envd"
@@ -34,15 +35,26 @@ const (
 	debugReadyTimeout = 10 * time.Minute
 	debugPollInterval = 5 * time.Second
 	debugCleanupWait  = 30 * time.Second
+	debugCleanupHint  = "Cleanup was attempted for the temporary debug resources. Re-run the same 'agr instance debug' command to retry."
 )
 
 func debugDef() command.Def {
 	spec := command.Spec{
-		ID:           "instance.debug",
-		Path:         []string{"instance", "debug"},
-		Use:          "debug",
-		Short:        "Create a debug instance from an existing tool",
-		Long:         "Create a temporary debug tool from an existing tool, wait for it to be ready, then start a debug instance.",
+		ID:    "instance.debug",
+		Path:  []string{"instance", "debug"},
+		Use:   "debug",
+		Short: "Create a debug instance from an existing tool",
+		Long: `Create a temporary debug tool from an existing tool, wait for it to be ready,
+then start a debug instance.
+
+Review the source command, arguments and probe before running the suggested
+exec command. If the source has no usable startup command, the example lists
+the working directory with /bin/sh. Run the cleanup commands in order when
+finished.`,
+		Examples: []string{
+			"agr instance debug --tool-id sdt-xxxx",
+			`agr instance debug --tool-name my-tool -o json --jq '.Data | {SourceCommand, SourceArgs, SourceProbe, Exec: .Connection.Exec, CleanupCommands}'`,
+		},
 		SupportsJSON: true,
 		Flags: []command.FlagSpec{
 			{Name: "tool-id", Usage: "Source sandbox tool ID", Type: command.FlagString, Workflow: true},
@@ -74,7 +86,7 @@ func debugDef() command.Def {
 		},
 		Output: command.OutputSpec{
 			DataType:    "DebugInstanceResult",
-			Description: "Created debug tool and ready instance details.",
+			Description: "Debug tool and instance details, optional source command, arguments and probe, connection examples and ordered cleanup commands.",
 			Effects:     []string{"create:tool", "create:instance"},
 		},
 		Failures: append([]string{
@@ -225,24 +237,38 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		cleanupDebugResources(ctx, deps, instanceID, debugToolID)
 		cliErr := output.ClassifyError(err)
 		if cliErr != nil && cliErr.Failure != nil && strings.HasPrefix(cliErr.Failure.Code, "WAIT_") {
-			cliErr.Failure.Hint = "Cleanup was attempted for the temporary debug resources. Re-run the same 'agr instance debug' command to retry."
+			cliErr.Failure.Hint = debugCleanupHint
 		}
 		return nil, err
 	}
 
-	connection := connectionData(instanceID)
+	sourceConfig := sourceTool.Object("CustomConfiguration")
+	connection := connectionData(instanceID, sourceConfig)
+	cleanup := []string{
+		fmt.Sprintf("agr instance delete %s --yes --wait", instanceID),
+		fmt.Sprintf("agr tool delete %s --yes --wait", debugToolID),
+	}
 	data := map[string]any{
-		"SourceToolId":   sourceToolID,
-		"SourceToolName": sourceTool.String("ToolName"),
-		"ToolId":         debugToolID,
-		"ToolName":       debugToolName,
-		"InstanceId":     instanceID,
-		"Instance":       instance,
-		"Status":         instance.String("Status"),
-		"Timeout":        instanceTimeout,
-		"Connection":     connection,
-		"Command":        []string{envdMountPath},
-		"AddedMount":     addedMount,
+		"SourceToolId":    sourceToolID,
+		"SourceToolName":  sourceTool.String("ToolName"),
+		"ToolId":          debugToolID,
+		"ToolName":        debugToolName,
+		"InstanceId":      instanceID,
+		"Instance":        instance,
+		"Status":          instance.String("Status"),
+		"Timeout":         instanceTimeout,
+		"Connection":      connection,
+		"CleanupCommands": cleanup,
+		"Command":         []string{envdMountPath},
+		"AddedMount":      addedMount,
+	}
+	var sourceFields []textview.KeyValue
+	for _, field := range []string{"Command", "Args", "Probe"} {
+		if value := sourceConfig[field]; value != nil {
+			key := "Source" + field
+			data[key] = value
+			sourceFields = append(sourceFields, textview.KeyValue{Key: key, Value: sourceConfig.Display(field)})
+		}
 	}
 	return &command.Result{
 		Data: data,
@@ -252,18 +278,24 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		},
 		Text: func(w io.Writer) {
 			fmt.Fprintf(w, "Debug instance ready: %s\n", instanceID)
-			textview.PrintKV(w, []textview.KeyValue{
+			rows := []textview.KeyValue{
 				{Key: "InstanceID", Value: instanceID},
 				{Key: "Status", Value: instance.String("Status")},
 				{Key: "ToolID", Value: debugToolID},
 				{Key: "ToolName", Value: debugToolName},
 				{Key: "SourceToolID", Value: sourceToolID},
 				{Key: "Timeout", Value: instanceTimeout},
+				{Key: "Exec", Value: connection["Exec"]},
 				{Key: "Login", Value: connection["Login"]},
 				{Key: "Proxy", Value: connection["Proxy"]},
 				{Key: "Command", Value: envdMountPath},
 				{Key: "AddedMount", Value: fmt.Sprintf("%s:%s -> %s", envdImageRef, envdImageSubPath, envdMountPath)},
-			})
+			}
+			textview.PrintKV(w, append(rows, sourceFields...))
+			fmt.Fprintln(w, "CleanupCommands:")
+			for _, cmd := range cleanup {
+				fmt.Fprintln(w, "  "+cmd)
+			}
 		},
 	}, nil
 }
@@ -271,7 +303,8 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string) (apivalue.Object, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, debugReadyTimeout)
 	defer cancel()
-	for {
+	startedAt := time.Now()
+	for attempts := 1; ; attempts++ {
 		tool, err := cp.GetTool(waitCtx, toolID)
 		if err != nil {
 			return nil, err
@@ -281,7 +314,26 @@ func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string)
 		case "ACTIVE", "READY":
 			return tool, nil
 		case "FAILED":
-			return nil, fmt.Errorf("debug tool %s failed to become ready (status: %s)", toolID, status)
+			message := fmt.Sprintf("debug tool %s failed to become ready (status: %s)", toolID, status)
+			details := map[string]any{
+				"ResourceType": "tool",
+				"ResourceId":   toolID,
+				"Operation":    string(resourcewait.OperationCreate),
+				"LastStatus":   status,
+				"Attempts":     attempts,
+				"Elapsed":      time.Since(startedAt).Round(time.Millisecond).String(),
+			}
+			if reason := tool.String("StatusReason"); reason != "" {
+				message += ": " + reason
+				details["StatusReason"] = reason
+			}
+			return nil, output.NewCLIError(&output.Failure{
+				Code:    "WAIT_FAILED",
+				Kind:    output.KindGenericError,
+				Message: message,
+				Details: details,
+				Hint:    debugCleanupHint,
+			})
 		}
 		if err := waitBeforeRetry(waitCtx); err != nil {
 			return nil, fmt.Errorf("timed out waiting for debug tool %s to become ready: %w", toolID, err)
@@ -329,8 +381,17 @@ func cleanupDebugResources(ctx context.Context, deps command.Deps, instanceID, t
 	}
 }
 
-func connectionData(instanceID string) map[string]string {
+func connectionData(instanceID string, sourceConfig apivalue.Object) map[string]string {
+	var startup struct {
+		Command []string
+		Args    []string
+	}
+	example := "/bin/sh -c 'pwd && ls -la'"
+	if err := apivalue.Project(sourceConfig, &startup); err == nil && len(startup.Command) > 0 && startup.Command[0] != "" {
+		example = shellJoin(slices.Concat(startup.Command, startup.Args))
+	}
 	return map[string]string{
+		"Exec":  fmt.Sprintf("agr instance exec %s -- %s", instanceID, example),
 		"Login": fmt.Sprintf("agr instance login %s --user \"YOUR_USER\"", instanceID),
 		"Proxy": fmt.Sprintf("agr instance proxy %s", instanceID),
 	}

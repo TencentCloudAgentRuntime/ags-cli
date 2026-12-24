@@ -3,9 +3,12 @@ package instance
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
@@ -19,6 +22,7 @@ import (
 
 type fakeDebugControlPlane struct {
 	sourceTool        any
+	pendingTool       bool
 	debugTool         apivalue.Object
 	instance          apivalue.Object
 	getIDs            []string
@@ -44,6 +48,10 @@ func (f *fakeDebugControlPlane) GetTool(_ context.Context, toolID string) (apiva
 	}
 	if f.toolReadyErr != nil {
 		return nil, f.toolReadyErr
+	}
+	if f.pendingTool {
+		f.pendingTool = false
+		return apivalue.Object{"Status": "CREATING"}, nil
 	}
 	if f.debugTool != nil {
 		return f.debugTool, nil
@@ -107,7 +115,12 @@ func debugDeps(cp *fakeDebugControlPlane) command.Deps {
 }
 
 func TestDebugRunsFullDebugWorkflow(t *testing.T) {
-	cp := &fakeDebugControlPlane{sourceTool: sourceTool()}
+	tool := sourceTool()
+	tool["StorageMounts"] = append(tool.Objects("StorageMounts"),
+		apivalue.Object{"Name": "data", "MountPath": "/data", "ReadOnly": false},
+		apivalue.Object{"Name": "cache", "MountPath": "/cache"},
+	)
+	cp := &fakeDebugControlPlane{sourceTool: tool}
 	runtime, err := debugDef().Build(command.Deps{
 		ControlPlane: cp, Instances: cp, Tools: cp, InstanceDeletion: cp, ToolDeletion: cp,
 		Now: func() time.Time { return time.Date(2026, 6, 1, 10, 11, 12, 0, time.UTC) },
@@ -116,7 +129,7 @@ func TestDebugRunsFullDebugWorkflow(t *testing.T) {
 		t.Fatalf("Build returned error: %v", err)
 	}
 
-	result, err := runtime.Handler.Run(context.Background(), command.Request{
+	result, err := runtime.Handler.Run(t.Context(), command.Request{
 		Flags: map[string]command.FlagValue{
 			"tool-id":      {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true},
 			"client-token": {Name: "client-token", Type: command.FlagString, String: "token-1", Changed: true},
@@ -166,18 +179,23 @@ func TestDebugRunsFullDebugWorkflow(t *testing.T) {
 	}
 
 	mounts := createReq["StorageMounts"].([]map[string]any)
-	if len(mounts) != 2 {
-		t.Fatalf("StorageMounts len = %d, want 2: %#v", len(mounts), mounts)
+	if len(mounts) != 4 {
+		t.Fatalf("StorageMounts len = %d, want 4: %#v", len(mounts), mounts)
 	}
-	if mounts[0]["Name"] != "workspace" || mounts[0]["MountPath"] != "/workspace" {
-		t.Fatalf("copied mount = %#v", mounts[0])
+	for i, original := range tool.Objects("StorageMounts") {
+		got, present := mounts[i]["ReadOnly"]
+		want, specified := original["ReadOnly"]
+		if mounts[i]["Name"] != original["Name"] || mounts[i]["MountPath"] != original["MountPath"] || present != specified || got != want {
+			t.Fatalf("copied mount = %#v, source = %#v", mounts[i], original)
+		}
 	}
-	added := mounts[1]
+	added := mounts[3]
 	if added["Name"] != envdMountName || added["MountPath"] != envdMountPath || added["ReadOnly"] != true {
 		t.Fatalf("added mount = %#v", added)
 	}
 	image := added["StorageSource"].(map[string]any)["Image"].(map[string]any)
-	if image["Reference"] != envdImageRef || image["ImageRegistryType"] != envdRegistryType || image["SubPath"] != envdImageSubPath {
+	const pinnedImage = "ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d"
+	if image["Reference"] != pinnedImage || image["ImageRegistryType"] != "personal" || image["SubPath"] != "/usr/bin/envd" {
 		t.Fatalf("image mount = %#v", image)
 	}
 	startReq := cp.requests[1]
@@ -186,7 +204,8 @@ func TestDebugRunsFullDebugWorkflow(t *testing.T) {
 	}
 
 	data := result.Data.(map[string]any)
-	if data["ToolId"] != "sdt-debug" || data["SourceToolId"] != "sdt-source" || data["InstanceId"] != "ins-debug" || data["Status"] != "RUNNING" {
+	if data["ToolId"] != "sdt-debug" || data["SourceToolId"] != "sdt-source" || data["SourceToolName"] != "source" ||
+		data["InstanceId"] != "ins-debug" || data["Status"] != "RUNNING" {
 		t.Fatalf("data = %#v", data)
 	}
 	if data["Connection"].(map[string]string)["Login"] != "agr instance login ins-debug --user \"YOUR_USER\"" {
@@ -197,8 +216,88 @@ func TestDebugRunsFullDebugWorkflow(t *testing.T) {
 	}
 	var text bytes.Buffer
 	result.Text(&text)
-	if !strings.Contains(text.String(), "Debug instance ready: ins-debug") || !strings.Contains(text.String(), "agr instance login ins-debug --user") || !strings.Contains(text.String(), envdImageRef) {
-		t.Fatalf("text = %q", text.String())
+	wire := renderDebugEnvelope(t, output.NewSuccessEnvelope("instance.debug", result.Data, "", 0)).Object("Data")
+	source := tool.Object("CustomConfiguration")
+	for _, field := range []string{"Command", "Args", "Probe"} {
+		key := "Source" + field
+		want := source.Display(field)
+		if wire.Display(key) != want || !strings.Contains(text.String(), key+":") || !strings.Contains(text.String(), want) {
+			t.Fatalf("%s = %s, want %s, text = %q", key, wire.Display(key), want, text.String())
+		}
+	}
+	const exec = "agr instance exec ins-debug -- '/bin/app' '--serve'"
+	cleanup := []string{"agr instance delete ins-debug --yes --wait", "agr tool delete sdt-debug --yes --wait"}
+	if wire.Object("Connection").String("Exec") != exec || !slices.Equal(stringSlice(wire["CleanupCommands"]), cleanup) {
+		t.Fatalf("unexpected debug commands: %#v", wire)
+	}
+	if wire.Object("AddedMount").Object("StorageSource").Object("Image").String("Reference") != pinnedImage {
+		t.Fatalf("AddedMount = %#v", wire["AddedMount"])
+	}
+	for _, want := range []string{"Debug instance ready: ins-debug", "agr instance login ins-debug --user", pinnedImage, exec, "CleanupCommands:\n  " + strings.Join(cleanup, "\n  ")} {
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("text missing %q: %q", want, text.String())
+		}
+	}
+}
+
+func renderDebugEnvelope(t *testing.T, env *output.Envelope) apivalue.Object {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := output.RenderEnvelope(&buf, env, ""); err != nil {
+		t.Fatal(err)
+	}
+	var wire apivalue.Object
+	if err := json.Unmarshal(buf.Bytes(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	return wire
+}
+
+func TestDebugExecUsesSourceArguments(t *testing.T) {
+	const inspect = "agr instance exec ins-debug -- /bin/sh -c 'pwd && ls -la'"
+	for _, tc := range []struct {
+		name   string
+		source apivalue.Object
+		exec   string
+	}{
+		{"no configuration", nil, inspect},
+		{"image entrypoint", apivalue.Object{"Args": []string{"--serve"}, "Probe": nil}, inspect},
+		{"empty command", apivalue.Object{"Command": []string{}, "Args": []string{}}, inspect},
+		{"command alone", apivalue.Object{"Command": []string{"my app"}}, "agr instance exec ins-debug -- 'my app'"},
+		{"quoted arguments", apivalue.Object{
+			"Command": []any{"/bin/sh", "-c"},
+			"Args":    []any{"echo '$HOME' && echo $(id)", ""},
+		}, `agr instance exec ins-debug -- '/bin/sh' '-c' 'echo '"'"'$HOME'"'"' && echo $(id)' ''`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := sourceTool()
+			tool["CustomConfiguration"] = tc.source
+			cp := &fakeDebugControlPlane{sourceTool: tool}
+			runtime, err := debugDef().Build(debugDeps(cp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
+				"tool-id": {String: "sdt-source"},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire := renderDebugEnvelope(t, output.NewSuccessEnvelope("instance.debug", result.Data, "", 0)).Object("Data")
+			var text bytes.Buffer
+			result.Text(&text)
+			if got := wire.Object("Connection").String("Exec"); got != tc.exec || !strings.Contains(text.String(), tc.exec) {
+				t.Fatalf("Exec = %q, want %q, text = %q", got, tc.exec, text.String())
+			}
+			for _, field := range []string{"Command", "Args", "Probe"} {
+				key := "Source" + field
+				_, present := wire[key]
+				want := tc.source[field] != nil
+				if present != want || strings.Contains(text.String(), key+":") != want || wire.Display(key) != tc.source.Display(field) {
+					t.Fatalf("%s from %v: JSON = %v, text = %q", key, tc.source, wire, text.String())
+				}
+			}
+		})
 	}
 }
 
@@ -302,21 +401,41 @@ func TestDebugPassesInstanceTimeout(t *testing.T) {
 }
 
 func TestDebugCleansUpOnToolReadyFailure(t *testing.T) {
-	failed := "FAILED"
-	cp := &fakeDebugControlPlane{
-		sourceTool: sourceTool(),
-		debugTool:  apivalue.Object{"ToolId": "sdt-debug", "Status": failed},
-	}
-	runtime, err := debugDef().Build(debugDeps(cp))
-	if err != nil {
-		t.Fatalf("Build returned error: %v", err)
-	}
-	_, err = runtime.Handler.Run(context.Background(), command.Request{Flags: map[string]command.FlagValue{"tool-id": {Name: "tool-id", Type: command.FlagString, String: "sdt-source", Changed: true}}})
-	if err == nil || !strings.Contains(err.Error(), "debug tool sdt-debug failed") {
-		t.Fatalf("error = %v, want tool ready failure", err)
-	}
-	if got, want := strings.Join(cp.deletes, ","), "tool:sdt-debug"; got != want {
-		t.Fatalf("deletes = %q, want %q", got, want)
+	for _, reason := range []string{"", "FailedOperation.ImagePrepare: " + strings.Repeat("layer unavailable\n", 80) + "permission denied"} {
+		synctest.Test(t, func(t *testing.T) {
+			cp := &fakeDebugControlPlane{
+				sourceTool: sourceTool(), pendingTool: true,
+				debugTool: apivalue.Object{"ToolId": "sdt-debug", "Status": "FAILED"},
+			}
+			if reason != "" {
+				cp.debugTool["StatusReason"] = reason
+			}
+			deps := debugDeps(cp)
+			runtime, err := debugDef().Build(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
+				"tool-id": {String: "sdt-source"},
+			}})
+			if err == nil || !strings.Contains(err.Error(), "debug tool sdt-debug failed") || !strings.Contains(err.Error(), reason) {
+				t.Fatalf("unexpected tool failure: %v", err)
+			}
+			assertDebugCleanupHint(t, err)
+			failure := deps.Redactor().SanitizeFailure(output.ClassifyError(err).Failure)
+			wire := renderDebugEnvelope(t, output.NewFailedEnvelope("instance.debug", failure, "", 0)).Object("Failure")
+			details := wire.Object("Details")
+			_, hasReason := details["StatusReason"]
+			if wire.String("Code") != "WAIT_FAILED" || wire.String("Message") != err.Error() ||
+				details.String("ResourceType") != "tool" || details.String("ResourceId") != "sdt-debug" ||
+				details.String("Operation") != "create" || details.String("LastStatus") != "FAILED" ||
+				details.Int64("Attempts") != 2 || hasReason != (reason != "") || details.String("StatusReason") != reason {
+				t.Fatalf("unexpected JSON failure: %#v", wire)
+			}
+			if !slices.Equal(cp.actions, []string{"CreateSandboxTool"}) || !slices.Equal(cp.deletes, []string{"tool:sdt-debug"}) {
+				t.Fatalf("actions = %v, deletes = %v", cp.actions, cp.deletes)
+			}
+		})
 	}
 }
 
