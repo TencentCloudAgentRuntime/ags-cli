@@ -30,7 +30,7 @@ func SingleStdin(req command.Request, names ...string) error {
 
 // JSONFlag decodes a JSON flag through the shared inline/@file/stdin reader.
 func JSONFlag(req command.Request, name string, target any) error {
-	raw, err := requestio.ReadFlagFrom(String(req, name), req.Stdin)
+	raw, err := req.InputSource.ReadFlagFrom(String(req, name), req.Stdin)
 	if err != nil {
 		return err
 	}
@@ -48,6 +48,9 @@ func TextFlag(req command.Request, name string) (string, error) {
 	value := String(req, name)
 	if !strings.HasPrefix(value, "@") {
 		return value, nil
+	}
+	if err := req.InputSource.Check(value); err != nil {
+		return "", err
 	}
 	data, err := os.ReadFile(value[1:])
 	if err != nil {

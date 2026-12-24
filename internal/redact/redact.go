@@ -187,6 +187,40 @@ func (r Redactor) SanitizeMetaExtra(extra map[string]any) map[string]any {
 	return r.sanitizeFields(extra, r.RedactString)
 }
 
+// SanitizeData normalizes typed tool results and redacts values recursively.
+// Redaction is value-only. Preserve every API schema key, including keys
+// that match a credential or diagnostic header, so clients can rely on a
+// stable result shape. Callers must keep secrets out of field names.
+func (r Redactor) SanitizeData(value any) (any, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var normalized any
+	if err := dec.Decode(&normalized); err != nil {
+		return nil, err
+	}
+	return r.sanitizeDataValue(normalized), nil
+}
+
+func (r Redactor) sanitizeDataValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return r.RedactString(x)
+	case map[string]any:
+		for k, item := range x {
+			x[k] = r.sanitizeDataValue(item)
+		}
+	case []any:
+		for i, item := range x {
+			x[i] = r.sanitizeDataValue(item)
+		}
+	}
+	return v
+}
+
 func (r Redactor) sanitizeFields(extra map[string]any, redactKey func(string) string) map[string]any {
 	if extra == nil {
 		return nil

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
@@ -436,6 +437,7 @@ func fetchWithRetry[T any](ctx context.Context, offset, limit int, fetch FetchPa
 		}
 		page, err := fetch(ctx, offset, limit)
 		if err == nil {
+			observe.Emit(ctx, observe.PageFetched, int64(len(page.Items)))
 			return page, nil
 		}
 		if attempt >= opts.MaxRetries || !client.IsRateLimitError(err) {

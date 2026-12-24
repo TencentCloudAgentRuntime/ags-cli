@@ -101,6 +101,11 @@ func debugDef() command.Def {
 }
 
 func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
+	for _, name := range []string{"mount-options", "custom-configuration", "metadata"} {
+		if err := req.InputSource.Check(req.Flags[name].String); err != nil {
+			return nil, err
+		}
+	}
 	toolID := req.Flags["tool-id"].String
 	toolName := req.Flags["tool-name"].String
 
@@ -163,7 +168,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		{"metadata", "Metadata"},
 	} {
 		if v := req.Flags[flagDef.flag].String; v != "" {
-			data, err := requestio.ReadFlagFrom(v, req.Input(deps))
+			data, err := req.InputSource.ReadFlagFrom(v, req.Input(deps))
 			if err != nil {
 				return nil, err
 			}

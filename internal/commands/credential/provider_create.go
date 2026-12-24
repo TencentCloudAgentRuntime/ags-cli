@@ -55,7 +55,7 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			params["Description"] = desc.String
 		}
 		if cfg := req.Flags["provider-config"]; cfg.Changed {
-			config, err := parseObjectArrayFlag("provider-config", cfg.String, "Key", req.Stdin)
+			config, err := parseObjectArrayFlag("provider-config", cfg.String, "Key", req.Stdin, req.InputSource)
 			if err != nil {
 				return nil, err
 			}

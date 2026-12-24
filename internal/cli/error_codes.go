@@ -143,10 +143,11 @@ var errorDefinitions = map[string]errorDefinition{
 	},
 	"CONFIRMATION_REQUIRED": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
-		Meaning: "A destructive command needs --yes when stdin is not an interactive terminal.",
+		Meaning: "A destructive CLI command or MCP tool call requires explicit confirmation.",
 		Fix: []string{
-			"Re-run with --yes to confirm.",
-			"Use -o json in automation so the confirmation path is explicit.",
+			"For a CLI command, re-run with --yes to confirm.",
+			"For an MCP tool call, pass confirm: true in the tool arguments.",
+			"To preview a deletion, pass dry_run: true if the MCP tool supports it.",
 		},
 	},
 	"CONFLICTING_FLAGS": {
@@ -377,7 +378,11 @@ var errorDefinitions = map[string]errorDefinition{
 	"INVALID_LOCAL_PATH": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "The referenced local file path is missing, unreadable, or not writable.",
-		Fix:     []string{"Verify the local file path exists and has the required read/write permissions."},
+		Fix: []string{
+			"Verify the local file path exists and has the required read/write permissions.",
+			"For MCP, use an absolute local_path under a directory authorized with --allow-dir.",
+			"MCP downloads refuse to replace existing files by default. Choose a new path or set overwrite: true to replace the file.",
+		},
 	},
 	"INVALID_MCP": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
@@ -546,6 +551,7 @@ var errorDefinitions = map[string]errorDefinition{
 		Meaning: "--jq was used without an explicit -o json output mode.",
 		Fix:     []string{"Add -o json, for example: agr status -o json --jq '.Data'."},
 	},
+	"LOCAL_FILE_ACCESS_DISABLED": {Kind: output.KindUsage, ExitCode: output.ExitUsage, Meaning: "The MCP server was started without a local file directory.", Fix: []string{"Use inline transfer or authorize a trusted directory with agr mcp serve --allow-dir."}},
 	"MISSING_ACTION": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "agr api call was invoked without the required API action name.",
@@ -655,6 +661,7 @@ var errorDefinitions = map[string]errorDefinition{
 			"Run: agr schema <command> -o json",
 		},
 	},
+	"OUTPUT_TOO_LARGE": {Kind: output.KindUsage, ExitCode: output.ExitUsage, Meaning: "An MCP execution response or file exceeded its size limit.", Fix: []string{"Reduce execution output or file size. Run agr mcp serve --help for limits."}},
 	"PARTIAL_DELETE_FAILED": {
 		Kind: output.KindPartialSuccess, ExitCode: output.ExitGenericError,
 		Meaning: "A bulk delete completed partially and one or more resources failed to delete.",

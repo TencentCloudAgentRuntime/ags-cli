@@ -262,3 +262,19 @@ func BenchmarkSanitizeDiagnosticKeyCollisions(b *testing.B) {
 		})
 	}
 }
+
+func TestSanitizeDataPreservesBusinessFields(t *testing.T) {
+	r := New(nil, "ID", "InstanceId")
+	src := map[string]any{"ID": []any{map[string]any{"InstanceId": "ID", "Cookie": "counter", "value": json.Number("9007199254740993")}}}
+	got, err := r.SanitizeData(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(got)
+	if err != nil || string(b) != `{"ID":[{"Cookie":"counter","InstanceId":"[REDACTED]","value":9007199254740993}]}` {
+		t.Fatalf("%s: %v", b, err)
+	}
+	if _, err := r.SanitizeData(make(chan int)); err == nil {
+		t.Fatal("failed to report encoding error")
+	}
+}
