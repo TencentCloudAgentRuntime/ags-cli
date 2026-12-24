@@ -158,7 +158,10 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	}
 	flags := map[string]any{}
 	for _, f := range spec.Flags {
-		if v, ok := args[snake(f.Name)]; ok {
+		// Some non-interactive delete handlers still require explicit CLI consent.
+		if f.Name == "yes" && args["confirm"] == true {
+			flags[f.Name] = true
+		} else if v, ok := args[snake(f.Name)]; ok {
 			flags[f.Name] = v
 		}
 	}

@@ -43,13 +43,18 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
-func core(t *testing.T, o Options) []adapter.Plan {
+func testRegistry(t *testing.T) *command.Registry {
 	t.Helper()
-	registry, err := commands.Registry()
+	reg, err := commands.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, err := plans(registry, o)
+	return reg
+}
+
+func core(t *testing.T, o Options) []adapter.Plan {
+	t.Helper()
+	ps, err := plans(testRegistry(t), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,27 +100,50 @@ func TestExposure(t *testing.T) {
 		if !slices.Equal(got, []string{"agr_instance_get", "agr_instance_list", "agr_tool_get", "agr_tool_list", "agr_search"}) {
 			t.Fatal(got)
 		}
-		reg, err := commands.Registry()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "apikey.create", "harness.endpoint", "instance.rm", "missing", "tool.fork", "instance.debug", "session.list", "agr_search", ""} {
+		reg := testRegistry(t)
+		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", ""} {
 			if _, err := plans(reg, Options{Include: []string{id}}); err == nil {
 				t.Errorf("allowed %q", id)
 			}
 		}
-		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download"} {
+		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download", "tool.fork", "instance.debug"} {
 			if _, err := plans(reg, Options{ReadOnly: true, Include: []string{id}}); err == nil {
 				t.Errorf("read-only allowed %q", id)
 			}
 		}
-		if p := core(t, Options{Include: []string{"instance.exec", "instance.exec"}}); len(p) != 1 || p[0].Tool.Name != "agr_instance_exec" {
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			include := []string{"volume.create"}
+			ps := core(t, Options{Include: include})
+			if len(ps) != 1 || ps[0].Tool.Name != "agr_volume_create" {
+				t.Fatalf("unexpected volume tools: %+v", ps)
+			}
+			a := ps[0].Tool.Annotations
+			if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
+				t.Fatalf("unexpected volume.create annotations: %+v", a)
+			}
+			if _, err := plans(reg, Options{ReadOnly: true, Include: include}); err == nil {
+				t.Error("read-only allowed volume.create")
+			}
+		}
+		for d := range reg.All() {
+			if policy.Classify(d) == policy.AlwaysDenied {
+				if _, err := policy.Select(reg, []string{"instance.get", d.Spec.ID}, false); err == nil {
+					t.Errorf("allowed %s", d.Spec.ID)
+				}
+			}
+		}
+		ids := []string{"tool.fork", "instance.debug", "session.list", "instance.exec"}
+		ps := core(t, Options{Include: append(ids, "tool.fork")})
+		if len(ps) != len(ids) {
 			t.Fatal("not exact replacement")
 		}
-		for id, want := range map[string]policy.Tier{"tool.fork": policy.OptInOnly, "volume.create": policy.OptInOnly, "instance.debug": policy.OptInOnly, "credential.provider.create": policy.OptInOnly, "identity.token.create": policy.AlwaysDenied, "mystery": policy.AlwaysDenied, "credential.oauth2.acquire": policy.AlwaysDenied} {
-			if got := policy.Classify(command.Def{Spec: command.Spec{ID: id, SupportsJSON: true}}); got != want {
-				t.Errorf("%s tier %d", id, got)
+		for i, p := range ps {
+			if p.Def.Spec.ID != ids[i] {
+				t.Errorf("tool %d: %s", i, p.Def.Spec.ID)
 			}
+		}
+		if ps := core(t, Options{Include: []string{"session.list"}, ReadOnly: true}); len(ps) != 1 || !ps[0].Tool.Annotations.ReadOnlyHint {
+			t.Fatal("missing read-only session.list")
 		}
 	})
 }
@@ -131,31 +159,13 @@ func TestCoreInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		var calls atomic.Int32
-		opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "id", SecretKey: "key"}}, Globals: command.Globals{NonInteractive: true, IsJSON: true}, WatchSignals: context.WithCancel,
-			Override: func(d *command.Deps) {
-				d.ControlPlane.(*controlplane.SDK).RawSender = func(context.Context, string, string, []byte) ([]byte, error) {
-					calls.Add(1)
-					return nil, errors.New("unexpected request")
-				}
-				d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
-					calls.Add(1)
-					return nil, errors.New("unexpected sandbox")
-				}
-			}}
+		opts := mockOptions(func(context.Context, string, string, []byte) ([]byte, error) {
+			calls.Add(1)
+			return nil, errors.New("unexpected request")
+		})
 		run := func(p adapter.Plan, args map[string]any) string {
 			t.Helper()
-			raw, err := json.Marshal(args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
-			if err != nil {
-				return output.ClassifyError(err).Failure.Code
-			}
-			if env.Failure != nil {
-				return env.Failure.Code
-			}
-			return ""
+			return auditRun(t, p, args, opts)
 		}
 		for _, p := range core(t, Options{}) {
 			name := p.Def.Spec.ID
@@ -701,6 +711,35 @@ func TestCompressedResponseCloseError(t *testing.T) {
 	}
 }
 
+func TestOptInCreateLostResponse(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		const inspect = "Creation may have succeeded. Inspect the remote state before retrying."
+		for _, tc := range []struct {
+			id, token string
+			retryable bool
+			hint      string
+		}{
+			{"deployment.create", "", false, inspect},
+			{"session.create", "", false, inspect},
+			{"instance.debug", "stable-token", false, inspect},
+			{"tool.create", "", false, "Creation may have succeeded. Check the remote state before retrying. Set a stable client_token for future requests."},
+			{"tool.create", "stable-token", true, "Creation may have succeeded. Retry with the same client_token."},
+		} {
+			p := core(t, Options{Include: []string{tc.id}})[0]
+			for _, code := range []string{"NETWORK_ERROR", "TIMEOUT"} {
+				t.Run(tc.id+"/"+code+"/"+tc.token, func(t *testing.T) {
+					f := &output.Failure{Code: code, Retryable: true, Fix: "Retry the request."}
+					toolAdvice(p, tc.token, f)
+					adjustRetry(p, tc.token, f)
+					if f.Retryable != tc.retryable || f.Fix != "" || f.Hint != tc.hint {
+						t.Fatalf("unexpected retry advice: %+v", f)
+					}
+				})
+			}
+		}
+	})
+}
+
 func TestCreateLostResponse(t *testing.T) {
 	withCreatePlan(t, func(t *testing.T, p adapter.Plan, listHint, _ string) {
 		for _, token := range []string{"", "stable-token"} {
@@ -910,5 +949,51 @@ func TestDataTransportRedirectAndUnauthorized(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal(resp.Status)
+	}
+}
+
+func TestSearchSelectable(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, readOnly := range []bool{false, true} {
+			ps := core(t, Options{ReadOnly: readOnly})
+			env, err := ps[len(ps)-1].Run(t.Context(), nil, invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.Failure != nil {
+				t.Fatal(env.Failure)
+			}
+			found := map[string]bool{}
+			for _, item := range env.Data.([]map[string]any) {
+				id := item["ID"].(string)
+				read := item["ReadOnly"].(bool)
+				if len(item) != 3 || item["Summary"] == nil || readOnly && !read {
+					t.Errorf("invalid search entry %v", item)
+				}
+				found[id] = read
+			}
+			for d := range testRegistry(t).All() {
+				got, ok := found[d.Spec.ID]
+				want := policy.Classify(d) != policy.AlwaysDenied && (!readOnly || policy.ReadOnly(d))
+				if ok != want || ok && got != policy.ReadOnly(d) {
+					t.Errorf("search %s readOnly=%v: found=%t read=%t", d.Spec.ID, readOnly, ok, got)
+				}
+			}
+		}
+	})
+}
+
+func mockOptions(send controlplane.RawAPISender) invocation.Options {
+	return invocation.Options{
+		Config:       &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}},
+		Globals:      command.Globals{IsJSON: true, NonInteractive: true},
+		WatchSignals: context.WithCancel,
+		Override: func(d *command.Deps) {
+			d.ControlPlane.(*controlplane.SDK).RawSender = send
+			d.Sandbox = func(ctx context.Context, id string) (*sandbox.Clients, error) {
+				_, err := send(ctx, "sandbox", "", []byte(id))
+				return nil, err
+			}
+		},
 	}
 }

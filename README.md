@@ -787,6 +787,74 @@ agr api call StartSandboxInstance --request @start.json
 agr api call StopSandboxInstance --request - < stop.json
 ```
 
+## MCP Server
+
+`agr mcp serve` starts a **stable** stdio MCP server. It reuses the configured AGR
+credentials and region snapshot in-process. **stdout** is reserved exclusively for
+MCP JSON-RPC frames; startup errors go to **stderr**. A config default of
+`output = "json"` does not block startup. Explicit `-o json`, `-o ndjson`,
+`--jq`, and `--generate-skeleton` are rejected. `--debug-log` is ignored.
+
+Configure Claude Desktop or another IDE MCP host to launch `agr` on demand:
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--read-only"]}}}
+```
+
+Standard sandbox with an authorized workspace directory:
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--allow-dir","/path/to/workspace"]}}}
+```
+
+Select a minimal tool set with repeated `--include` and canonical command IDs:
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--include","instance.list","--include","deployment.list"]}}}
+```
+
+### Default tools and access control
+
+By default the server exposes **10** core business tools plus **`agr_search`**
+(searches available commands in the active channel; results guide `--include`
+selection):
+
+| Kind | MCP tool name | Command ID |
+|------|---------------|--------------|
+| Read-only | `agr_instance_list`, `agr_instance_get`, `agr_tool_list`, `agr_tool_get` | `instance.list`, `instance.get`, `tool.list`, `tool.get` |
+| Sandbox write / exec / file | `agr_instance_create`, `agr_instance_delete`, `agr_instance_exec`, `agr_instance_code_run`, `agr_instance_file_upload`, `agr_instance_file_download` | matching `instance.*` IDs |
+
+- **`--read-only`** keeps only audited read-only tools and takes precedence over
+  **`--include`**. It retains **`agr_search`** when **`--include`** is omitted.
+- **`--include <command-id>`** (repeatable) replaces the entire exposed tool set
+  with the listed allowed commands (including audited long-tail commands)
+  and suppresses **`agr_search`**.
+  Unknown, denied (for example `api.call`, `credential.secret.*`, `apikey.create`,
+  `instance.browser.vnc`, presigned URLs, local daemon or interactive commands),
+  or **`--read-only`**-conflicting IDs fail fast at startup.
+- With **`AGR_UNSTABLE_PREVIEW=1`**, preview fields and commands follow the same
+  policy rules; preview commands keep their preview stability semantics.
+
+### Safety boundaries
+
+Require the MCP host to approve each destructive tool call. Deletion tools also
+require **`confirm: true`** unless the command supports **`dry_run`** and
+**`dry_run: true`** is passed.
+
+**`agr_instance_exec`** and **`agr_instance_code_run`** require an existing
+instance (no temporary instance creation, no **`--file`** or stdin fallback).
+Remote execution has a **two-minute** timeout and a **4 MiB** response limit.
+
+Local file paths are disabled by default; inline transfers support up to **2 MiB**.
+Repeat **`--allow-dir <dir>`** to trust directories, then supply an absolute
+**`local_path`** under one authorized directory (local upload up to **32 MiB**,
+local download up to **64 MiB**). Downloads refuse to overwrite unless
+**`overwrite: true`**.
+
+When the client supplies **`_meta.progressToken`** on a tool call, the server
+emits progress notifications (prefer string tokens). Send large-output calls as
+standalone requests outside legacy JSON-RPC batches.
+
 ## Command Overview
 
 ```text
@@ -836,6 +904,8 @@ agr tool list/create/fork/get/update/delete
 agr apikey create/list/delete
 agr pre-cache-image-task create|list|get
 agr event list
+agr mcp                             Connect an MCP host to AGR
+agr mcp serve                       Serve AGR tools over MCP stdio
 agr completion bash|zsh|fish|powershell
 ```
 

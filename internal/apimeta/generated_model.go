@@ -736,7 +736,7 @@ var sharedBinding = [...]Binding{
 			{Name: "key-id", Positional: true},
 		}},
 	}},
-	{ID: "apikey.list", Action: "DescribeAPIKeyList", Use: "list", Short: "List API keys", Aliases: []string{"ls"}, Output: "API key list response."},
+	{ID: "apikey.list", Action: "DescribeAPIKeyList", Use: "list", Short: "List API keys", Aliases: []string{"ls"}, Output: "API key list response.", Effects: []string{"read:apikey"}},
 	{ID: "deployment.create", Action: "CreateDeployment", Use: "create", Short: "Create a deployment",
 		Long: "Create a remotely managed Deployment. Complex configuration fields accept a JSON value, @file, or - for stdin.",
 		Examples: []string{
@@ -798,7 +798,7 @@ var sharedBinding = [...]Binding{
 			"Example - Extract the current status for a script:\n  agr deployment get dpl-a1b2c3d4 -o json --jq '.Data.Deployment.Status'",
 		}, Args: []ArgSpec{
 			{Name: "deployment-id", Description: "Deployment ID.", Required: true},
-		}, Output: "Deployment details response.", Fields: []FieldSpec{
+		}, Output: "Deployment details response.", Effects: []string{"read:deployment"}, Fields: []FieldSpec{
 			{Name: "DeploymentId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "deployment-id", Positional: true},
 			}},
@@ -810,7 +810,7 @@ var sharedBinding = [...]Binding{
 			"Example - Find Deployment names containing workspace:\n  agr deployment list --filters '[{\"Name\":\"deployment-name-like\",\"Values\":[\"workspace\"]}]'",
 			"Example - Find Deployments whose last deletion failed:\n  agr deployment list --filters '[{\"Name\":\"status\",\"Values\":[\"DELETE_FAILED\"]}]'",
 			"Example - Read the next page of Deployment IDs:\n  agr deployment list --offset 50 --limit 50 -o json --jq '(.Data.DeploymentSet // [])[].DeploymentId'",
-		}, Output: "Deployment list response.", Fields: []FieldSpec{
+		}, Output: "Deployment list response.", Effects: []string{"read:deployment"}, Fields: []FieldSpec{
 			{Name: "Offset", Parser: "common.default_int", Inputs: []InputSpec{
 				{Name: "offset", Flag: "offset", Usage: "Number of matching Deployments to skip. Defaults to 0; must be non-negative.", Type: "int"},
 			}},
@@ -868,7 +868,7 @@ var sharedBinding = [...]Binding{
 			"agr event list --filters @filters.json -o json",
 			"cat filters.json | agr event list --filters - -o json",
 			"agr event list --mode Raw --order Asc --start-time \"$START\" --end-time \"$END\" --offset 20 --limit 20 -o json",
-		}, Output: "DescribeEventCenterEventsResponse response.", Fields: []FieldSpec{
+		}, Output: "DescribeEventCenterEventsResponse response.", Effects: []string{"read:event"}, Fields: []FieldSpec{
 			{Name: "Filters", Parser: "common.default_json", Inputs: []InputSpec{
 				{Name: "filters", Flag: "filters", Usage: "Filters as JSON array, @file, or - for stdin", Format: "[{\"Name\":\"ObjectId\",\"Values\":[\"<resource-id>\"]}]",
 					Fields: []string{
@@ -1019,7 +1019,7 @@ var sharedBinding = [...]Binding{
 			"agr instance list --offset 0 --limit 50",
 			"agr instance list --max-results 50 --need-total-count",
 			"agr instance list --max-results 50 --next-token '<token>' --need-total-count",
-		}, Aliases: []string{"ls"}, Output: "Instance list response.", Fields: []FieldSpec{
+		}, Aliases: []string{"ls"}, Output: "Instance list response.", Effects: []string{"read:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceIds", Parser: "common.default_string_array", Inputs: []InputSpec{
 				{Name: "instance-ids", Flag: "instance-ids", Usage: "Filter by instance IDs", Format: "--instance-ids <id1> --instance-ids <id2>", Examples: []string{
 					"agr instance list --instance-ids ins-xxxx",
@@ -1073,7 +1073,7 @@ var sharedBinding = [...]Binding{
 			"printf '%s' '{\"InstanceIds\":[\"ins-xxxx\"]}' | agr instance lookup --request - -o json",
 		}, Args: []ArgSpec{
 			{Name: "instance-ids", Description: "InstanceIds.", Required: true},
-		}, Output: "DescribeSandboxInstancesResponse response.", Fields: []FieldSpec{
+		}, Output: "DescribeSandboxInstancesResponse response.", Effects: []string{"read:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceIds", Required: true, RequiredHint: "Run agr instance lookup <instance-id> [instance-id...], or provide --request '{\"InstanceIds\":[\"ins-xxxx\"]}'.", Parser: "common.default_string_array", Inputs: []InputSpec{
 				{Name: "instance-ids", Positional: true},
 			}},
@@ -1295,7 +1295,7 @@ var sharedBinding = [...]Binding{
 			"Example - Query an image volume by image triple:\n  agr pre-cache-image-task get \"$image_digest\" --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
 		}, Args: []ArgSpec{
 			{Name: "image-digest", Description: "Image digest."},
-		}, Output: "Image pre-cache task response.", Fields: []FieldSpec{
+		}, Output: "Image pre-cache task response.", Effects: []string{"read:pre-cache-image-task"}, Fields: []FieldSpec{
 			{Name: "Image", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "image", Flag: "image", Usage: "Image reference: repository:tag, repository@sha256:<64-digit digest>, or repository:tag@sha256:<64-digit digest>. Required as part of the image triple when no task ID is supplied.", Type: "string"},
 			}},
@@ -1323,7 +1323,7 @@ var sharedBinding = [...]Binding{
 			"agr pre-cache-image-task list --filters '[{\"Name\":\"image\",\"Values\":[\"registry.example.com/team/\"]}]' -o json",
 			"agr pre-cache-image-task list --filters '[{\"Name\":\"pre-cache-image-repository-id\",\"Values\":[\"pcir-example\"]}]' -o json",
 			"agr pre-cache-image-task list --filters @filters.json -o json",
-		}, Output: "DescribePreCacheImageListResponse response.", Fields: []FieldSpec{
+		}, Output: "DescribePreCacheImageListResponse response.", Effects: []string{"read:pre-cache-image-task"}, Fields: []FieldSpec{
 			{Name: "Filters", Parser: "common.default_json", Inputs: []InputSpec{
 				{Name: "filters", Flag: "filters", Usage: "Filters as JSON array, @file, or - for stdin", Format: "[{\"Name\":\"status\",\"Values\":[\"Success\"]}]",
 					Fields: []string{
@@ -1353,7 +1353,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.audit-log.list", Action: "DescribeRegistryAuditLogList", Use: "list", Short: "List registry audit logs",
-		Long: "List registry audit logs.", Output: "DescribeRegistryAuditLogListResponse response.", Fields: []FieldSpec{
+		Long: "List registry audit logs.", Output: "DescribeRegistryAuditLogListResponse response.", Effects: []string{"read:registry-audit-log"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
@@ -1404,13 +1404,13 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.get", Action: "DescribeRegistry", Use: "get", Short: "Get a registry",
-		Long: "Get a registry.", Output: "DescribeRegistryResponse response.", Fields: []FieldSpec{
+		Long: "Get a registry.", Output: "DescribeRegistryResponse response.", Effects: []string{"read:registry"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
 		}},
 	{ID: "registry.list", Action: "DescribeRegistryList", Use: "list", Short: "List registries",
-		Long: "List registries.", Output: "DescribeRegistryListResponse response.", Fields: []FieldSpec{
+		Long: "List registries.", Output: "DescribeRegistryListResponse response.", Effects: []string{"read:registry"}, Fields: []FieldSpec{
 			{Name: "Offset", Parser: "common.default_int", Inputs: []InputSpec{
 				{Name: "offset", Flag: "offset", Usage: "Pagination offset.", Type: "int"},
 			}},
@@ -1512,7 +1512,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.record.get", Action: "DescribeRegistryRecord", Use: "get", Short: "Get a record and resolve a version",
-		Long: "Select a version using either --version-id or --label, not both. Omit both to use the service default selector. The response includes Record, Version, ResolvedBy and ResolvedLabel.", Output: "DescribeRegistryRecordResponse response.", Fields: []FieldSpec{
+		Long: "Select a version using either --version-id or --label, not both. Omit both to use the service default selector. The response includes Record, Version, ResolvedBy and ResolvedLabel.", Output: "DescribeRegistryRecordResponse response.", Effects: []string{"read:registry-record"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
@@ -1527,7 +1527,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.record.list", Action: "DescribeRegistryRecordList", Use: "list", Short: "List registry records",
-		Long: "List registry records.", Output: "DescribeRegistryRecordListResponse response.", Fields: []FieldSpec{
+		Long: "List registry records.", Output: "DescribeRegistryRecordListResponse response.", Effects: []string{"read:registry-record"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
@@ -1542,7 +1542,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.record.preview", Action: "PreviewRegistryRecord", Use: "preview", Short: "Preview remote record changes",
-		Long: "Only remote MCP/A2A sources support preview. VersionId and Label are mutually exclusive. PreviewResult is JSON text returned by the service.", Output: "PreviewRegistryRecordResponse response.", Fields: []FieldSpec{
+		Long: "Only remote MCP/A2A sources support preview. VersionId and Label are mutually exclusive. PreviewResult is JSON text returned by the service.", Output: "PreviewRegistryRecordResponse response.", Effects: []string{"read:registry-record"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
@@ -1643,7 +1643,7 @@ var sharedBinding = [...]Binding{
 			"agr registry record version list --registry-id MARKETPLACE --limit 20 --offset 0 -o json",
 			"agr registry record version list --registry-id MARKETPLACE --filters '[{\"Name\":\"supported_harness_engine\",\"Values\":[\"pi\"]},{\"Name\":\"supported_harness_version\",\"Values\":[\"1.3.0\"]}]' -o json",
 			"agr registry record version list --registry-id reg-xxxx --record-id rec-xxxx --filters '[{\"Name\":\"metadata.category\",\"Values\":[\"agent\"]}]' -o json",
-		}, Output: "DescribeRegistryRecordVersionListResponse response.", Fields: []FieldSpec{
+		}, Output: "DescribeRegistryRecordVersionListResponse response.", Effects: []string{"read:registry-record-version"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Required registry scope: a registry ID or the exact value MARKETPLACE.", Type: "string"},
 			}},
@@ -1666,7 +1666,7 @@ var sharedBinding = [...]Binding{
 			}},
 		}},
 	{ID: "registry.skill-package.download-url", Action: "GetSkillPackageDownloadURL", Use: "download-url", Short: "Get a skill package download URL",
-		Long: "Get a short-lived download URL for a ready TAR_PACKAGE skill version. Select VersionId or Label, not both. This command returns the URL; it does not download a file.", Output: "GetSkillPackageDownloadURLResponse response.", Fields: []FieldSpec{
+		Long: "Get a short-lived download URL for a ready TAR_PACKAGE skill version. Select VersionId or Label, not both. This command returns the URL; it does not download a file.", Output: "GetSkillPackageDownloadURLResponse response.", Effects: []string{"read:registry-skill-package"}, Fields: []FieldSpec{
 			{Name: "RegistryId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "registry-id", Flag: "registry-id", Usage: "Registry ID. (required)", SchemaUsage: "Registry ID.", Type: "string"},
 			}},
@@ -1768,7 +1768,7 @@ var sharedBinding = [...]Binding{
 		Examples: []string{
 			"Example - List recent session events:\n  agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --limit 50 -o text",
 			"Example - Read the next page of history:\n  agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --offset 50 --limit 50 -o text",
-		}, Aliases: []string{"ls"}, Output: "DescribeEventsResponse response.", Fields: []FieldSpec{
+		}, Aliases: []string{"ls"}, Output: "DescribeEventsResponse response.", Effects: []string{"read:event"}, Fields: []FieldSpec{
 			{Name: "SpaceId", Required: true, RequiredHint: "Provide --space-id or include SpaceId in --request. Find a SpaceId with 'agr session space list', or create one with 'agr session space create --name <name>'.", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "space-id", Flag: "space-id", Usage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>. (required)", SchemaUsage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>.", Type: "string"},
 			}},
@@ -1796,7 +1796,7 @@ var sharedBinding = [...]Binding{
 		Examples: []string{
 			"Example - Describe a session:\n  agr session get --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 -o text",
 			"Example - Read recent events with the event-list command:\n  agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --offset 0 --limit 10 -o text",
-		}, Output: "DescribeSessionResponse response.", Fields: []FieldSpec{
+		}, Output: "DescribeSessionResponse response.", Effects: []string{"read:session"}, Fields: []FieldSpec{
 			{Name: "SpaceId", Required: true, RequiredHint: "Provide --space-id or include SpaceId in --request. Find a SpaceId with 'agr session space list', or create one with 'agr session space create --name <name>'.", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "space-id", Flag: "space-id", Usage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>. (required)", SchemaUsage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>.", Type: "string"},
 			}},
@@ -1815,7 +1815,7 @@ var sharedBinding = [...]Binding{
 		}},
 	{ID: "session.list", Action: "DescribeSessions", Use: "list", Short: "List sessions",
 		Long:     "Find conversations within a business space. Use --user-ids to select application users and --session-ids to select conversations; repeat each flag for multiple values. List results are paginated.",
-		Examples: []string{"Example - List sessions in a session space:\n  agr session list --space-id space-a1b2c3d4 --limit 20 -o text"}, Aliases: []string{"ls"}, Output: "DescribeSessionsResponse response.", Fields: []FieldSpec{
+		Examples: []string{"Example - List sessions in a session space:\n  agr session list --space-id space-a1b2c3d4 --limit 20 -o text"}, Aliases: []string{"ls"}, Output: "DescribeSessionsResponse response.", Effects: []string{"read:session"}, Fields: []FieldSpec{
 			{Name: "SpaceId", Required: true, RequiredHint: "Provide --space-id or include SpaceId in --request. Find a SpaceId with 'agr session space list', or create one with 'agr session space create --name <name>'.", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "space-id", Flag: "space-id", Usage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>. (required)", SchemaUsage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>.", Type: "string"},
 			}},
@@ -1857,14 +1857,14 @@ var sharedBinding = [...]Binding{
 		}},
 	{ID: "session.space.get", Action: "DescribeSessionSpace", Use: "get", Short: "Describe a session space",
 		Long:     "Inspect a business space using its server-returned SpaceId. Find available IDs with agr session space list.",
-		Examples: []string{"Example - Describe a session space:\n  agr session space get --space-id space-a1b2c3d4 -o text"}, Output: "DescribeSessionSpaceResponse response.", Fields: []FieldSpec{
+		Examples: []string{"Example - Describe a session space:\n  agr session space get --space-id space-a1b2c3d4 -o text"}, Output: "DescribeSessionSpaceResponse response.", Effects: []string{"read:session-space"}, Fields: []FieldSpec{
 			{Name: "SpaceId", Required: true, RequiredHint: "Provide --space-id or include SpaceId in --request. Find a SpaceId with 'agr session space list', or create one with 'agr session space create --name <name>'.", Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "space-id", Flag: "space-id", Usage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>. (required)", SchemaUsage: "Server-returned space ID. Find one with agr session space list, or create one with agr session space create --name <name>.", Type: "string"},
 			}},
 		}},
 	{ID: "session.space.list", Action: "DescribeSessionSpaces", Use: "list", Short: "List session spaces",
 		Long:     "Choose a business space before creating or reading sessions. List spaces in the selected account and region; use Offset and Limit to read further pages.",
-		Examples: []string{"Example - List session spaces:\n  agr session space list --limit 20 -o text"}, Aliases: []string{"ls"}, Output: "DescribeSessionSpacesResponse response.", Fields: []FieldSpec{
+		Examples: []string{"Example - List session spaces:\n  agr session space list --limit 20 -o text"}, Aliases: []string{"ls"}, Output: "DescribeSessionSpacesResponse response.", Effects: []string{"read:session-space"}, Fields: []FieldSpec{
 			{Name: "Offset", Parser: "common.default_int", Inputs: []InputSpec{
 				{Name: "offset", Flag: "offset", Usage: "Pagination offset, default 0.", Type: "int"},
 			}},
@@ -1920,7 +1920,7 @@ var sharedBinding = [...]Binding{
 		}},
 	}},
 	{ID: "tool.list", Action: "DescribeSandboxToolList", Use: "list", Short: "List available tools",
-		Long: "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.", Examples: []string{"agr tool list", "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy", "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"}, Aliases: []string{"ls"}, Output: "Sandbox tool list response.", Fields: []FieldSpec{
+		Long: "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.", Examples: []string{"agr tool list", "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy", "agr tool list --filters '[{\"Name\":\"ToolId\",\"Values\":[\"sdt-xxxx\"]},{\"Name\":\"ToolType\",\"Values\":[\"browser\"]},{\"Name\":\"SubAccountUin\",\"Values\":[\"3321337994\"]}]'"}, Aliases: []string{"ls"}, Output: "Sandbox tool list response.", Effects: []string{"read:tool"}, Fields: []FieldSpec{
 			{Name: "ToolIds", Parser: "common.default_string_array", Inputs: []InputSpec{
 				{Name: "tool-ids", Flag: "tool-ids", Usage: "Filter by tool IDs. Non-empty --tool-ids takes precedence over Filters", Format: "--tool-ids <id1> --tool-ids <id2>", Examples: []string{"agr tool list --tool-ids sdt-xxxx", "agr tool list --tool-ids sdt-xxxx --tool-ids sdt-yyyy"}, Type: "stringArray"},
 			}},

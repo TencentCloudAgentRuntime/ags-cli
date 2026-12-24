@@ -15,10 +15,12 @@ import (
 )
 
 type Plan struct {
-	Def             command.Def
-	Tool            *mcp.Tool
-	schema          *js.Resolved
-	HasList, HasGet bool
+	Def                   command.Def
+	Tool                  *mcp.Tool
+	schema                *js.Resolved
+	HasList, HasGet       bool
+	CreatesResource       bool
+	ClientTokenIdempotent bool
 }
 
 func snake(name string) string { return strings.NewReplacer("-", "_", ".", "_").Replace(name) }
@@ -177,7 +179,11 @@ func Project(def command.Def) (Plan, error) {
 	}
 	read := policy.ReadOnly(def)
 	tool := &mcp.Tool{Name: "agr_" + snake(spec.ID), Description: description, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: read, DestructiveHint: js.Ptr(!read && spec.ID != "instance.create")}}
-	return Plan{Def: def, Tool: tool, schema: resolved}, nil
+	return Plan{
+		Def: def, Tool: tool, schema: resolved,
+		CreatesResource:       meta.CreatesResource,
+		ClientTokenIdempotent: strings.Contains(meta.Idempotency, "client_token"),
+	}, nil
 }
 
 func Search(defs []command.Def) (Plan, error) {

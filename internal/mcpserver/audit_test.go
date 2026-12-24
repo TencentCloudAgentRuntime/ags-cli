@@ -1,0 +1,608 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	js "github.com/google/jsonschema-go/jsonschema"
+	"golang.org/x/tools/go/packages"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdschema"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/adapter"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/policy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
+)
+
+func eachSelectable(t *testing.T, check func(*testing.T, adapter.Plan)) {
+	t.Helper()
+	for d := range testRegistry(t).All() {
+		if policy.Classify(d) == policy.AlwaysDenied {
+			continue
+		}
+		t.Run(d.Spec.ID, func(t *testing.T) {
+			p, err := adapter.Project(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, p)
+		})
+	}
+}
+
+func TestAuditAllToolsProjection(t *testing.T) {
+	validName := regexp.MustCompile("^agr_[a-z0-9_]+$")
+	names := map[string]string{}
+	testchannel.Both(t, func(t *testing.T) {
+		eachSelectable(t, func(t *testing.T, p adapter.Plan) {
+			name := p.Tool.Name
+			if prior := names[name]; name == "agr_search" || len(name) > 64 || !validName.MatchString(name) || prior != "" && prior != p.Def.Spec.ID {
+				t.Fatalf("invalid or duplicate tool %q (previously %q)", name, prior)
+			}
+			names[name] = p.Def.Spec.ID
+			schema := p.Tool.InputSchema.(*js.Schema)
+			resolved, err := schema.Resolve(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := auditInput(p)
+			if err := resolved.Validate(args); err != nil {
+				t.Fatalf("invalid probe %v: %v", args, err)
+			}
+			args["unexpected"] = true
+			if resolved.Validate(args) == nil {
+				t.Error("additional properties accepted")
+			}
+			delete(args, "unexpected")
+			auditProperties(t, p, maps.Clone(args))
+			if policy.Delete(p.Def) {
+				auditDelete(t, p, args)
+			}
+		})
+	})
+}
+
+func auditInput(p adapter.Plan) map[string]any {
+	s := p.Tool.InputSchema.(*js.Schema)
+	args := map[string]any{}
+	for _, key := range s.Required {
+		prop := s.Properties[key]
+		switch {
+		case len(prop.Enum) > 0:
+			args[key] = prop.Enum[0]
+		case prop.Type == "array":
+			args[key] = []any{"audit-1"}
+		case prop.Type == "object":
+			args[key] = map[string]any{}
+		case prop.Type == "integer":
+			args[key] = 1
+		case prop.Type == "boolean":
+			args[key] = true
+		default:
+			args[key] = "audit-1"
+		}
+	}
+	switch p.Def.Spec.ID {
+	case "instance.create", "instance.debug":
+		args["tool_id"] = "sdt-1"
+	case "instance.file.upload":
+		args["content"] = "test"
+	case "instance.file.download":
+		args["inline"] = true
+	case "tool.create":
+		args["tool_type"] = "code-interpreter"
+		args["network_configuration"] = map[string]any{"NetworkMode": "SANDBOX"}
+	}
+	return args
+}
+
+var propertyName = strings.NewReplacer("-", "_", ".", "_").Replace
+
+func auditProperties(t *testing.T, p adapter.Plan, args map[string]any) {
+	t.Helper()
+	d := p.Def
+	s := p.Tool.InputSchema.(*js.Schema)
+	props := s.Properties
+	reserved := []string{"confirm", "local_path", "content", "inline", "encoding", "overwrite"}
+	for _, key := range []string{"request", "stream", "generate_skeleton", "yes"} {
+		if props[key] != nil {
+			t.Errorf("exposed %s", key)
+		}
+	}
+	members := map[string]string{}
+	for _, arg := range d.Spec.Args {
+		key := propertyName(arg.Name)
+		if slices.Contains(reserved, key) && !(key == "local_path" && (d.Spec.ID == "instance.file.upload" || d.Spec.ID == "instance.file.download")) {
+			t.Errorf("reserved argument %s", key)
+		}
+		members[cmdschema.ArgName(arg.Name)] = key
+	}
+	for _, f := range d.Spec.Flags {
+		key := propertyName(f.Name)
+		if slices.Contains(reserved, key) || f.Hidden && props[key] != nil {
+			t.Errorf("reserved or exposed hidden flag %s", key)
+		}
+	}
+	meta := cmdschema.FromDef(d)
+	if r := meta.RequestSchema; r != nil {
+		for name, prop := range r.Properties {
+			if prop.CliFlag != nil {
+				members[name] = propertyName(*prop.CliFlag)
+			}
+		}
+		for _, name := range r.Required {
+			if key := members[name]; props[key] == nil || !slices.Contains(s.Required, key) {
+				t.Errorf("missing required API member %s", name)
+			}
+		}
+	}
+	if d.API != nil {
+		for member := range apimeta.Get().Members(d.API.RequestType) {
+			if member.Required && props[members[member.Name]] == nil {
+				t.Errorf("unmapped required API member %s", member.Name)
+			}
+		}
+		for _, field := range d.API.Fields {
+			if field.Required && props[members[field.Name]] == nil {
+				t.Errorf("unmapped required field %s", field.Name)
+			}
+		}
+	}
+	// Exercise the actual decoder and BuildRequestFrom, replacing only the
+	// business handler so it can observe the normalized request.
+	expected := map[string]string{}
+	for _, f := range meta.Flags {
+		if f.Type != "json" || f.Name == "request" {
+			continue
+		}
+		key := propertyName(f.Name)
+		prop := props[key]
+		if prop == nil || prop.Type != "object" && prop.Type != "array" {
+			t.Fatalf("missing structured flag %s", key)
+		}
+		var value any = map[string]any{"probe": "value"}
+		if prop.Type == "array" {
+			value = []any{value}
+		}
+		args[key] = value
+		raw, _ := json.Marshal(value)
+		expected[f.Name] = string(raw)
+	}
+	if len(expected) == 0 {
+		return
+	}
+	var req command.Request
+	p.Def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(_ context.Context, r command.Request) (*command.Result, error) {
+			req = r
+			return &command.Result{}, nil
+		})}, nil
+	}
+	if policy.Delete(d) {
+		args["confirm"] = true
+	}
+	if code := auditRun(t, p, args, invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}); code != "" {
+		t.Fatal(code)
+	}
+	for flag, want := range expected {
+		if got := req.Flags[flag]; !got.Changed || got.String != want {
+			t.Errorf("--%s: got %+v want %s", flag, got, want)
+		}
+	}
+}
+
+func auditRun(t *testing.T, p adapter.Plan, args map[string]any, opts invocation.Options) string {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
+	if err != nil {
+		return output.ClassifyError(err).Failure.Code
+	}
+	if env.Failure != nil {
+		return env.Failure.Code
+	}
+	return ""
+}
+
+func auditDelete(t *testing.T, p adapter.Plan, args map[string]any) {
+	t.Helper()
+	props := p.Tool.InputSchema.(*js.Schema).Properties
+	if props["confirm"] == nil || props["confirm"].Type != "boolean" {
+		t.Fatal("missing confirm")
+	}
+	opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+		// Harness preview reads the deployment to describe the deletion plan.
+		if p.Def.Spec.ID == "harness.delete" && args["dry_run"] == true && action == "DescribeHarness" {
+			return []byte(`{"Response":{"Harness":{"HarnessId":"audit-1"}}}`), nil
+		}
+		t.Errorf("unexpected cloud call %s", action)
+		return nil, errors.New("unexpected request")
+	})
+	if code := auditRun(t, p, args, opts); code != "CONFIRMATION_REQUIRED" {
+		t.Errorf("unconfirmed delete: %s", code)
+	}
+	supports := slices.ContainsFunc(p.Def.Spec.Flags, func(f command.FlagSpec) bool { return f.Name == "dry-run" && !f.Hidden && f.Type == command.FlagBool })
+	if supports != (props["dry_run"] != nil) {
+		t.Fatal("incorrect dry_run support")
+	}
+	args["dry_run"] = true
+	if code := auditRun(t, p, args, opts); supports && code != "" || !supports && code != "INVALID_USAGE" {
+		t.Errorf("dry_run: %s", code)
+	}
+	if supports {
+		args["dry_run"] = false
+		if code := auditRun(t, p, args, opts); code != "CONFIRMATION_REQUIRED" {
+			t.Errorf("dry_run false: %s", code)
+		}
+	}
+	// Non-interactive workflow handlers may require explicit consent too.
+	delete(args, "dry_run")
+	args["confirm"] = true
+	var sent bool
+	opts = mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+		if action == "DescribeHarness" {
+			return []byte(`{"Response":{"Harness":{"HarnessId":"audit-1"}}}`), nil
+		}
+		sent = true
+		return []byte(`{"Response":{}}`), nil
+	})
+	if code := auditRun(t, p, args, opts); !sent || code == "CONFIRMATION_REQUIRED" {
+		t.Errorf("confirmed delete did not reach cloud: %s", code)
+	}
+}
+
+const inlineMarker = "AGR_MCP_SENTINEL_SECRET_9F3A"
+
+func auditInline(t *testing.T, p adapter.Plan, path string) {
+	t.Helper()
+	base := auditInput(p)
+	if policy.Delete(p.Def) {
+		base["confirm"] = true
+	}
+	for key, prop := range p.Tool.InputSchema.(*js.Schema).Properties {
+		structured := prop.Type == "array" || prop.Type == "object"
+		if !structured && prop.Type != "string" {
+			continue
+		}
+		for _, probe := range []string{"@" + path, "-"} {
+			args := maps.Clone(base)
+			if key == "local_path" {
+				delete(args, "inline")
+				delete(args, "content")
+			}
+			args[key] = probe
+			opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+				if bytes.Contains(payload, []byte(inlineMarker)) {
+					t.Errorf("%s leaked file content to %s", key, action)
+				}
+				return nil, errors.New("mock transport")
+			})
+			if structured {
+				reject := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+					t.Errorf("%s reached %s with unstructured input", key, action)
+					return nil, errors.New("unexpected request")
+				})
+				if code := auditRun(t, p, args, reject); code != "INVALID_USAGE" {
+					t.Errorf("%s accepted scalar probe: %s", key, code)
+				}
+				if prop.Items == nil || prop.Items.Type != "string" {
+					continue
+				}
+				args[key] = []any{probe}
+			}
+			auditRun(t, p, args, opts)
+		}
+	}
+}
+
+func TestAuditRuntimeInlineAndDeps(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sentinel.json")
+		if err := os.WriteFile(path, []byte(`{"Name":"`+inlineMarker+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		eachSelectable(t, func(t *testing.T, p adapter.Plan) {
+			auditInline(t, p, path)
+		})
+		for name, override := range map[string]func(*command.Deps){
+			"config":  func(d *command.Deps) { d.Config = nil },
+			"io":      func(d *command.Deps) { d.IO = nil },
+			"signals": func(d *command.Deps) { d.WatchSignals = nil },
+			"stdin":   func(d *command.Deps) { d.Stdin = strings.NewReader("") },
+			"io-in":   func(d *command.Deps) { d.IO.In = strings.NewReader("") },
+		} {
+			t.Run(name, func(t *testing.T) {
+				def := command.Def{Build: func(command.Deps) (command.Runtime, error) {
+					return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+						t.Fatal("unsafe inline invocation reached handler")
+						return nil, nil
+					})}, nil
+				}}
+				opts := invocation.Options{Config: &config.Config{}, InputSource: request.InlineOnly, WatchSignals: context.WithCancel, Override: override}
+				_, err := invocation.Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
+				if err == nil {
+					t.Fatal("expected dependency rejection")
+				}
+			})
+		}
+	})
+}
+
+// Normalize flag spelling to API member names before exact exemptions.
+// Token and RoleArn also match ShowToken, TokenHub and StorageRoleArn.
+var riskName = regexp.MustCompile(`(?i)secret|token|credential|role[-_]?arn|vnc|(?:download|upload)[-_]?url|approve|reject|api[-_]?key|password|private[-_]?key|from[-_]?stdin`)
+
+func auditRisk(t *testing.T, spec *apimeta.Spec, d command.Def) {
+	check := func(name string) {
+		switch name {
+		case "ClientToken", "NextToken", "MaxOutputTokens", "AuthMode":
+			return
+		}
+		if riskName.MatchString(name) && !policy.ExplicitlyReviewed(d.Spec.ID) {
+			t.Errorf("%s: review risk %s", d.Spec.ID, name)
+		}
+	}
+	for part := range strings.SplitSeq(d.Spec.ID, ".") {
+		check(part)
+	}
+	for _, f := range d.Spec.Flags {
+		check(cmdschema.ArgName(f.Name))
+	}
+	action, ok := apimeta.ActionForCommand(d.Spec.ID)
+	if d.API != nil {
+		action = d.API.Action
+	} else if !ok {
+		return
+	}
+	binding, ok := spec.Actions[action]
+	if !ok {
+		t.Fatalf("%s: missing action %s", d.Spec.ID, action)
+	}
+	if d.API != nil && (binding.Input != d.API.RequestType || binding.Output != d.API.ResponseType) {
+		t.Errorf("%s: inconsistent API binding for %s", d.Spec.ID, action)
+	}
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		obj := spec.Objects[name]
+		if obj == nil {
+			t.Errorf("%s: missing API object %q", d.Spec.ID, name)
+			return
+		}
+		for _, m := range obj.Members {
+			check(m.Name)
+			if spec.Objects[m.Member] != nil || m.Type == "object" {
+				visit(m.Member)
+			}
+		}
+	}
+	visit(binding.Input)
+	visit(binding.Output)
+}
+
+func TestAuditPolicyAndRisk(t *testing.T) {
+	seen := map[string]bool{}
+	channels := 0
+	testchannel.Both(t, func(t *testing.T) {
+		channels++
+		dir := filepath.Join("..", "..", "api", "ags", "v20250920")
+		var spec *apimeta.Spec
+		var err error
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			spec, err = patch.LoadEffectiveSpec(dir)
+		} else {
+			spec, err = apimeta.LoadSpec(filepath.Join(dir, "api.json"))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for d := range testRegistry(t).All() {
+			id := d.Spec.ID
+			seen[id] = true
+			auditRisk(t, spec, d)
+			if policy.Classify(d) == policy.AlwaysDenied {
+				continue
+			}
+			effects := d.Spec.Output.Effects
+			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && slices.Contains([]string{"instance.exec", "instance.code.run", "instance.file.download"}, id)
+			if !emptyAllowed && !policy.ValidEffects(effects) {
+				t.Errorf("%s: invalid effects %q", id, effects)
+			}
+			if strings.HasSuffix(id, ".delete") && !slices.ContainsFunc(effects, func(e string) bool { return strings.HasPrefix(e, "delete:") }) {
+				t.Errorf("%s missing delete effect", id)
+			}
+		}
+	})
+	// A channel-specific -run filter omits part of the registry union.
+	if channels < 2 {
+		return
+	}
+	for _, id := range policy.ExplicitIDs() {
+		if !seen[id] {
+			t.Errorf("stale policy ID %s", id)
+		}
+	}
+}
+
+const internalPath = "github.com/TencentCloudAgentRuntime/ags-cli/internal/"
+
+// Count distinct references across both builds, including function values
+// and closures. Command-owned subprocess and signal calls belong exclusively
+// to the denied workflows named below.
+var boundaryAllowlist = map[string]int{
+	"apicli/parsers.readJSONFlagValue -> os.ReadFile":                   1,
+	"commands/deployment.waitForSignal -> os/signal.NotifyContext":      1, // deployment.proxy
+	"commands/harness.acpDef -> os/signal.NotifyContext":                1, // harness.acp
+	"commands/harness.runtimeOf -> os/signal.NotifyContext":             1, // harness.proxy
+	"commands/harness.watchSignals -> os/signal.NotifyContext":          1, // harness.prompt
+	"commands/instance.NewTunnelCommand -> os/exec.Command":             1, // instance.mobile.connect
+	"commands/instance.OpenTunnelLog -> os.MkdirAll":                    1,
+	"commands/instance.OpenTunnelLog -> os.OpenFile":                    1,
+	"commands/instance.resolveCodeInput -> os.ReadFile":                 1,
+	"commands/instance.uploadReader -> os.Open":                         1,
+	"commands/instance.uploadReader -> os.Stat":                         1,
+	"commands/instance.waitForSignal -> os/signal.NotifyContext":        1, // instance.mobile.connect
+	"commands/instance.writeDownloadResult -> os.Create":                1,
+	"commands/internal/harnesscli.TextFlag -> os.ReadFile":              1,
+	"dataplane/mobileadb.ConnectWithRetry -> os/exec.Command":           1,
+	"dataplane/mobileadb.Require -> os.Lstat":                           1,
+	"dataplane/mobileadb.Run -> os/exec.Command":                        1,
+	"dataplane/mobileadb.RunStreamingContext -> os/exec.CommandContext": 1,
+	"dataplane/pty.*Session.Connect -> os.Stdin":                        3,
+	"dataplane/pty.*Session.Connect -> os.Stdout":                       1,
+	"dataplane/pty.startResizeWatcher -> os/signal.Notify":              1,
+	"dataplane/pty.termSize -> os.Stdout":                               1,
+	"dataplane/token.*Cache.loadLocked -> os.Lstat":                     1,
+	"dataplane/token.*Cache.loadLocked -> os.ReadFile":                  1,
+	"dataplane/token.*Cache.loadLocked -> os.Rename":                    1,
+	"dataplane/token.*Cache.readUnlocked -> os.Lstat":                   1,
+	"dataplane/token.*Cache.readUnlocked -> os.ReadFile":                1,
+	"dataplane/token.*Cache.saveLocked -> os.CreateTemp":                1,
+	"dataplane/token.*Cache.saveLocked -> os.Lstat":                     1,
+	"dataplane/token.*Cache.saveLocked -> os.Remove":                    4,
+	"dataplane/token.*Cache.saveLocked -> os.Rename":                    1,
+	"dataplane/token.NewCache -> os.MkdirAll":                           1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.Lstat":               1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.ReadFile":            1,
+	"dataplane/tunnelstore.*Store.loadLocked -> os.Rename":              1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.CreateTemp":          1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Lstat":               1,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Remove":              4,
+	"dataplane/tunnelstore.*Store.saveLocked -> os.Rename":              1,
+	"dataplane/tunnelstore.NewStore -> os.MkdirAll":                     1,
+	"dataplane/tunnelstore.isOurTunnelProcess -> os/exec.Command":       1,
+	"dataplane/webshell.*manager.UploadTTYD -> os.Open":                 1,
+	"dataplane/webshell.validateTTYDBinary -> os.Open":                  1,
+	"dataplane/webshell.validateTTYDBinary -> os.Stat":                  1,
+	"request.readFlagFrom -> os.ReadFile":                               1,
+	"utils.OpenBrowser -> os/exec.Command":                              1,
+}
+
+func TestAuditStaticBoundaries(t *testing.T) {
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	sites := map[token.Position]string{}
+	covered := map[string]bool{}
+	var ignored []string
+	for _, target := range []string{runtime.GOOS, other} {
+		cfg := &packages.Config{Dir: "../..", Mode: packages.LoadAllSyntax, Env: append(os.Environ(), "GOWORK=off")}
+		if target != runtime.GOOS {
+			cfg.Env = append(cfg.Env, "GOOS="+target, "GOARCH=amd64", "CGO_ENABLED=0")
+		}
+		pkgs, err := packages.Load(cfg, "./internal/commands/...", "./internal/apicli/...", "./internal/request", "./internal/cmdtree", "./internal/utils", "./internal/dataplane/...")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range pkgs {
+			if p.IllTyped || len(p.Errors) > 0 {
+				t.Fatalf("%s: %v", p.PkgPath, p.Errors)
+			}
+			ignored = append(ignored, p.IgnoredFiles...)
+			for _, file := range p.GoFiles {
+				covered[file] = true
+			}
+			for _, file := range p.Syntax {
+				for _, decl := range file.Decls {
+					auditDecl(p, decl, sites)
+				}
+			}
+		}
+	}
+	for _, file := range ignored {
+		if !covered[file] && strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") {
+			t.Errorf("unaudited build-constrained file %s", file)
+		}
+	}
+	counts := map[string]int{}
+	for _, pair := range sites {
+		counts[pair]++
+	}
+	for pair, n := range counts {
+		if n > boundaryAllowlist[pair] {
+			t.Errorf("unreviewed reference %s: %d, allowed %d", pair, n, boundaryAllowlist[pair])
+		}
+	}
+	for pair, n := range boundaryAllowlist {
+		if counts[pair] < n {
+			t.Errorf("stale exception %s: %d, found %d", pair, n, counts[pair])
+		}
+	}
+	testchannel.Both(t, func(t *testing.T) {
+		reg := testRegistry(t)
+		for _, id := range []string{"instance.mobile.connect", "deployment.proxy", "harness.acp", "harness.proxy", "harness.prompt"} {
+			if d, ok := reg.Lookup(id); ok && policy.Classify(d) != policy.AlwaysDenied {
+				t.Errorf("%s owns process or signal calls", id)
+			}
+		}
+	})
+}
+
+func auditDecl(p *packages.Package, decl ast.Decl, sites map[token.Position]string) {
+	scan := func(name string, node ast.Node) {
+		caller := strings.TrimPrefix(p.PkgPath, internalPath) + "." + name
+		ast.Inspect(node, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			obj := p.TypesInfo.Uses[id]
+			// Only package-scope objects, including dot imports. Method selections
+			// such as deps.Config.Validate have no package-scope declaration.
+			if obj == nil || obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
+				return true
+			}
+			symbol := obj.Pkg().Path() + "." + obj.Name()
+			switch symbol {
+			case "os.Open", "os.OpenFile", "os.Create", "os.CreateTemp", "os.ReadFile", "os.WriteFile", "os.Stat", "os.Lstat", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll", "os.Rename",
+				"os/exec.Command", "os/exec.CommandContext", "os.Stdin", "os.Stdout", "os.Stderr", "os/signal.Notify", "os/signal.NotifyContext",
+				internalPath + "config.Get", internalPath + "config.Load", internalPath + "config.Validate":
+				sites[p.Fset.PositionFor(id.Pos(), false)] = caller + " -> " + strings.TrimPrefix(symbol, internalPath)
+			}
+			return true
+		})
+	}
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		name := d.Name.Name
+		if d.Recv != nil {
+			recv := p.TypesInfo.Defs[d.Name].(*types.Func).Signature().Recv()
+			name = types.TypeString(recv.Type(), func(*types.Package) string { return "" }) + "." + name
+		}
+		scan(name, d)
+	case *ast.GenDecl:
+		for _, spec := range d.Specs {
+			if v, ok := spec.(*ast.ValueSpec); ok {
+				scan(v.Names[0].Name, v)
+			}
+		}
+	}
+}

@@ -30,6 +30,7 @@ func listDef() command.Def {
 	spec.Output = command.OutputSpec{
 		DataType:    "InstanceList",
 		Description: "Instance list with normalized items and pagination metadata.",
+		Effects:     []string{"read:instance"},
 	}
 	spec.Failures = []string{"INVALID_PAGINATION"}
 	spec.Long += "\n\nUse --all to fetch every page in the current configured region."

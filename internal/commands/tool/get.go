@@ -31,6 +31,7 @@ func getDef() command.Def {
 		Output: command.OutputSpec{
 			DataType:    "SandboxTool",
 			Description: "Sandbox tool details.",
+			Effects:     []string{"read:tool"},
 		},
 		Failures: append([]string{"MISSING_REQUIRED_ARG", "TOOL_NOT_FOUND"}, resourcewait.StatusFailureCodes()...),
 	}

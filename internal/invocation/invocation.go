@@ -89,7 +89,11 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 		// Ownership is fixed before any services can be captured.
 		d.RedactScope, d.UseProcessSecrets = scope, opts.UseProcessSecrets
 	}
-	d = d.WithDefaults()
+	// Preserve missing inline dependencies for runHandler to reject. In
+	// particular, an override must never fall back to the process config.
+	if d.InputSource != requestio.InlineOnly || d.Config != nil && d.IO != nil {
+		d = d.WithDefaults()
+	}
 	if opts.Override != nil || opts.services != nil {
 		bindOverrides(&d, sdk)
 	}
@@ -170,6 +174,9 @@ func execute(ctx context.Context, def command.Def, opts Options, request func() 
 
 // Build precedes input validation, so a failed build never consumes stdin.
 func runHandler(ctx context.Context, def command.Def, deps command.Deps, request func() (command.Request, error)) (*command.Result, command.Renderer, error) {
+	if deps.InputSource == requestio.InlineOnly && (deps.Config == nil || deps.IO == nil || deps.WatchSignals == nil || deps.Stdin != nil || deps.IO.In != nil) {
+		return nil, nil, fmt.Errorf("incomplete or unsafe inline invocation dependencies")
+	}
 	if def.Build == nil {
 		return nil, nil, fmt.Errorf("command %q has no runtime", def.Spec.ID)
 	}
@@ -186,7 +193,7 @@ func runHandler(ctx context.Context, def command.Def, deps command.Deps, request
 	}
 	req.InputSource = deps.InputSource
 	req.Stdin = req.Input(deps)
-	if req.InputSource == requestio.InlineOnly && (deps.Config == nil || deps.IO == nil || deps.WatchSignals == nil || deps.Stdin != nil || deps.IO.In != nil || req.Stdin != nil) {
+	if req.InputSource == requestio.InlineOnly && req.Stdin != nil {
 		return nil, nil, fmt.Errorf("incomplete or unsafe inline invocation dependencies")
 	}
 	ctx = observe.WithObserver(ctx, deps.Observer)

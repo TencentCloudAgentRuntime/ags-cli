@@ -709,7 +709,7 @@ var previewCatalog = Catalog{
 			Examples: []string{
 				"Example - Show available engines:\n  agr harness engine list -o text",
 				"Example - Read the versions of one engine:\n  agr harness engine list -o json --jq '.Data.HarnessEngineSet[] | select(.HarnessEngine==\"pi\") | .HarnessEngineVersion'",
-			}, Aliases: []string{"ls"}, Output: "DescribeHarnessEngineListResponse response."},
+			}, Aliases: []string{"ls"}, Output: "DescribeHarnessEngineListResponse response.", Effects: []string{"read:harness-engine"}},
 		{ID: "harness.get", Action: "DescribeHarness", Use: "get <harness-id>", Short: "Describe a harness draft and its resources",
 			Long: "Show the editable draft configuration, status, and the Sandbox Tool and Deployment IDs of a harness. The draft may differ from the published revision; use 'agr harness status' to see what is live. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{
@@ -717,7 +717,7 @@ var previewCatalog = Catalog{
 				"Example - Read the Deployment ID for scripts:\n  agr harness get hns-a1b2c3d4 -o json --jq '.Data.Harness.ResourceInfo.DeploymentId'",
 			}, Args: []ArgSpec{
 				{Name: "harness-id", Description: "Harness ID, such as hns-a1b2c3d4.", Required: true},
-			}, Output: "DescribeHarnessResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeHarnessResponse response.", Effects: []string{"read:harness"}, Fields: []FieldSpec{
 				{Name: "HarnessId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "harness-id", Positional: true},
 				}},
@@ -729,7 +729,7 @@ var previewCatalog = Catalog{
 				"Example - Find harnesses by exact name:\n  agr harness list --name my-agent -o text",
 				"Example - Harnesses whose deletion failed:\n  agr harness list --status DELETE_FAILED -o text",
 				"Example - Every harness ID for scripts:\n  agr harness list --all -o json --jq '.Data.HarnessSet[].HarnessId'",
-			}, Aliases: []string{"ls"}, Output: "DescribeHarnessListResponse response.", Fields: []FieldSpec{
+			}, Aliases: []string{"ls"}, Output: "DescribeHarnessListResponse response.", Effects: []string{"read:harness"}, Fields: []FieldSpec{
 				{Name: "Filters", Parser: "common.default_json", Inputs: []InputSpec{
 					{Name: "filters", Flag: "filters", Usage: "Filters as a JSON array, @file, or - for stdin. Combined with shortcut filters; one filter name may appear only once.", Format: "[{\"Name\":\"<filter>\",\"Values\":[\"<value>\"]}]", Values: []string{
 						"harness-id: exact Harness ID",
@@ -771,7 +771,7 @@ var previewCatalog = Catalog{
 			}, Args: []ArgSpec{
 				{Name: "harness-id", Description: "Harness ID, such as hns-a1b2c3d4.", Required: true},
 				{Name: "revision", Description: "Revision number.", Required: true},
-			}, Output: "DescribeHarnessRevisionResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeHarnessRevisionResponse response.", Effects: []string{"read:harness-revision"}, Fields: []FieldSpec{
 				{Name: "HarnessId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "harness-id", Positional: true},
 				}},
@@ -786,7 +786,7 @@ var previewCatalog = Catalog{
 				"Example - Find the live revision number:\n  agr harness revision list hns-a1b2c3d4 -o json --jq '.Data.HarnessRevisionSet[] | select(.Status==\"PUBLISHED\") | .Revision'",
 			}, Aliases: []string{"ls"}, Args: []ArgSpec{
 				{Name: "harness-id", Description: "Harness ID, such as hns-a1b2c3d4.", Required: true},
-			}, Output: "DescribeHarnessRevisionListResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeHarnessRevisionListResponse response.", Effects: []string{"read:harness-revision"}, Fields: []FieldSpec{
 				{Name: "HarnessId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "harness-id", Positional: true},
 				}},
@@ -1040,7 +1040,7 @@ var previewCatalog = Catalog{
 			Long:     "Show the current source, registered models and tags of a model provider. Secrets are never returned. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Inspect a provider:\n  agr model-provider get mp-a1b2c3d4 -o text"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
-			}, Output: "DescribeModelProviderResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeModelProviderResponse response.", Effects: []string{"read:model-provider"}, Fields: []FieldSpec{
 				{Name: "ModelProviderId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "model-provider-id", Positional: true},
 				}},
@@ -1050,7 +1050,7 @@ var previewCatalog = Catalog{
 			Examples: []string{
 				"Example - List providers:\n  agr model-provider list -o text",
 				"Example - TokenHub providers only:\n  agr model-provider list --type TOKENHUB -o text",
-			}, Aliases: []string{"ls"}, Output: "DescribeModelProviderListResponse response.", Fields: []FieldSpec{
+			}, Aliases: []string{"ls"}, Output: "DescribeModelProviderListResponse response.", Effects: []string{"read:model-provider"}, Fields: []FieldSpec{
 				{Name: "Filters", Parser: "common.default_json", Inputs: []InputSpec{
 					{Name: "filters", Flag: "filters", Usage: "Filters as a JSON array, @file, or - for stdin. Combined with shortcut filters; one filter name may appear only once.", Format: "[{\"Name\":\"<filter>\",\"Values\":[\"<value>\"]}]", Values: []string{
 						"model-provider-id: exact ID",
@@ -1072,7 +1072,7 @@ var previewCatalog = Catalog{
 			Examples: []string{"Example - Inspect revision 1:\n  agr model-provider revision get mp-a1b2c3d4 1 -o text"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
 				{Name: "revision", Description: "Revision number.", Required: true},
-			}, Output: "DescribeModelProviderRevisionResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeModelProviderRevisionResponse response.", Effects: []string{"read:model-provider-revision"}, Fields: []FieldSpec{
 				{Name: "ModelProviderId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "model-provider-id", Positional: true},
 				}},
@@ -1084,7 +1084,7 @@ var previewCatalog = Catalog{
 			Long:     "List retained revisions of a model provider, newest first. Available in preview mode (AGR_UNSTABLE_PREVIEW=1).",
 			Examples: []string{"Example - Show revision history:\n  agr model-provider revision list mp-a1b2c3d4 -o text"}, Aliases: []string{"ls"}, Args: []ArgSpec{
 				{Name: "model-provider-id", Description: "Model provider ID, such as mp-a1b2c3d4.", Required: true},
-			}, Output: "DescribeModelProviderRevisionListResponse response.", Fields: []FieldSpec{
+			}, Output: "DescribeModelProviderRevisionListResponse response.", Effects: []string{"read:model-provider-revision"}, Fields: []FieldSpec{
 				{Name: "ModelProviderId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "model-provider-id", Positional: true},
 				}},
@@ -1428,7 +1428,7 @@ var previewCatalog = Catalog{
 				"Example - Look up specific templates:\n  agr volume-template list --volume-template-ids volt-a1b2c3d4",
 				"Example - Filter by status and tag:\n  agr volume-template list --filters '[{\"Name\":\"status\",\"Values\":[\"ACTIVE\"]},{\"Name\":\"tag-key\",\"Values\":[\"team\"]}]'",
 				"Example - Page through results:\n  agr volume-template list --limit 20 --offset 20",
-			}, Aliases: []string{"ls"}, Output: "DescribeVolumeTemplateListResponse response.", Fields: []FieldSpec{
+			}, Aliases: []string{"ls"}, Output: "DescribeVolumeTemplateListResponse response.", Effects: []string{"read:volume-template"}, Fields: []FieldSpec{
 				{Name: "VolumeTemplateIds", Parser: "common.default_string_array", Inputs: []InputSpec{
 					{Name: "volume-template-ids", Flag: "volume-template-ids", Usage: "Volume template IDs to match exactly. Repeat the flag to pass multiple values.", Type: "stringArray"},
 				}},
@@ -1509,7 +1509,7 @@ var previewCatalog = Catalog{
 				"Example - Look up specific volumes:\n  agr volume list --volume-ids vol-a1b2c3d4 --volume-ids vol-e5f6g7h8",
 				"Example - Filter by status and tag:\n  agr volume list --filters '[{\"Name\":\"status\",\"Values\":[\"ACTIVE\"]},{\"Name\":\"tag-key\",\"Values\":[\"team\"]}]'",
 				"Example - Page through results:\n  agr volume list --limit 20 --offset 20",
-			}, Aliases: []string{"ls"}, Output: "DescribeVolumeListResponse response.", Fields: []FieldSpec{
+			}, Aliases: []string{"ls"}, Output: "DescribeVolumeListResponse response.", Effects: []string{"read:volume"}, Fields: []FieldSpec{
 				{Name: "VolumeIds", Parser: "common.default_string_array", Inputs: []InputSpec{
 					{Name: "volume-ids", Flag: "volume-ids", Usage: "Volume IDs to match exactly. Repeat the flag to pass multiple values.", Type: "stringArray"},
 				}},
