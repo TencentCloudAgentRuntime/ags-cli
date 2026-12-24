@@ -33,7 +33,7 @@ Supports filtering by provider IDs, type (via --filter type=AKSK), and tags.`,
 			{Name: "offset", Usage: "Pagination offset (default 0)", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "CredentialProviderList"},
+		Output:       command.OutputSpec{DataType: "CredentialProviderList", Effects: []string{"read:credential-provider"}},
 	}
 	return apicli.Workflow(spec, providerGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{

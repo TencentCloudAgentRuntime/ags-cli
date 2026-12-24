@@ -53,7 +53,7 @@ func plans(reg *command.Registry, o Options) ([]adapter.Plan, error) {
 		out = append(out, p)
 	}
 	if len(o.Include) == 0 {
-		p, err := adapter.Search(defs)
+		p, err := adapter.Search(policy.Searchable(reg, o.ReadOnly))
 		if err != nil {
 			return nil, err
 		}
@@ -62,6 +62,7 @@ func plans(reg *command.Registry, o Options) ([]adapter.Plan, error) {
 	for i := range out {
 		out[i].HasList = seen["agr_instance_list"]
 		out[i].HasGet = seen["agr_instance_get"]
+		out[i].HasToolGet = seen["agr_tool_get"]
 	}
 	return out, nil
 }
@@ -161,9 +162,9 @@ func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.P
 		}
 		// Both returned errors and command results can carry CLI diagnostics.
 		if f := env.Failure; f != nil {
-			toolAdvice(p.Def.Spec.ID, target.ClientToken, f)
+			toolAdvice(p, target.ClientToken, f)
 			if !hasResult {
-				adjustRetry(p.Def.Spec.ID, target.ClientToken, p.HasList, f)
+				adjustRetry(p, target.ClientToken, f)
 			}
 		}
 		// File content is a byte transport, even when it happens to look like
@@ -248,7 +249,11 @@ func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect
 	return clean
 }
 
-func toolAdvice(id, clientToken string, f *output.Failure) {
+func forkSourceLookup(p adapter.Plan, f *output.Failure) bool {
+	return p.Def.Spec.ID == "tool.fork" && f.Details["Operation"] == "DescribeSandboxToolList"
+}
+
+func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 	cliAdvice := func(s string) bool {
 		return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
 	}
@@ -257,10 +262,18 @@ func toolAdvice(id, clientToken string, f *output.Failure) {
 	}
 	if cliAdvice(f.Hint) {
 		switch f.Code {
+		case "WAIT_TIMEOUT":
+			f.Hint = "The operation may still be running. Check the current resource status before retrying."
+		case "WAIT_FAILED":
+			f.Hint = "Inspect Failure.Details.LastStatus and StatusReason before retrying."
+		case "WAIT_PREEMPTED":
+			f.Hint = "Another operation changed the resource state. Check its current status before retrying."
+		case "ResourceInUse":
+			f.Hint = "Check which resources still reference this resource and remove those references before retrying."
 		case "LOCAL_FILE_ACCESS_DISABLED":
 			f.Hint = "Use inline transfer or ask the server operator to authorize a local directory."
 		case "CLIENT_TOKEN_CONFLICT":
-			f.Hint = "Use a different client_token only for a new instance."
+			f.Hint = "Use a different client_token only for a new operation."
 		case "REMOTE_CODE_FAILED":
 			f.Hint = "Inspect Data.Error in the tool result."
 		case "REMOTE_COMMAND_FAILED":
@@ -269,9 +282,14 @@ func toolAdvice(id, clientToken string, f *output.Failure) {
 			f.Hint = "Check the tool input schema and server configuration."
 		}
 	}
-	if id == "instance.create" && f.Retryable {
+	if f.Code == "PARTIAL_DELETE_FAILED" {
+		f.Fix = ""
+		f.Retryable = false
+		f.Hint = "Some deletions may already have been accepted before waiting failed. Inspect Warnings and check remote resource status for Data.FailedIds before retrying."
+	}
+	if p.ClientTokenIdempotent && f.Retryable && !forkSourceLookup(p, f) {
 		if strings.TrimSpace(clientToken) == "" {
-			f.Hint = "Check whether the instance was created before retrying. Set a stable client_token to protect subsequent retries."
+			f.Hint = "Check whether creation succeeded before retrying. Set a stable client_token to protect subsequent retries."
 		} else {
 			f.Hint = "Retry with the same client_token to prevent duplicate creation."
 		}
@@ -280,12 +298,24 @@ func toolAdvice(id, clientToken string, f *output.Failure) {
 
 // A lost reply does not imply that a mutation was rolled back. Only a
 // token sent on the original create can protect a retry from duplication.
-func adjustRetry(id, clientToken string, hasList bool, failure *output.Failure) {
+func adjustRetry(p adapter.Plan, clientToken string, failure *output.Failure) {
 	switch failure.Code {
+	case "WAIT_TIMEOUT":
+		if !policy.ReadOnly(p.Def) {
+			failure.Retryable = false
+			failure.Fix = ""
+			if p.CreatesResource {
+				failure.Hint = "Creation succeeded. Inspect the remote state before retrying."
+			} else {
+				failure.Hint = "The operation was accepted. Inspect the remote state by resource ID before retrying."
+			}
+		}
+		return
 	case "TIMEOUT", "CANCELED", "NETWORK_ERROR", "ClientError.NetworkError":
 	default:
 		return
 	}
+	id := p.Def.Spec.ID
 	switch id {
 	case "instance.exec", "instance.code.run", "instance.file.upload":
 		failure.Fix = ""
@@ -302,12 +332,31 @@ func adjustRetry(id, clientToken string, hasList bool, failure *output.Failure) 
 			failure.Retryable = false
 			failure.Hint = subject + " may still be running. Inspect the remote state on the instance before retrying."
 		}
-	case "instance.create":
+	default:
+		if forkSourceLookup(p, failure) {
+			if failure.Code != "CANCELED" {
+				failure.Retryable = true
+				if failure.Code == "ClientError.NetworkError" {
+					failure.Hint = "Source tool lookup failed before creation was submitted. Check network connectivity, then retry."
+				}
+			}
+			return
+		}
+		if !p.CreatesResource && !p.ClientTokenIdempotent {
+			return
+		}
 		failure.Fix = ""
+		if !p.ClientTokenIdempotent {
+			failure.Retryable = false
+			failure.Hint = "Creation may have succeeded. Inspect the remote state before retrying."
+			return
+		}
 		failure.Retryable = strings.TrimSpace(clientToken) != ""
 		if failure.Retryable {
-			failure.Hint = "The instance may have been created. Retry with the same client_token."
-		} else if hasList {
+			failure.Hint = "Creation may have succeeded. Retry with the same client_token."
+		} else if id != "instance.create" {
+			failure.Hint = "Creation may have succeeded. Check the remote state before retrying. Set a stable client_token for future requests."
+		} else if p.HasList {
 			failure.Hint = "The instance may have been created. Check existing instances with agr_instance_list before retrying."
 		} else {
 			failure.Hint = "The instance may have been created. Check existing instances via the CLI or console before retrying."

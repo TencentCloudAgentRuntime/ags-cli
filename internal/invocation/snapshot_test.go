@@ -22,6 +22,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
+	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/tests/testutil/cloudmock"
 )
 
@@ -405,5 +406,92 @@ func TestInjectedControlPlaneCredential(t *testing.T) {
 	}
 	if d.Redactor().RedactString("private-response public-name") != "[REDACTED] public-name" {
 		t.Fatal("injected response missed request redaction")
+	}
+}
+
+func TestInlineOverrideConfigIsolation(t *testing.T) {
+	prevCfg := *config.Get()
+	t.Cleanup(func() { *config.Get() = prevCfg })
+	prevTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+
+	var gotHost string
+	http.DefaultTransport = snapshotTransport(func(req *http.Request) (*http.Response, error) {
+		gotHost = req.URL.Host
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"Response":{"InstanceSet":[],"TotalCount":0,"RequestId":"req-1"}}`)),
+		}, nil
+	})
+
+	d, release := NewDeps(t.Context(), "instance.list", Options{
+		InputSource:  requestio.InlineOnly,
+		WatchSignals: context.WithCancel,
+		Override: func(d *command.Deps) {
+			d.Config = &config.Config{
+				Region:        "ap-guangzhou",
+				CloudEndpoint: "request.example.test",
+				Auth:          config.AuthConfig{SecretID: "id", SecretKey: "key"},
+			}
+		},
+	})
+	defer release()
+
+	config.Get().CloudEndpoint = "after.example.test"
+	if _, err := d.ControlPlane.Call(t.Context(), "DescribeSandboxInstanceList", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if gotHost != "request.example.test" {
+		t.Fatalf("request sent to %q, want request.example.test", gotHost)
+	}
+}
+
+func TestOverrideConfigOwnership(t *testing.T) {
+	for _, id := range []string{"instance.list", "api.call"} {
+		t.Run(id, func(t *testing.T) {
+			serviceConfig := func(d command.Deps) *config.Config {
+				if id == "api.call" {
+					return d.RawAPI.(controlplane.RawAPIClient).Config
+				}
+				return d.ControlPlane.(*controlplane.SDK).Config
+			}
+			t.Run("reset to defaults", func(t *testing.T) {
+				d, release := NewDeps(t.Context(), id, Options{
+					Config:   &config.Config{CloudEndpoint: "original.example.test"},
+					Override: func(d *command.Deps) { d.Config = nil },
+				})
+				defer release()
+				if d.Config == nil || serviceConfig(d) != d.Config {
+					t.Fatal("service did not follow the defaulted request configuration")
+				}
+			})
+			t.Run("explicit service config", func(t *testing.T) {
+				custom := &config.Config{CloudEndpoint: "custom.example.test"}
+				d, release := NewDeps(t.Context(), id, Options{
+					Config: &config.Config{CloudEndpoint: "original.example.test"},
+					Override: func(d *command.Deps) {
+						if id == "api.call" {
+							d.RawAPI = controlplane.RawAPIClient{Config: custom}
+						} else {
+							d.ControlPlane.(*controlplane.SDK).Config = custom
+						}
+					},
+				})
+				defer release()
+				if serviceConfig(d) != custom || d.Config.CloudEndpoint != "original.example.test" {
+					t.Fatal("explicit service configuration was not preserved independently")
+				}
+			})
+		})
+	}
+}
+
+func TestInlineClassificationWithoutConfig(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_TOKEN", "mock-host-token")
+	d := command.Deps{InputSource: requestio.InlineOnly}
+	err := sdkerrors.NewTencentCloudSDKError("AuthFailure.TokenFailure", "invalid", "request")
+	if hint := d.Classify(err).Failure.Hint; strings.Contains(hint, "Session token") {
+		t.Fatalf("inline classification used host credentials: %s", hint)
 	}
 }

@@ -707,6 +707,54 @@ agr api call StartSandboxInstance --request @start.json
 agr api call StopSandboxInstance --request - < stop.json
 ```
 
+## MCP 服务器
+
+`agr mcp serve` 启动 **stable** 模式的 stdio MCP 服务器，在进程内复用已配置的 AGR
+凭据与地域快照。**stdout** 专用于 MCP JSON-RPC 帧，启动错误写到 **stderr**。配置里
+默认 `output = "json"` 不会阻止启动；显式传 `-o json`、`-o ndjson`、`--jq`、
+`--generate-skeleton` 会被拒绝。`--debug` 与 `--debug-log` 会被忽略。
+
+在 Claude Desktop 或其它 IDE MCP Host 中按需拉起 `agr`：
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--read-only"]}}}
+```
+
+标准沙箱并授权本机工作目录：
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--allow-dir","/path/to/workspace"]}}}
+```
+
+通过可重复的 `--include` 与规范 command ID 精简工具集：
+
+```json
+{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--include","instance.list","--include","deployment.list"]}}}
+```
+
+### 默认工具与访问控制
+
+默认暴露 **10** 个核心业务工具，外加 **`agr_search`**（在当前 channel 中搜索可启用的命令，用于挑选 `--include`）：
+
+| 类型 | MCP 工具名 | Command ID |
+|------|------------|------------|
+| 只读 | `agr_instance_list`、`agr_instance_get`、`agr_tool_list`、`agr_tool_get` | `instance.list`、`instance.get`、`tool.list`、`tool.get` |
+| 沙箱写 / 执行 / 文件 | `agr_instance_create`、`agr_instance_delete`、`agr_instance_exec`、`agr_instance_code_run`、`agr_instance_file_upload`、`agr_instance_file_download` | 对应 `instance.*` ID |
+
+- **`--read-only`** 仅保留已审计的只读工具，优先于 **`--include`**。未指定 **`--include`** 时保留 **`agr_search`**。
+- **`--include <command-id>`**（可重复）会用所列允许命令（含已审计的长尾命令）**完整替换**对外提供的工具集，不再提供 **`agr_search`**。未知、拒绝（例如 `api.call`、`credential.secret.*`、`apikey.create`、`instance.browser.vnc`、预签名 URL、本机 daemon 或交互式命令）或与 **`--read-only`** 冲突的 ID 会在启动时立即失败。
+- 设置 **`AGR_UNSTABLE_PREVIEW=1`** 时，预览字段与命令受相同策略约束；预览命令仍遵循预览稳定性语义。
+
+### 安全边界
+
+要求 MCP Host 对破坏性工具逐项审批。删除类工具另需 **`confirm: true`**，除非命令支持 **`dry_run`** 且传入 **`dry_run: true`**。
+
+**`agr_instance_exec`** 与 **`agr_instance_code_run`** 要求已有实例（不支持临时实例、**`--file`** 或 stdin 回退）。远端执行超时 **2 分钟**，响应上限 **4 MiB**。
+
+默认禁用本机路径传输，内联传输上限 **2 MiB**。可重复 **`--allow-dir <dir>`** 授权可信目录，并在其下提供绝对路径 **`local_path`**（本地上传上限 **32 MiB**，下载上限 **64 MiB**）。默认拒绝覆盖已有文件，除非 **`overwrite: true`**。
+
+客户端在工具调用中提供 **`_meta.progressToken`** 时，服务端会发送进度通知（建议使用字符串 token）。大输出调用请作为独立请求发送，不要放进旧式 JSON-RPC batch。
+
 ## 命令一览
 
 ```text
@@ -756,6 +804,8 @@ agr tool list/create/fork/get/update/delete
 agr apikey create/list/delete
 agr pre-cache-image-task create|list|get
 agr event list
+agr mcp                             将 MCP Host 接入 AGR
+agr mcp serve                       通过 MCP stdio 提供 AGR 工具
 agr completion bash|zsh|fish|powershell
 ```
 

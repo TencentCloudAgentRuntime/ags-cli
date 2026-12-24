@@ -59,6 +59,7 @@ func TestPauseInstanceAndRendersText(t *testing.T) {
 	if cp.action != "PauseSandboxInstance" || cp.request["InstanceId"] != "ins-unit" {
 		t.Fatalf("action=%q request=%#v", cp.action, cp.request)
 	}
+	assertInstanceEffect(t, result)
 	var text bytes.Buffer
 	result.Text(&text)
 	if !strings.Contains(text.String(), "Pause requested: ins-unit") {
@@ -83,6 +84,7 @@ func TestPauseWaitsThroughStaleRunningAfterPausingExactlyOnce(t *testing.T) {
 	if cp.calls != 1 || cp.getCalls != 3 {
 		t.Fatalf("Call = %d, GetInstance = %d", cp.calls, cp.getCalls)
 	}
+	assertInstanceEffect(t, result)
 	if result.Data.(map[string]any)["Status"] != "PAUSED" {
 		t.Fatalf("result = %#v", result.Data)
 	}
@@ -105,5 +107,28 @@ func TestPauseWaitReportsBackendRollbackToRunning(t *testing.T) {
 	}
 	if cp.calls != 1 || cp.getCalls != 2 {
 		t.Fatalf("Call = %d, GetInstance = %d", cp.calls, cp.getCalls)
+	}
+}
+
+func assertInstanceEffect(t *testing.T, result *command.Result) {
+	t.Helper()
+	want := output.Effect{Kind: "update", Resource: "instance", Id: "ins-unit"}
+	if len(result.Effects) != 1 || result.Effects[0] != want {
+		t.Fatalf("effects = %+v, want %+v", result.Effects, want)
+	}
+}
+
+func TestTransitionRequiresGetterBeforeMutation(t *testing.T) {
+	cp := &fakeTransitionPlane{}
+	rt, err := transitionDef(resourcewait.OperationPause).Build(command.Deps{ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Handler.Run(t.Context(), command.Request{
+		ArgValues: map[string]string{"instance-id": "ins-unit"},
+		Flags:     map[string]command.FlagValue{"wait": {Bool: true}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "GetInstance") || cp.calls != 0 {
+		t.Fatalf("calls=%d err=%v", cp.calls, err)
 	}
 }

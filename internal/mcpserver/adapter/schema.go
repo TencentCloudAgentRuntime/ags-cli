@@ -15,10 +15,13 @@ import (
 )
 
 type Plan struct {
-	Def             command.Def
-	Tool            *mcp.Tool
-	schema          *js.Resolved
-	HasList, HasGet bool
+	Def                   command.Def
+	Tool                  *mcp.Tool
+	schema                *js.Resolved
+	HasList, HasGet       bool
+	HasToolGet            bool
+	CreatesResource       bool
+	ClientTokenIdempotent bool
 }
 
 func snake(name string) string { return strings.NewReplacer("-", "_", ".", "_").Replace(name) }
@@ -54,13 +57,16 @@ func Project(def command.Def) (Plan, error) {
 			continue
 		}
 		name := snake(a.Name)
-		names[cmdschema.ArgName(a.Name)] = name
+		member := cmdschema.ArgName(a.Name)
+		names[member] = name
 		prop := &js.Schema{Type: "string", Description: a.Description, MinLength: js.Ptr(1)}
 		if prop.Description == "" {
 			prop.Description = map[string]string{"instance_id": "Sandbox instance ID.", "remote_path": "Path inside the remote sandbox."}[name]
 		}
 		if a.Repeatable {
 			prop = stringsSchema(prop.Description)
+		} else if r := meta.RequestSchema; r != nil && r.Properties[member].Type == "integer" {
+			prop = &js.Schema{Type: "integer", Description: prop.Description}
 		}
 		if a.AfterDash {
 			prop.Description = "Remote argv, quoted one argument at a time. Use an explicit shell to run a script."
@@ -111,14 +117,21 @@ func Project(def command.Def) (Plan, error) {
 				return Plan{}, fmt.Errorf("unmapped JSON flag %s", name)
 			}
 			prop.Description = strings.Join(append([]string{desc}, f.Values...), " ")
-		case "enum":
+		case "string", "enum":
 			prop.Type = "string"
 			values := api[f.Name].Values
-			if len(values) == 0 {
+			if len(values) == 0 && f.Type == "enum" {
 				values = f.Values
 			}
 			for _, v := range values {
 				prop.Enum = append(prop.Enum, v)
+			}
+			// String hints can include prose. Keep them descriptive and avoid
+			// repeating values already documented in the flag's usage.
+			if len(prop.Enum) == 0 && slices.ContainsFunc(f.Values, func(v string) bool {
+				return !strings.Contains(desc, v)
+			}) {
+				prop.Description += " Values: " + strings.Join(f.Values, ", ")
 			}
 		}
 		for _, example := range f.Examples {
@@ -177,7 +190,11 @@ func Project(def command.Def) (Plan, error) {
 	}
 	read := policy.ReadOnly(def)
 	tool := &mcp.Tool{Name: "agr_" + snake(spec.ID), Description: description, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: read, DestructiveHint: js.Ptr(!read && spec.ID != "instance.create")}}
-	return Plan{Def: def, Tool: tool, schema: resolved}, nil
+	return Plan{
+		Def: def, Tool: tool, schema: resolved,
+		CreatesResource:       meta.CreatesResource,
+		ClientTokenIdempotent: strings.Contains(meta.Idempotency, "client_token"),
+	}, nil
 }
 
 func Search(defs []command.Def) (Plan, error) {

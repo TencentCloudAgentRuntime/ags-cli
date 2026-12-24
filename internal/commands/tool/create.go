@@ -35,6 +35,11 @@ func createDef() command.Def {
 			}
 		}
 
+		wait := resourcewait.Requested(req)
+		getter := deps.Tools
+		if wait && getter == nil {
+			return nil, fmt.Errorf("tool.create --wait requires GetTool support")
+		}
 		// Show spinner for interactive text mode only.
 		sp := deps.Spinner()
 		sp.Start("Creating tool...")
@@ -52,14 +57,10 @@ func createDef() command.Def {
 			sp.Cleanup()
 			return nil, missingToolIDError()
 		}
-		if resourcewait.Requested(req) {
+		if wait {
 			response, decodeErr := apivalue.Decode(result.Data)
 			if decodeErr != nil || response.String("ToolId") == "" {
 				return nil, missingToolIDError()
-			}
-			getter := deps.Tools
-			if getter == nil {
-				return nil, fmt.Errorf("tool.create --wait requires GetTool support")
 			}
 			tool, err := resourcewait.WaitForToolWithPolicy(
 				ctx,
@@ -69,7 +70,7 @@ func createDef() command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				return nil, err
+				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(tool), result), nil
 		}

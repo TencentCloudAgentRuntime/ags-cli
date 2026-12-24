@@ -43,13 +43,18 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
-func core(t *testing.T, o Options) []adapter.Plan {
+func testRegistry(t *testing.T) *command.Registry {
 	t.Helper()
-	registry, err := commands.Registry()
+	reg, err := commands.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, err := plans(registry, o)
+	return reg
+}
+
+func core(t *testing.T, o Options) []adapter.Plan {
+	t.Helper()
+	ps, err := plans(testRegistry(t), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,27 +100,55 @@ func TestExposure(t *testing.T) {
 		if !slices.Equal(got, []string{"agr_instance_get", "agr_instance_list", "agr_tool_get", "agr_tool_list", "agr_search"}) {
 			t.Fatal(got)
 		}
-		reg, err := commands.Registry()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range []string{"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "apikey.create", "harness.endpoint", "instance.rm", "missing", "tool.fork", "instance.debug", "session.list", "agr_search", ""} {
+		reg := testRegistry(t)
+		for _, id := range []string{
+			"api.call", "credential.secret.get", "identity.token.create", "instance.browser.vnc", "instance.debug", "apikey.create", "harness.endpoint", "instance.rm", "missing", "agr_search", "",
+			"credential.provider.get", "credential.provider.list",
+			"registry.record.approve", "registry.record.reject", "registry.record.get", "registry.record.version.list",
+			"registry.record.sync", "registry.record.cancel", "registry.record.preview",
+		} {
 			if _, err := plans(reg, Options{Include: []string{id}}); err == nil {
 				t.Errorf("allowed %q", id)
 			}
 		}
-		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download"} {
+		for _, id := range []string{"instance.create", "instance.delete", "instance.exec", "instance.code.run", "instance.file.upload", "instance.file.download", "tool.fork"} {
 			if _, err := plans(reg, Options{ReadOnly: true, Include: []string{id}}); err == nil {
 				t.Errorf("read-only allowed %q", id)
 			}
 		}
-		if p := core(t, Options{Include: []string{"instance.exec", "instance.exec"}}); len(p) != 1 || p[0].Tool.Name != "agr_instance_exec" {
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			include := []string{"volume.create"}
+			ps := core(t, Options{Include: include})
+			if len(ps) != 1 || ps[0].Tool.Name != "agr_volume_create" {
+				t.Fatalf("unexpected volume tools: %+v", ps)
+			}
+			a := ps[0].Tool.Annotations
+			if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
+				t.Fatalf("unexpected volume.create annotations: %+v", a)
+			}
+			if _, err := plans(reg, Options{ReadOnly: true, Include: include}); err == nil {
+				t.Error("read-only allowed volume.create")
+			}
+		}
+		for d := range reg.All() {
+			if policy.Classify(d) == policy.AlwaysDenied {
+				if _, err := policy.Select(reg, []string{"instance.get", d.Spec.ID}, false); err == nil {
+					t.Errorf("allowed %s", d.Spec.ID)
+				}
+			}
+		}
+		ids := []string{"tool.fork", "session.list", "instance.exec"}
+		ps := core(t, Options{Include: append(ids, "tool.fork")})
+		if len(ps) != len(ids) {
 			t.Fatal("not exact replacement")
 		}
-		for id, want := range map[string]policy.Tier{"tool.fork": policy.OptInOnly, "volume.create": policy.OptInOnly, "instance.debug": policy.OptInOnly, "credential.provider.create": policy.OptInOnly, "identity.token.create": policy.AlwaysDenied, "mystery": policy.AlwaysDenied, "credential.oauth2.acquire": policy.AlwaysDenied} {
-			if got := policy.Classify(command.Def{Spec: command.Spec{ID: id, SupportsJSON: true}}); got != want {
-				t.Errorf("%s tier %d", id, got)
+		for i, p := range ps {
+			if p.Def.Spec.ID != ids[i] {
+				t.Errorf("tool %d: %s", i, p.Def.Spec.ID)
 			}
+		}
+		if ps := core(t, Options{Include: []string{"session.list"}, ReadOnly: true}); len(ps) != 1 || !ps[0].Tool.Annotations.ReadOnlyHint {
+			t.Fatal("missing read-only session.list")
 		}
 	})
 }
@@ -131,31 +164,13 @@ func TestCoreInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		var calls atomic.Int32
-		opts := invocation.Options{Config: &config.Config{Auth: config.AuthConfig{SecretID: "id", SecretKey: "key"}}, Globals: command.Globals{NonInteractive: true, IsJSON: true}, WatchSignals: context.WithCancel,
-			Override: func(d *command.Deps) {
-				d.ControlPlane.(*controlplane.SDK).RawSender = func(context.Context, string, string, []byte) ([]byte, error) {
-					calls.Add(1)
-					return nil, errors.New("unexpected request")
-				}
-				d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
-					calls.Add(1)
-					return nil, errors.New("unexpected sandbox")
-				}
-			}}
+		opts := mockOptions(func(context.Context, string, string, []byte) ([]byte, error) {
+			calls.Add(1)
+			return nil, errors.New("unexpected request")
+		})
 		run := func(p adapter.Plan, args map[string]any) string {
 			t.Helper()
-			raw, err := json.Marshal(args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			env, err := p.Run(t.Context(), raw, opts, &fsguard.Guard{})
-			if err != nil {
-				return output.ClassifyError(err).Failure.Code
-			}
-			if env.Failure != nil {
-				return env.Failure.Code
-			}
-			return ""
+			return auditRun(t, p, args, opts)
 		}
 		for _, p := range core(t, Options{}) {
 			name := p.Def.Spec.ID
@@ -617,6 +632,270 @@ func TestCreateWaitTimeoutKeepsInstance(t *testing.T) {
 	})
 }
 
+func TestToolWaitTimeoutKeepsCreation(t *testing.T) {
+	for _, id := range []string{"tool.create", "tool.fork"} {
+		for _, tc := range []struct {
+			name, token, hint string
+			withGet           bool
+		}{
+			{"without-token", "", "CLI or console", false},
+			{"with-token", "stable-token", "agr_tool_get", true},
+		} {
+			t.Run(id+"/"+tc.name, func(t *testing.T) {
+				include := []string{id}
+				if tc.withGet {
+					include = append(include, "tool.get")
+				}
+				p := core(t, Options{Include: include})[0]
+				args := map[string]any{"tool_name": "new-tool", "wait": true}
+				if id == "tool.fork" {
+					args["source_tool_id"] = "sdt-source"
+				} else {
+					args["tool_type"] = "code-interpreter"
+					args["network_configuration"] = map[string]any{"NetworkMode": "SANDBOX"}
+				}
+				if tc.token != "" {
+					args["client_token"] = tc.token
+				}
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					var creates, polls int
+					opts := mockOptions(func(ctx context.Context, action, _ string, payload []byte) ([]byte, error) {
+						switch action {
+						case "DescribeSandboxToolList":
+							if id == "tool.fork" && bytes.Contains(payload, []byte("sdt-source")) {
+								return []byte(`{"Response":{"SandboxToolSet":[{"ToolId":"sdt-source","ToolType":"code-interpreter","NetworkConfiguration":{"NetworkMode":"SANDBOX"}}]}}`), nil
+							}
+							polls++
+							<-ctx.Done()
+							return nil, ctx.Err()
+						case "CreateSandboxTool":
+							creates++
+							var req struct{ ClientToken string }
+							if json.Unmarshal(payload, &req) != nil || req.ClientToken != tc.token {
+								t.Fatalf("unexpected create request: %s", payload)
+							}
+							return []byte(`{"Response":{"ToolId":"sdt-new"}}`), nil
+						default:
+							t.Fatalf("unexpected action %s", action)
+							return nil, nil
+						}
+					})
+					handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+					res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+					if err != nil || !res.IsError || creates != 1 || polls != 1 {
+						t.Fatalf("creates=%d polls=%d result=%v err=%v", creates, polls, res, err)
+					}
+					var env output.Envelope
+					if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+						t.Fatal(err)
+					}
+					f := env.Failure
+					if env.Status != "failed" || f == nil || f.Code != "WAIT_TIMEOUT" || f.Retryable || f.Fix != "" ||
+						!strings.Contains(f.Hint, tc.hint) || !strings.Contains(f.Hint, "ToolId") {
+						t.Fatalf("status=%s failure=%+v", env.Status, f)
+					}
+					effect := output.Effect{Kind: "create", Resource: "tool", Id: "sdt-new"}
+					data, _ := env.Data.(map[string]any)
+					if data["ToolId"] != effect.Id || env.Meta == nil || !slices.Contains(env.Meta.Effects, effect) {
+						t.Fatalf("lost creation: data=%v meta=%+v", env.Data, env.Meta)
+					}
+				})
+			})
+		}
+	}
+}
+
+func callTool(t *testing.T, p adapter.Plan, opts invocation.Options, args map[string]any) output.Envelope {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+	res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError != (env.Failure != nil) {
+		t.Fatalf("inconsistent tool result: %+v", env)
+	}
+	return env
+}
+
+func TestMCPWaitTimeout(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			id, action, poll string
+			args             map[string]any
+			effects          []output.Effect
+		}{
+			{"instance.update", "UpdateSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review", "timeout": "1h"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"instance.pause", "PauseSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"instance.resume", "ResumeSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"tool.update", "UpdateSandboxTool", "DescribeSandboxToolList",
+				map[string]any{"tool_id": "sdt-review", "description": "updated"}, []output.Effect{{Kind: "update", Resource: "tool", Id: "sdt-review"}}},
+			{"deployment.delete", "DeleteDeployment", "DescribeDeployment",
+				map[string]any{"deployment_id": "dep-review", "confirm": true}, []output.Effect{{Kind: "delete", Resource: "deployment", Id: "dep-review"}}},
+			{"harness.delete", "DeleteHarness", "DescribeHarness",
+				map[string]any{"harness_id": "hns-review", "confirm": true}, []output.Effect{{Kind: "delete", Resource: "harness", Id: "hns-review"}, {Kind: "delete", Resource: "deployment", Id: "dep-review"}}},
+			{"instance.get", "", "DescribeSandboxInstanceList", map[string]any{"instance_id": "ins-review"}, nil},
+			{"tool.get", "", "DescribeSandboxToolList", map[string]any{"tool_id": "sdt-review"}, nil},
+		} {
+			if tc.id == "harness.delete" && apimeta.ActiveChannel() != apimeta.Preview {
+				continue
+			}
+			t.Run(tc.id, func(t *testing.T) {
+				p := core(t, Options{Include: []string{tc.id}})[0]
+				read := tc.action == ""
+				// A timeout without a result must also be safe to report.
+				fallback := &output.Failure{Code: "WAIT_TIMEOUT", Retryable: true, Fix: "Retry."}
+				adjustRetry(p, "", fallback)
+				if fallback.Retryable != read || !read && (fallback.Fix != "" || !strings.Contains(fallback.Hint, "accepted")) {
+					t.Errorf("unexpected fallback: %+v", fallback)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					accepted := false
+					opts := mockOptions(func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
+						switch {
+						case action == "DescribeHarness" && !accepted:
+							return []byte(`{"Response":{"Harness":{"HarnessId":"hns-review","ResourceInfo":{"DeploymentId":"dep-review"}}}}`), nil
+						case action == tc.action && !accepted:
+							accepted = true
+							return []byte(`{"Response":{"RequestId":"req-accepted"}}`), nil
+						case action == tc.poll && (read || accepted):
+							<-ctx.Done()
+							return nil, ctx.Err()
+						default:
+							t.Fatalf("unexpected action %s", action)
+							return nil, nil
+						}
+					})
+					tc.args["wait"] = true
+					env := callTool(t, p, opts, tc.args)
+					f := env.Failure
+					if env.Status != "failed" || f == nil || f.Code != "WAIT_TIMEOUT" || f.Retryable != read {
+						t.Fatalf("unexpected wait failure: %+v", f)
+					}
+					if read {
+						return
+					}
+					data, _ := env.Data.(map[string]any)
+					if tc.id == "harness.delete" && data["Status"] != "DELETING" {
+						t.Fatalf("missing accepted deletion state: %v", data)
+					}
+					if data["RequestId"] != "req-accepted" || env.Meta == nil || !slices.Equal(env.Meta.Effects, tc.effects) ||
+						f.Fix != "" || !strings.Contains(f.Hint, "Meta.Effects or the resource ID") {
+						t.Fatalf("data=%v meta=%+v failure=%+v", env.Data, env.Meta, f)
+					}
+				})
+			})
+		}
+	})
+}
+
+func TestMCPModelProviderRevision(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	ps := core(t, Options{Include: []string{"model-provider.revision.list", "model-provider.revision.get"}})
+	gets := 0
+	opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+		switch action {
+		case "DescribeModelProviderRevisionList":
+			return []byte(`{"Response":{"ModelProviderRevisionSet":[{"Revision":1}],"TotalCount":1}}`), nil
+		case "DescribeModelProviderRevision":
+			gets++
+			var req struct {
+				ModelProviderId string
+				Revision        int
+			}
+			if err := json.Unmarshal(payload, &req); err != nil || req.ModelProviderId != "mp-review" || req.Revision != 1 {
+				t.Fatalf("unexpected request: %s", payload)
+			}
+			return []byte(`{"Response":{"ModelProviderRevision":{"Revision":1}}}`), nil
+		default:
+			t.Fatalf("unexpected action %s", action)
+			return nil, nil
+		}
+	})
+	args := map[string]any{"model_provider_id": "mp-review"}
+	list := callTool(t, ps[0], opts, args)
+	if list.Failure != nil {
+		t.Fatal(list.Failure)
+	}
+	revisions := list.Data.(map[string]any)["ModelProviderRevisionSet"].([]any)
+	args["revision"] = revisions[0].(map[string]any)["Revision"]
+	if env := callTool(t, ps[1], opts, args); env.Failure != nil || gets != 1 {
+		t.Fatalf("numeric revision: gets=%d failure=%+v", gets, env.Failure)
+	}
+	args["revision"] = "1"
+	if env := callTool(t, ps[1], opts, args); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || gets != 1 {
+		t.Fatalf("string revision: gets=%d failure=%+v", gets, env.Failure)
+	}
+}
+
+func TestMCPToolForkRetry(t *testing.T) {
+	p := core(t, Options{Include: []string{"tool.fork"}})[0]
+	for _, tc := range []struct {
+		name, operation, token string
+		retryable              bool
+	}{
+		{"lookup", "DescribeSandboxToolList", "", true},
+		{"create", "CreateSandboxTool", "", false},
+		{"create-with-token", "CreateSandboxTool", "stable-token", true},
+	} {
+		for _, c := range []struct {
+			code  string
+			cause error
+		}{
+			{"TIMEOUT", context.DeadlineExceeded},
+			{"NETWORK_ERROR", &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}},
+			{"ClientError.NetworkError", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "connection reset", "")},
+		} {
+			t.Run(tc.name+"/"+c.code, func(t *testing.T) {
+				creates := 0
+				opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+					switch action {
+					case "DescribeSandboxToolList":
+						if tc.operation != action {
+							return []byte(`{"Response":{"SandboxToolSet":[{"ToolId":"sdt-source","ToolType":"code-interpreter","NetworkConfiguration":{"NetworkMode":"SANDBOX"}}]}}`), nil
+						}
+					case "CreateSandboxTool":
+						creates++
+					default:
+						t.Fatalf("unexpected action %s", action)
+					}
+					return nil, c.cause
+				})
+				args := map[string]any{"source_tool_id": "sdt-source", "tool_name": "new-tool"}
+				if tc.token != "" {
+					args["client_token"] = tc.token
+				}
+				f := callTool(t, p, opts, args).Failure
+				if f == nil || f.Code != c.code || f.Details["Operation"] != tc.operation || f.Retryable != tc.retryable {
+					t.Fatalf("creates=%d failure=%+v", creates, f)
+				}
+				if tc.operation == "DescribeSandboxToolList" {
+					if creates != 0 || strings.Contains(f.Hint, "Creation may have succeeded") || strings.Contains(f.Hint, "outcome before retrying") {
+						t.Fatalf("lookup: creates=%d failure=%+v", creates, f)
+					}
+				} else if creates != 1 || !strings.Contains(f.Hint, "Creation may have succeeded") || strings.Contains(f.Hint, "same client_token") != tc.retryable {
+					t.Fatalf("submission: creates=%d failure=%+v", creates, f)
+				}
+			})
+		}
+	}
+}
+
 func TestSearchDescriptionAndDataKeys(t *testing.T) {
 	ps := core(t, Options{})
 	p := ps[len(ps)-1]
@@ -699,6 +978,42 @@ func TestCompressedResponseCloseError(t *testing.T) {
 	if _, err := transport.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "compressed") || !body.closed {
 		t.Fatalf("closed=%v error=%v", body.closed, err)
 	}
+}
+
+func TestOptInCreateLostResponse(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		const inspect = "Creation may have succeeded. Inspect the remote state before retrying."
+		for _, tc := range []struct {
+			id, token string
+			retryable bool
+			hint      string
+		}{
+			{"deployment.create", "", false, inspect},
+			{"session.create", "", false, inspect},
+			{"tool.create", "", false, "Creation may have succeeded. Check the remote state before retrying. Set a stable client_token for future requests."},
+			{"tool.create", "stable-token", true, "Creation may have succeeded. Retry with the same client_token."},
+		} {
+			p := core(t, Options{Include: []string{tc.id}})[0]
+			t.Run(tc.id+"/WAIT_TIMEOUT/"+tc.token, func(t *testing.T) {
+				f := &output.Failure{Code: "WAIT_TIMEOUT", Retryable: true, Fix: "Retry the request."}
+				toolAdvice(p, tc.token, f)
+				adjustRetry(p, tc.token, f)
+				if f.Retryable || f.Fix != "" || !strings.Contains(f.Hint, "remote state") {
+					t.Fatalf("unsafe wait timeout: %+v", f)
+				}
+			})
+			for _, code := range []string{"NETWORK_ERROR", "ClientError.NetworkError", "TIMEOUT", "CANCELED"} {
+				t.Run(tc.id+"/"+code+"/"+tc.token, func(t *testing.T) {
+					f := &output.Failure{Code: code, Retryable: true, Fix: "Retry the request."}
+					toolAdvice(p, tc.token, f)
+					adjustRetry(p, tc.token, f)
+					if f.Retryable != tc.retryable || f.Fix != "" || f.Hint != tc.hint {
+						t.Fatalf("unexpected retry advice: %+v", f)
+					}
+				})
+			}
+		}
+	})
 }
 
 func TestCreateLostResponse(t *testing.T) {
@@ -910,5 +1225,240 @@ func TestDataTransportRedirectAndUnauthorized(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal(resp.Status)
+	}
+}
+
+func TestSearchSelectable(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, readOnly := range []bool{false, true} {
+			ps := core(t, Options{ReadOnly: readOnly})
+			env, err := ps[len(ps)-1].Run(t.Context(), nil, invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.Failure != nil {
+				t.Fatal(env.Failure)
+			}
+			found := map[string]bool{}
+			for _, item := range env.Data.([]map[string]any) {
+				id := item["ID"].(string)
+				read := item["ReadOnly"].(bool)
+				if len(item) != 3 || item["Summary"] == nil || readOnly && !read {
+					t.Errorf("invalid search entry %v", item)
+				}
+				found[id] = read
+			}
+			for d := range testRegistry(t).All() {
+				got, ok := found[d.Spec.ID]
+				want := policy.Classify(d) != policy.AlwaysDenied && (!readOnly || policy.ReadOnly(d))
+				if ok != want || ok && got != policy.ReadOnly(d) {
+					t.Errorf("search %s readOnly=%v: found=%t read=%t", d.Spec.ID, readOnly, ok, got)
+				}
+			}
+		}
+	})
+}
+
+func TestMCPIdentityTagValidation(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			id, action string
+			base       map[string]any
+		}{
+			{"identity.update", "UpdateWorkloadIdentity", map[string]any{"workload_identity_id": "wi-review"}},
+			{"identity.create", "CreateWorkloadIdentity", map[string]any{"name": "wi-review"}},
+		} {
+			t.Run(tc.id, func(t *testing.T) {
+				p := core(t, Options{Include: []string{tc.id}})[0]
+				calls := 0
+				var gotTags []map[string]string
+				opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+					calls++
+					if action != tc.action {
+						t.Fatalf("unexpected action %s", action)
+					}
+					var req struct{ Tags []map[string]string }
+					if err := json.Unmarshal(payload, &req); err != nil {
+						t.Fatal(err)
+					}
+					gotTags = req.Tags
+					return []byte(`{"Response":{"WorkloadIdentityId":"wi-review"}}`), nil
+				})
+				bad := maps.Clone(tc.base)
+				bad["tags"] = []string{"env=prod", "team:runtime"}
+				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+					t.Fatalf("malformed tags: calls=%d failure=%+v", calls, env.Failure)
+				}
+				bad["tags"] = []string{"=missing-key"}
+				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+					t.Fatalf("empty key tag: calls=%d failure=%+v", calls, env.Failure)
+				}
+				good := maps.Clone(tc.base)
+				good["tags"] = []string{"env=prod", "team=runtime=2026"}
+				if env := callTool(t, p, opts, good); env.Failure != nil || calls != 1 {
+					t.Fatalf("valid tags: calls=%d failure=%+v", calls, env.Failure)
+				}
+				want := []map[string]string{{"Key": "env", "Value": "prod"}, {"Key": "team", "Value": "runtime=2026"}}
+				if len(gotTags) != len(want) || gotTags[0]["Key"] != want[0]["Key"] || gotTags[0]["Value"] != want[0]["Value"] ||
+					gotTags[1]["Key"] != want[1]["Key"] || gotTags[1]["Value"] != want[1]["Value"] {
+					t.Fatalf("tags = %#v, want %#v", gotTags, want)
+				}
+			})
+		}
+	})
+}
+
+func TestMCPToolDeletePartialWaitHint(t *testing.T) {
+	p := core(t, Options{Include: []string{"tool.delete"}})[0]
+	synctest.Test(t, func(t *testing.T) {
+		opts := mockOptions(func(ctx context.Context, action, _ string, payload []byte) ([]byte, error) {
+			var req struct {
+				ToolId  string
+				ToolIds []string
+			}
+			_ = json.Unmarshal(payload, &req)
+			switch action {
+			case "DeleteSandboxTool":
+				if req.ToolId == "sdt-accepted" {
+					return []byte(`{"Response":{"RequestId":"req-del"}}`), nil
+				}
+				return nil, sdkerrors.NewTencentCloudSDKError("FailedOperation.Conflict", "tool busy", "")
+			case "DescribeSandboxToolList":
+				<-ctx.Done()
+				return nil, ctx.Err()
+			default:
+				t.Fatalf("unexpected action %s", action)
+				return nil, nil
+			}
+		})
+		env := callTool(t, p, opts, map[string]any{"tool_id": []string{"sdt-accepted", "sdt-rejected"}, "confirm": true, "wait": true})
+		f := env.Failure
+		if env.Status != "partial" || f == nil || f.Code != "PARTIAL_DELETE_FAILED" || f.Retryable || f.Fix != "" ||
+			strings.Contains(f.Hint, "retry failed tool IDs") || !strings.Contains(f.Hint, "check remote resource status") {
+			t.Fatalf("unexpected partial delete response: status=%s failure=%+v", env.Status, f)
+		}
+	})
+}
+
+func mockOptions(send controlplane.RawAPISender) invocation.Options {
+	return invocation.Options{
+		Config:       &config.Config{Auth: config.AuthConfig{SecretID: "mock-id", SecretKey: "mock-key"}},
+		Globals:      command.Globals{IsJSON: true, NonInteractive: true},
+		WatchSignals: context.WithCancel,
+		Override: func(d *command.Deps) {
+			d.ControlPlane.(*controlplane.SDK).RawSender = send
+			d.Sandbox = func(ctx context.Context, id string) (*sandbox.Clients, error) {
+				_, err := send(ctx, "sandbox", "", []byte(id))
+				return nil, err
+			}
+		},
+	}
+}
+
+func TestMCPIdentityFilterValidation(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		p := core(t, Options{Include: []string{"identity.list"}})[0]
+		calls := 0
+		opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+			calls++
+			var req struct {
+				Filters []struct {
+					Name   string
+					Values []string
+				}
+			}
+			if err := json.Unmarshal(payload, &req); err != nil {
+				t.Fatal(err)
+			}
+			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 2 ||
+				req.Filters[0].Name != "tag-key" || !slices.Equal(req.Filters[0].Values, []string{"env"}) ||
+				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) {
+				t.Fatalf("unexpected %s filters: %+v", action, req.Filters)
+			}
+			return []byte(`{"Response":{"WorkloadIdentitySet":[]}}`), nil
+		})
+		for _, filters := range [][]string{{"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
+			env := callTool(t, p, opts, map[string]any{"filter": filters})
+			if env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+				t.Fatalf("invalid filters %q: calls=%d failure=%+v", filters, calls, env.Failure)
+			}
+		}
+		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b"}})
+		if env.Failure != nil || calls != 1 {
+			t.Fatalf("valid filters: calls=%d failure=%+v", calls, env.Failure)
+		}
+	})
+}
+
+func TestMCPListToolsStringHints(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		fields := map[string]string{
+			"tool.create":                 "tool-type",
+			"gpu.resource.list":           "state",
+			"pre-cache-image-task.create": "idle-ttl",
+		}
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			fields["model-provider.list"] = "type"
+			fields["harness.tool.list"] = "type"
+		}
+		ctx := t.Context()
+		info := &mcp.Implementation{Name: "agr-test", Version: "1"}
+		server := mcp.NewServer(info, nil)
+		plans := core(t, Options{Include: slices.Sorted(maps.Keys(fields))})
+		for _, p := range plans {
+			server.AddTool(p.Tool, toolHandler(ctx, info, p, invocation.Options{}, nil))
+		}
+		st, ct := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ss.Close() }()
+		cs, err := mcp.NewClient(info, nil).Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cs.Close() }()
+		list, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range plans {
+			name := p.Tool.Name
+			i := slices.IndexFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+			if i < 0 {
+				t.Fatalf("missing %s", name)
+			}
+			flag := fields[p.Def.Spec.ID]
+			j := slices.IndexFunc(p.Def.Spec.Flags, func(f command.FlagSpec) bool { return f.Name == flag })
+			if j < 0 || len(p.Def.Spec.Flags[j].Values) == 0 {
+				t.Fatalf("missing source values for %s.%s", name, flag)
+			}
+			props := list.Tools[i].InputSchema.(map[string]any)["properties"].(map[string]any)
+			prop := props[propertyName(flag)].(map[string]any)
+			if prop["type"] != "string" || prop["enum"] != nil {
+				t.Errorf("unexpected constraint for %s.%s: %v", name, flag, prop)
+			}
+			for _, value := range p.Def.Spec.Flags[j].Values {
+				if !strings.Contains(prop["description"].(string), value) {
+					t.Errorf("%s.%s missing hint %q", name, flag, value)
+				}
+			}
+		}
+	})
+}
+
+func TestMCPToolAdvice(t *testing.T) {
+	for code, want := range map[string]string{
+		"WAIT_TIMEOUT":   "still be running",
+		"WAIT_FAILED":    "LastStatus",
+		"WAIT_PREEMPTED": "current status",
+		"ResourceInUse":  "references",
+	} {
+		f := &output.Failure{Code: code, Hint: "Run agr example --help", Fix: "Retry with --wait"}
+		toolAdvice(adapter.Plan{}, "", f)
+		if !strings.Contains(f.Hint, want) || f.Fix != "" {
+			t.Errorf("%s: %+v", code, f)
+		}
 	}
 }

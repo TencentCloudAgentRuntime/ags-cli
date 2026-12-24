@@ -238,6 +238,14 @@ func TestStdio(t *testing.T) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		resp := object{"RequestId": "request-1"}
 		switch action := r.Header.Get("X-TC-Action"); action {
+		case "DescribeSessions":
+			resp["Sessions"] = []object{}
+			resp["TotalCount"] = 0
+		case "DeleteSandboxTool":
+			var req struct{ ToolID string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ToolID != "sdt-1" {
+				t.Errorf("unexpected tool delete: %v, %v", req, err)
+			}
 		case "StartSandboxInstance":
 			if blockCreate.Load() {
 				var req struct{ ClientToken string }
@@ -904,6 +912,55 @@ func TestStdio(t *testing.T) {
 		stop(client, false)
 	}
 	preview = false
+
+	for _, readOnly := range []bool{false, true} {
+		var flags []string
+		if readOnly {
+			flags = []string{"--read-only"}
+		}
+		client := start(flags...)
+		for _, id := range []string{"session.list", "tool.fork"} {
+			client.send("tools/call", object{"name": "agr_search", "arguments": object{"query": id}}, false)
+			res, _ := client.response(nil)
+			matches := res["structuredContent"].(object)["Data"].([]any)
+			if readOnly && id == "tool.fork" {
+				if len(matches) > 0 {
+					t.Fatal(matches)
+				}
+			} else if len(matches) != 1 || matches[0].(object)["ID"] != id || matches[0].(object)["ReadOnly"] != (id == "session.list") {
+				t.Fatalf("search %s: %v", id, matches)
+			}
+		}
+		stop(client, false)
+	}
+
+	included := start("--include", "session.list", "--include", "tool.delete", "--include", "tool.create", "--include", "instance.list")
+	included.call("session_list", object{"space_id": "space-1"}, nil, "")
+	beforeDelete := requests.Load()
+	included.call("tool_delete", object{"tool_id": []string{"sdt-1"}}, nil, "CONFIRMATION_REQUIRED")
+	included.call("tool_delete", object{"tool_id": []string{"sdt-1"}, "dry_run": true}, nil, "")
+	if requests.Load() != beforeDelete {
+		t.Fatal("unconfirmed tool delete reached the cloud")
+	}
+	included.call("tool_delete", object{"tool_id": []string{"sdt-1"}, "confirm": true}, nil, "")
+	if requests.Load() != beforeDelete+1 {
+		t.Fatal("expected one tool delete")
+	}
+	resetControl.Store(true)
+	for _, token := range []string{"", "stable-token"} {
+		args := object{"tool_name": "test", "tool_type": "code-interpreter", "network_configuration": object{"NetworkMode": "SANDBOX"}}
+		want := "Check the remote state"
+		if token != "" {
+			args["client_token"] = token
+			want = "same client_token"
+		}
+		failure := included.call("tool_create", args, nil, "ClientError.NetworkError")["Failure"].(object)
+		if got := receive(t, controlResets); got != (controlPost{"CreateSandboxTool", token}) || failure["Retryable"] != (token != "") || !strings.Contains(fmt.Sprint(failure["Hint"]), want) || strings.Contains(fmt.Sprint(failure["Hint"]), "agr_instance_list") {
+			t.Fatalf("create POST %+v: %v", got, failure)
+		}
+	}
+	resetControl.Store(false)
+	stop(included, false)
 
 	legacy := handshake(spawn(), perRequestVersion)
 	legacy.send("tools/call", object{"name": "agr_search", "arguments": object{}}, false)
