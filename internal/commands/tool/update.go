@@ -57,7 +57,8 @@ func updateDef() command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				return nil, err
+				result.Effects = append(result.Effects, output.Effect{Kind: "update", Resource: "tool", Id: toolID})
+				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(tool), result), nil
 		}

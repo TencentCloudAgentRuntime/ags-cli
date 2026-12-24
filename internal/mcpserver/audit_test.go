@@ -82,6 +82,40 @@ func TestAuditAllToolsProjection(t *testing.T) {
 	})
 }
 
+func TestAuditImageRegistryType(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, id := range []string{"pre-cache-image-task.create", "pre-cache-image-task.get"} {
+			t.Run(id, func(t *testing.T) {
+				p := core(t, Options{Include: []string{id}})[0]
+				args := map[string]any{"image": "nginx:latest", "image_registry_type": "bogus"}
+				if id == "pre-cache-image-task.get" {
+					args["image_digest"] = "sha256:unit"
+				}
+				opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+					t.Fatalf("invalid image_registry_type reached %s", action)
+					return nil, nil
+				})
+				if code := auditRun(t, p, args, opts); code != "INVALID_USAGE" {
+					t.Fatalf("got %q, want INVALID_USAGE", code)
+				}
+				args["image_registry_type"] = "personal"
+				reached := false
+				validOpts := mockOptions(func(_ context.Context, _ string, _ string, payload []byte) ([]byte, error) {
+					reached = true
+					var req struct{ ImageRegistryType string }
+					if err := json.Unmarshal(payload, &req); err != nil || req.ImageRegistryType != "personal" {
+						t.Fatalf("unexpected request: %s", payload)
+					}
+					return []byte(`{"Response":{}}`), nil
+				})
+				if code := auditRun(t, p, args, validOpts); code != "" || !reached {
+					t.Fatalf("valid selector: reached=%t code=%q", reached, code)
+				}
+			})
+		}
+	})
+}
+
 func auditInput(p adapter.Plan) map[string]any {
 	s := p.Tool.InputSchema.(*js.Schema)
 	args := map[string]any{}
@@ -113,8 +147,6 @@ func auditInput(p adapter.Plan) map[string]any {
 		args["content"] = "test"
 	case "instance.file.download":
 		args["inline"] = true
-	case "model-provider.revision.get":
-		args["revision"] = "1"
 	case "pre-cache-image-cleanup-policy.create", "pre-cache-image-cleanup-policy.update":
 		args["idle_ttl"] = "1h"
 	case "pre-cache-image-task.get":
@@ -159,8 +191,16 @@ func auditProperties(t *testing.T, p adapter.Plan, args map[string]any) {
 	meta := cmdschema.FromDef(d)
 	if r := meta.RequestSchema; r != nil {
 		for name, prop := range r.Properties {
-			if prop.CliFlag != nil {
-				members[name] = propertyName(*prop.CliFlag)
+			if prop.CliFlag == nil {
+				continue
+			}
+			key := propertyName(*prop.CliFlag)
+			members[name] = key
+			if len(prop.Values) > 0 && !slices.Contains([]string{"request", "yes", "stream", "generate-skeleton"}, *prop.CliFlag) {
+				projected := props[key]
+				if projected == nil || !slices.EqualFunc(projected.Enum, prop.Values, func(got any, want string) bool { return got == want }) {
+					t.Errorf("%s: projected=%v, want enum %v", key, projected, prop.Values)
+				}
 			}
 		}
 		for _, name := range r.Required {
@@ -178,6 +218,13 @@ func auditProperties(t *testing.T, p adapter.Plan, args map[string]any) {
 		for _, field := range d.API.Fields {
 			if field.Required && props[members[field.Name]] == nil {
 				t.Errorf("unmapped required field %s", field.Name)
+			}
+			if field.Parser == "common.default_int" {
+				for _, input := range field.Inputs {
+					if prop := props[propertyName(input.Name)]; input.Positional && (prop == nil || prop.Type != "integer" || prop.MinLength != nil) {
+						t.Errorf("%s must be an integer positional argument", field.Name)
+					}
+				}
 			}
 		}
 	}
@@ -471,7 +518,11 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 			id := d.Spec.ID
 			seen[id] = true
 			auditRisk(t, spec, d)
-			if policy.Classify(d) == policy.AlwaysDenied {
+			// Missing effects deny implicit selection, but must still fail this audit.
+			if d.Source == command.SourceBuiltin || d.Spec.Hidden || !d.Spec.SupportsJSON || d.Spec.LocalOnly {
+				continue
+			}
+			if policy.ExplicitlyReviewed(id) && policy.Classify(d) == policy.AlwaysDenied {
 				continue
 			}
 			effects := d.Spec.Output.Effects

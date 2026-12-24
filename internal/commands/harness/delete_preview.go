@@ -87,7 +87,11 @@ func runDelete(ctx context.Context, req command.Request, env harnesscli.Env) (*c
 	options := resourcewait.OptionsFromDeps(env.Deps)
 	options.IsNotFound = harnesscli.IsNotFound
 	if _, err := resourcewait.WaitForHarnessDeletion(ctx, harnessID, env.Client.HarnessGetter(), options); err != nil {
-		return nil, err
+		result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "harness", Id: harnessID})
+		if deploymentID != "" {
+			result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: "deployment", Id: deploymentID})
+		}
+		return result, err
 	}
 	plan["Status"] = "DELETED"
 	result.Text = func(w io.Writer) {

@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 // transitionDef sends a single mutation before optionally waiting for its outcome.
@@ -61,7 +62,8 @@ func transitionDef(op resourcewait.Operation) command.Def {
 				resourcewait.OptionsFromDeps(deps),
 			)
 			if err != nil {
-				return nil, err
+				result.Effects = append(result.Effects, output.Effect{Kind: "update", Resource: "instance", Id: instanceID})
+				return result, err
 			}
 			return resourcewait.PreserveMutationMetadata(getResult(instance), result), nil
 		}

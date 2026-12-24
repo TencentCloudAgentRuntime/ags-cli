@@ -704,6 +704,190 @@ func TestToolWaitTimeoutKeepsCreation(t *testing.T) {
 	}
 }
 
+func callTool(t *testing.T, p adapter.Plan, opts invocation.Options, args map[string]any) output.Envelope {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := toolHandler(t.Context(), nil, p, opts, &fsguard.Guard{})
+	res, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &env); err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError != (env.Failure != nil) {
+		t.Fatalf("inconsistent tool result: %+v", env)
+	}
+	return env
+}
+
+func TestMCPWaitTimeout(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			id, action, poll string
+			args             map[string]any
+			effects          []output.Effect
+		}{
+			{"instance.update", "UpdateSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review", "timeout": "1h"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"instance.pause", "PauseSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"instance.resume", "ResumeSandboxInstance", "DescribeSandboxInstanceList",
+				map[string]any{"instance_id": "ins-review"}, []output.Effect{{Kind: "update", Resource: "instance", Id: "ins-review"}}},
+			{"tool.update", "UpdateSandboxTool", "DescribeSandboxToolList",
+				map[string]any{"tool_id": "sdt-review", "description": "updated"}, []output.Effect{{Kind: "update", Resource: "tool", Id: "sdt-review"}}},
+			{"deployment.delete", "DeleteDeployment", "DescribeDeployment",
+				map[string]any{"deployment_id": "dep-review", "confirm": true}, []output.Effect{{Kind: "delete", Resource: "deployment", Id: "dep-review"}}},
+			{"harness.delete", "DeleteHarness", "DescribeHarness",
+				map[string]any{"harness_id": "hns-review", "confirm": true}, []output.Effect{{Kind: "delete", Resource: "harness", Id: "hns-review"}, {Kind: "delete", Resource: "deployment", Id: "dep-review"}}},
+			{"instance.get", "", "DescribeSandboxInstanceList", map[string]any{"instance_id": "ins-review"}, nil},
+			{"tool.get", "", "DescribeSandboxToolList", map[string]any{"tool_id": "sdt-review"}, nil},
+		} {
+			if tc.id == "harness.delete" && apimeta.ActiveChannel() != apimeta.Preview {
+				continue
+			}
+			t.Run(tc.id, func(t *testing.T) {
+				p := core(t, Options{Include: []string{tc.id}})[0]
+				read := tc.action == ""
+				// A timeout without a result must also be safe to report.
+				fallback := &output.Failure{Code: "WAIT_TIMEOUT", Retryable: true, Fix: "Retry."}
+				adjustRetry(p, "", fallback)
+				if fallback.Retryable != read || !read && (fallback.Fix != "" || !strings.Contains(fallback.Hint, "accepted")) {
+					t.Errorf("unexpected fallback: %+v", fallback)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					accepted := false
+					opts := mockOptions(func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
+						switch {
+						case action == "DescribeHarness" && !accepted:
+							return []byte(`{"Response":{"Harness":{"HarnessId":"hns-review","ResourceInfo":{"DeploymentId":"dep-review"}}}}`), nil
+						case action == tc.action && !accepted:
+							accepted = true
+							return []byte(`{"Response":{"RequestId":"req-accepted"}}`), nil
+						case action == tc.poll && (read || accepted):
+							<-ctx.Done()
+							return nil, ctx.Err()
+						default:
+							t.Fatalf("unexpected action %s", action)
+							return nil, nil
+						}
+					})
+					tc.args["wait"] = true
+					env := callTool(t, p, opts, tc.args)
+					f := env.Failure
+					if env.Status != "failed" || f == nil || f.Code != "WAIT_TIMEOUT" || f.Retryable != read {
+						t.Fatalf("unexpected wait failure: %+v", f)
+					}
+					if read {
+						return
+					}
+					data, _ := env.Data.(map[string]any)
+					if data["RequestId"] != "req-accepted" || env.Meta == nil || !slices.Equal(env.Meta.Effects, tc.effects) ||
+						f.Fix != "" || !strings.Contains(f.Hint, "returned ID") {
+						t.Fatalf("data=%v meta=%+v failure=%+v", env.Data, env.Meta, f)
+					}
+				})
+			})
+		}
+	})
+}
+
+func TestMCPModelProviderRevision(t *testing.T) {
+	apimeta.UseChannel(t, apimeta.Preview)
+	ps := core(t, Options{Include: []string{"model-provider.revision.list", "model-provider.revision.get"}})
+	gets := 0
+	opts := mockOptions(func(_ context.Context, action, _ string, payload []byte) ([]byte, error) {
+		switch action {
+		case "DescribeModelProviderRevisionList":
+			return []byte(`{"Response":{"ModelProviderRevisionSet":[{"Revision":1}],"TotalCount":1}}`), nil
+		case "DescribeModelProviderRevision":
+			gets++
+			var req struct {
+				ModelProviderId string
+				Revision        int
+			}
+			if err := json.Unmarshal(payload, &req); err != nil || req.ModelProviderId != "mp-review" || req.Revision != 1 {
+				t.Fatalf("unexpected request: %s", payload)
+			}
+			return []byte(`{"Response":{"ModelProviderRevision":{"Revision":1}}}`), nil
+		default:
+			t.Fatalf("unexpected action %s", action)
+			return nil, nil
+		}
+	})
+	args := map[string]any{"model_provider_id": "mp-review"}
+	list := callTool(t, ps[0], opts, args)
+	if list.Failure != nil {
+		t.Fatal(list.Failure)
+	}
+	revisions := list.Data.(map[string]any)["ModelProviderRevisionSet"].([]any)
+	args["revision"] = revisions[0].(map[string]any)["Revision"]
+	if env := callTool(t, ps[1], opts, args); env.Failure != nil || gets != 1 {
+		t.Fatalf("numeric revision: gets=%d failure=%+v", gets, env.Failure)
+	}
+	args["revision"] = "1"
+	if env := callTool(t, ps[1], opts, args); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || gets != 1 {
+		t.Fatalf("string revision: gets=%d failure=%+v", gets, env.Failure)
+	}
+}
+
+func TestMCPToolForkRetry(t *testing.T) {
+	p := core(t, Options{Include: []string{"tool.fork"}})[0]
+	for _, tc := range []struct {
+		name, operation, token string
+		retryable              bool
+	}{
+		{"lookup", "DescribeSandboxToolList", "", true},
+		{"create", "CreateSandboxTool", "", false},
+		{"create-with-token", "CreateSandboxTool", "stable-token", true},
+	} {
+		for _, c := range []struct {
+			code  string
+			cause error
+		}{
+			{"TIMEOUT", context.DeadlineExceeded},
+			{"NETWORK_ERROR", &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}},
+			{"ClientError.NetworkError", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "connection reset", "")},
+		} {
+			t.Run(tc.name+"/"+c.code, func(t *testing.T) {
+				creates := 0
+				opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+					switch action {
+					case "DescribeSandboxToolList":
+						if tc.operation != action {
+							return []byte(`{"Response":{"SandboxToolSet":[{"ToolId":"sdt-source","ToolType":"code-interpreter","NetworkConfiguration":{"NetworkMode":"SANDBOX"}}]}}`), nil
+						}
+					case "CreateSandboxTool":
+						creates++
+					default:
+						t.Fatalf("unexpected action %s", action)
+					}
+					return nil, c.cause
+				})
+				args := map[string]any{"source_tool_id": "sdt-source", "tool_name": "new-tool"}
+				if tc.token != "" {
+					args["client_token"] = tc.token
+				}
+				f := callTool(t, p, opts, args).Failure
+				if f == nil || f.Code != c.code || f.Details["Operation"] != tc.operation || f.Retryable != tc.retryable {
+					t.Fatalf("creates=%d failure=%+v", creates, f)
+				}
+				if tc.operation == "DescribeSandboxToolList" {
+					if creates != 0 || strings.Contains(f.Hint, "Creation may have succeeded") || strings.Contains(f.Hint, "outcome before retrying") {
+						t.Fatalf("lookup: creates=%d failure=%+v", creates, f)
+					}
+				} else if creates != 1 || !strings.Contains(f.Hint, "Creation may have succeeded") || strings.Contains(f.Hint, "same client_token") != tc.retryable {
+					t.Fatalf("submission: creates=%d failure=%+v", creates, f)
+				}
+			})
+		}
+	}
+}
+
 func TestSearchDescriptionAndDataKeys(t *testing.T) {
 	ps := core(t, Options{})
 	p := ps[len(ps)-1]

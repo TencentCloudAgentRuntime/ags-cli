@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func normalizeNumbers(v any) (any, error) {
 	return v, nil
 }
 
-// Convert numeric flags to the command's exact Go types before validation.
+// Convert numeric inputs to the command's exact Go types before validation.
 func (p Plan) decode(raw json.RawMessage) (map[string]any, error) {
 	args := map[string]any{}
 	if len(raw) > 0 {
@@ -135,6 +136,9 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 			}
 			if a.AfterDash {
 				dash = len(positional)
+			}
+			if n, ok := value.(int); ok {
+				value = strconv.Itoa(n)
 			}
 			values := []any{value}
 			if a.Repeatable {
@@ -199,7 +203,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 				failure.Hint = "The tool was created. Check the returned ToolId via the CLI or console before retrying."
 			}
 		default:
-			failure.Hint = "The operation already took effect before waiting completed. Check the remote state using the returned ID before retrying."
+			failure.Hint = "The operation was accepted. Check the remote state using the returned ID before retrying."
 		}
 		result.Failure = failure
 	}

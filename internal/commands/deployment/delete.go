@@ -58,7 +58,7 @@ func deleteDef() command.Def {
 				cp.GetDeployment,
 				waitOptions,
 			); err != nil {
-				return nil, err
+				return result, err
 			}
 			result.Text = func(w io.Writer) { fmt.Fprintf(w, "Deployment deleted: %s\n", deploymentID) }
 			return result, nil

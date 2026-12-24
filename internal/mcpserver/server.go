@@ -249,6 +249,10 @@ func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect
 	return clean
 }
 
+func forkSourceLookup(p adapter.Plan, f *output.Failure) bool {
+	return p.Def.Spec.ID == "tool.fork" && f.Details["Operation"] == "DescribeSandboxToolList"
+}
+
 func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 	cliAdvice := func(s string) bool {
 		return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
@@ -270,7 +274,7 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 			f.Hint = "Check the tool input schema and server configuration."
 		}
 	}
-	if p.ClientTokenIdempotent && f.Retryable {
+	if p.ClientTokenIdempotent && f.Retryable && !forkSourceLookup(p, f) {
 		if strings.TrimSpace(clientToken) == "" {
 			f.Hint = "Check whether creation succeeded before retrying. Set a stable client_token to protect subsequent retries."
 		} else {
@@ -284,10 +288,14 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 func adjustRetry(p adapter.Plan, clientToken string, failure *output.Failure) {
 	switch failure.Code {
 	case "WAIT_TIMEOUT":
-		if p.CreatesResource || p.ClientTokenIdempotent {
+		if !policy.ReadOnly(p.Def) {
 			failure.Retryable = false
 			failure.Fix = ""
-			failure.Hint = "Creation succeeded. Inspect the remote state before retrying."
+			if p.CreatesResource {
+				failure.Hint = "Creation succeeded. Inspect the remote state before retrying."
+			} else {
+				failure.Hint = "The operation was accepted. Inspect the remote state by resource ID before retrying."
+			}
 		}
 		return
 	case "TIMEOUT", "CANCELED", "NETWORK_ERROR", "ClientError.NetworkError":
@@ -312,6 +320,15 @@ func adjustRetry(p adapter.Plan, clientToken string, failure *output.Failure) {
 			failure.Hint = subject + " may still be running. Inspect the remote state on the instance before retrying."
 		}
 	default:
+		if forkSourceLookup(p, failure) {
+			if failure.Code != "CANCELED" {
+				failure.Retryable = true
+				if failure.Code == "ClientError.NetworkError" {
+					failure.Hint = "Source tool lookup failed before creation was submitted. Check network connectivity, then retry."
+				}
+			}
+			return
+		}
 		if !p.CreatesResource && !p.ClientTokenIdempotent {
 			return
 		}
