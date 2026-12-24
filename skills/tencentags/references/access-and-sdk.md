@@ -21,7 +21,7 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full guides on port r
 
 ## AGS API Key lifecycle
 
-- **One-time plaintext visibility**. `agr apikey create --name <name> -o json` returns the plaintext `APIKey` once. Subsequent `agr apikey list -o json` calls return only `MaskedKey`. Store the key immediately in a secrets manager or ignored `.env` file.
+- **One-time plaintext visibility**. `agr apikey create --name <name> -o json` returns the plaintext `ApiKey` once. Subsequent `agr apikey list -o json` calls return only `MaskedKey`. Store the key immediately in a secrets manager or ignored `.env` file.
 - **Key verification**. Confirm `API_KEY_STATUS_ACTIVE` in `agr apikey list -o json` and validate with a live E2B SDK or MCP request.
 - **Quota and revocation**. API key quotas apply per `SubAccountUin` (`LimitExceeded.APIKeyQuota`). Delete unused or compromised keys with `agr apikey delete <key-id>`.
 

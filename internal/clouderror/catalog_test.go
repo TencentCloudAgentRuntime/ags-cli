@@ -71,6 +71,19 @@ func TestLookupUnknown(t *testing.T) {
 	}
 }
 
+func TestHasExact(t *testing.T) {
+	for _, code := range []string{"AuthFailure.Registry", "authfailure.registry", "OperationDenied"} {
+		if !HasExact(code) {
+			t.Errorf("HasExact(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{"", "AuthFailure.Regsitry", "FailedOperation.Other", "Unknown.Subcode"} {
+		if HasExact(code) {
+			t.Errorf("HasExact(%q) = true, want false", code)
+		}
+	}
+}
+
 func TestLookupReturnsIndependentGuidance(t *testing.T) {
 	got := Lookup("AuthFailure.Registry")
 	got.Fix[0], got.Related[0] = "", ""

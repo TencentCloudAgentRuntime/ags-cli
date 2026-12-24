@@ -14,7 +14,7 @@ Fetch `https://dl.tencentags.com/agr-docs/zh/llms.txt` for full Dockerfile walkt
 
 ## Registry authentication and `RoleArn`
 
-- Check `agr schema tool.create -o json` or `agr schema pre-cache-image-task.create -o json` for supported `ImageRegistryType` values for each API, and match the value to the source registry.
+- Check `agr schema pre-cache-image-task.create -o json` or the official image documentation for supported `ImageRegistryType` values, and match the value to the source registry.
 - Private `enterprise` and `personal` registries require a tool-level `RoleArn` with registry pull permissions. On `AuthFailure.Registry`, check `agr explain AuthFailure.Registry -o json` and verify the CAM role and registry pull policy.
 
 ## Health probes

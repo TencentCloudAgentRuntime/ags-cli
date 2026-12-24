@@ -314,8 +314,18 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 			wantErr: "unknown schema target",
 		},
 		{
+			name:    "unknown agr api call action",
+			snippet: "Run `agr api call DescribeBogus --request '{}' -o json`.\n",
+			wantErr: "unknown API action",
+		},
+		{
 			name:    "unknown CLI explain code",
 			snippet: "Run `agr explain NOT_A_REAL_ERROR_CODE`.\n",
+			wantErr: "unknown explain target",
+		},
+		{
+			name:    "misspelled cloud explain subcode",
+			snippet: "Run `agr explain AuthFailure.Regsitry -o json`.\n",
 			wantErr: "unknown explain target",
 		},
 		{
@@ -1130,6 +1140,10 @@ func validateCommandArgs(root, cmd *cobra.Command, args []string) error {
 		if !hasPublicCommandID(root, target) {
 			return fmt.Errorf("unknown schema target %q", target)
 		}
+	case "agr api call":
+		if _, ok := apimeta.Get().Action(target); !ok {
+			return fmt.Errorf("unknown API action %q", target)
+		}
 	case "agr explain":
 		return validateExplainTarget(strings.TrimSpace(target))
 	}
@@ -1143,7 +1157,7 @@ func validateExplainTarget(code string) error {
 	case "EXIT-CODES", "0", "1", "2", "4", "255", "CLIENTERROR.NETWORKERROR":
 		return nil
 	}
-	if _, known := clouderror.LookupKnown(code); known || strings.HasPrefix(upper, "DATA_PLANE_") {
+	if clouderror.HasExact(code) || strings.HasPrefix(upper, "DATA_PLANE_") {
 		return nil
 	}
 	codes, err := skillCLIExplainCodes()

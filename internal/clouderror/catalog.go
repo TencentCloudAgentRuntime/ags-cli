@@ -65,6 +65,13 @@ func Lookup(code string) Entry {
 	}
 }
 
+// HasExact reports whether code matches a registered catalog entry exactly,
+// without falling back to an error family.
+func HasExact(code string) bool {
+	_, ok := catalog()[strings.ToLower(code)]
+	return ok
+}
+
 // LookupKnown returns an independent explanation for a registered code or family.
 // Exact matches use canonical spelling. Family matches keep the caller's spelling.
 func LookupKnown(code string) (Entry, bool) {

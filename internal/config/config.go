@@ -43,11 +43,6 @@ type SandboxConfig struct {
 	DefaultUser string `toml:"default_user"`
 }
 
-// HasDefaultUser reports whether a non-empty sandbox user is configured.
-func (s SandboxConfig) HasDefaultUser() bool {
-	return s.DefaultUser != ""
-}
-
 const (
 	defaultRegion        = "ap-guangzhou"
 	defaultDomain        = "tencentags.com"
