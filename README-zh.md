@@ -777,7 +777,7 @@ codex mcp add --env AGR_REGION=ap-guangzhou agr -- agr mcp serve --read-only
 ```
 
 通过可重复的 `--include` 与规范 command ID 精简或指定长尾工具集（可选通过 `env`
-指定地域或开启预览版本）：
+指定地域或启用预览功能）：
 
 ```json
 {

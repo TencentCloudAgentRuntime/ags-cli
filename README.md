@@ -860,7 +860,7 @@ Standard sandbox with an authorized workspace directory:
 ```
 
 Select a minimal or long-tail tool set with repeated `--include` and canonical
-command IDs (optionally passing `env` for region or the preview version):
+command IDs (optionally passing `env` for region or preview features):
 
 ```json
 {
