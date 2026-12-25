@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-AGR CLI 是腾讯云 Agent Runtime（AGR）的命令行工具，用于管理 Deployment、实例、工具、API Key 与数据面操作；安装后的命令名为 `agr`。
+AGR CLI 是腾讯云 Agent Runtime（AGR）的命令行工具，用于管理 Deployment、实例、工具、API Key 与数据面操作；安装后的命令名为 `agr`。针对 AI 编码助手，仓库同时提供内置 stdio [MCP 服务器](#mcp-服务器)（`agr mcp serve`）与原生 [Agent Skill](#agent-skill)（`skills/tencentags`）。
 
 ## 安装
 
@@ -709,28 +709,109 @@ agr api call StopSandboxInstance --request - < stop.json
 
 ## MCP 服务器
 
-`agr mcp serve` 启动 **stable** 模式的 stdio MCP 服务器，在进程内复用已配置的 AGR
-凭据与地域快照。**stdout** 专用于 MCP JSON-RPC 帧，启动错误写到 **stderr**。配置里
-默认 `output = "json"` 不会阻止启动；显式传 `-o json`、`-o ndjson`、`--jq`、
+`agr mcp serve` 启动 **stable** 模式的本地 stdio MCP 服务器，在进程内复用本机已配置
+的 AGR 凭据与地域快照。仅列出工具不需要凭据；调用云端操作需先配置有效凭据（运行
+`agr init` 或设置 `TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY` 与
+`AGR_REGION`，可通过 `agr status` 核对）。
+
+**stdout** 专用于 MCP JSON-RPC 帧，启动错误写到 **stderr**。配置里默认
+`output = "json"` 不会阻止启动；显式传 `-o json`、`-o ndjson`、`--jq`、
 `--generate-skeleton` 会被拒绝。`--debug` 与 `--debug-log` 会被忽略。
 
-在 Claude Desktop 或其它 IDE MCP Host 中按需拉起 `agr`：
+> **本地 stdio MCP 与托管 Code MCP 的区别：** `agr mcp serve` 在本机通过 stdio 运行，
+> 复用腾讯云 CAM AK/SK 管理工具与沙箱；如果仅需免本地安装、使用 AGS API Key 接入
+> 远端托管 HTTPS 代码执行端点，请参阅
+> [skills/tencentags/references/access-and-sdk.md](skills/tencentags/references/access-and-sdk.md)。
+
+### 在常见 MCP 客户端中配置
+
+**Claude Code**
+
+```bash
+# 默认模式（10 个核心工具 + agr_search）
+claude mcp add agr -- agr mcp serve
+
+# 只读模式
+claude mcp add agr -- agr mcp serve --read-only
+
+# 授权本机工作目录用于文件上传/下载
+claude mcp add agr -- agr mcp serve --allow-dir /path/to/workspace
+```
+
+**Codex CLI**
+
+```bash
+# 默认模式
+codex mcp add agr -- agr mcp serve
+
+# 只读模式并显式指定地域
+codex mcp add --env AGR_REGION=ap-guangzhou agr -- agr mcp serve --read-only
+```
+
+**Claude Desktop / Cursor / 其它支持 `mcpServers` JSON 的宿主**
+
+只读配置（移除 `--read-only` 即为默认模式）：
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--read-only"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": ["mcp", "serve", "--read-only"]
+    }
+  }
+}
 ```
 
 标准沙箱并授权本机工作目录：
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--allow-dir","/path/to/workspace"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": ["mcp", "serve", "--allow-dir", "/path/to/workspace"]
+    }
+  }
+}
 ```
 
-通过可重复的 `--include` 与规范 command ID 精简工具集：
+通过可重复的 `--include` 与规范 command ID 精简或指定长尾工具集（可选通过 `env`
+指定地域或开启预览模式）：
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--include","instance.list","--include","deployment.list"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": [
+        "mcp",
+        "serve",
+        "--include",
+        "instance.list",
+        "--include",
+        "deployment.list"
+      ],
+      "env": {
+        "AGR_REGION": "ap-guangzhou"
+      }
+    }
+  }
+}
 ```
+
+### 典型 Agent 工作流
+
+1. **查看工具并启动沙箱**：先调用 `agr_tool_list` 查找可用工具，再调用
+   `agr_instance_create`（可传 `wait: true` 等待实例就绪）。
+2. **执行命令、代码与文件传输**：使用返回的实例 ID 调用 `agr_instance_exec`、
+   `agr_instance_code_run`、`agr_instance_file_upload` 与
+   `agr_instance_file_download`。
+3. **清理资源**：完成后调用 `agr_instance_delete` 并传入 `confirm: true`（支持
+   `dry_run` 的删除工具可先传 `dry_run: true` 预览）。
+4. **发现并启用长尾命令**：默认模式下可先调用 `agr_search` 搜索当前通道可选的规范
+   command ID（例如 `deployment.list`、`pre-cache-image-task.list`），再通过可重复
+   的 `--include` 固化到宿主配置中。
 
 ### 默认工具与访问控制
 
@@ -743,7 +824,7 @@ agr api call StopSandboxInstance --request - < stop.json
 
 - **`--read-only`** 仅保留已审计的只读工具，优先于 **`--include`**。未指定 **`--include`** 时保留 **`agr_search`**。
 - **`--include <command-id>`**（可重复）会用所列允许命令（含已审计的长尾命令）**完整替换**对外提供的工具集，不再提供 **`agr_search`**。未知、拒绝（例如 `api.call`、`credential.secret.*`、`apikey.create`、`instance.browser.vnc`、预签名 URL、本机 daemon 或交互式命令）或与 **`--read-only`** 冲突的 ID 会在启动时立即失败。
-- 设置 **`AGR_UNSTABLE_PREVIEW=1`** 时，预览字段与命令受相同策略约束；预览命令仍遵循预览稳定性语义。
+- 设置 **`AGR_UNSTABLE_PREVIEW=1`**（例如在宿主 JSON 中配置 `"env": {"AGR_UNSTABLE_PREVIEW": "1"}`）时，预览字段与命令受相同策略约束；预览命令仍遵循预览稳定性语义。
 
 ### 安全边界
 
@@ -754,6 +835,54 @@ agr api call StopSandboxInstance --request - < stop.json
 默认禁用本机路径传输，内联传输上限 **2 MiB**。可重复 **`--allow-dir <dir>`** 授权可信目录，并在其下提供绝对路径 **`local_path`**（本地上传上限 **32 MiB**，下载上限 **64 MiB**）。默认拒绝覆盖已有文件，除非 **`overwrite: true`**。
 
 客户端在工具调用中提供 **`_meta.progressToken`** 时，服务端会发送进度通知（建议使用字符串 token）。大输出调用请作为独立请求发送，不要放进旧式 JSON-RPC batch。
+
+## Agent Skill
+
+本仓库在 [`skills/tencentags/`](skills/tencentags/) 内置了原生 **`tencentags`**
+Agent Skill，用于在 AI 编码助手（如 Claude Code、Cursor、Codex 等）中提供腾讯云
+AGS 官方文档检索路由、CLI/SDK 契约规范与运维护栏。
+
+### 安装与更新
+
+通过 `skills` CLI 直接从 GitHub 安装：
+
+```bash
+# 全局安装到受支持的 AI 编码助手
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -g
+
+# 或仅安装到当前项目
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -p
+```
+
+更新已安装的 Skill：
+
+```bash
+# 全局范围
+npx skills update tencentags -g
+
+# 项目范围
+npx skills update tencentags -p
+```
+
+也可以 clone 本仓库后，直接将 `skills/tencentags/` 目录复制到对应 AI 客户端的本地
+skills 目录。
+
+### 包含内容
+
+| 文件 | 适用范围 |
+|------|----------|
+| [`skills/tencentags/SKILL.md`](skills/tencentags/SKILL.md) | Skill 入口说明、触发范围、前置更新检查与索引路由 |
+| [`skills/tencentags/references/INDEX.md`](skills/tencentags/references/INDEX.md) | 官方文档检索入口（`llms.txt`）、三层凭据隔离规范、CLI 契约核对与操作安全护栏 |
+| [`skills/tencentags/references/access-and-sdk.md`](skills/tencentags/references/access-and-sdk.md) | 交互登录/执行/端口转发、直连 HTTP/WSS 端口 URL 与 Sandbox Token、E2B SDK v2.0+、AGS API Key 生命周期、托管 Code MCP 与本地 `agr mcp serve` |
+| [`skills/tencentags/references/custom-image.md`](skills/tencentags/references/custom-image.md) | 自定义容器镜像（`linux/amd64`、内置 `envd`、仓库鉴权、`RoleArn`、探针、预热与 `agr instance debug`） |
+| [`skills/tencentags/references/network-storage-iam.md`](skills/tencentags/references/network-storage-iam.md) | VPC 单子网网络、CAM 角色与 `RoleArn`、COS/CFS/Image 存储挂载、CLS 日志与删除边界 |
+| [`skills/tencentags/references/triage.md`](skills/tencentags/references/triage.md) | 证据优先的故障排查、镜像架构/预热报错、配额上限与重试原则 |
+
+### 与 `agr mcp serve` 配合使用
+
+建议将 **`tencentags`** Skill 与 **`agr mcp serve`**（或直接调用 `agr` CLI）配合
+使用：Skill 负责提供官方文档路由、架构决策、凭据隔离与安全护栏，`agr mcp serve`
+负责通过 MCP 安全执行沙箱与工具操作。
 
 ## 命令一览
 

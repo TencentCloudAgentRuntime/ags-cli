@@ -2,7 +2,7 @@
 
 [中文文档](README-zh.md)
 
-AGR CLI manages Tencent Cloud Agent Runtime deployments, instances, tools, API keys, and data-plane operations from the `agr` command.
+AGR CLI manages Tencent Cloud Agent Runtime deployments, instances, tools, API keys, and data-plane operations from the `agr` command. For AI coding agents, it also ships a built-in stdio [MCP Server](#mcp-server) (`agr mcp serve`) and a native [Agent Skill](#agent-skill) (`skills/tencentags`).
 
 ## Installation
 
@@ -789,29 +789,113 @@ agr api call StopSandboxInstance --request - < stop.json
 
 ## MCP Server
 
-`agr mcp serve` starts a **stable** stdio MCP server. It reuses the configured AGR
-credentials and region snapshot in-process. **stdout** is reserved exclusively for
-MCP JSON-RPC frames; startup errors go to **stderr**. A config default of
-`output = "json"` does not block startup. Explicit `-o json`, `-o ndjson`,
-`--jq`, and `--generate-skeleton` are rejected. `--debug` and `--debug-log` are ignored.
+`agr mcp serve` starts a **stable** local stdio MCP server that reuses your
+configured AGR credentials and region snapshot in-process. Listing tools does
+not require credentials; cloud operations require valid credentials (run
+`agr init` or set `TENCENTCLOUD_SECRET_ID`, `TENCENTCLOUD_SECRET_KEY`, and
+`AGR_REGION`, then verify with `agr status`).
 
-Configure Claude Desktop or another IDE MCP host to launch `agr` on demand:
+**stdout** is reserved exclusively for MCP JSON-RPC frames; startup errors go
+to **stderr**. A config default of `output = "json"` does not block startup.
+Explicit `-o json`, `-o ndjson`, `--jq`, and `--generate-skeleton` are rejected.
+`--debug` and `--debug-log` are ignored.
+
+> **Local stdio MCP vs. hosted Code MCP:** `agr mcp serve` runs locally over
+> stdio using Tencent Cloud CAM AK/SK credentials to manage tools and sandboxes.
+> If you only need a managed remote HTTPS code-execution endpoint authenticated
+> with an AGS API Key, see
+> [skills/tencentags/references/access-and-sdk.md](skills/tencentags/references/access-and-sdk.md).
+
+### Configure MCP hosts
+
+**Claude Code**
+
+```bash
+# Default mode (10 core tools + agr_search)
+claude mcp add agr -- agr mcp serve
+
+# Read-only mode
+claude mcp add agr -- agr mcp serve --read-only
+
+# Authorize a local workspace directory for file upload/download
+claude mcp add agr -- agr mcp serve --allow-dir /path/to/workspace
+```
+
+**Codex CLI**
+
+```bash
+# Default mode
+codex mcp add agr -- agr mcp serve
+
+# Read-only mode with explicit region
+codex mcp add --env AGR_REGION=ap-guangzhou agr -- agr mcp serve --read-only
+```
+
+**Claude Desktop / Cursor / other `mcpServers` JSON hosts**
+
+Read-only setup (omit `--read-only` for default mode):
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--read-only"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": ["mcp", "serve", "--read-only"]
+    }
+  }
+}
 ```
 
 Standard sandbox with an authorized workspace directory:
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--allow-dir","/path/to/workspace"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": ["mcp", "serve", "--allow-dir", "/path/to/workspace"]
+    }
+  }
+}
 ```
 
-Select a minimal tool set with repeated `--include` and canonical command IDs:
+Select a minimal or long-tail tool set with repeated `--include` and canonical
+command IDs (optionally passing `env` for region or preview mode):
 
 ```json
-{"mcpServers":{"agr":{"command":"agr","args":["mcp","serve","--include","instance.list","--include","deployment.list"]}}}
+{
+  "mcpServers": {
+    "agr": {
+      "command": "agr",
+      "args": [
+        "mcp",
+        "serve",
+        "--include",
+        "instance.list",
+        "--include",
+        "deployment.list"
+      ],
+      "env": {
+        "AGR_REGION": "ap-guangzhou"
+      }
+    }
+  }
+}
 ```
+
+### Typical agent workflow
+
+1. **Inspect tools and launch a sandbox**: call `agr_tool_list` to find an
+   active tool, then `agr_instance_create` (with `wait: true` to wait until
+   ready).
+2. **Run commands, code, and file transfers**: use the returned instance ID with
+   `agr_instance_exec`, `agr_instance_code_run`, `agr_instance_file_upload`, and
+   `agr_instance_file_download`.
+3. **Clean up**: call `agr_instance_delete` with `confirm: true` (or
+   `dry_run: true` first where supported).
+4. **Discover long-tail commands**: in default mode, call `agr_search` to list
+   selectable command IDs for the active channel (for example `deployment.list`
+   or `pre-cache-image-task.list`), then pin them with repeated `--include`.
 
 ### Default tools and access control
 
@@ -820,7 +904,7 @@ By default the server exposes **10** core business tools plus **`agr_search`**
 selection):
 
 | Kind | MCP tool name | Command ID |
-|------|---------------|--------------|
+|------|---------------|------------|
 | Read-only | `agr_instance_list`, `agr_instance_get`, `agr_tool_list`, `agr_tool_get` | `instance.list`, `instance.get`, `tool.list`, `tool.get` |
 | Sandbox write / exec / file | `agr_instance_create`, `agr_instance_delete`, `agr_instance_exec`, `agr_instance_code_run`, `agr_instance_file_upload`, `agr_instance_file_download` | matching `instance.*` IDs |
 
@@ -832,8 +916,9 @@ selection):
   Unknown, denied (for example `api.call`, `credential.secret.*`, `apikey.create`,
   `instance.browser.vnc`, presigned URLs, local daemon or interactive commands),
   or **`--read-only`**-conflicting IDs fail fast at startup.
-- With **`AGR_UNSTABLE_PREVIEW=1`**, preview fields and commands follow the same
-  policy rules; preview commands keep their preview stability semantics.
+- With **`AGR_UNSTABLE_PREVIEW=1`** (for example via `"env": {"AGR_UNSTABLE_PREVIEW": "1"}`),
+  preview fields and commands follow the same policy rules; preview commands
+  keep their preview stability semantics.
 
 ### Safety boundaries
 
@@ -854,6 +939,56 @@ local download up to **64 MiB**). Downloads refuse to overwrite unless
 When the client supplies **`_meta.progressToken`** on a tool call, the server
 emits progress notifications (prefer string tokens). Send large-output calls as
 standalone requests outside legacy JSON-RPC batches.
+
+## Agent Skill
+
+This repository includes the native **`tencentags`** Agent Skill under
+[`skills/tencentags/`](skills/tencentags/) to give AI coding agents (such as
+Claude Code, Cursor, and Codex) up-to-date Tencent Cloud AGS documentation
+lookup, CLI/SDK contract conventions, and operational guardrails.
+
+### Install and update
+
+Install directly from GitHub with the `skills` CLI:
+
+```bash
+# Install globally across supported AI coding agents
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -g
+
+# Or install into the current project only
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -p
+```
+
+Update an installed skill:
+
+```bash
+# Global scope
+npx skills update tencentags -g
+
+# Project scope
+npx skills update tencentags -p
+```
+
+You can also clone this repository and copy `skills/tencentags/` directly into
+your agent's local skills directory.
+
+### What is included
+
+| File | Scope |
+|------|-------|
+| [`skills/tencentags/SKILL.md`](skills/tencentags/SKILL.md) | Skill entry point, trigger scope, preflight update check, and index routing |
+| [`skills/tencentags/references/INDEX.md`](skills/tencentags/references/INDEX.md) | Official docs retrieval (`llms.txt`), three-layer credential separation, CLI contract checks, and operational safety rules |
+| [`skills/tencentags/references/access-and-sdk.md`](skills/tencentags/references/access-and-sdk.md) | Interactive login/exec/proxy, direct HTTP/WSS port URLs & Sandbox Token, E2B SDK v2.0+, AGS API Key lifecycle, hosted Code MCP, and local `agr mcp serve` |
+| [`skills/tencentags/references/custom-image.md`](skills/tencentags/references/custom-image.md) | Custom container images (`linux/amd64`, embedding `envd`, registry auth, `RoleArn`, probes, preheating, and `agr instance debug`) |
+| [`skills/tencentags/references/network-storage-iam.md`](skills/tencentags/references/network-storage-iam.md) | VPC single-subnet networking, CAM roles & `RoleArn`, COS/CFS/Image storage mounts, CLS logs, and deletion boundaries |
+| [`skills/tencentags/references/triage.md`](skills/tencentags/references/triage.md) | Evidence-first failure diagnosis, image architecture/preheat errors, capacity limits, and retry rules |
+
+### Using with `agr mcp serve`
+
+Pair the **`tencentags`** skill with **`agr mcp serve`** (or direct `agr` CLI
+calls): the skill guides the agent on official documentation, architecture
+choices, credential isolation, and safety guardrails, while `agr mcp serve`
+executes sandbox and tool operations safely over MCP.
 
 ## Command Overview
 

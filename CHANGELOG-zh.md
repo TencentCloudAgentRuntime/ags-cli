@@ -110,9 +110,10 @@
   事件前冻结已流式接收的回复与工具调用快照，并保留终端 `Failure`。
 
 ### 文档
-- 更新 `README.md` 与 `README-zh.md`：新增中英文 `MCP Server` / `MCP 服务器` 指南
-  与命令一览条目，更新 `pre-cache-image-task` 分页、`image_volume`、私有仓库配置
-  与 raw-only `DeletePreCacheImage` `PreCacheType` 用法，将
+- 更新 `README.md` 与 `README-zh.md`：扩充中英文 `MCP Server` / `MCP 服务器` 宿主
+  配置与 Agent 工作流指南，新增 `Agent Skill`（`tencentags`）安装与使用说明，并
+  更新命令一览条目、`pre-cache-image-task` 分页、`image_volume`、私有仓库配置与
+  raw-only `DeletePreCacheImage` `PreCacheType` 用法，将
   `agr instance debug` 的 `envd` 镜像引用更新为按摘要锁定的 `envd:0.5.14-oci`，并
   将安装、手动下载与校验示例更新至 `v0.10.0`。
 - 更新命令 `--help` 与 `agr schema`：涵盖 `agr mcp` / `agr mcp serve`、

@@ -138,10 +138,11 @@ or extensions are marked `[Preview]`.
   events while preserving terminal `Failure`.
 
 ### Docs
-- Update `README.md` and `README-zh.md` with bilingual `MCP Server` /
-  `MCP 服务器` guides and command overview entries, updated
-  `pre-cache-image-task` pagination, `image_volume`, registry-config, and
-  raw-only `DeletePreCacheImage` `PreCacheType` usage, the digest-pinned
+- Update `README.md` and `README-zh.md` with expanded bilingual `MCP Server` /
+  `MCP 服务器` host setup and agent workflow guides, a new `Agent Skill`
+  (`tencentags`) installation and usage guide, command overview entries,
+  updated `pre-cache-image-task` pagination, `image_volume`, registry-config,
+  and raw-only `DeletePreCacheImage` `PreCacheType` usage, the digest-pinned
   `envd:0.5.14-oci` image reference in `agr instance debug`, and `v0.10.0`
   installation, manual download, and checksum examples.
 - Update command `--help` and `agr schema` for `agr mcp` / `agr mcp serve`,
