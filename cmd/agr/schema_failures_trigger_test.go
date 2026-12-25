@@ -20,6 +20,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 
 	"connectrpc.com/connect"
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -30,6 +31,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -1540,9 +1542,9 @@ var stableFailureTriggers = map[string]failureTrigger{
 		env:  fakeCloudCredentials,
 	}),
 	"UPDATE_CHECK_FAILED": declaredFailureCLITrigger("update", cliInvocation{
-		// A closed loopback port fails the VERSION fetch without network access.
+		// Route the VERSION request through a closed loopback proxy.
 		args: commandArgs("update"),
-		env:  []string{"_TEST_VERSION_URL=http://127.0.0.1:1/version"},
+		env:  []string{"HTTPS_PROXY=http://" + closedLoopbackEndpoint},
 	}),
 
 	// ── in-process module triggers ───────────────────────────────────────
@@ -1688,6 +1690,31 @@ func (invariantDeploymentControlPlane) GetDeploymentToken(context.Context, strin
 	return apivalue.Object{"Token": "invariant-token"}, nil
 }
 
+type unauthorizedFiles struct{}
+
+func (unauthorizedFiles) Read(context.Context, string, *filesystem.ReadConfig) (io.Reader, error) {
+	return nil, errors.New("401: invalid access token")
+}
+
+func (unauthorizedFiles) Write(context.Context, string, io.Reader, *filesystem.WriteConfig) (*filesystem.WriteInfo, error) {
+	return nil, errors.New("401: invalid access token")
+}
+
+func runFileAuthFailure(t *testing.T, id string) string {
+	t.Helper()
+	deps := command.Deps{
+		Config: &config.Config{Auth: config.AuthConfig{SecretID: "invariant-id", SecretKey: "invariant-key"}},
+		Sandbox: func(context.Context, string) (*sandbox.Clients, error) {
+			return &sandbox.Clients{Files: unauthorizedFiles{}}, nil
+		},
+	}
+	args := []string{"ins-invariant", "-", "/remote/file"}
+	if id == "instance.file.download" {
+		args = []string{"ins-invariant", "/remote/file", "-"}
+	}
+	return runModuleFailure(t, registeredDef(t, id), deps, moduleCommandRequest(id, args, nil))
+}
+
 const loginFailureFixtureEnv = "AGR_TEST_LOGIN_CONNECT_FAILURE"
 
 func attachLoginFailureFixture() error {
@@ -1731,7 +1758,7 @@ func (invariantLoginControlPlane) GetInstance(context.Context, string) (apivalue
 // invariantSession fails every interactive login session at the data plane.
 type invariantSession struct{}
 
-func (invariantSession) Connect(context.Context, string, string) (int, error) {
+func (invariantSession) Connect(context.Context, string, string, string) (int, error) {
 	return 0, connect.NewError(connect.CodeInternal, errors.New("data-plane session refused"))
 }
 

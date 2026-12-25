@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 
 	sdkcommand "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/command"
 
@@ -75,7 +76,7 @@ Examples:
 }
 
 func runExec(ctx context.Context, req command.Request, deps command.Deps) (*command.Result, error) {
-	opts := execOptionsFromRequest(req)
+	opts := execOptionsFromRequest(req, deps.Config)
 
 	if err := deps.Globals.ValidateStream(opts.Stream); err != nil {
 		return nil, err
@@ -113,43 +114,29 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 		return executionFailure(deps, resolved, fmt.Errorf("failed to connect to instance %s: %w", instanceID, err))
 	}
 
-	procConfig := &sdkcommand.ProcessConfig{
-		User: sandbox.ResolveUser(opts.User, config.Resolve(deps.Config).Sandbox.DefaultUser),
-		Envs: envs,
-	}
-	if opts.Cwd != "" {
-		procConfig.Cwd = &opts.Cwd
-	}
-
+	var callbacks sdkcommand.OnOutputConfig
 	if opts.Stream {
-		callbacks := &sdkcommand.OnOutputConfig{
+		callbacks = sdkcommand.OnOutputConfig{
 			OnStdout: func(data []byte) { fmt.Fprint(deps.IO.Out, string(data)) },
 			OnStderr: func(data []byte) { fmt.Fprint(deps.IO.ErrOut, string(data)) },
 		}
-		result, err := clients.Commands.Run(ctx, cmdStr, procConfig, callbacks)
-		err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
-		if err != nil {
-			resolved.Cleanup(false)
-			return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
-		}
+	} else if deps.Observer != nil {
+		report := func(data []byte) { observe.Emit(ctx, observe.ExecProgress, int64(len(data))) }
+		callbacks = sdkcommand.OnOutputConfig{OnStdout: report, OnStderr: report}
+	}
+	result, err := opts.runCommand(ctx, clients, cmdStr, envs, callbacks)
+	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
+	if err != nil {
+		resolved.Cleanup(false)
+		return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
+	}
+	if opts.Stream {
 		resolved.Cleanup(result.ExitCode == 0)
 		stream := &command.Result{StreamDone: true, ExitCode: int(result.ExitCode)}
 		if result.ExitCode != 0 {
 			stream.Failure = output.RemoteCommandFailure()
 		}
 		return stream, nil
-	}
-
-	var callbacks *sdkcommand.OnOutputConfig
-	if deps.Observer != nil {
-		report := func(data []byte) { observe.Emit(ctx, observe.ExecProgress, int64(len(data))) }
-		callbacks = &sdkcommand.OnOutputConfig{OnStdout: report, OnStderr: report}
-	}
-	result, err := clients.Commands.Run(ctx, cmdStr, procConfig, callbacks)
-	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
-	if err != nil {
-		resolved.Cleanup(false)
-		return executionFailure(deps, resolved, fmt.Errorf("failed to execute command: %w", err))
 	}
 
 	data := &output.ExecData{
@@ -210,15 +197,11 @@ func runExecStreamNDJSON(ctx context.Context, deps command.Deps, opts execOption
 		_ = nw.WriteFailed(map[string]any{"ExecutionContext": resolved.ExecContext}, cliErr.Failure)
 		return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: err}, nil
 	}
-	procConfig := &sdkcommand.ProcessConfig{User: sandbox.ResolveUser(opts.User, config.Resolve(deps.Config).Sandbox.DefaultUser), Envs: envs}
-	if opts.Cwd != "" {
-		procConfig.Cwd = &opts.Cwd
-	}
-	callbacks := &sdkcommand.OnOutputConfig{
+	callbacks := sdkcommand.OnOutputConfig{
 		OnStdout: func(data []byte) { _ = nw.WriteStdout(string(data)) },
 		OnStderr: func(data []byte) { _ = nw.WriteStderr(string(data)) },
 	}
-	result, err := clients.Commands.Run(ctx, cmdStr, procConfig, callbacks)
+	result, err := opts.runCommand(ctx, clients, cmdStr, envs, callbacks)
 	err = output.WithContext(err, map[string]any{"Stage": "remote_execute", "Operation": "exec", "InstanceId": instanceID})
 	if err != nil {
 		cliErr := deps.Classify(err)
@@ -244,22 +227,59 @@ type execOptions struct {
 	Stream  bool
 	Cwd     string
 	Env     []string
-	User    string
+	User    sandboxUser
 	Overlay overlay.OverlayFlags
 }
 
-func execOptionsFromRequest(req command.Request) execOptions {
+func execOptionsFromRequest(req command.Request, cfg *config.Config) execOptions {
 	return execOptions{
 		Stream: req.Flags["stream"].Bool,
 		Cwd:    req.Flags["cwd"].String,
 		Env:    req.Flags["env"].Strings,
-		User:   req.Flags["user"].String,
+		User:   resolveSandboxUser(req, cfg),
 		Overlay: overlay.OverlayFlags{
 			CreateTempInstance: req.Flags["create-temp-instance"].Bool,
 			Cleanup:            req.Flags["cleanup"].String,
 			ToolName:           req.Flags["tool-name"].String,
 			ToolID:             req.Flags["tool-id"].String,
 		},
+	}
+}
+
+func (opts execOptions) runCommand(ctx context.Context, clients *sandbox.Clients, cmd string, envs map[string]string, callbacks sdkcommand.OnOutputConfig) (*sdkcommand.Result, error) {
+	// Run can return a stream error after the remote command has produced
+	// output. Replaying it then could repeat side effects.
+	var sawOutput atomic.Bool
+	observe := func(write func([]byte)) func([]byte) {
+		return func(data []byte) {
+			sawOutput.Store(true)
+			if write != nil {
+				write(data)
+			}
+		}
+	}
+	callbacks.OnStdout = observe(callbacks.OnStdout)
+	callbacks.OnStderr = observe(callbacks.OnStderr)
+	user := opts.User
+	run, fallback := clients.Commands.Run, clients.RunSh
+	for {
+		proc := &sdkcommand.ProcessConfig{User: user.name, Envs: envs}
+		if opts.Cwd != "" {
+			proc.Cwd = &opts.Cwd
+		}
+		result, err := run(ctx, cmd, proc, &callbacks)
+		if err == nil || result != nil || sawOutput.Load() || ctx.Err() != nil {
+			return result, err
+		}
+		// Each transition consumes one fallback and preserves the other.
+		switch {
+		case user.retryAsRoot(ctx, err):
+			user = sandboxUser{name: "root"}
+		case fallback != nil && missingBash(err):
+			run, fallback = fallback, nil
+		default:
+			return nil, err
+		}
 	}
 }
 

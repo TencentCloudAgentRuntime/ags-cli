@@ -27,7 +27,7 @@ jobs:
       pull-requests: read
     outputs:
       # The PR files API caps results at 3000; never skip checks on a partial diff.
-      ci: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 3000) || steps.filter.outputs.code == 'true' || steps.filter.outputs.changelog == 'true' }}
+      ci: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 3000) || steps.filter.outputs.code == 'true' || steps.filter.outputs.changelog == 'true' || steps.filter.outputs.skills == 'true' }}
     steps:
       - name: Validate pull request title
         if: github.event_name == 'pull_request'
@@ -63,6 +63,8 @@ jobs:
               - '!man/**'
             changelog:
               - 'CHANGELOG*.md'
+            skills:
+              - 'skills/**'
 
   checks:
     name: Workflow, Format and Release Checks
@@ -147,6 +149,10 @@ jobs:
           CI_TEST_SHARD: ${{ matrix.shard }}
         run: bash scripts/ci-tests.sh "$CI_TEST_SHARD"
 
+      - name: Test offline update checks
+        if: matrix.shard == 'unit'
+        run: go test -v -race -count=1 -tags=agr_update_test -run '^TestUpdateOffline$' ./tests/root
+
   archive-compatibility:
     name: Archived Runner Go 1.26 (ubuntu-latest)
     needs: changes
@@ -209,6 +215,10 @@ jobs:
       - name: Run macOS scenario tests
         if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         run: bash scripts/ci-tests.sh scenarios
+
+      - name: Test offline update checks
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        run: go test -v -race -count=1 -tags=agr_update_test -run '^TestUpdateOffline$' ./tests/root
 
       - name: Test one-line installer
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}

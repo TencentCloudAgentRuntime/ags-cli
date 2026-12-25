@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -46,10 +47,18 @@ type processMock struct {
 
 func (m processMock) Start(_ context.Context, r *connect.Request[process.StartRequest], stream *connect.ServerStream[process.StartResponse]) error {
 	stdout := []byte("ok sandbox-secret")
-	if got := r.Msg.Process.Args[2]; got == "'huge'" {
+	p := r.Msg.GetProcess()
+	switch {
+	case slices.Equal(p.Args, []string{"-l", "-c", "'fallback'"}):
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("fork/exec /bin/bash: no such file or directory"))
+	case p.Cmd == "/bin/sh" && slices.Equal(p.Args, []string{"-c", "'fallback'"}):
+		stdout = []byte("ran via /bin/sh")
+	case len(p.Args) != 3:
+		m.t.Errorf("unexpected argv %q", p.Args)
+	case p.Args[2] == "'huge'":
 		stdout = bytes.Repeat([]byte("A"), outputLimit)
-	} else if got != "'echo' '-' '@literal' '--yes'" && got != "'echo' '-' '@literal'" {
-		m.t.Errorf("unexpected argv %q", got)
+	case p.Args[2] != "'echo' '-' '@literal' '--yes'" && p.Args[2] != "'echo' '-' '@literal'":
+		m.t.Errorf("unexpected argv %q", p.Args)
 	}
 	for _, event := range []*process.ProcessEvent{
 		{Event: &process.ProcessEvent_Start{Start: &process.ProcessEvent_StartEvent{Pid: 7}}},
@@ -343,6 +352,13 @@ func TestStdio(t *testing.T) {
 			return
 		}
 		switch r.URL.Query().Get("path") {
+		case "/root-only":
+			if r.URL.Query().Get("username") == "user" {
+				http.Error(w, "invalid username: 'user'", http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprint(w, r.URL.Query().Get("username"))
+			return
 		case "/binary":
 			data, _ := binaryFile.Load().([]byte)
 			_, _ = w.Write(data)
@@ -699,6 +715,18 @@ func TestStdio(t *testing.T) {
 		h.call("instance_list", object{}, token, "")
 	}
 	h.onProgress = nil
+	data = h.call("instance_file_download", object{"instance_id": "ins-1", "remote_path": "/root-only", "inline": true}, nil, "")
+	if data["Content"] != "root" {
+		t.Fatalf("default user fallback: %v", data)
+	}
+	fileDenied := h.call("instance_file_download", object{"instance_id": "ins-1", "remote_path": "/root-only", "inline": true, "user": "user"}, nil, "FILE_AUTH_FAILED")
+	if f := fileDenied["Failure"].(object); !strings.Contains(fmt.Sprint(f["Hint"]), "user parameter") || f["Fix"] != nil {
+		t.Fatalf("explicit user failure: %v", f)
+	}
+	data = h.call("instance_exec", object{"instance_id": "ins-1", "command": []string{"fallback"}}, nil, "")
+	if data["Stdout"] != "ran via /bin/sh" || acquired.Load() != 1 {
+		t.Fatalf("shell fallback: %v, tokens=%d", data, acquired.Load())
+	}
 	h.call("instance_exec", object{"instance_id": "ins-1", "command": []string{"echo", "-", "@literal"}}, nil, "")
 	data = h.call("instance_exec", object{"instance_id": "ins-1", "command": []string{"echo", "-", "@literal", "--yes"}}, nil, "")
 	if !strings.Contains(fmt.Sprint(data), "ok ") {

@@ -49,6 +49,8 @@ type Clients struct {
 	Files    Files
 	Commands Commands
 	Code     Code
+	// RunSh is optional for clients that only implement SDK commands.
+	RunSh func(context.Context, string, *command.ProcessConfig, *command.OnOutputConfig) (*command.Result, error)
 }
 
 // New prepares data-plane clients without contacting the control plane.
@@ -60,9 +62,11 @@ func New(instanceID, domain, accessToken string) (*Clients, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize filesystem client: %w", err)
 	}
-	commands, err := command.New(config(constant.EnvdPort))
+	envd := config(constant.EnvdPort)
+	commands, err := command.New(envd)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize command client: %w", err)
 	}
-	return &Clients{Files: files, Commands: commands, Code: code.New(config(constant.CodePort))}, nil
+	sh := shRunner{baseURL: "https://" + envd.Domain, token: envd.AccessToken}
+	return &Clients{Files: files, Commands: commands, Code: code.New(config(constant.CodePort)), RunSh: sh.run}, nil
 }

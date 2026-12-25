@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -54,7 +55,9 @@ func (t *dataTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized && call.source != nil {
-		call.source.Invalidate(call.key, token)
+		if req.URL.Path != "/files" || !missingDefaultUser(resp) {
+			call.source.Invalidate(call.key, token)
+		}
 	}
 	if resp.Header.Get("Connect-Content-Encoding") != "" && resp.Header.Get("Connect-Content-Encoding") != "identity" {
 		_ = resp.Body.Close() // Preserve the protocol error even if closing fails.
@@ -69,6 +72,18 @@ func (t *dataTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Body = &budgetBody{ReadCloser: resp.Body, left: outputLimit, cancel: call.cancel}
 	}
 	return resp, nil
+}
+
+// envd also returns 401 for a missing account. Replay the body so the file
+// client can recognize that case and retry with the fallback user.
+func missingDefaultUser(resp *http.Response) bool {
+	const limit = 4 << 10
+	peek, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(peek), resp.Body), resp.Body}
+	return err == nil && len(peek) <= limit && sandbox.IsUnknownDefaultUserBody(peek)
 }
 
 type budgetBody struct {

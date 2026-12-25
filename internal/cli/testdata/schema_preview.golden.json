@@ -5153,7 +5153,8 @@
       {
         "CreatesResource": true,
         "Examples": [
-          "agr instance debug"
+          "agr instance debug --tool-id sdt-xxxx",
+          "agr instance debug --tool-name my-tool -o json --jq '.Data | {SourceCommand, SourceArgs, SourceProbe, Exec: .Connection.Exec, CleanupCommands}'"
         ],
         "Failures": [
           "CONFLICTING_FLAGS",
@@ -5499,6 +5500,7 @@
         "Failures": [
           "INVALID_LOCAL_PATH",
           "STDOUT_CONFLICT",
+          "FILE_AUTH_FAILED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -5551,6 +5553,7 @@
         ],
         "Failures": [
           "INVALID_LOCAL_PATH",
+          "FILE_AUTH_FAILED",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",

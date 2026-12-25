@@ -134,6 +134,9 @@ default_user = "sandbox-user"
 	if cfg.Sandbox.DefaultUser != "sandbox-user" {
 		t.Fatalf("default_user = %q", cfg.Sandbox.DefaultUser)
 	}
+	if got := config.Resolve(config.Snapshot()).Sandbox.DefaultUser; got != "sandbox-user" {
+		t.Fatalf("snapshot lost the configured sandbox user: %q", got)
+	}
 	if config.GetToken() != "file-token" {
 		t.Fatalf("token = %q", config.GetToken())
 	}
@@ -379,8 +382,15 @@ func TestConfigEmptyEnvDoesNotOverrideFile(t *testing.T) {
 
 func TestConfigExplicitEmptyValueKeepsConfigSource(t *testing.T) {
 	isolateConfig(t)
-	path := writeConfig(t, "region = \"\"\noutput = \"\"\n[auth]\nsecret_id = \"\"\n", 0o600)
+	path := writeConfig(t, "region = \"\"\noutput = \"\"\n[auth]\nsecret_id = \"\"\n[sandbox]\ndefault_user = \"\"\n", 0o600)
 	initOK(t, path)
+
+	if got := config.Resolve(config.Snapshot()).Sandbox.DefaultUser; got != "" {
+		t.Fatalf("empty sandbox.default_user should leave the user unset, got %q", got)
+	}
+	if src := config.GetSource("default_user"); src != "config sandbox.default_user" {
+		t.Fatalf("empty default_user source = %q", src)
+	}
 
 	// An explicit empty value falls back to the default but keeps InConfig provenance.
 	if got, src := config.GetRegion(), config.GetSource("region"); got != "ap-guangzhou" || src != "config region" {

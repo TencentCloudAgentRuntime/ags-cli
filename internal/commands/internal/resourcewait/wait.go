@@ -208,10 +208,7 @@ func WaitForInstanceWithPolicy[T any](
 	policy Policy,
 	options Options,
 ) (T, error) {
-	return waitFor(ctx, "instance", instanceID, get, func(instance T) string {
-		value, _ := apivalue.Decode(instance)
-		return value.String("Status")
-	}, nil, policy, options)
+	return waitFor(ctx, "instance", instanceID, get, "StopReason", policy, options)
 }
 
 // WaitForTool waits for a Tool to reach any non-failure terminal state, which
@@ -233,10 +230,7 @@ func WaitForToolWithPolicy[T any](
 	policy Policy,
 	options Options,
 ) (T, error) {
-	return waitFor(ctx, "tool", toolID, get, func(tool T) string {
-		value, _ := apivalue.Decode(tool)
-		return value.String("Status")
-	}, nil, policy, options)
+	return waitFor(ctx, "tool", toolID, get, "StatusReason", policy, options)
 }
 
 // WaitForDeploymentDeletion waits until a Deployment is absent or reports a
@@ -247,13 +241,7 @@ func WaitForDeploymentDeletion[T any](
 	get func(context.Context, string) (T, error),
 	options Options,
 ) (T, error) {
-	return waitFor(ctx, "deployment", deploymentID, get, func(deployment T) string {
-		value, _ := apivalue.Decode(deployment)
-		return value.String("Status")
-	}, func(deployment T) string {
-		value, _ := apivalue.Decode(deployment)
-		return value.String("StatusReason")
-	}, deploymentDeletePolicy(), options)
+	return waitFor(ctx, "deployment", deploymentID, get, "StatusReason", deploymentDeletePolicy(), options)
 }
 
 // HarnessRevisionPublishPolicy treats SUPERSEDED as preempted: another revision
@@ -291,13 +279,7 @@ func WaitForHarnessRevisionPublish[T any](
 	get func(context.Context, string) (T, error),
 	options Options,
 ) (T, error) {
-	return waitFor(ctx, "harness revision", fmt.Sprintf("%s/%d", harnessID, revision), get, func(value T) string {
-		object, _ := apivalue.Decode(value)
-		return object.String("Status")
-	}, func(value T) string {
-		object, _ := apivalue.Decode(value)
-		return object.String("StatusReason")
-	}, HarnessRevisionPublishPolicy(harnessID, revision), options)
+	return waitFor(ctx, "harness revision", fmt.Sprintf("%s/%d", harnessID, revision), get, "StatusReason", HarnessRevisionPublishPolicy(harnessID, revision), options)
 }
 
 func harnessDeletePolicy() Policy {
@@ -326,13 +308,7 @@ func WaitForHarnessDeletion[T any](
 	get func(context.Context, string) (T, error),
 	options Options,
 ) (T, error) {
-	return waitFor(ctx, "harness", harnessID, get, func(value T) string {
-		object, _ := apivalue.Decode(value)
-		return object.String("Status")
-	}, func(value T) string {
-		object, _ := apivalue.Decode(value)
-		return object.String("StatusReason")
-	}, harnessDeletePolicy(), options)
+	return waitFor(ctx, "harness", harnessID, get, "StatusReason", harnessDeletePolicy(), options)
 }
 
 func waitFor[T any](
@@ -340,8 +316,7 @@ func waitFor[T any](
 	resourceType string,
 	resourceID string,
 	get func(context.Context, string) (T, error),
-	statusOf func(T) string,
-	statusReasonOf func(T) string,
+	reasonField string,
 	policy Policy,
 	options Options,
 ) (T, error) {
@@ -407,12 +382,10 @@ func waitFor[T any](
 			return zero, annotateWaitError(err, resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt)
 		}
 
-		lastStatus = strings.TrimSpace(statusOf(resource))
+		value, _ := apivalue.Decode(resource)
+		lastStatus = strings.TrimSpace(value.String("Status"))
+		reason := strings.TrimSpace(value.String(reasonField))
 		observe.Emit(ctx, observe.WaitPoll, int64(attempts))
-		statusReason := ""
-		if statusReasonOf != nil {
-			statusReason = strings.TrimSpace(statusReasonOf(resource))
-		}
 		if policy.IsInProgress != nil && policy.IsInProgress(lastStatus) {
 			inProgressObserved = true
 		}
@@ -420,9 +393,9 @@ func waitFor[T any](
 		case Success:
 			return resource, nil
 		case Failed:
-			return zero, withFailureHint(waitStatusError("WAIT_FAILED", output.KindGenericError, resourceType, resourceID, policy.Operation, lastStatus, statusReason, attempts, startedAt), policy, resourceID)
+			return zero, withFailureHint(waitStatusError("WAIT_FAILED", output.KindGenericError, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
 		case Preempted:
-			return zero, withFailureHint(waitStatusError("WAIT_PREEMPTED", output.KindConflict, resourceType, resourceID, policy.Operation, lastStatus, statusReason, attempts, startedAt), policy, resourceID)
+			return zero, withFailureHint(waitStatusError("WAIT_PREEMPTED", output.KindConflict, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
 		case Continue:
 		}
 
@@ -506,7 +479,7 @@ func annotateWaitError(
 	attempts int,
 	startedAt time.Time,
 ) error {
-	classified := output.ClassifyError(err)
+	classified := client.ClassifyError(err)
 	failure := *classified.Failure
 	details := make(map[string]any, len(failure.Details)+6)
 	for key, value := range failure.Details {
@@ -645,7 +618,7 @@ func waitStatusError(
 	resourceID string,
 	operation Operation,
 	status string,
-	statusReason string,
+	reasonField, reason string,
 	attempts int,
 	startedAt time.Time,
 ) *output.CLIError {
@@ -654,12 +627,10 @@ func waitStatusError(
 	if code == "WAIT_PREEMPTED" {
 		message = fmt.Sprintf("%s %s %s was preempted; current status is %q", resourceType, resourceID, operation, status)
 	}
-	if statusReason != "" {
-		message += ": " + statusReason
-	}
 	details := waitDetails(resourceType, resourceID, operation, status, attempts, startedAt)
-	if statusReason != "" {
-		details["StatusReason"] = statusReason
+	if reason != "" {
+		message += ": " + reason
+		details[reasonField] = reason
 	}
 	return output.NewCLIError(&output.Failure{
 		Code:    code,

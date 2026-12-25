@@ -79,7 +79,7 @@ func initFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	if sessionToken != "" {
 		content += fmt.Sprintf("token = %q\n", sessionToken)
 	}
-	content += "\n[sandbox]\ndefault_user = \"user\"\n"
+	content += "\n[sandbox]\n# default_user = \"user\"\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return nil, output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Check that the config file is writable.")
 	}

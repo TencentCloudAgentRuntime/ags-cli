@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
@@ -317,7 +318,7 @@ func TestFetchAllRetriesRateLimitsWithCappedExponentialBackoff(t *testing.T) {
 		name string
 		err  error
 	}{
-		{name: "CLI kind", err: output.NewCLIError(&output.Failure{Code: "LimitExceeded.Quota", Kind: output.KindRateLimit, Message: "limited"})},
+		{name: "CLI kind", err: output.NewCLIError(&output.Failure{Kind: output.KindRateLimit, Message: "limited"})},
 		{name: "SDK suffix", err: sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded.UinLimitExceeded", "limited", "req-1")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -343,6 +344,20 @@ func TestFetchAllRetriesRateLimitsWithCappedExponentialBackoff(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestFetchAllDoesNotRetryCapacityErrors(t *testing.T) {
+	for _, code := range []string{"LimitExceeded.CPU", "ResourceInsufficient.SubnetIP"} {
+		cause := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "capacity exhausted", "req-1"))
+		calls := 0
+		_, err := FetchAll(t.Context(), func(context.Context, int, int) (Page[int], error) {
+			calls++
+			return Page[int]{}, cause
+		}, Options[int]{RetryBaseDelay: time.Millisecond})
+		if !errors.Is(err, cause) || calls != 1 {
+			t.Errorf("%s: got %v after %d calls, want the original failure after one call", code, err, calls)
+		}
 	}
 }
 

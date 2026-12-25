@@ -33,7 +33,7 @@ var _ = Describe("error rendering", func() {
 				Code:    "InternalError.Backend",
 				Kind:    output.KindGenericError,
 				Message: "backend failed",
-				Hint:    "Run 'agr doctor'.",
+				Hint:    "Retain the RequestId for support.",
 				Details: map[string]any{"RequestId": "req-123"},
 			})
 
@@ -41,7 +41,7 @@ var _ = Describe("error rendering", func() {
 				"Error: backend failed\n" +
 					"Code: InternalError.Backend\n" +
 					"RequestId: req-123\n" +
-					"Hint: Run 'agr doctor'.\n" +
+					"Hint: Retain the RequestId for support.\n" +
 					"\n  → Use \"agr explain InternalError.Backend\" for fix suggestions.\n",
 			))
 		})
@@ -61,6 +61,17 @@ var _ = Describe("error rendering", func() {
 					"Code: INVALID_USAGE\n" +
 					"Hint: Run 'agr --help'.\n",
 			))
+		})
+
+		It("suggests explain only once when the fix uses canonical casing", func() {
+			var buf bytes.Buffer
+			writeFailureText(&buf, &output.Failure{
+				Code: "operationdenied",
+				Kind: output.KindConflict,
+				Fix:  "agr explain OperationDenied",
+			})
+			Expect(buf.String()).To(ContainSubstring("Fix: agr explain OperationDenied"))
+			Expect(buf.String()).NotTo(ContainSubstring("agr explain operationdenied"))
 		})
 
 		It("omits the Code line when no error code is present", func() {

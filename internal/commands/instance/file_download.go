@@ -26,7 +26,7 @@ func fileDownloadDef() command.Def {
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "FileDownloadResult"},
-		Failures:     []string{"INVALID_LOCAL_PATH", "STDOUT_CONFLICT"},
+		Failures:     []string{"INVALID_LOCAL_PATH", "STDOUT_CONFLICT", "FILE_AUTH_FAILED"},
 	}
 	return command.Def{
 		Spec:   spec,
@@ -68,7 +68,7 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 			"cannot use -o json with stdout download (-)",
 			"Use a file path instead of - when using -o json.")
 	}
-	return Download(ctx, deps, instanceID, remotePath, req.Flags["user"].String, func(reader io.Reader) (*command.Result, error) {
+	return Download(ctx, req, deps, instanceID, remotePath, func(reader io.Reader) (*command.Result, error) {
 		return writeDownloadResult(reader, -1, remotePath, localPath, deps.IO.Out)
 	})
 }

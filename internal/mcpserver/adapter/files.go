@@ -73,7 +73,6 @@ func fileBuilder(id string, args map[string]any, g *fsguard.Guard) func(command.
 	return func(deps command.Deps) (command.Runtime, error) {
 		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 			instanceID, remote := args["instance_id"].(string), args["remote_path"].(string)
-			user := req.Flags["user"].String
 			path, local := args["local_path"].(string)
 			encoding, ok := args["encoding"].(string)
 			if !ok {
@@ -112,7 +111,7 @@ func fileBuilder(id string, args map[string]any, g *fsguard.Guard) func(command.
 						return nil, fsguard.TooLarge()
 					}
 				}
-				info, err := instance.Upload(ctx, deps, instanceID, remote, user, bytes.NewReader(b))
+				info, err := instance.Upload(ctx, req, deps, instanceID, remote, bytes.NewReader(b))
 				if err != nil {
 					return nil, err
 				}
@@ -131,7 +130,7 @@ func fileBuilder(id string, args map[string]any, g *fsguard.Guard) func(command.
 			if err := deps.Config.Validate(); err != nil {
 				return nil, err
 			}
-			return instance.Download(ctx, deps, instanceID, remote, user, func(r io.Reader) (*command.Result, error) {
+			return instance.Download(ctx, req, deps, instanceID, remote, func(r io.Reader) (*command.Result, error) {
 				data["Operation"] = "download"
 				r = downloadReader{r, deps.Classify}
 				if local {

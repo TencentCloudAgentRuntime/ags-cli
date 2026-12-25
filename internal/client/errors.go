@@ -6,6 +6,7 @@ import (
 
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -62,55 +63,39 @@ func ClassifyCloudErrorWithConfig(err error, cfg *config.Config) (result error) 
 	msg := sdkErr.GetMessage()
 	requestID := sdkErr.GetRequestId()
 
-	switch {
-	case code == "AuthFailure" || strings.HasPrefix(code, "AuthFailure."):
-		return newCloudCLIError(output.KindAuthOrPermission, code, msg, authFailureHint(code, cfg), false, requestID)
-	case code == "ResourceNotFound.SandboxTool":
-		return newCloudCLIError(output.KindNotFound, code, msg, "Run 'agr tool list' to find available tools.", false, requestID)
-	case code == "ResourceNotFound.SandboxInstance":
-		return newCloudCLIError(output.KindNotFound, code, msg, "Run 'agr instance list' to find active instances.", false, requestID)
-	case code == "ResourceNotFound" || strings.HasPrefix(code, "ResourceNotFound."):
-		return newCloudCLIError(output.KindNotFound, code, msg, "Verify the resource ID is correct and the resource has not been deleted.", false, requestID)
-	case code == "ResourceInsufficient" || strings.HasPrefix(code, "LimitExceeded."):
-		return newCloudCLIError(output.KindRateLimit, code, msg, "Safe to retry after a brief wait.", true, requestID)
-	case strings.Contains(code, "DuplicatedClientToken") || strings.Contains(code, "ClientTokenConflict"):
-		return newCloudCLIError(output.KindConflict, "CLIENT_TOKEN_CONFLICT", msg,
-			"This token may have been used already. Use a different --client-token or omit it for a new instance.", false, requestID)
-	case code == "UnauthorizedOperation" || strings.HasPrefix(code, "UnauthorizedOperation."):
-		return newCloudCLIError(output.KindAuthOrPermission, code, msg, "Check your permissions.", false, requestID)
-	case strings.HasPrefix(code, "InvalidParameter") || strings.HasPrefix(code, "MissingParameter") || strings.HasPrefix(code, "InvalidParameterValue"):
-		return newCloudCLIError(output.KindUsage, code, msg, "Check the command flags or request payload and try again.", false, requestID)
-	case isRequestLimitExceededCode(code):
-		return newCloudCLIError(output.KindRateLimit, code, msg, "Safe to retry after a brief wait.", true, requestID)
-	case code == "ClientError.NetworkError":
-		// The SDK discards the transport error, so a refused connection cannot be
-		// told apart from a request that reached the service before timing out.
+	if code == "ClientError.NetworkError" {
+		// The SDK discards the transport error, so the request may have reached the service.
 		return newCloudCLIError(output.KindNetwork, code, msg,
-			"Check network connectivity, proxy settings and cloud_endpoint. The request may have reached the service; check the operation's outcome before retrying.", false, requestID)
-	default:
-		return newCloudCLIError(output.KindGenericError, code, msg, "Run 'agr doctor' to diagnose configuration and connectivity.", false, requestID)
+			"Check network connectivity, proxy settings and cloud_endpoint. Check the operation's outcome before retrying.", "agr doctor", false, requestID)
 	}
+	family, _, _ := strings.Cut(code, ".")
+	if family != "LimitExceeded" && (strings.Contains(code, "DuplicatedClientToken") || strings.Contains(code, "ClientTokenConflict")) {
+		return newCloudCLIError(output.KindConflict, "CLIENT_TOKEN_CONFLICT", msg,
+			"This token may have been used already. Use a different --client-token or omit it for a new instance.", "agr explain CLIENT_TOKEN_CONFLICT", false, requestID)
+	}
+
+	entry := clouderror.Lookup(code)
+	hint := strings.Join(entry.Fix, " ")
+	fix := "agr explain " + entry.Code
+	switch strings.ToLower(entry.Code) {
+	case "authfailure.secretidnotfound", "authfailure.invalidsecretid", "authfailure.signaturefailure":
+		fix = "agr doctor"
+	case "authfailure.tokeninvalidexpired", "authfailure.tokenfailure", "authfailure.invalidtoken", "authfailure.tokenexpired", "authfailure.tokeninvalid":
+		if config.Resolve(cfg).Auth.Token != "" {
+			hint = "Session token may have expired. Run your STS refresh script and retry."
+			fix = "agr doctor"
+		}
+	}
+	return newCloudCLIError(entry.Kind, code, msg, hint, fix, entry.Retryable, requestID)
 }
 
-func authFailureHint(code string, cfg *config.Config) string {
-	if config.Resolve(cfg).Auth.Token == "" {
-		return "Check your credentials (TENCENTCLOUD_SECRET_ID/TENCENTCLOUD_SECRET_KEY)."
-	}
-	if code == "AuthFailure.TokenInvalidExpired" ||
-		code == "AuthFailure.TokenFailure" ||
-		code == "AuthFailure.InvalidToken" ||
-		strings.Contains(strings.ToLower(code), "token") {
-		return "Session token may have expired. Run your STS refresh script and retry."
-	}
-	return "Check your STS credentials (TENCENTCLOUD_SECRET_ID/TENCENTCLOUD_SECRET_KEY/TENCENTCLOUD_TOKEN), refresh the session token if needed, and retry."
-}
-
-func newCloudCLIError(kind, code, message, hint string, retryable bool, requestID string) *output.CLIError {
+func newCloudCLIError(kind, code, message, hint, fix string, retryable bool, requestID string) *output.CLIError {
 	return output.NewCLIError(withCloudRequestID(&output.Failure{
 		Code:      code,
 		Kind:      kind,
 		Message:   message,
-		Hint:      hint,
+		Hint:      hint + " Run '" + fix + "'.",
+		Fix:       fix,
 		Retryable: retryable,
 	}, requestID))
 }

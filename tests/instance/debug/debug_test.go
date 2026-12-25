@@ -21,51 +21,65 @@ var _ = AfterSuite(testutil.CleanupSuite)
 
 var _ = Describe("instance debug", Ordered, func() {
 	var cli *testutil.CLI
+	var sourceName string
 	var sourceToolID string
-	var debugToolID string
+
+	track := func(resource, id string) {
+		if !cli.Config.KeepResources && id != "" {
+			DeferCleanup(func() {
+				cli.Run(context.Background(), "--output", "json", resource, "delete", id, "--yes", "--wait").ExpectSuccess()
+			})
+		}
+	}
 
 	BeforeAll(func() {
 		cli = testutil.NewCLI()
+		DeferCleanup(cli.Cleanup)
 		cli.InitConfig()
 		roleArn := os.Getenv("AGR_TEST_ROLE_ARN")
 		if roleArn == "" {
 			Skip("AGR_TEST_ROLE_ARN is required for image-mount debug tool live smoke")
 		}
-		name := fmt.Sprintf("agr-live-debug-source-%d", time.Now().UnixNano())
+		sourceName = fmt.Sprintf("agr-debug-%d", time.Now().UnixNano())
 		result := cli.Run(context.Background(), "--output", "json", "tool", "create",
-			"--tool-name", name,
+			"--tool-name", sourceName,
 			"--tool-type", "custom",
 			"--description", "AGR live debug source",
 			"--default-timeout", "5m",
 			"--role-arn", roleArn,
 			"--network-configuration", `{"NetworkMode":"PUBLIC"}`,
-			"--custom-configuration", `{"Image":"ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14","ImageRegistryType":"system","Command":["/bin/sh"],"Args":["-c","sleep 3600"],"Resources":{"CPU":"1","Memory":"2Gi"},"Probe":{"ReadyTimeoutMs":30000,"ProbeTimeoutMs":5000,"ProbePeriodMs":10000,"SuccessThreshold":1,"FailureThreshold":3}}`,
+			"--custom-configuration", `{"Image":"ccr.ccs.tencentyun.com/ags-image/envd:v0.6.13","ImageRegistryType":"personal","Command":["/bin/bash","-c"],"Args":["/usr/bin/envd"],"Resources":{"CPU":"2","Memory":"4Gi"},"Probe":{"HttpGet":{"Path":"/health","Port":49983,"Scheme":"HTTP"},"ReadyTimeoutMs":30000,"ProbeTimeoutMs":1000,"ProbePeriodMs":1000,"SuccessThreshold":1,"FailureThreshold":3},"Ports":[{"Name":"envd","Port":49983,"Protocol":"TCP"}]}`,
 		)
 		result.ExpectSuccess()
 		sourceToolID = testutil.StringField(result.Envelope().Data, "ToolId")
-	})
-
-	AfterAll(func() {
-		if debugToolID != "" && !testutil.State().Config.KeepResources {
-			_ = cli.Run(context.Background(), "--output", "json", "tool", "delete", debugToolID)
-		}
-		if sourceToolID != "" && !testutil.State().Config.KeepResources {
-			_ = cli.Run(context.Background(), "--output", "json", "tool", "delete", sourceToolID)
-		}
-		cli.Cleanup()
+		track("tool", sourceToolID)
 	})
 
 	It("creates a debug tool from an existing tool", func() {
-		name := fmt.Sprintf("agr-live-debug-%d", time.Now().UnixNano())
-		result := cli.Run(context.Background(), "--output", "json", "instance", "debug", sourceToolID, "--debug-tool-name", name)
+		result := cli.Run(context.Background(), "--output", "json", "instance", "debug", "--tool-id", sourceToolID)
 		result.ExpectSuccess()
 
 		env := result.Envelope()
+		debugToolID := testutil.StringField(env.Data, "ToolId")
+		track("tool", debugToolID)
+		instanceID := testutil.StringField(env.Data, "InstanceId")
+		track("instance", instanceID)
+		Expect(debugToolID).NotTo(BeEmpty())
+		Expect(instanceID).NotTo(BeEmpty())
 		Expect(env.Command).To(Equal("instance.debug"))
 		Expect(testutil.StringField(env.Data, "SourceToolId")).To(Equal(sourceToolID))
-		Expect(testutil.StringField(env.Data, "ToolName")).To(Equal(name))
-		debugToolID = testutil.StringField(env.Data, "ToolId")
-		Expect(debugToolID).NotTo(BeEmpty())
+		Expect(env.Data["ToolName"]).To(MatchRegexp("^" + sourceName + "-debug-[0-9]{14}$"))
+		Expect(stringArray(env.Data["SourceCommand"])).To(Equal([]string{"/bin/bash", "-c"}))
+		Expect(stringArray(env.Data["SourceArgs"])).To(Equal([]string{"/usr/bin/envd"}))
+		probe, ok := env.Data["SourceProbe"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(testutil.NumberField(probe, "FailureThreshold")).To(Equal(3))
+		Expect(probe).To(HaveKeyWithValue("HttpGet", HaveKeyWithValue("Path", "/health")))
+		Expect(env.Data["Connection"]).To(HaveKeyWithValue("Exec", "agr instance exec "+instanceID+" -- '/bin/bash' '-c' '/usr/bin/envd'"))
+		Expect(stringArray(env.Data["CleanupCommands"])).To(Equal([]string{
+			"agr instance delete " + instanceID + " --yes --wait",
+			"agr tool delete " + debugToolID + " --yes --wait",
+		}))
 
 		getResult := cli.Run(context.Background(), "--output", "json", "tool", "get", debugToolID)
 		getResult.ExpectSuccess()
@@ -96,8 +110,9 @@ func hasEnvdMount(value any) bool {
 		if !ok {
 			continue
 		}
-		if mount["Name"] == "envd" && mount["MountPath"] == "/envd" &&
-			image["Reference"] == "ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14" &&
+		if mount["Name"] == "envd" && mount["MountPath"] == "/envd" && mount["ReadOnly"] == true &&
+			image["Reference"] == "ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d" &&
+			image["ImageRegistryType"] == "personal" &&
 			image["SubPath"] == "/usr/bin/envd" {
 			return true
 		}

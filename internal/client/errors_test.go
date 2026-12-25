@@ -33,7 +33,7 @@ func TestRateLimitErrorHelpers(t *testing.T) {
 		{name: "CLI dotted code", err: cliError("RequestLimitExceeded.UinLimitExceeded", output.KindGenericError), requestLimit: true, rateLimit: true},
 		{name: "SDK exact code", err: sdkError("RequestLimitExceeded"), requestLimit: true, rateLimit: true},
 		{name: "SDK dotted code", err: sdkError("RequestLimitExceeded.UinLimitExceeded"), requestLimit: true, rateLimit: true},
-		{name: "CLI rate-limit kind", err: cliError("ResourceInsufficient", output.KindRateLimit), rateLimit: true},
+		{name: "CLI rate-limit kind", err: cliError("", output.KindRateLimit), rateLimit: true},
 		{name: "CLI similar code", err: cliError("RequestLimitExceededOther", output.KindGenericError)},
 		{name: "SDK similar code", err: sdkError("RequestLimitExceededOther")},
 		{name: "unclassified SDK code", err: sdkError("ResourceInsufficient")},
@@ -77,14 +77,17 @@ var _ = Describe("ClassifyCloudError", func() {
 	It("adds an STS refresh hint for token auth failures", func() {
 		config.SetToken("session-token")
 		defer config.SetToken("")
-		err := sdkerrors.NewTencentCloudSDKError("AuthFailure.TokenInvalidExpired", "token expired", "req-123")
+		for _, code := range []string{"AuthFailure.TokenInvalidExpired", "authfailure.tokeninvalidexpired", "AUTHFAILURE.InvalidToken"} {
+			err := sdkerrors.NewTencentCloudSDKError(code, "token expired", "req-123")
+			classified := ClassifyCloudError(err)
 
-		classified := ClassifyCloudError(err)
-
-		var cliErr *output.CLIError
-		Expect(errors.As(classified, &cliErr)).To(BeTrue())
-		Expect(cliErr.Failure.Hint).To(ContainSubstring("STS refresh"))
-		Expect(cliErr.Failure.Hint).To(ContainSubstring("retry"))
+			var cliErr *output.CLIError
+			Expect(errors.As(classified, &cliErr)).To(BeTrue())
+			Expect(cliErr.Failure.Code).To(Equal(code))
+			Expect(cliErr.Failure.Fix).To(Equal("agr doctor"))
+			Expect(cliErr.Failure.Hint).To(ContainSubstring("STS refresh"))
+			Expect(cliErr.Failure.Hint).To(ContainSubstring("retry"))
+		}
 	})
 
 	It("classifies RequestLimitExceeded subcodes as retryable rate limits", func() {
@@ -97,7 +100,7 @@ var _ = Describe("ClassifyCloudError", func() {
 		Expect(cliErr.Failure.Kind).To(Equal(output.KindRateLimit))
 		Expect(cliErr.Failure.Code).To(Equal("RequestLimitExceeded.UinLimitExceeded"))
 		Expect(cliErr.Failure.Retryable).To(BeTrue())
-		Expect(cliErr.Failure.Hint).To(Equal("Safe to retry after a brief wait."))
+		Expect(cliErr.Failure.Hint).To(ContainSubstring("exponential backoff"))
 		Expect(cliErr.Failure.Details).To(HaveKeyWithValue("RequestId", "req-456"))
 	})
 

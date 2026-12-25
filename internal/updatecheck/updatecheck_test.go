@@ -86,10 +86,7 @@ func TestFetchLatestVersionSuccess(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
-
-	version, err := FetchLatestVersion()
+	version, err := fetchLatestVersion(ts.URL)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -104,10 +101,7 @@ func TestFetchLatestVersionTrimsWhitespace(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
-
-	version, err := FetchLatestVersion()
+	version, err := fetchLatestVersion(ts.URL)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -122,10 +116,7 @@ func TestFetchLatestVersionHTTPError(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
-
-	_, err := FetchLatestVersion()
+	_, err := fetchLatestVersion(ts.URL)
 	if err == nil {
 		t.Fatal("expected error for HTTP 500")
 	}
@@ -137,20 +128,14 @@ func TestFetchLatestVersionEmptyResponse(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
-
-	_, err := FetchLatestVersion()
+	_, err := fetchLatestVersion(ts.URL)
 	if err == nil {
 		t.Fatal("expected error for empty response")
 	}
 }
 
 func TestFetchLatestVersionNetworkError(t *testing.T) {
-	restore := SetVersionURLForTest("http://localhost:1") // port 1 — unreachable
-	defer restore()
-
-	_, err := FetchLatestVersion()
+	_, err := fetchLatestVersion("http://localhost:1")
 	if err == nil {
 		t.Fatal("expected network error")
 	}
@@ -297,10 +282,8 @@ func TestCheckRemoteFetchesAndUpdatesCache(t *testing.T) {
 		_, _ = w.Write([]byte("v0.9.0\n"))
 	}))
 	defer ts.Close()
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
 
-	result := checkRemote("v0.7.0")
+	result := checkRemote("v0.7.0", ts.URL)
 	if result == nil {
 		t.Fatal("expected result, got nil")
 	}
@@ -326,10 +309,8 @@ func TestCheckRemoteFetchesWhenNoCache(t *testing.T) {
 		_, _ = w.Write([]byte("v1.0.0\n"))
 	}))
 	defer ts.Close()
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
 
-	result := checkRemote("v0.7.0")
+	result := checkRemote("v0.7.0", ts.URL)
 	if result == nil {
 		t.Fatal("expected result")
 	}
@@ -345,10 +326,7 @@ func TestCheckRemoteReturnsNilOnFetchError(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	restore := SetVersionURLForTest("http://localhost:1")
-	defer restore()
-
-	result := checkRemote("v0.7.0")
+	result := checkRemote("v0.7.0", "http://localhost:1")
 	if result != nil {
 		t.Fatalf("expected nil on fetch error, got %+v", result)
 	}
@@ -392,21 +370,11 @@ func TestStartWarmCacheResultReadyImmediately(t *testing.T) {
 	}
 }
 
-// Cold cache must NOT block Start from returning. We verify this indirectly:
-// Start returns a channel, and TestStartChannelClosesOnError below drains that
-// channel to completion (on an unreachable URL), proving the cold-cache path
-// runs in a goroutine. Asserting "not immediately ready" here would be flaky
-// on fast machines and, more importantly, racing the goroutine against the
-// test's deferred SetVersionURLForTest restore — so we don't.
-
 func TestStartChannelClosesOnError(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	restore := SetVersionURLForTest("http://localhost:1")
-	defer restore()
-
-	ch := Start("v0.7.0")
+	ch := start("v0.7.0", "http://localhost:1")
 	result, ok := <-ch
 	// Channel should close; result is nil.
 	if ok && result != nil {
@@ -508,11 +476,9 @@ func TestFullFlowFetchAndCache(t *testing.T) {
 		_, _ = w.Write([]byte("v1.2.0\n"))
 	}))
 	defer ts.Close()
-	restore := SetVersionURLForTest(ts.URL)
-	defer restore()
 
 	// First call: no cache → fetches from server.
-	ch := Start("v1.0.0")
+	ch := start("v1.0.0", ts.URL)
 	result := <-ch
 	if result == nil || !result.UpdateAvailable {
 		t.Fatalf("first call: expected update available, got %+v", result)
@@ -522,7 +488,7 @@ func TestFullFlowFetchAndCache(t *testing.T) {
 	}
 
 	// Second call: cache is fresh → no HTTP call.
-	ch = Start("v1.0.0")
+	ch = start("v1.0.0", ts.URL)
 	result = <-ch
 	if result == nil || !result.UpdateAvailable {
 		t.Fatalf("second call: expected update available, got %+v", result)
@@ -536,7 +502,7 @@ func TestFullFlowFetchAndCache(t *testing.T) {
 	cache.LastCheck = time.Now().Add(-25 * time.Hour).Unix()
 	writeCache(cache)
 
-	ch = Start("v1.0.0")
+	ch = start("v1.0.0", ts.URL)
 	result = <-ch
 	if result == nil || !result.UpdateAvailable {
 		t.Fatalf("third call: expected update available, got %+v", result)

@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
@@ -249,18 +250,49 @@ func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect
 	return clean
 }
 
+func cliAdvice(s string) bool {
+	return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
+}
+
+// Preserve the action when the catalog names a CLI command as the way to do it.
+var cliClauses = strings.NewReplacer(
+	"Run agr instance list to verify ", "Verify ",
+	"Run agr tool list to verify ", "Verify ",
+	" from agr instance list", "",
+	" from agr tool list", "",
+	" with agr pre-cache-image-task get", "",
+)
+
+const genericToolHint = "Check the tool input schema and server configuration."
+
+func withoutCLI(code, hint string) string {
+	var kept strings.Builder
+	for sentence := range strings.SplitAfterSeq(cliClauses.Replace(hint), ". ") {
+		if !cliAdvice(sentence) {
+			kept.WriteString(sentence)
+		}
+	}
+	if text := strings.TrimSpace(kept.String()); text != "" {
+		return text
+	}
+	if entry, ok := clouderror.LookupKnown(code); ok {
+		return entry.Meaning
+	}
+	return genericToolHint
+}
+
 func forkSourceLookup(p adapter.Plan, f *output.Failure) bool {
 	return p.Def.Spec.ID == "tool.fork" && f.Details["Operation"] == "DescribeSandboxToolList"
 }
 
 func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
-	cliAdvice := func(s string) bool {
-		return strings.Contains(s, "--") || strings.Contains(s, "agr ") || strings.Contains(s, "-o ")
-	}
 	if cliAdvice(f.Fix) {
+		f.Hint = strings.TrimSuffix(f.Hint, " Run '"+f.Fix+"'.")
 		f.Fix = ""
 	}
-	if cliAdvice(f.Hint) {
+	if f.Code == "FILE_AUTH_FAILED" && f.Fix == "" && (strings.TrimSpace(f.Hint) == "" || cliAdvice(f.Hint)) {
+		f.Hint = "Pass an existing sandbox account in the user parameter, or verify the sandbox access token."
+	} else if cliAdvice(f.Hint) {
 		switch f.Code {
 		case "WAIT_TIMEOUT":
 			f.Hint = "The operation may still be running. Check the current resource status before retrying."
@@ -279,7 +311,7 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 		case "REMOTE_COMMAND_FAILED":
 			f.Hint = "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result."
 		default:
-			f.Hint = "Check the tool input schema and server configuration."
+			f.Hint = withoutCLI(f.Code, f.Hint)
 		}
 	}
 	if f.Code == "PARTIAL_DELETE_FAILED" {
@@ -287,13 +319,20 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 		f.Retryable = false
 		f.Hint = "Some deletions may already have been accepted before waiting failed. Inspect Warnings and check remote resource status for Data.FailedIds before retrying."
 	}
-	if p.ClientTokenIdempotent && f.Retryable && !forkSourceLookup(p, f) {
-		if strings.TrimSpace(clientToken) == "" {
-			f.Hint = "Check whether creation succeeded before retrying. Set a stable client_token to protect subsequent retries."
-		} else {
-			f.Hint = "Retry with the same client_token to prevent duplicate creation."
-		}
+	if !p.ClientTokenIdempotent || !f.Retryable || forkSourceLookup(p, f) {
+		return
 	}
+	retry := "Retry with the same client_token to prevent duplicate creation."
+	if strings.TrimSpace(clientToken) == "" {
+		retry = "Check whether creation succeeded before retrying. Set a stable client_token to protect subsequent retries."
+	}
+	// Replace boilerplate retry advice, but keep service-specific recovery steps.
+	const genericRetry = "Retry with exponential backoff up to three times. If the failure persists, contact support with the RequestId."
+	hint := strings.TrimSpace(f.Hint)
+	if entry, ok := clouderror.LookupKnown(f.Code); ok && hint != "" && hint != genericToolHint && hint != genericRetry && hint != entry.Meaning {
+		retry = hint + " " + retry
+	}
+	f.Hint = retry
 }
 
 // A lost reply does not imply that a mutation was rolled back. Only a

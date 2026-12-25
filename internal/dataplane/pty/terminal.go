@@ -25,9 +25,6 @@ const (
 	// mirroring the approach used by legacy's terminal.ts (FLUSH_INPUT_INTERVAL_MS = 10ms).
 	flushInputInterval = 10 * time.Millisecond
 
-	// defaultShell is the shell to spawn in the PTY session
-	defaultShell = "/bin/bash"
-
 	// keepalivePingIntervalSeconds is set on the Start RPC to keep the stream alive
 	keepalivePingIntervalSeconds = "30"
 )
@@ -45,6 +42,13 @@ func NewSession(accessToken, domain string) *Session {
 		domain:      domain,
 	}
 }
+
+// StreamError reports a failure after envd has started the shell. Reconnecting
+// at this point would open a second interactive session.
+type StreamError struct{ Err error }
+
+func (e *StreamError) Error() string { return e.Err.Error() }
+func (e *StreamError) Unwrap() error { return e.Err }
 
 // sessionOutcome carries the remote PTY end state to the foreground goroutine.
 // exitCode is the remote shell's final exit status (0 for a clean `exit`).
@@ -66,7 +70,7 @@ type sessionOutcome struct {
 // The second return value is non-nil only for transport-level failures, never
 // for a non-zero remote exit. Callers should propagate the exit code as the
 // CLI process exit code without rendering an error envelope.
-func (s *Session) Connect(ctx context.Context, instanceID, user string) (exitCode int, resultErr error) {
+func (s *Session) Connect(ctx context.Context, instanceID, user, shell string) (exitCode int, resultErr error) {
 	stage := "local_terminal"
 	defer func() {
 		resultErr = output.WithContext(resultErr, map[string]any{"Stage": stage, "Operation": "pty", "InstanceId": instanceID})
@@ -87,10 +91,10 @@ func (s *Session) Connect(ctx context.Context, instanceID, user string) (exitCod
 	}
 	defer term.Restore(int(os.Stdin.Fd()), oldState) //nolint:errcheck
 
-	// Start a PTY-enabled bash process inside the sandbox.
+	// Start the requested shell with a PTY inside the sandbox.
 	startReq := connect.NewRequest(&process.StartRequest{
 		Process: &process.ProcessConfig{
-			Cmd: defaultShell,
+			Cmd: shell,
 		},
 		Pty: &process.PTY{
 			Size: &process.PTY_Size{
@@ -115,6 +119,7 @@ func (s *Session) Connect(ctx context.Context, instanceID, user string) (exitCod
 	if err != nil {
 		return 0, fmt.Errorf("failed to start PTY process: %w", err)
 	}
+	defer func() { _ = stream.Close() }()
 
 	// First event must be a StartEvent that gives us the PID
 	if !stream.Receive() {
@@ -246,7 +251,10 @@ func (s *Session) Connect(ctx context.Context, instanceID, user string) (exitCod
 	// Print a newline so the shell prompt appears on a fresh line after restore
 	fmt.Println()
 
-	return outcome.exitCode, outcome.err
+	if outcome.err != nil {
+		return 0, &StreamError{Err: outcome.err}
+	}
+	return outcome.exitCode, nil
 }
 
 // envdHost returns the envd hostname for the given instance.

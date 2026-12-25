@@ -29,7 +29,7 @@ func fileUploadDef() command.Def {
 			DataType: "FileUploadResult",
 			Effects:  []string{"update:instance"},
 		},
-		Failures: []string{"INVALID_LOCAL_PATH"},
+		Failures: []string{"INVALID_LOCAL_PATH", "FILE_AUTH_FAILED"},
 	}
 
 	return command.Def{
@@ -70,7 +70,7 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 	}
 	defer cleanup()
 
-	info, err := Upload(ctx, deps, instanceID, remotePath, req.Flags["user"].String, reader)
+	info, err := Upload(ctx, req, deps, instanceID, remotePath, reader)
 	if err != nil {
 		return nil, err
 	}

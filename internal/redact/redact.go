@@ -164,7 +164,7 @@ func (r Redactor) failureDetailKey(key string) string {
 		"PlatformCode", "PlatformRequestId", "ExitCode", "LogPath", "Check", "InstanceId",
 		"PagesFetched", "ItemsFetched", "TotalPages", "FailedOffset", "FailedBatch",
 		"MaxPages", "TotalCount", "FilterHint",
-		"ResourceType", "ResourceId", "LastStatus", "StatusReason", "Attempts", "Elapsed",
+		"ResourceType", "ResourceId", "LastStatus", "StatusReason", "StopReason", "Attempts", "Elapsed",
 		"HarnessId", "HarnessEngine", "AvailableVersions", "Created", "Revision",
 		"SessionId", "AffinityId", "Reply", "ToolCalls", "DurationMs":
 		return key

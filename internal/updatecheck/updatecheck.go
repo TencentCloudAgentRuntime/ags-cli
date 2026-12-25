@@ -59,6 +59,10 @@ type cacheData struct {
 // or a stale cache spawns a goroutine for the remote fetch — which remains
 // non-blocking (PrintNotice's default branch handles the not-yet-ready case).
 func Start(currentVersion string) <-chan *Result {
+	return start(currentVersion, versionURL())
+}
+
+func start(currentVersion, url string) <-chan *Result {
 	ch := make(chan *Result, 1)
 
 	// Synchronous warm-cache path: result is ready before we return.
@@ -71,7 +75,7 @@ func Start(currentVersion string) <-chan *Result {
 	// Cold/stale cache: fetch remotely in the background without blocking.
 	go func() {
 		defer close(ch)
-		result := checkRemote(currentVersion)
+		result := checkRemote(currentVersion, url)
 		if result != nil {
 			ch <- result
 		}
@@ -123,8 +127,8 @@ func checkCache(currentVersion string) *Result {
 
 // checkRemote fetches the latest version from the remote endpoint, writes the
 // cache, and returns a Result (or nil on fetch failure).
-func checkRemote(currentVersion string) *Result {
-	latest, err := FetchLatestVersion()
+func checkRemote(currentVersion, url string) *Result {
+	latest, err := fetchLatestVersion(url)
 	if err != nil {
 		return nil
 	}
@@ -139,31 +143,14 @@ func checkRemote(currentVersion string) *Result {
 	}
 }
 
-// versionURLOverride allows tests to point at a local httptest server.
-// When empty, the production VersionURL is used.
-var versionURLOverride string
-
-// SetVersionURLForTest overrides the version check URL and returns a restore function.
-func SetVersionURLForTest(url string) func() {
-	prev := versionURLOverride
-	versionURLOverride = url
-	return func() { versionURLOverride = prev }
-}
-
-func resolveVersionURL() string {
-	if versionURLOverride != "" {
-		return versionURLOverride
-	}
-	if env := os.Getenv("_TEST_VERSION_URL"); env != "" {
-		return env
-	}
-	return VersionURL
-}
-
 // FetchLatestVersion queries the remote VERSION endpoint.
 func FetchLatestVersion() (string, error) {
+	return fetchLatestVersion(versionURL())
+}
+
+func fetchLatestVersion(url string) (string, error) {
 	client := &http.Client{Timeout: httpTimeout}
-	resp, err := client.Get(resolveVersionURL())
+	resp, err := client.Get(url)
 	if err != nil {
 		return "", err
 	}

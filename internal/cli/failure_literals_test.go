@@ -28,7 +28,7 @@ var sdkPassthrough = codeSource{
 type codeSource struct{ caller, callee string }
 
 func TestFailureLiteralsRegistered(t *testing.T) {
-	// Type-check a complementary build, including the strict-only startup code.
+	// The complementary build covers strict startup and offline update checks.
 	// A new build constraint must never silently remove a file from this guard.
 	other := "windows"
 	if runtime.GOOS == "windows" {
@@ -58,11 +58,19 @@ func TestFailureLiteralsRegistered(t *testing.T) {
 	}
 }
 
+func TestCloudCodesRequireSDKProvenance(t *testing.T) {
+	for _, code := range []string{"FailedOperation.ContainerStart", "LimitExceeded.CPU", "ResourceInsufficient.SubnetIP"} {
+		if err := checkFailureLiteral(code); err == nil {
+			t.Errorf("accepted %s as a CLI failure literal", code)
+		}
+	}
+}
+
 func checkFailureLiteral(code string) error {
 	if def, ok := errorDefinitions[code]; !ok || def.ExplainOnly {
 		return fmt.Errorf("unregistered CLI failure %q", code)
 	}
-	data, _ := explainCodeData(code)
+	data := explainCodeData(code)
 	if data.Kind == "" || data.ExitCode == 0 || data.Meaning == "" || len(data.Fix) == 0 || strings.Contains(data.Meaning, "not registered") {
 		return fmt.Errorf("incomplete explanation for %q", code)
 	}
@@ -78,7 +86,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 	cfg := &packages.Config{Dir: dir, Mode: packages.LoadAllSyntax, Fset: token.NewFileSet(), Env: append(os.Environ(), "GOWORK=off")}
 	if target != "" {
 		cfg.Env = append(cfg.Env, "GOOS="+target, "GOARCH=amd64", "CGO_ENABLED=0")
-		cfg.BuildFlags = []string{"-tags=agr_strict_failures"}
+		cfg.BuildFlags = []string{"-tags=agr_strict_failures,agr_update_test"}
 	}
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {

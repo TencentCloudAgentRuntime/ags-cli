@@ -153,9 +153,9 @@ func TestUnseededCobraCommandStillDerivesAndExplains(t *testing.T) {
 	}
 
 	for _, code := range []string{"INVALID_USAGE", "USAGE"} {
-		explained, ok := explainCodeData(code)
-		if !ok {
-			t.Fatalf("explainCodeData(%s) reported unknown", code)
+		explained := explainCodeData(code)
+		if explained.Code != code || explained.Kind != "usage" || explained.Meaning == "" || len(explained.Fix) == 0 {
+			t.Fatalf("incomplete explanation for %s: %+v", code, explained)
 		}
 		if !slices.Contains(explained.AffectedCommands, commandID) {
 			t.Errorf("explainCodeData(%s).AffectedCommands is missing %s", code, commandID)

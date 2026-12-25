@@ -265,6 +265,7 @@ func runTokenCLI(t *testing.T, server *httptest.Server, home string, env, args [
 	cmd.Env = append([]string{
 		"HOME=" + home, "USERPROFILE=" + home, "PATH=" + os.Getenv("PATH"),
 		"AGR_TRANSPORT_LIFECYCLE_HELPER=cli", "GORACE=atexit_sleep_ms=0",
+		"GOCOVERDIR=" + t.TempDir(),
 		"TENCENTCLOUD_SECRET_ID=fixture-id", "TENCENTCLOUD_SECRET_KEY=fixture-key",
 	}, env...)
 	cmd.Env = append(cmd.Env,
