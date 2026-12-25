@@ -748,6 +748,17 @@ codex mcp add agr -- agr mcp serve
 codex mcp add --env AGR_REGION=ap-guangzhou agr -- agr mcp serve --read-only
 ```
 
+如果已通过 `agr init` 初始化 `~/.agr/config.toml`，Codex 会自动复用该本地配置
+文件。如果仅在终端通过环境变量提供凭据而没有本地配置文件，请在
+`~/.codex/config.toml` 的 `[mcp_servers.agr]` 下按变量名转发，无需把密钥值写入
+宿主配置：
+
+```toml
+env_vars = ["TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY", "AGR_REGION"]
+```
+
+使用临时 STS 凭据时，还需在 `env_vars` 中一并加入 `"TENCENTCLOUD_TOKEN"`。
+
 **Claude Desktop / Cursor / 其它支持 `mcpServers` JSON 的宿主**
 
 只读配置（移除 `--read-only` 即为默认模式）：

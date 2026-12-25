@@ -33,14 +33,19 @@ or extensions are marked `[Preview]`.
   file endpoint as `FILE_AUTH_FAILED` (`Kind: "auth"`, exit code 4, with
   `HTTPStatus: 401` in `Failure.Details`) instead of a generic error
   (`INTERNAL_ERROR`, exit code 1).
-- **`agr explain` cloud error code casing**: `agr explain` previously forced
-  all error codes to uppercase in text output and JSON `Data.Code` (for
-  example, `AUTHFAILURE.REGISTRY`). Exact matches in the embedded cloud error
-  catalog now return canonical PascalCase spelling (such as
-  `AuthFailure.Registry`), while family fallbacks and unknown codes preserve
-  the caller's input spelling (CLI internal codes remain uppercase). Update
-  scripts that compare `agr explain` cloud codes case-sensitively against
-  uppercase strings.
+- **`agr explain` cloud error code casing and offline classification**:
+  `agr explain` previously forced all error codes to uppercase in text output
+  and JSON `Data.Code` (for example, `AUTHFAILURE.REGISTRY`). Exact matches in
+  the embedded cloud error catalog now return canonical PascalCase spelling
+  (such as `AuthFailure.Registry`), while family fallbacks and unknown codes
+  preserve the caller's input spelling (CLI internal codes remain uppercase).
+  In addition, comparing `agr explain -o json` against `v0.9.0` across the 197
+  cataloged cloud codes changes `Data.Kind`, `Data.Retryable`, or
+  `Data.ExitCode` on 74 codes (for example,
+  `RequestLimitExceeded.IPLimitExceeded` changes from `error` / `false` to
+  `rate_limit` / `true`, matching runtime classification). Update scripts that
+  compare `agr explain` cloud codes case-sensitively or rely on offline
+  classification and retryability decisions.
 - **Implicit `envd` `user` → `root` fallback**: when `--user` is omitted and
   `sandbox.default_user` is unset or set to `"user"`, `agr instance exec`,
   `login`, `file upload`, and `file download` now automatically fall back to
@@ -79,7 +84,11 @@ or extensions are marked `[Preview]`.
     `MaxResults` or a non-empty `NextToken`. Preserves empty `NextToken` (`""`)
     alongside standard pagination, cursor-only requests (including cursor-only
     `null` fields), and server-side validation of the `image_volume`
-    `Offset > 20000` cap.
+    `Offset > 20000` cap. Syncs the updated service contract documentation for
+    `--filters` `image` matching (now case-insensitive literal left-prefix
+    matching, up to 5 values, instead of substring matching — queries using a
+    middle image fragment may no longer match) and restarting from page 1 if an
+    old cursor becomes invalid.
   - Allow `agr pre-cache-image-task get` to look up `image_volume` tasks by
     `pcvol-` ID (`--pre-cache-type image_volume --pre-cache-image-id ...`),
     while continuing to reject mixing an ID with image triple fields
@@ -96,11 +105,14 @@ or extensions are marked `[Preview]`.
   `agr doctor` for local credential and network diagnostics).
 - **Safe `envd` data-plane user and shell fallbacks**: automatically fall back
   from implicit `user` to `root` in `agr instance exec`, `login`,
-  `file upload` (rewinding seekable local files or replaying up to 4 MiB of
-  buffered non-seekable stdin), and `file download`, without replaying after
-  remote output, active streams, or stdin uploads exceeding the 4 MiB replay
-  limit; also fall back from `/bin/bash` to `/bin/sh` in `agr instance exec`
-  and `login` on minimal images without bash.
+  `file upload`, and `file download`, without replaying after remote output or
+  active streams. For `file upload`, seekable inputs (local file paths and
+  regular-file stdin redirection such as `< large.bin`) rewind and retry as
+  `root` regardless of size, while non-seekable inputs (such as pipes or FIFOs)
+  buffer up to 4 MiB of consumed bytes and stop retrying once more than 4 MiB
+  has been read; pass `--user user` explicitly if you require execution to stay
+  pinned to `user`. Also fall back from `/bin/bash` to `/bin/sh` in
+  `agr instance exec` and `login` on minimal images without bash.
 - **Enhanced `agr instance debug` diagnostics and digest-pinned `envd`**: pin
   the mounted `envd` image to the digest-locked `envd:0.5.14-oci` image, add
   optional `SourceCommand`, `SourceArgs`, and `SourceProbe` (when configured on

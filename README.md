@@ -831,6 +831,18 @@ codex mcp add agr -- agr mcp serve
 codex mcp add --env AGR_REGION=ap-guangzhou agr -- agr mcp serve --read-only
 ```
 
+If you already initialized `~/.agr/config.toml` via `agr init`, Codex reuses
+that config file automatically. If you rely on shell environment variables
+instead of a local config file, forward their names under `[mcp_servers.agr]`
+in `~/.codex/config.toml` so credentials stay out of the host config:
+
+```toml
+env_vars = ["TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY", "AGR_REGION"]
+```
+
+Include `"TENCENTCLOUD_TOKEN"` in `env_vars` as well when using temporary STS
+credentials.
+
 **Claude Desktop / Cursor / other `mcpServers` JSON hosts**
 
 Read-only setup (omit `--read-only` for default mode):

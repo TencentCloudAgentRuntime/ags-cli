@@ -29,11 +29,15 @@
   `agr instance file download` 遇到沙箱文件接口 HTTP 401 响应时，现分类为
   `FILE_AUTH_FAILED`（`Kind: "auth"`，退出码 4，`Failure.Details` 包含
   `HTTPStatus: 401`），不再返回通用错误（`INTERNAL_ERROR`，退出码 1）。
-- **`agr explain` 云错误码大小写输出**：旧版 `agr explain` 在文本输出与 JSON
-  `Data.Code` 中将所有错误码强制转为全大写（如 `AUTHFAILURE.REGISTRY`）。新版对
-  内嵌云错误码目录精确匹配返回标准 PascalCase 拼写（如 `AuthFailure.Registry`），
-  家族回退与未知错误码保留调用方输入拼写（CLI 内部错误码保持全大写）。按全大写精确
-  匹配云错误码的脚本需相应调整。
+- **`agr explain` 云错误码大小写输出与离线分类**：旧版 `agr explain` 在文本输出
+  与 JSON `Data.Code` 中将所有错误码强制转为全大写（如 `AUTHFAILURE.REGISTRY`）。
+  新版对内嵌云错误码目录精确匹配返回标准 PascalCase 拼写（如
+  `AuthFailure.Registry`），家族回退与未知错误码保留调用方输入拼写（CLI 内部错误
+  码保持全大写）。此外，相对 `v0.9.0`，离线 `agr explain -o json` 在 197 条目录
+  云错误码中共有 74 条的 `Data.Kind`、`Data.Retryable` 或 `Data.ExitCode` 发生
+  变化（例如 `RequestLimitExceeded.IPLimitExceeded` 从 `error` / `false` 变为与
+  运行时一致的 `rate_limit` / `true`）。按全大写精确匹配或依赖离线 `agr explain`
+  分类与重试判断的脚本请同步复核调整。
 - **隐式 `envd` `user` → `root` 回退**：当省略 `--user` 且 `sandbox.default_user`
   未设置或为 `"user"` 时，如果沙箱镜像缺少 `user` 账号，`agr instance exec`、
   `login`、`file upload` 与 `file download` 现会自动回退至 `root` 而不再失败。
@@ -64,7 +68,10 @@
     `Offset >= 0`、`Limit` 在 `1..100`、拒绝标准分页字段为 `null`，并拒绝将
     `Offset`/`Limit` 与 `MaxResults` 或非空 `NextToken` 混用；保持空字符串
     `NextToken`（`""`）与标准分页共存、纯游标请求（含纯游标 `null` 字段）透传，
-    以及 `image_volume` 的 `Offset > 20000` 上限由服务端校验。
+    以及 `image_volume` 的 `Offset > 20000` 上限由服务端校验。同时同步更新服务端
+    契约说明：`--filters` 的 `image` 过滤规则已更新为不区分大小写的字面左前缀
+    匹配（最多 5 个值，原说明为子串匹配，沿用镜像名中间片段可能查不到结果），且
+    旧游标失效时需从第一页重新查询。
   - 支持通过 `pcvol-` ID 在 `agr pre-cache-image-task get` 中查询 `image_volume`
     任务（`--pre-cache-type image_volume --pre-cache-image-id ...`），继续拒绝混用
     ID 与镜像三元组字段（`CONFLICTING_INPUTS`）。
@@ -77,10 +84,12 @@
   `ResourceInsufficient.SubnetIP` 等提供针对性修复建议，并将云端业务失败提示路由至
   `agr explain <code>`（本地凭据与网络诊断仍指向 `agr doctor`）。
 - **安全的 `envd` 数据面用户与 Shell 回退**：在 `agr instance exec`、`login`、
-  `file upload`（回退前自动回卷可 seek 本地文件或重放最多 4 MiB 已缓冲的不可 seek
-  标准输入）与 `file download` 中自动执行隐式 `user` → `root` 回退，并在已产生远端
-  输出、活跃流连接或标准输入上传超出 4 MiB 回放上限时绝不重放；同时在缺少 bash 的
-  精简镜像中，`agr instance exec` 与 `login` 自动从 `/bin/bash` 回退至 `/bin/sh`。
+  `file upload` 与 `file download` 中自动执行隐式 `user` → `root` 回退，在已产生
+  远端输出或活跃流连接时绝不重放。对于 `file upload`，可回卷输入（本地文件路径及
+  普通文件重定向如 `< large.bin`）不受 4 MiB 限制、仍可回卷并以 `root` 重传；
+  仅管道、FIFO 等不可回卷输入会缓冲已读取的前缀，已读取超过 4 MiB 时不再重试。
+  如需将执行账号固定为 `user`，请显式指定 `--user user`。同时在缺少 bash 的精简
+  镜像中，`agr instance exec` 与 `login` 自动从 `/bin/bash` 回退至 `/bin/sh`。
 - **增强 `agr instance debug` 诊断与按摘要锁定的 `envd`**：将挂载的 `envd` 镜像固定
   为按摘要锁定的 `envd:0.5.14-oci` 镜像；在文本与 JSON 输出中新增可选的
   `SourceCommand`、`SourceArgs` 与 `SourceProbe`（源 Tool 配置时输出）、
