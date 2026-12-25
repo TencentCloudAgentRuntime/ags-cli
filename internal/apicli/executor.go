@@ -67,7 +67,7 @@ func NewDef(desc command.APIBinding) command.Def {
 					if err != nil || result == nil {
 						return result, err
 					}
-					if result.Text == nil && result.Data != nil {
+					if result.Text == nil {
 						data := result.Data
 						result.Text = func(w io.Writer) {
 							_ = renderJSON(w, data)
@@ -75,6 +75,8 @@ func NewDef(desc command.APIBinding) command.Def {
 					}
 					return result, nil
 				}),
+				// Call renderJSON directly instead of result.Text so ExecuteAndRender
+				// callers preserve write errors rather than swallowing them.
 				Renderer: command.RendererFunc(func(ctx context.Context, result *command.Result) error {
 					return renderJSON(deps.IO.Out, result.Data)
 				}),

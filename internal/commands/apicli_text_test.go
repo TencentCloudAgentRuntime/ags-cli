@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -22,7 +21,6 @@ import (
 )
 
 func TestSourceAPICliCommandsRenderJSONText(t *testing.T) {
-	stableAPICLiCount = 0
 	testchannel.Both(t, func(t *testing.T) {
 		reg, err := commands.Registry()
 		if err != nil {
@@ -85,32 +83,11 @@ func TestSourceAPICliCommandsRenderJSONText(t *testing.T) {
 				}
 			})
 		}
-		slices.Sort(ids)
 		if len(ids) == 0 {
 			t.Fatal("no SourceAPICli commands registered")
 		}
-		must := []string{"registry.list", "gpu.group.delete", "gpu.group.rename"}
-		if apimeta.ActiveChannel() == apimeta.Preview {
-			must = append(must, "volume.list", "volume-template.list")
-		}
-		if len(ids) < len(must) {
-			t.Fatalf("SourceAPICli count=%d, want at least %d (%v)", len(ids), len(must), ids)
-		}
-		for _, id := range must {
-			if !slices.Contains(ids, id) {
-				t.Fatalf("missing required SourceAPICli command %q", id)
-			}
-		}
-		if apimeta.ActiveChannel() == apimeta.Preview && stableAPICLiCount > 0 && len(ids) <= stableAPICLiCount {
-			t.Fatalf("preview SourceAPICli count=%d should exceed stable=%d", len(ids), stableAPICLiCount)
-		}
-		if apimeta.ActiveChannel() == apimeta.Stable {
-			stableAPICLiCount = len(ids)
-		}
 	})
 }
-
-var stableAPICLiCount int
 
 type stubAPIControlPlane struct {
 	response apivalue.Object

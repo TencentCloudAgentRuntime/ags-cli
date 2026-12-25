@@ -176,9 +176,12 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 				}
 			}
 			if name == "DescribeRegistryList" {
-				jqOut, _, err := runCLI(t, bin, env, channel, "", append(args, "--request", encode(t, request), "-o", "json", "--jq", ".Data.Future")...)
+				jqOut, jqStderr, err := runCLI(t, bin, env, channel, "", append(args, "--request", encode(t, request), "-o", "json", "--jq", ".Data.Future")...)
 				if err != nil {
-					t.Fatalf("jq: %v %s", err, jqOut)
+					t.Fatalf("jq: %v %s %s", err, jqOut, jqStderr)
+				}
+				if jqStderr != "" {
+					t.Fatalf("jq stderr=%q", jqStderr)
 				}
 				if strings.TrimSpace(string(jqOut)) != "9007199254740993" {
 					t.Fatalf("jq Future=%q", jqOut)
