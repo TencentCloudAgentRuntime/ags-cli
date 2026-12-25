@@ -36,7 +36,7 @@ curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | INSTALL_DIR="$H
 安装指定版本：
 
 ```bash
-curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.9.0 sh
+curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.10.0 sh
 ```
 
 使用 GitHub Releases 作为备用下载源：
@@ -49,12 +49,12 @@ curl -fsSL https://github.com/TencentCloudAgentRuntime/ags-cli/releases/latest/d
 
 从 [GitHub Releases](https://github.com/TencentCloudAgentRuntime/ags-cli/releases) 下载最新版本并手动安装。
 
-将 `VERSION` 设置为目标版本号（如 `0.9.0`）：
+将 `VERSION` 设置为目标版本号（如 `0.10.0`）：
 
 **macOS（Apple Silicon）**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-arm64.tar.gz
 tar xzf agr-${VERSION}-darwin-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -64,7 +64,7 @@ rm agr-${VERSION}-darwin-arm64.tar.gz
 **macOS（Intel）**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-amd64.tar.gz
 tar xzf agr-${VERSION}-darwin-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -74,7 +74,7 @@ rm agr-${VERSION}-darwin-amd64.tar.gz
 **Linux（x86_64）**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-amd64.tar.gz
 tar xzf agr-${VERSION}-linux-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -84,7 +84,7 @@ rm agr-${VERSION}-linux-amd64.tar.gz
 **Linux（ARM64）**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-arm64.tar.gz
 tar xzf agr-${VERSION}-linux-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -94,7 +94,7 @@ rm agr-${VERSION}-linux-arm64.tar.gz
 **Windows（x86_64）— PowerShell**
 
 ```powershell
-$VERSION = "0.9.0"
+$VERSION = "0.10.0"
 Invoke-WebRequest -Uri "https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-windows-amd64.zip" -OutFile "agr-${VERSION}-windows-amd64.zip"
 Expand-Archive "agr-${VERSION}-windows-amd64.zip" -DestinationPath .
 Move-Item agr.exe "$env:USERPROFILE\bin\agr.exe"
@@ -106,7 +106,7 @@ Remove-Item "agr-${VERSION}-windows-amd64.zip"
 ### 校验下载文件
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
@@ -461,7 +461,7 @@ agr instance create --source-instance-id ins-source --client-token clone-001 -o 
 
 使用 `agr instance debug --tool-id` 或 `--tool-name` 基于现有工具创建一份
 Debug Tool。新工具会保留源工具配置，把启动命令改为 `/envd`，并将
-`ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14` 镜像内的
+`ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d` 镜像内的
 `/usr/bin/envd` 挂载到 `/envd`。源工具必须配置 `RoleArn`，因为
 镜像类型的存储挂载依赖该角色。
 

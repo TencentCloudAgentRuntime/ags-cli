@@ -36,7 +36,7 @@ curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | INSTALL_DIR="$H
 To install a specific version:
 
 ```bash
-curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.9.0 sh
+curl -fsSL https://dl.tencentags.com/agr-cli/latest/install.sh | VERSION=v0.10.0 sh
 ```
 
 To use GitHub Releases as a fallback source:
@@ -49,12 +49,12 @@ curl -fsSL https://github.com/TencentCloudAgentRuntime/ags-cli/releases/latest/d
 
 Download the latest release from [GitHub Releases](https://github.com/TencentCloudAgentRuntime/ags-cli/releases) and install manually.
 
-Set `VERSION` to the release you want (e.g. `0.9.0`):
+Set `VERSION` to the release you want (e.g. `0.10.0`):
 
 **macOS (Apple Silicon)**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-arm64.tar.gz
 tar xzf agr-${VERSION}-darwin-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -64,7 +64,7 @@ rm agr-${VERSION}-darwin-arm64.tar.gz
 **macOS (Intel)**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-darwin-amd64.tar.gz
 tar xzf agr-${VERSION}-darwin-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -74,7 +74,7 @@ rm agr-${VERSION}-darwin-amd64.tar.gz
 **Linux (x86_64)**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-amd64.tar.gz
 tar xzf agr-${VERSION}-linux-amd64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -84,7 +84,7 @@ rm agr-${VERSION}-linux-amd64.tar.gz
 **Linux (ARM64)**
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-linux-arm64.tar.gz
 tar xzf agr-${VERSION}-linux-arm64.tar.gz
 sudo mv agr /usr/local/bin/agr
@@ -94,7 +94,7 @@ rm agr-${VERSION}-linux-arm64.tar.gz
 **Windows (x86_64) — PowerShell**
 
 ```powershell
-$VERSION = "0.9.0"
+$VERSION = "0.10.0"
 Invoke-WebRequest -Uri "https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/agr-${VERSION}-windows-amd64.zip" -OutFile "agr-${VERSION}-windows-amd64.zip"
 Expand-Archive "agr-${VERSION}-windows-amd64.zip" -DestinationPath .
 Move-Item agr.exe "$env:USERPROFILE\bin\agr.exe"
@@ -106,7 +106,7 @@ Remove-Item "agr-${VERSION}-windows-amd64.zip"
 ### Verify checksums
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 curl -fLO https://github.com/TencentCloudAgentRuntime/ags-cli/releases/download/v${VERSION}/checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
@@ -509,7 +509,7 @@ to restore it.
 Use `agr instance debug` with `--tool-id` or `--tool-name` to create a debug
 instance for an existing tool. The command creates a temporary debug tool that
 keeps the source tool configuration, changes the startup command to `/envd`,
-mounts `ccr.ccs.tencentyun.com/ags-image/envd:v0.5.14` from `/usr/bin/envd`
+mounts `ccr.ccs.tencentyun.com/ags-image/envd:0.5.14-oci@sha256:43c08fd82898943f93f551d9ccb0cd1792d45d5ae4e315f9146e69efe216f27d` from `/usr/bin/envd`
 to `/envd`, waits for that tool to be ready, then starts an instance from it.
 The source tool must have `RoleArn` configured because image storage mounts
 require it. `--timeout` controls the created instance lifetime and defaults

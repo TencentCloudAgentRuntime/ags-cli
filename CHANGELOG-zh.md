@@ -2,6 +2,127 @@
 
 本项目的所有重要更改都将记录在此文件中。
 
+## [0.10.0] - 2026-12-25
+
+相对 `v0.9.0` 的单一二进制发布。`agr` 二进制默认以 `stable` 模式运行；通过
+`AGR_UNSTABLE_PREVIEW=1` 启用预览。仅预览可用或预览扩展项标注 `[Preview]`。
+
+### 破坏性变更
+- **云 API 错误分类、可重试性与退出码**：引入 197 条公开 AGS 云错误码目录后，共
+  71 条目录云错误更新了 `Kind`、`Retryable` 或退出码（其中 16 条改变了退出码）。
+  具体而言，`LimitExceeded.*` 与裸 `ResourceInsufficient` 现报告
+  `Kind: "conflict"` 且 `Retryable: false`（原为 `Kind: "rate_limit"` 且
+  `Retryable: true`；退出码仍为 1），而裸 `LimitExceeded` 与
+  `ResourceInsufficient.*`（如 `ResourceInsufficient.SubnetIP` 与
+  `ResourceInsufficient.AllocatableQuota`）从 `Kind: "error"` 调整为
+  `Kind: "conflict"`（`Retryable: false`，退出码 1）；匹配
+  `RequestLimitExceeded.*` 的限流错误保持 `Kind: "rate_limit"` 与
+  `Retryable: true`。此外，`IpInBlacklist` 与 `IpNotInWhitelist` 现报告
+  `Kind: "auth"`（退出码由 1 改为 4），`UnknownParameter`、`UnsupportedRegion` 等
+  14 条参数/支持性错误报告 `Kind: "usage"`（退出码由 1 改为 2），`InternalError`、
+  `ServiceUnavailable` 等 18 条瞬态服务端错误与 `ResourceUnavailable` 等 9 条资源
+  暂不可用错误（`Kind: "conflict"`）现标记为 `Retryable: true`，
+  `FailedOperation.Timeout` 报告 `Kind: "timeout"`（`Retryable: false`，退出码
+  1）。请检查依赖 `Failure.Kind`、`Failure.Retryable` 或退出码的脚本分支与重试
+  策略。
+- **沙箱文件鉴权失败**：`agr instance file upload` 与
+  `agr instance file download` 遇到沙箱文件接口 HTTP 401 响应时，现分类为
+  `FILE_AUTH_FAILED`（`Kind: "auth"`，退出码 4，`Failure.Details` 包含
+  `HTTPStatus: 401`），不再返回通用错误（`INTERNAL_ERROR`，退出码 1）。
+- **`agr explain` 云错误码大小写输出**：旧版 `agr explain` 在文本输出与 JSON
+  `Data.Code` 中将所有错误码强制转为全大写（如 `AUTHFAILURE.REGISTRY`）。新版对
+  内嵌云错误码目录精确匹配返回标准 PascalCase 拼写（如 `AuthFailure.Registry`），
+  家族回退与未知错误码保留调用方输入拼写（CLI 内部错误码保持全大写）。按全大写精确
+  匹配云错误码的脚本需相应调整。
+- **隐式 `envd` `user` → `root` 回退**：当省略 `--user` 且 `sandbox.default_user`
+  未设置或为 `"user"` 时，如果沙箱镜像缺少 `user` 账号，`agr instance exec`、
+  `login`、`file upload` 与 `file download` 现会自动回退至 `root` 而不再失败。
+  如需将执行身份固定为 `user` 并在账号缺失时失败，请显式传入 `--user user`。
+  `agr init` 生成的新配置文件已将 `[sandbox]` 下的默认值改为注释
+  `# default_user = "user"`。
+
+### 新功能
+- **内置 stdio MCP 服务器（`agr mcp serve`）**：新增 `agr mcp` 命令组与面向 AI
+  宿主的 `agr mcp serve` stdio MCP 服务器，在服务运行期间将 `stdout` 严格隔离为
+  MCP JSON-RPC 帧。默认暴露 10 个核心沙箱/Tool 操作及覆盖当前通道全部可选命令的
+  只读 `agr_search` 发现工具；可重复传入的 `--include <command-id>` 会替换整个
+  默认工具集合（并移除 `agr_search`）以按需启用经审计的长尾命令（`stable` 66 个
+  可选 / 27 个只读；**[Preview]** 85 个可选 / 38 个只读，自动反映预览命令字段），
+  `--read-only` 仅允许只读工具并在与非只读 `--include` 冲突时于启动阶段失败。
+  支持基于 `os.Root` 与大小限制的 `--allow-dir` 安全文件访问
+  （`LOCAL_FILE_ACCESS_DISABLED`、`OUTPUT_TOO_LARGE`）、破坏性删除工具强制
+  `confirm: true`（除非支持并传入 `dry_run: true`）、实时
+  `notifications/progress` 进度通知、MCP 变更工具（`instance.{create,pause,resume,update}`、
+  `tool.{create,fork,update}`、`deployment.delete` 及 **[Preview]**
+  `harness.delete`）在 `wait: true` 超时或失败时保留已确认资源的 `Data` 与
+  `Meta.Effects` 并将 `WAIT_TIMEOUT` 标记为 `Retryable: false`，同时为只读命令
+  补全 `read:` `Output.Effects`。
+- **镜像预热分页、镜像卷查询与私有仓库配置**：
+  - 为 `agr pre-cache-image-task list` 新增标准分页（`--offset`、`--limit`）与
+    `--pre-cache-type`（`image` 或 `image_volume`），并对命令行 flag 与
+    `--request` 实施本地 `INVALID_PAGINATION` 校验（退出码 2）：要求
+    `Offset >= 0`、`Limit` 在 `1..100`、拒绝标准分页字段为 `null`，并拒绝将
+    `Offset`/`Limit` 与 `MaxResults` 或非空 `NextToken` 混用；保持空字符串
+    `NextToken`（`""`）与标准分页共存、纯游标请求（含纯游标 `null` 字段）透传，
+    以及 `image_volume` 的 `Offset > 20000` 上限由服务端校验。
+  - 支持通过 `pcvol-` ID 在 `agr pre-cache-image-task get` 中查询 `image_volume`
+    任务（`--pre-cache-type image_volume --pre-cache-image-id ...`），继续拒绝混用
+    ID 与镜像三元组字段（`CONFLICTING_INPUTS`）。
+  - 为 `agr pre-cache-image-task create` 新增 `--image-registry-config`（支持内联
+    JSON、`@file` 或 `-` 标准输入），用于配置私有仓库凭据 `CredentialId` 及 VPC
+    网络 `NetworkConfig`（`VpcId`、`SubnetId`、`SecurityGroupId`）。
+- **内嵌 AGS 云错误码目录与 `agr explain` 增强**：内嵌 197 条公开 AGS 云错误码
+  目录，供云端错误分类与离线 `agr explain` 共享，为 `AuthFailure.Registry`、
+  `AuthFailure.CLSPushLog`、`ResourceNotFound.StorageMount` 与
+  `ResourceInsufficient.SubnetIP` 等提供针对性修复建议，并将云端业务失败提示路由至
+  `agr explain <code>`（本地凭据与网络诊断仍指向 `agr doctor`）。
+- **安全的 `envd` 数据面用户与 Shell 回退**：在 `agr instance exec`、`login`、
+  `file upload`（回退前自动回卷可 seek 本地文件或重放最多 4 MiB 已缓冲的不可 seek
+  标准输入）与 `file download` 中自动执行隐式 `user` → `root` 回退，并在已产生远端
+  输出、活跃流连接或标准输入上传超出 4 MiB 回放上限时绝不重放；同时在缺少 bash 的
+  精简镜像中，`agr instance exec` 与 `login` 自动从 `/bin/bash` 回退至 `/bin/sh`。
+- **增强 `agr instance debug` 诊断与按摘要锁定的 `envd`**：将挂载的 `envd` 镜像固定
+  为按摘要锁定的 `envd:0.5.14-oci` 镜像；在文本与 JSON 输出中新增可选的
+  `SourceCommand`、`SourceArgs` 与 `SourceProbe`（源 Tool 配置时输出）、
+  `Connection.Exec`（文本输出键名为 `Exec`）与有序 `CleanupCommands`；调试 Tool
+  构建进入 `FAILED` 时返回携带 `StatusReason` 的 `WAIT_FAILED`（原为通用
+  `INTERNAL_ERROR`，退出码仍为 1）。
+- **资源等待失败原因**：在 `WAIT_FAILED` 与 `WAIT_PREEMPTED` 错误消息及 JSON
+  `Failure.Details` 中新增非空的实例 `StopReason` 与 Tool `StatusReason` 输出，
+  同时保留既有 Deployment 与 **[Preview]** Harness 的 `StatusReason` 报告。
+- **原生 `tencentags` Agent Skill**：新增 `skills/tencentags/`（包含 `SKILL.md`、
+  `references/INDEX.md` 及 `access-and-sdk.md`、`custom-image.md`、
+  `network-storage-iam.md`、`triage.md` 运维护栏），并附带对照实时 `agr` 命令树的
+  CI 自动校验。
+
+### Bug 修复
+- **生成 API 命令的默认文本输出**：修复纯生成的 `SourceAPICli` 命令在默认/`-o text`
+  模式下 stdout 为空的问题，现输出格式化 JSON——覆盖 `stable` 21 个命令（全部 19 个
+  `registry.*` 命令及 `gpu group delete`、`gpu group rename`）与 **[Preview]** 额外
+  8 个命令（`volume.*` 与 `volume-template.*`），同时保留 `session.*` 的自定义文本
+  渲染。
+- **诊断脱敏、`--jq` 凭据安全与帮助引导**：在诊断输出与 JSON `Warnings` 中对经由
+  flag 或 stdin 传入的受管密钥脱敏，同时不改写标准顶层 `Failure.Details` 字段名；注册
+  运行时凭据后隐藏 `--jq` 求值错误详情为 `[REDACTED]`，并为语法/编译错误统一加上
+  `invalid --jq expression` 前缀；缺少必填 flag 时指向对应子命令的 `--help`。
+- **下载流清理与预览 Prompt 快照**：`agr instance file download` 在早错返回时及时
+  关闭响应体并取消传输上下文；**[Preview]** `harness prompt` 在输出终态 NDJSON
+  事件前冻结已流式接收的回复与工具调用快照，并保留终端 `Failure`。
+
+### 文档
+- 更新 `README.md` 与 `README-zh.md`：新增中英文 `MCP Server` / `MCP 服务器` 指南
+  与命令一览条目，更新 `pre-cache-image-task` 分页、`image_volume`、私有仓库配置
+  与 raw-only `DeletePreCacheImage` `PreCacheType` 用法，将
+  `agr instance debug` 的 `envd` 镜像引用更新为按摘要锁定的 `envd:0.5.14-oci`，并
+  将安装、手动下载与校验示例更新至 `v0.10.0`。
+- 更新命令 `--help` 与 `agr schema`：涵盖 `agr mcp` / `agr mcp serve`、
+  `pre-cache-image-task` 分页、`image_volume` ID 查询与 `IdleTTL`、
+  `--image-registry-config` 以及 `agr instance debug`。
+- 更新 `agr explain` 条目：`CONFIRMATION_REQUIRED`、`CONFLICTING_INPUTS`、
+  `FILE_AUTH_FAILED`、`INVALID_LOCAL_PATH`、`INVALID_PAGINATION`、
+  `LOCAL_FILE_ACCESS_DISABLED`、`MISSING_REQUIRED_INPUT`、`OUTPUT_TOO_LARGE`、
+  `WAIT_FAILED` 与 `WAIT_PREEMPTED`。
+
 ## [0.9.0] - 2026-12-22
 
 自 `v0.9.0` 起，`stable` 与 `preview` 共用每个平台的一个 `agr` 二进制，默认以
