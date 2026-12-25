@@ -37,6 +37,13 @@ func sessionTextRenderer(id string, data any) (func(io.Writer), error) {
 	case "session.event.list":
 		list, fields = "Events", []string{"EventId", "Author", "Timestamp", "Content"}
 	}
+	if list == "" && object == "" {
+		switch id {
+		case "session.space.delete", "session.delete":
+		default:
+			return nil, fmt.Errorf("unsupported session command %q", id)
+		}
+	}
 	return func(w io.Writer) {
 		if list != "" {
 			items, _ := response[list].([]any)

@@ -10,26 +10,17 @@ import (
 
 // sessionDef adds session presentation to a generated API command.
 func sessionDef(api command.APIBinding) command.Def {
-	module := apicli.NewDef(api)
-	module.Source = command.SourceMixedAPI
-	build := module.Build
-	module.Build = func(deps command.Deps) (command.Runtime, error) {
-		runtime, err := build(deps)
+	spec := api.CommandSpec()
+	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
+		apiReq, err := call.Builder.Build(req)
 		if err != nil {
-			return runtime, err
+			return nil, err
 		}
-		handler := runtime.Handler
-		runtime.Handler = command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
-			result, err := handler.Run(ctx, req)
-			if err != nil || result == nil {
-				return result, err
-			}
-			if result.Text == nil {
-				result.Text, err = sessionTextRenderer(api.Spec.ID, result.Data)
-			}
+		result, err := call.Executor.Execute(ctx, apiReq)
+		if err != nil || result == nil {
 			return result, err
-		})
-		return runtime, nil
-	}
-	return module
+		}
+		result.Text, err = sessionTextRenderer(api.Spec.ID, result.Data)
+		return result, err
+	})
 }
