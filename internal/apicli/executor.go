@@ -47,6 +47,8 @@ func (e *Executor) Execute(ctx context.Context, request map[string]any) (*comman
 }
 
 // NewDef binds an API command without constructing runtime clients.
+// Domain commands that need custom text rendering should use Handle or Mixed
+// instead of wrapping NewDef.
 func NewDef(desc command.APIBinding) command.Def {
 	return command.Def{
 		Spec:   desc.CommandSpec(),
@@ -78,6 +80,9 @@ func NewDef(desc command.APIBinding) command.Def {
 				// Call renderJSON directly instead of result.Text so ExecuteAndRender
 				// callers preserve write errors rather than swallowing them.
 				Renderer: command.RendererFunc(func(ctx context.Context, result *command.Result) error {
+					if result == nil {
+						return nil
+					}
 					return renderJSON(deps.IO.Out, result.Data)
 				}),
 			}, nil
@@ -87,6 +92,7 @@ func NewDef(desc command.APIBinding) command.Def {
 
 func renderJSON(w io.Writer, data any) error {
 	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(data)
 }

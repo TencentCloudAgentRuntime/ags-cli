@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,6 +86,9 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 		if (err == nil) != want {
 			tb.Fatalf("%v: %v %s %s", args, err, out, stderr)
 		}
+		if stderr != "" {
+			tb.Fatalf("%v json stderr=%q", args, stderr)
+		}
 		return decodeJSON(tb, out)
 	}
 	runTextData := func(tb *testing.T, channel, input string, args ...string) map[string]any {
@@ -97,7 +101,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 			tb.Fatalf("%v: empty stdout", args)
 		}
 		if channel == "preview" {
-			if !strings.Contains(stderr, "[PREVIEW]") || !strings.Contains(stderr, output.PreviewNotice) {
+			if strings.TrimSpace(stderr) != "[PREVIEW] "+output.PreviewNotice {
 				tb.Fatalf("%v preview stderr=%q", args, stderr)
 			}
 		} else if stderr != "" {
@@ -335,7 +339,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 func runCLI(t *testing.T, bin string, env []string, channel, input string, args ...string) ([]byte, string, error) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), bin, args...)
-	cmd.Env = append(env, "AGR_UNSTABLE_PREVIEW="+strconv.FormatBool(channel == "preview"))
+	cmd.Env = slices.Concat(env, []string{"AGR_UNSTABLE_PREVIEW=" + strconv.FormatBool(channel == "preview")})
 	cmd.Stdin = strings.NewReader(input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

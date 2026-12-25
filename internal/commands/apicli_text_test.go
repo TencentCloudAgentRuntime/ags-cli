@@ -120,11 +120,6 @@ func fillFixtureValues(v any) any {
 		if len(out) == 0 {
 			return map[string]any{"Fixture": "fixture"}
 		}
-		for k, item := range out {
-			if s, ok := item.(string); ok && s == "" {
-				out[k] = "fixture"
-			}
-		}
 		return out
 	case []any:
 		if len(value) == 0 {

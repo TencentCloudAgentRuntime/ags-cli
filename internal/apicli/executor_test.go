@@ -40,7 +40,13 @@ func (s stubControlPlane) Call(context.Context, string, map[string]any) (apivalu
 }
 
 func TestNewDefSetsTextRendererOnSuccess(t *testing.T) {
-	data := map[string]any{"RequestId": "req-test", "Future": json.Number("9007199254740993"), "Extra": true}
+	presigned := "https://cos.example.com/pkg.tgz?sign=abc&expires=123&tag=<v1>"
+	data := map[string]any{
+		"RequestId":   "req-test",
+		"Future":      json.Number("9007199254740993"),
+		"Extra":       true,
+		"DownloadURL": presigned,
+	}
 	cp := stubControlPlane{response: apivalue.Object(data)}
 	def := NewDef(BindingFor("gpu.group.rename"))
 	runtime, err := def.Build(command.Deps{ControlPlane: cp})
@@ -75,8 +81,28 @@ func TestNewDefSetsTextRendererOnSuccess(t *testing.T) {
 		t.Fatalf("text JSON = %#v, want %#v", decoded, data)
 	}
 	assertSingleJSONDocument(t, dec)
-	if !strings.Contains(text.String(), "\n") {
+	rendered := text.String()
+	if !strings.Contains(rendered, presigned) {
+		t.Fatalf("text missing raw presigned URL: %s", rendered)
+	}
+	for _, esc := range []string{`\u0026`, `\u003c`, `\u003e`} {
+		if strings.Contains(rendered, esc) {
+			t.Fatalf("text escaped HTML in URL (%s): %s", esc, rendered)
+		}
+	}
+	if !strings.Contains(rendered, "\n  ") {
 		t.Fatal("expected indented JSON")
+	}
+}
+
+func TestNewDefRuntimeRendererNilResult(t *testing.T) {
+	def := NewDef(BindingFor("registry.list"))
+	runtime, err := def.Build(command.Deps{ControlPlane: stubControlPlane{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Renderer.Render(t.Context(), nil); err != nil {
+		t.Fatalf("Renderer(nil) err=%v, want nil", err)
 	}
 }
 
