@@ -99,7 +99,7 @@
 - **资源等待失败原因**：在 `WAIT_FAILED` 与 `WAIT_PREEMPTED` 错误消息及 JSON
   `Failure.Details` 中新增非空的实例 `StopReason` 与 Tool `StatusReason` 输出，
   同时保留既有 Deployment 与 **[Preview]** Harness 的 `StatusReason` 报告。
-- **原生 `tencentags` Agent Skill**：新增 `skills/tencentags/`（包含 `SKILL.md`、
+- **原生 `tencent-ags` Agent Skill**：新增 `skills/tencent-ags/`（包含 `SKILL.md`、
   `references/INDEX.md` 及 `access-and-sdk.md`、`custom-image.md`、
   `network-storage-iam.md`、`triage.md` 运维护栏），并附带对照实时 `agr` 命令树的
   CI 自动校验。
@@ -120,7 +120,7 @@
 
 ### 文档
 - 更新 `README.md` 与 `README-zh.md`：扩充中英文 `MCP Server` / `MCP 服务器` 宿主
-  配置与 Agent 工作流指南，新增 `Agent Skill`（`tencentags`）安装与使用说明，并
+  配置与 Agent 工作流指南，新增 `Agent Skill`（`tencent-ags`）安装与使用说明，并
   更新命令一览条目、`pre-cache-image-task` 分页、`image_volume`、私有仓库配置与
   raw-only `DeletePreCacheImage` `PreCacheType` 用法，将
   `agr instance debug` 的 `envd` 镜像引用更新为按摘要锁定的 `envd:0.5.14-oci`，并

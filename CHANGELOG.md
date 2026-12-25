@@ -124,7 +124,7 @@ or extensions are marked `[Preview]`.
   and tool `StatusReason` in `WAIT_FAILED` and `WAIT_PREEMPTED` error messages
   and JSON `Failure.Details`, alongside existing deployment and **[Preview]**
   harness `StatusReason` reporting.
-- **Native `tencentags` Agent Skill**: add `skills/tencentags/` (`SKILL.md`,
+- **Native `tencent-ags` Agent Skill**: add `skills/tencent-ags/` (`SKILL.md`,
   `references/INDEX.md`, and operational guardrails in `access-and-sdk.md`,
   `custom-image.md`, `network-storage-iam.md`, and `triage.md`) with automated
   CI validation against the live `agr` command tree.
@@ -152,7 +152,7 @@ or extensions are marked `[Preview]`.
 ### Docs
 - Update `README.md` and `README-zh.md` with expanded bilingual `MCP Server` /
   `MCP 服务器` host setup and agent workflow guides, a new `Agent Skill`
-  (`tencentags`) installation and usage guide, command overview entries,
+  (`tencent-ags`) installation and usage guide, command overview entries,
   updated `pre-cache-image-task` pagination, `image_volume`, registry-config,
   and raw-only `DeletePreCacheImage` `PreCacheType` usage, the digest-pinned
   `envd:0.5.14-oci` image reference in `agr instance debug`, and `v0.10.0`

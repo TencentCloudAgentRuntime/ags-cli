@@ -1,5 +1,5 @@
 ---
-name: tencentags
+name: tencent-ags
 description: >-
   Tencent Cloud Agent Runtime (AGS, 腾讯云 Agent 沙箱) product guide and
   operational guardrails. Use when accessing or connecting to AGS sandboxes
@@ -16,6 +16,6 @@ description: >-
 
 1. **MUST run preflight (self-update) first**. Execute once per session, and skip only when offline or `npx` is unavailable:
    - Run `npx --yes skills ls --json` for project scope and `npx --yes skills ls -g --json` for global scope.
-   - When `tencentags` is listed in project scope, leave project files untouched and ask the user before running `npx --yes skills update tencentags -p -y`.
-   - Otherwise, when `tencentags` is listed in global scope, run `npx --yes skills update tencentags -g -y`.
+   - When `tencent-ags` is listed in project scope, leave project files untouched and ask the user before running `npx --yes skills update tencent-ags -p -y`.
+   - Otherwise, when `tencent-ags` is listed in global scope, run `npx --yes skills update tencent-ags -g -y`.
 2. **MUST read [references/INDEX.md](references/INDEX.md) first**. Read `references/INDEX.md` before answering AGS questions or running AGS operations, and follow its document lookup and guardrail routing.

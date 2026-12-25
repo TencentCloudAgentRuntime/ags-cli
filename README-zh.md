@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-AGR CLI 是腾讯云 Agent Runtime（AGR）的命令行工具，用于管理 Deployment、实例、工具、API Key 与数据面操作；安装后的命令名为 `agr`。针对 AI 编码助手，仓库同时提供内置 stdio [MCP 服务器](#mcp-服务器)（`agr mcp serve`）与原生 [Agent Skill](#agent-skill)（`skills/tencentags`）。
+AGR CLI 是腾讯云 Agent Runtime（AGR）的命令行工具，用于管理 Deployment、实例、工具、API Key 与数据面操作；安装后的命令名为 `agr`。针对 AI 编码助手，仓库同时提供内置 stdio [MCP 服务器](#mcp-服务器)（`agr mcp serve`）与原生 [Agent Skill](#agent-skill)（`skills/tencent-ags`）。
 
 ## 安装
 
@@ -721,7 +721,7 @@ agr api call StopSandboxInstance --request - < stop.json
 > **本地 stdio MCP 与托管 Code MCP 的区别：** `agr mcp serve` 在本机通过 stdio 运行，
 > 复用腾讯云 CAM AK/SK 管理工具与沙箱；如果仅需免本地安装、使用 AGS API Key 接入
 > 远端托管 HTTPS 代码执行端点，请参阅
-> [skills/tencentags/references/access-and-sdk.md](skills/tencentags/references/access-and-sdk.md)。
+> [skills/tencent-ags/references/access-and-sdk.md](skills/tencent-ags/references/access-and-sdk.md)。
 
 ### 在常见 MCP 客户端中配置
 
@@ -849,7 +849,7 @@ env_vars = ["TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY", "AGR_REGION"]
 
 ## Agent Skill
 
-本仓库在 [`skills/tencentags/`](skills/tencentags/) 内置了原生 **`tencentags`**
+本仓库在 [`skills/tencent-ags/`](skills/tencent-ags/) 内置了原生 **`tencent-ags`**
 Agent Skill，用于在 AI 编码助手（如 Claude Code、Cursor、Codex 等）中提供腾讯云
 AGS 官方文档检索路由、CLI/SDK 契约规范与运维护栏。
 
@@ -859,39 +859,39 @@ AGS 官方文档检索路由、CLI/SDK 契约规范与运维护栏。
 
 ```bash
 # 全局安装到受支持的 AI 编码助手
-npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -g
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencent-ags -g
 
 # 或仅安装到当前项目
-npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -p
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencent-ags -p
 ```
 
 更新已安装的 Skill：
 
 ```bash
 # 全局范围
-npx skills update tencentags -g
+npx skills update tencent-ags -g
 
 # 项目范围
-npx skills update tencentags -p
+npx skills update tencent-ags -p
 ```
 
-也可以 clone 本仓库后，直接将 `skills/tencentags/` 目录复制到对应 AI 客户端的本地
+也可以 clone 本仓库后，直接将 `skills/tencent-ags/` 目录复制到对应 AI 客户端的本地
 skills 目录。
 
 ### 包含内容
 
 | 文件 | 适用范围 |
 |------|----------|
-| [`skills/tencentags/SKILL.md`](skills/tencentags/SKILL.md) | Skill 入口说明、触发范围、前置更新检查与索引路由 |
-| [`skills/tencentags/references/INDEX.md`](skills/tencentags/references/INDEX.md) | 官方文档检索入口（`llms.txt`）、三层凭据隔离规范、CLI 契约核对与操作安全护栏 |
-| [`skills/tencentags/references/access-and-sdk.md`](skills/tencentags/references/access-and-sdk.md) | 交互登录/执行/端口转发、直连 HTTP/WSS 端口 URL 与 Sandbox Token、E2B SDK v2.0+、AGS API Key 生命周期、托管 Code MCP 与本地 `agr mcp serve` |
-| [`skills/tencentags/references/custom-image.md`](skills/tencentags/references/custom-image.md) | 自定义容器镜像（`linux/amd64`、内置 `envd`、仓库鉴权、`RoleArn`、探针、预热与 `agr instance debug`） |
-| [`skills/tencentags/references/network-storage-iam.md`](skills/tencentags/references/network-storage-iam.md) | VPC 单子网网络、CAM 角色与 `RoleArn`、COS/CFS/Image 存储挂载、CLS 日志与删除边界 |
-| [`skills/tencentags/references/triage.md`](skills/tencentags/references/triage.md) | 证据优先的故障排查、镜像架构/预热报错、配额上限与重试原则 |
+| [`skills/tencent-ags/SKILL.md`](skills/tencent-ags/SKILL.md) | Skill 入口说明、触发范围、前置更新检查与索引路由 |
+| [`skills/tencent-ags/references/INDEX.md`](skills/tencent-ags/references/INDEX.md) | 官方文档检索入口（`llms.txt`）、三层凭据隔离规范、CLI 契约核对与操作安全护栏 |
+| [`skills/tencent-ags/references/access-and-sdk.md`](skills/tencent-ags/references/access-and-sdk.md) | 交互登录/执行/端口转发、直连 HTTP/WSS 端口 URL 与 Sandbox Token、E2B SDK v2.0+、AGS API Key 生命周期、托管 Code MCP 与本地 `agr mcp serve` |
+| [`skills/tencent-ags/references/custom-image.md`](skills/tencent-ags/references/custom-image.md) | 自定义容器镜像（`linux/amd64`、内置 `envd`、仓库鉴权、`RoleArn`、探针、预热与 `agr instance debug`） |
+| [`skills/tencent-ags/references/network-storage-iam.md`](skills/tencent-ags/references/network-storage-iam.md) | VPC 单子网网络、CAM 角色与 `RoleArn`、COS/CFS/Image 存储挂载、CLS 日志与删除边界 |
+| [`skills/tencent-ags/references/triage.md`](skills/tencent-ags/references/triage.md) | 证据优先的故障排查、镜像架构/预热报错、配额上限与重试原则 |
 
 ### 与 `agr mcp serve` 配合使用
 
-建议将 **`tencentags`** Skill 与 **`agr mcp serve`**（或直接调用 `agr` CLI）配合
+建议将 **`tencent-ags`** Skill 与 **`agr mcp serve`**（或直接调用 `agr` CLI）配合
 使用：Skill 负责提供官方文档路由、架构决策、凭据隔离与安全护栏，`agr mcp serve`
 负责通过 MCP 安全执行沙箱与工具操作。
 

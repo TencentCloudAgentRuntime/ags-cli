@@ -2,7 +2,7 @@
 
 [中文文档](README-zh.md)
 
-AGR CLI manages Tencent Cloud Agent Runtime deployments, instances, tools, API keys, and data-plane operations from the `agr` command. For AI coding agents, it also ships a built-in stdio [MCP Server](#mcp-server) (`agr mcp serve`) and a native [Agent Skill](#agent-skill) (`skills/tencentags`).
+AGR CLI manages Tencent Cloud Agent Runtime deployments, instances, tools, API keys, and data-plane operations from the `agr` command. For AI coding agents, it also ships a built-in stdio [MCP Server](#mcp-server) (`agr mcp serve`) and a native [Agent Skill](#agent-skill) (`skills/tencent-ags`).
 
 ## Installation
 
@@ -804,7 +804,7 @@ Explicit `-o json`, `-o ndjson`, `--jq`, and `--generate-skeleton` are rejected.
 > stdio using Tencent Cloud CAM AK/SK credentials to manage tools and sandboxes.
 > If you only need a managed remote HTTPS code-execution endpoint authenticated
 > with an AGS API Key, see
-> [skills/tencentags/references/access-and-sdk.md](skills/tencentags/references/access-and-sdk.md).
+> [skills/tencent-ags/references/access-and-sdk.md](skills/tencent-ags/references/access-and-sdk.md).
 
 ### Configure MCP hosts
 
@@ -954,8 +954,8 @@ standalone requests outside legacy JSON-RPC batches.
 
 ## Agent Skill
 
-This repository includes the native **`tencentags`** Agent Skill under
-[`skills/tencentags/`](skills/tencentags/) to give AI coding agents (such as
+This repository includes the native **`tencent-ags`** Agent Skill under
+[`skills/tencent-ags/`](skills/tencent-ags/) to give AI coding agents (such as
 Claude Code, Cursor, and Codex) up-to-date Tencent Cloud AGS documentation
 lookup, CLI/SDK contract conventions, and operational guardrails.
 
@@ -965,39 +965,39 @@ Install directly from GitHub with the `skills` CLI:
 
 ```bash
 # Install globally across supported AI coding agents
-npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -g
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencent-ags -g
 
 # Or install into the current project only
-npx skills add TencentCloudAgentRuntime/ags-cli --skill tencentags -p
+npx skills add TencentCloudAgentRuntime/ags-cli --skill tencent-ags -p
 ```
 
 Update an installed skill:
 
 ```bash
 # Global scope
-npx skills update tencentags -g
+npx skills update tencent-ags -g
 
 # Project scope
-npx skills update tencentags -p
+npx skills update tencent-ags -p
 ```
 
-You can also clone this repository and copy `skills/tencentags/` directly into
+You can also clone this repository and copy `skills/tencent-ags/` directly into
 your agent's local skills directory.
 
 ### What is included
 
 | File | Scope |
 |------|-------|
-| [`skills/tencentags/SKILL.md`](skills/tencentags/SKILL.md) | Skill entry point, trigger scope, preflight update check, and index routing |
-| [`skills/tencentags/references/INDEX.md`](skills/tencentags/references/INDEX.md) | Official docs retrieval (`llms.txt`), three-layer credential separation, CLI contract checks, and operational safety rules |
-| [`skills/tencentags/references/access-and-sdk.md`](skills/tencentags/references/access-and-sdk.md) | Interactive login/exec/proxy, direct HTTP/WSS port URLs & Sandbox Token, E2B SDK v2.0+, AGS API Key lifecycle, hosted Code MCP, and local `agr mcp serve` |
-| [`skills/tencentags/references/custom-image.md`](skills/tencentags/references/custom-image.md) | Custom container images (`linux/amd64`, embedding `envd`, registry auth, `RoleArn`, probes, preheating, and `agr instance debug`) |
-| [`skills/tencentags/references/network-storage-iam.md`](skills/tencentags/references/network-storage-iam.md) | VPC single-subnet networking, CAM roles & `RoleArn`, COS/CFS/Image storage mounts, CLS logs, and deletion boundaries |
-| [`skills/tencentags/references/triage.md`](skills/tencentags/references/triage.md) | Evidence-first failure diagnosis, image architecture/preheat errors, capacity limits, and retry rules |
+| [`skills/tencent-ags/SKILL.md`](skills/tencent-ags/SKILL.md) | Skill entry point, trigger scope, preflight update check, and index routing |
+| [`skills/tencent-ags/references/INDEX.md`](skills/tencent-ags/references/INDEX.md) | Official docs retrieval (`llms.txt`), three-layer credential separation, CLI contract checks, and operational safety rules |
+| [`skills/tencent-ags/references/access-and-sdk.md`](skills/tencent-ags/references/access-and-sdk.md) | Interactive login/exec/proxy, direct HTTP/WSS port URLs & Sandbox Token, E2B SDK v2.0+, AGS API Key lifecycle, hosted Code MCP, and local `agr mcp serve` |
+| [`skills/tencent-ags/references/custom-image.md`](skills/tencent-ags/references/custom-image.md) | Custom container images (`linux/amd64`, embedding `envd`, registry auth, `RoleArn`, probes, preheating, and `agr instance debug`) |
+| [`skills/tencent-ags/references/network-storage-iam.md`](skills/tencent-ags/references/network-storage-iam.md) | VPC single-subnet networking, CAM roles & `RoleArn`, COS/CFS/Image storage mounts, CLS logs, and deletion boundaries |
+| [`skills/tencent-ags/references/triage.md`](skills/tencent-ags/references/triage.md) | Evidence-first failure diagnosis, image architecture/preheat errors, capacity limits, and retry rules |
 
 ### Using with `agr mcp serve`
 
-Pair the **`tencentags`** skill with **`agr mcp serve`** (or direct `agr` CLI
+Pair the **`tencent-ags`** skill with **`agr mcp serve`** (or direct `agr` CLI
 calls): the skill guides the agent on official documentation, architecture
 choices, credential isolation, and safety guardrails, while `agr mcp serve`
 executes sandbox and tool operations safely over MCP.

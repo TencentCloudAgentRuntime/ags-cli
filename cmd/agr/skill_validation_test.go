@@ -32,7 +32,7 @@ func TestTencentAGSSkillAssets(t *testing.T) {
 
 func testTencentAGSSkillAssets(t *testing.T) {
 	root := materializedContractRoot(t)
-	skillDir := filepath.Join("..", "..", "skills", "tencentags")
+	skillDir := filepath.Join("..", "..", "skills", "tencent-ags")
 
 	if err := validateSkillFrontmatter(skillDir); err != nil {
 		t.Errorf("SKILL.md frontmatter validation failed: %v", err)
@@ -45,7 +45,7 @@ func testTencentAGSSkillAssets(t *testing.T) {
 		t.Errorf("agr command validation failed: %v", err)
 	}
 	if checked == 0 {
-		t.Error("expected at least one agr command reference in skills/tencentags")
+		t.Error("expected at least one agr command reference in skills/tencent-ags")
 	}
 }
 
@@ -75,7 +75,7 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 		return map[string]string{
 			"SKILL.md": strings.Join([]string{
 				"---",
-				"name: tencentags",
+				"name: tencent-ags",
 				"description: >-",
 				"  Tencent Cloud Agent Runtime workflow for agr CLI.",
 				"---",
@@ -137,37 +137,37 @@ func testSkillValidatorsRejectSyntheticFailures(t *testing.T) {
 		},
 		{
 			name:    "unquoted colon YAML syntax error",
-			content: "---\nname: tencentags\ndescription: AGS: broken mapping value\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
+			content: "---\nname: tencent-ags\ndescription: AGS: broken mapping value\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
 			wantErr: "parse SKILL.md frontmatter YAML",
 		},
 		{
 			name:    "unquoted plain scalar colon hazard",
-			content: "---\nname: tencentags\ndescription: Fetch https://example.com for docs\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
+			content: "---\nname: tencent-ags\ndescription: Fetch https://example.com for docs\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
 			wantErr: "unquoted colon",
 		},
 		{
 			name:    "wrong skill name",
 			content: "---\nname: wrong-name\ndescription: \"Valid description\"\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
-			wantErr: "name must be \"tencentags\"",
+			wantErr: "name must be \"tencent-ags\"",
 		},
 		{
 			name:    "empty description",
-			content: "---\nname: tencentags\ndescription: \"   \"\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
+			content: "---\nname: tencent-ags\ndescription: \"   \"\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
 			wantErr: "description must be non-empty",
 		},
 		{
 			name:    "disable-model-invocation set true",
-			content: "---\nname: tencentags\ndescription: \"Valid description\"\ndisable-model-invocation: true\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
+			content: "---\nname: tencent-ags\ndescription: \"Valid description\"\ndisable-model-invocation: true\n---\n\n[references/INDEX.md](references/INDEX.md)\n",
 			wantErr: "model-invoked",
 		},
 		{
 			name:    "hardcoded individual reference filename in SKILL.md",
-			content: "---\nname: tencentags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and [custom](references/custom-image.md).\n",
+			content: "---\nname: tencent-ags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and [custom](references/custom-image.md).\n",
 			wantErr: "SKILL.md line 6 must not hardcode individual reference file",
 		},
 		{
 			name:    "hardcoded individual reference filename in inline code in SKILL.md",
-			content: "---\nname: tencentags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and `references/triage.md`.\n",
+			content: "---\nname: tencent-ags\ndescription: \"Valid description\"\n---\n\nSee [references/INDEX.md](references/INDEX.md) and `references/triage.md`.\n",
 			wantErr: "SKILL.md line 6 must not hardcode individual reference file",
 		},
 	}
@@ -452,8 +452,8 @@ func validateSkillFrontmatter(skillDir string) error {
 	}
 
 	nameNode, ok := nodes["name"]
-	if !ok || nameNode.Kind != yaml.ScalarNode || strings.TrimSpace(nameNode.Value) != "tencentags" {
-		return fmt.Errorf("SKILL.md frontmatter name must be \"tencentags\"")
+	if !ok || nameNode.Kind != yaml.ScalarNode || strings.TrimSpace(nameNode.Value) != "tencent-ags" {
+		return fmt.Errorf("SKILL.md frontmatter name must be \"tencent-ags\"")
 	}
 	descNode, ok := nodes["description"]
 	if !ok || descNode.Kind != yaml.ScalarNode || strings.TrimSpace(descNode.Value) == "" {
