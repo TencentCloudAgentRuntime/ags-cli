@@ -63,13 +63,19 @@ func NewDef(desc command.APIBinding) command.Def {
 					if err != nil {
 						return nil, err
 					}
-					return executor.Execute(ctx, apiReq)
+					result, err := executor.Execute(ctx, apiReq)
+					if err != nil || result == nil {
+						return result, err
+					}
+					if result.Text == nil && result.Data != nil {
+						data := result.Data
+						result.Text = func(w io.Writer) {
+							_ = renderJSON(w, data)
+						}
+					}
+					return result, nil
 				}),
 				Renderer: command.RendererFunc(func(ctx context.Context, result *command.Result) error {
-					if result.Text != nil {
-						result.Text(deps.IO.Out)
-						return nil
-					}
 					return renderJSON(deps.IO.Out, result.Data)
 				}),
 			}, nil

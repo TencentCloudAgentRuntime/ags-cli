@@ -18,22 +18,21 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	apimetapatch "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta/patch"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
+var textOutputActions = map[string]bool{
+	"DescribeRegistryList": true,
+	"CreateRegistryRecord": true,
+	"UpdateRegistry":       true,
+	"DeleteRegistryRecord": true,
+}
+
 func TestRegistryChannels(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds the CLI")
-	}
+	bin := testBinary(t)
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
-	}
-	bin := filepath.Join(t.TempDir(), "agr")
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "./cmd/agr")
-	build.Dir = root
-	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
 	}
 	for _, channel := range []string{"stable", "preview"} {
 		t.Run(channel, func(t *testing.T) { testRegistryChannel(t, root, bin, channel) })
@@ -80,29 +79,37 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 	defer server.Close()
 	dir := t.TempDir()
 	env := []string{"HOME=" + dir, "USERPROFILE=" + dir, "PATH=" + os.Getenv("PATH"), "TENCENTCLOUD_SECRET_ID=fake", "TENCENTCLOUD_SECRET_KEY=fake", "TENCENTCLOUD_TOKEN=fixture-token", "AGR_REGION=ap-guangzhou", "AGR_CLOUD_ENDPOINT=" + strings.TrimPrefix(server.URL, "https://"), "AGR_INSECURE_SKIP_VERIFY=1"}
-	run := func(channel, input string, want bool, args ...string) map[string]any {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), bin, args...)
-		cmd.Env = append(env, "AGR_UNSTABLE_PREVIEW="+strconv.FormatBool(channel == "preview"))
-		cmd.Stdin = strings.NewReader(input)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+	run := func(tb *testing.T, channel, input string, want bool, args ...string) map[string]any {
+		tb.Helper()
+		out, stderr, err := runCLI(tb, bin, env, channel, input, args...)
 		if (err == nil) != want {
-			t.Fatalf("%v: %v %s %s", args, err, out, stderr.String())
+			tb.Fatalf("%v: %v %s %s", args, err, out, stderr)
 		}
-		var result map[string]any
-		dec := json.NewDecoder(bytes.NewReader(out))
-		dec.UseNumber()
-		if err := dec.Decode(&result); err != nil {
-			t.Fatalf("decode %v: %v %s", args, err, out)
-		}
-		return result
+		return decodeJSON(tb, out)
 	}
-	encode := func(v any) string {
+	runTextData := func(tb *testing.T, channel, input string, args ...string) map[string]any {
+		tb.Helper()
+		out, stderr, err := runCLI(tb, bin, env, channel, input, args...)
+		if err != nil {
+			tb.Fatalf("%v: %v %s %s", args, err, out, stderr)
+		}
+		if len(out) == 0 {
+			tb.Fatalf("%v: empty stdout", args)
+		}
+		if channel == "preview" {
+			if !strings.Contains(stderr, "[PREVIEW]") || !strings.Contains(stderr, output.PreviewNotice) {
+				tb.Fatalf("%v preview stderr=%q", args, stderr)
+			}
+		} else if stderr != "" {
+			tb.Fatalf("%v stable stderr=%q", args, stderr)
+		}
+		return decodeJSON(tb, out)
+	}
+	encode := func(tb *testing.T, v any) string {
+		tb.Helper()
 		b, err := json.Marshal(v)
 		if err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 		return string(b)
 	}
@@ -127,7 +134,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 			before := calls
 			mu.Unlock()
 			args := strings.Split(mapping.Command, ".")
-			got := run(channel, "", true, append(args, "--request", encode(request), "-o", "json")...)
+			got := run(t, channel, "", true, append(args, "--request", encode(t, request), "-o", "json")...)
 			mu.Lock()
 			observedAction, observedRequest, after := action, payload, calls
 			mu.Unlock()
@@ -137,7 +144,47 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 			if !reflect.DeepEqual(got["Data"], expected) {
 				t.Fatalf("response lost: got=%v want=%v", got["Data"], expected)
 			}
-			schema := run(channel, "", true, "schema", mapping.Command, "-o", "json")["Data"].(map[string]any)
+			if textOutputActions[name] {
+				for _, mode := range []struct {
+					name string
+					args []string
+				}{
+					{"default", nil},
+					{"text", []string{"-o", "text"}},
+				} {
+					t.Run(mode.name, func(t *testing.T) {
+						callArgs := append([]string{}, args...)
+						callArgs = append(callArgs, "--request", encode(t, request))
+						if mode.args != nil {
+							callArgs = append(callArgs, mode.args...)
+						}
+						mu.Lock()
+						response = expected
+						before := calls
+						mu.Unlock()
+						gotText := runTextData(t, channel, "", callArgs...)
+						mu.Lock()
+						after := calls
+						mu.Unlock()
+						if after != before+1 {
+							t.Fatal("text mode skipped the API")
+						}
+						if !reflect.DeepEqual(gotText, expected) {
+							t.Fatalf("text output lost fields: got=%v want=%v", gotText, expected)
+						}
+					})
+				}
+			}
+			if name == "DescribeRegistryList" {
+				jqOut, _, err := runCLI(t, bin, env, channel, "", append(args, "--request", encode(t, request), "-o", "json", "--jq", ".Data.Future")...)
+				if err != nil {
+					t.Fatalf("jq: %v %s", err, jqOut)
+				}
+				if strings.TrimSpace(string(jqOut)) != "9007199254740993" {
+					t.Fatalf("jq Future=%q", jqOut)
+				}
+			}
+			schema := run(t, channel, "", true, "schema", mapping.Command, "-o", "json")["Data"].(map[string]any)
 			if schema["RequiresAuth"] != true || schema["SupportsRequest"] != true {
 				t.Fatalf("invalid schema: %v", schema)
 			}
@@ -162,11 +209,11 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 				value := request[m.Name]
 				text, ok := value.(string)
 				if !ok {
-					text = encode(value)
+					text = encode(t, value)
 				}
 				flagArgs = append(flagArgs, "--"+flag, text)
 			}
-			run(channel, "", true, append(flagArgs, "-o", "json")...)
+			run(t, channel, "", true, append(flagArgs, "-o", "json")...)
 			mu.Lock()
 			same := reflect.DeepEqual(payload, request)
 			mu.Unlock()
@@ -192,7 +239,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 			if transport == "stdin" {
 				value, input = "-", source
 			}
-			run(channel, input, true, "registry", "record", "create", "--registry-id", "reg-test", "--name", "test", "--descriptor-type", "AGENT_SKILLS", "--skill-source", value, "-o", "json")
+			run(t, channel, input, true, "registry", "record", "create", "--registry-id", "reg-test", "--name", "test", "--descriptor-type", "AGENT_SKILLS", "--skill-source", value, "-o", "json")
 			var want any
 			_ = json.Unmarshal([]byte(source), &want)
 			mu.Lock()
@@ -213,7 +260,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 		mu.Lock()
 		before := calls
 		mu.Unlock()
-		got := run(channel, "", false, "registry", "record", "create", "--request", body, "-o", "json")
+		got := run(t, channel, "", false, "registry", "record", "create", "--request", body, "-o", "json")
 		if got["Failure"].(map[string]any)["Code"] != "INVALID_REQUEST_JSON" {
 			t.Fatalf("unexpected failure: %v", got)
 		}
@@ -229,7 +276,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 		if err := os.WriteFile(source, []byte(`{"Type":"FILE","SizeBytes":5}`), 0600); err != nil {
 			t.Fatal(err)
 		}
-		run(channel, `[{"Name":"publisher","Value":""}]`, true, "registry", "record", "create",
+		run(t, channel, `[{"Name":"publisher","Value":""}]`, true, "registry", "record", "create",
 			"--registry-id", "reg-test", "--name", "plugin", "--descriptor-type", "PLUGIN",
 			"--file-source", "@"+source, "--metadata", "-", "--supported-harness-versions", "[]", "-o", "json")
 		mu.Lock()
@@ -252,7 +299,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 				request["VersionId"] = selector.value
 			}
 			if raw {
-				args = append(args, "--request", encode(request))
+				args = append(args, "--request", encode(t, request))
 			} else {
 				args = append(args, "--registry-id", "reg-test", "--record-id", "rec-test", "--reason", "version cleanup")
 				if selector.present {
@@ -260,7 +307,7 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 				}
 			}
 			valid := !selector.present || strings.TrimSpace(selector.value) != ""
-			result := run(channel, "", valid, append(args, "-o", "json")...)
+			result := run(t, channel, "", valid, append(args, "-o", "json")...)
 			if !valid && result["Failure"].(map[string]any)["Code"] != "InvalidParameter.VersionId" {
 				t.Fatalf("empty delete selector was not rejected: %v", result)
 			}
@@ -273,13 +320,24 @@ func testRegistryChannel(t *testing.T, root, bin, channel string) {
 		}
 	}
 	// Required Description must preserve an explicit empty value for clearing it.
-	run(channel, "", true, "registry", "update", "--registry-id", "reg-test", "--description", "", "-o", "json")
+	run(t, channel, "", true, "registry", "update", "--registry-id", "reg-test", "--description", "", "-o", "json")
 	mu.Lock()
 	description, exists := payload["Description"]
 	mu.Unlock()
 	if !exists || description != "" {
 		t.Fatal("explicit empty description lost")
 	}
+}
+
+func runCLI(t *testing.T, bin string, env []string, channel, input string, args ...string) ([]byte, string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), bin, args...)
+	cmd.Env = append(env, "AGR_UNSTABLE_PREVIEW="+strconv.FormatBool(channel == "preview"))
+	cmd.Stdin = strings.NewReader(input)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	return out, stderr.String(), err
 }
 
 func sampleObject(spec *apimeta.Spec, name string) map[string]any {

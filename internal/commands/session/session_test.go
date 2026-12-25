@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
@@ -35,7 +36,14 @@ func TestSessionModuleOwnsTextWithoutChangingResponse(t *testing.T) {
 	}
 	var text bytes.Buffer
 	result.Text(&text)
+	rendered := text.String()
 	if text.Len() == 0 {
 		t.Fatal("module did not render text")
+	}
+	if strings.HasPrefix(strings.TrimSpace(rendered), "{") {
+		t.Fatalf("session.get rendered raw JSON, want custom text: %s", rendered)
+	}
+	if !strings.Contains(rendered, "SessionId:") || !strings.Contains(rendered, "session-test") {
+		t.Fatalf("session.get text missing session details: %s", rendered)
 	}
 }
