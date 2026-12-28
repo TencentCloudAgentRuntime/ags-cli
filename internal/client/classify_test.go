@@ -305,3 +305,36 @@ func TestAttachFixExportedPreservesExisting(t *testing.T) {
 		t.Fatalf("Fix = %q, expected preserved 'custom'", f.Fix)
 	}
 }
+
+func TestIsTransportFailureNil(t *testing.T) {
+	if IsTransportFailure(nil) {
+		t.Fatal("nil failure classified as transport")
+	}
+}
+
+func TestIsContextOrTransportError(t *testing.T) {
+	authErr := sdkerrors.NewTencentCloudSDKError("AuthFailure.SignatureFailure", "invalid signature", "req-auth")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"no-failure", &output.CLIError{}, false},
+		{"auth", authErr, false},
+		{"joined-auth", errors.Join(authErr, context.Canceled), false},
+		{"joined-cli", errors.Join(context.DeadlineExceeded, output.NewAuthError("AUTH_FAILED", "denied", "")), false},
+		{"sdk-network", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "network down", ""), true},
+		{"sdk-parse-json", sdkerrors.NewTencentCloudSDKError("ClientError.ParseJsonError", "unexpected EOF", ""), true},
+		{"network", &net.OpError{Op: "dial", Err: errors.New("network down")}, true},
+		{"canceled", fmt.Errorf("call: %w", context.Canceled), true},
+		{"deadline", context.DeadlineExceeded, true},
+		{"throttled", sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", ""), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsContextOrTransportError(tc.err); got != tc.want {
+				t.Fatalf("IsContextOrTransportError = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

@@ -24,8 +24,9 @@ const (
 
 // JQError reports a filter failure, including results that cannot be encoded as JSON.
 type JQError struct {
-	Phase JQErrorPhase
-	Err   error
+	Phase     JQErrorPhase
+	Err       error
+	Protected bool // The original cause was replaced with a fixed, safe diagnostic.
 }
 
 func (e *JQError) Error() string {
@@ -43,7 +44,7 @@ func jqEvalError(err error, protect bool) *JQError {
 	if protect {
 		err = errors.New("details [REDACTED] to protect credentials")
 	}
-	return &JQError{Phase: JQPhaseEval, Err: err}
+	return &JQError{Phase: JQPhaseEval, Err: err, Protected: protect}
 }
 
 // OutputWriteError identifies an error returned by the destination writer.

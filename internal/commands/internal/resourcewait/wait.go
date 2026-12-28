@@ -3,7 +3,6 @@ package resourcewait
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -365,8 +364,7 @@ func waitFor[T any](
 			}
 			// Cancellation can surface as a transport error, but a definitive
 			// response from the service still determines the outcome.
-			if waitCtx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-				client.IsTransportFailure(client.ClassifyError(err).Failure)) {
+			if waitCtx.Err() != nil && client.IsContextOrTransportError(err) {
 				return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
 			}
 			// Read-only status queries can hit transient API throttling when

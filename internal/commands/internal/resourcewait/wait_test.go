@@ -1054,13 +1054,16 @@ func TestWaitTimeoutRetryability(t *testing.T) {
 }
 
 func TestWaitForToolDeleteConcurrentCancellation(t *testing.T) {
+	authErr := sdkerrors.NewTencentCloudSDKError("AuthFailure.SignatureFailure", "invalid signature", "req-auth")
 	for _, tc := range []struct {
 		name     string
 		pollErr  error
 		wantCode string
 	}{
-		{"auth", sdkerrors.NewTencentCloudSDKError("AuthFailure.SignatureFailure", "invalid signature", "req-auth"), "AuthFailure.SignatureFailure"},
+		{"auth", authErr, "AuthFailure.SignatureFailure"},
+		{"joined-auth", errors.Join(authErr, context.Canceled), "AuthFailure.SignatureFailure"},
 		{"transport", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "network down", ""), "CANCELED"},
+		{"parse-json", sdkerrors.NewTencentCloudSDKError("ClientError.ParseJsonError", "unexpected EOF", ""), "CANCELED"},
 		{"wrapped-context", fmt.Errorf("poll: %w", context.Canceled), "CANCELED"},
 		{"throttled", sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", ""), "CANCELED"},
 		{"not-found", output.NewNotFoundError("TOOL_NOT_FOUND", "missing", ""), ""},

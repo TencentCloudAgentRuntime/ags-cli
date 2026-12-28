@@ -47,7 +47,13 @@ func jqUsageError(err *output.JQError) *output.CLIError {
 	if err.Phase == output.JQPhaseEval {
 		hint = "The command may already have completed. Verify its effects before retrying. Check your --jq expression against the JSON envelope structure."
 	}
-	return output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
+	usage := output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
+	if err.Protected {
+		// Both the replacement message and hint are static. Redacting again
+		// can corrupt the marker when a secret is a substring of it.
+		return usage
+	}
+	return ClassifyCLIError(usage)
 }
 
 func classifyEnvelopeRenderError(err error, effects ...output.Effect) error {
@@ -57,7 +63,7 @@ func classifyEnvelopeRenderError(err error, effects ...output.Effect) error {
 		if jqErr.Phase == output.JQPhaseEval && len(effects) > 0 {
 			return &jqErrorWithEffects{CLIError: usage, effects: effects}
 		}
-		return usage
+		return &sanitizedCLIError{usage}
 	}
 	var writeErr *output.OutputWriteError
 	if errors.As(err, &writeErr) {

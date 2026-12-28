@@ -279,3 +279,41 @@ func TestDirectSecretScopeCleanupRestoresJQErrors(t *testing.T) {
 		t.Fatalf("unexpected evaluation error after cleanup: %v", err)
 	}
 }
+
+func TestJQErrorRedactionWithoutEffects(t *testing.T) {
+	t.Cleanup(startSecretScope())
+	activeSecretScope().Register("REDA")
+	activeSecretScope().Register("Verify")
+	_, stdout, stderr := installRegistrySpinnerGlobals(t)
+	oldJQ := jqExpr
+	t.Cleanup(func() { jqExpr = oldJQ })
+	outputFmt, jqExpr = "json", `error("REDA")`
+
+	for _, route := range []string{"wrapped", "fallback", "unprotected"} {
+		t.Run(route, func(t *testing.T) {
+			stdout.Reset()
+			stderr.Reset()
+			var err error
+			want := protectedJQMessage
+			switch route {
+			case "wrapped":
+				run := Wrap("version", func(*cobra.Command, []string) (*CmdResult, error) {
+					return &CmdResult{}, nil
+				})
+				err = run(rootCmd, nil)
+			case "fallback":
+				err = output.NewUsageError("INVALID_USAGE", "failed REDA", "")
+			case "unprotected":
+				err = classifyEnvelopeRenderError(&output.JQError{Phase: output.JQPhaseEval, Err: errors.New("failed REDA")})
+				want = "--jq evaluation error: failed [REDACTED]"
+			}
+			exit := renderCommandError(rootCmd, "version", err, nil)
+			var env output.Envelope
+			if exit != output.ExitUsage || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &env) != nil ||
+				env.Failure == nil || env.Failure.Code != "INVALID_JQ_EXPRESSION" || env.Failure.Message != want ||
+				strings.Contains(stdout.String(), "[[REDACTED]CTED]") || strings.Contains(env.Failure.Hint, "Verify") != (route != "unprotected") {
+				t.Fatalf("exit=%d stdout=%s stderr=%s", exit, stdout, stderr)
+			}
+		})
+	}
+}

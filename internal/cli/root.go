@@ -502,9 +502,12 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		return envDone.code
 	}
 	var cliErr *output.CLIError
-	if sanitized, ok := err.(*sanitizedCLIError); ok {
+	switch sanitized := err.(type) {
+	case *sanitizedCLIError:
 		cliErr = sanitized.CLIError
-	} else {
+	case *jqErrorWithEffects:
+		cliErr = sanitized.CLIError
+	default:
 		cliErr = ClassifyCLIError(err)
 	}
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
@@ -525,7 +528,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		renderErr := renderEnvelope(ios.Out, env, errorJQ)
 		var jqErr *output.JQError
 		if errors.As(renderErr, &jqErr) {
-			cliErr = ClassifyCLIError(jqUsageError(jqErr))
+			cliErr = jqUsageError(jqErr)
 			jqEnv := output.NewFailedEnvelope(cmdID, cliErr.Failure, config.GetBackend(), 0)
 			renderErr = renderEnvelope(ios.Out, jqEnv, "")
 		}

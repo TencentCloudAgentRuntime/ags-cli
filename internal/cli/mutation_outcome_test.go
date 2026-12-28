@@ -338,6 +338,8 @@ func TestWriteConfirmedEffectsWithoutID(t *testing.T) {
 	}
 }
 
+const protectedJQMessage = "--jq evaluation error: details [REDACTED] to protect credentials"
+
 func TestConfirmedMutationJQEvalFailure(t *testing.T) {
 	for _, tc := range []struct{ name, code string }{
 		{"success", ""},
@@ -371,7 +373,8 @@ func TestConfirmedMutationJQEvalFailure(t *testing.T) {
 						}
 						var env output.Envelope
 						if err := json.Unmarshal(stdout.Bytes(), &env); err != nil || exit != output.ExitUsage || stderr.Len() != 0 ||
-							env.Failure == nil || env.Failure.Code != "INVALID_JQ_EXPRESSION" || env.Meta == nil || !slices.Equal(env.Meta.Effects, want) {
+							env.Failure == nil || env.Failure.Code != "INVALID_JQ_EXPRESSION" || env.Failure.Message != protectedJQMessage ||
+							env.Meta == nil || !slices.Equal(env.Meta.Effects, want) {
 							t.Fatalf("jq=%q exit=%d stdout=%q stderr=%q err=%v", expr, exit, stdout, stderr, err)
 						}
 					}

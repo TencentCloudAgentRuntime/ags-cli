@@ -2,6 +2,7 @@ package client
 
 import (
 	"errors"
+	"strings"
 
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 
@@ -59,7 +60,24 @@ func attachFix(cliErr *output.CLIError) *output.CLIError {
 // IsTransportFailure includes SDK and custom classifiers that retain a
 // network code without setting the corresponding failure kind.
 func IsTransportFailure(f *output.Failure) bool {
+	if f == nil {
+		return false
+	}
 	return f.Kind == output.KindNetwork || f.Code == "NETWORK_ERROR" || f.Code == "ClientError.NetworkError"
+}
+
+// IsContextOrTransportError classifies the whole error so a definitive CLI
+// or service failure takes precedence over a joined context error.
+func IsContextOrTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	classified := ClassifyError(err)
+	if classified == nil || classified.Failure == nil {
+		return false
+	}
+	f := classified.Failure
+	return IsTransportFailure(f) || strings.HasPrefix(f.Code, "ClientError.") || f.Code == "CANCELED" || f.Code == "TIMEOUT"
 }
 
 // AttachFix populates the Failure.Fix field with an actionable command based
