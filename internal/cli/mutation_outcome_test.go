@@ -74,7 +74,7 @@ func mockMutation(t *testing.T, id, code string) (command.Def, func() context.Co
 	runs := 0
 	t.Cleanup(func() {
 		wantPolls := runs
-		if code == "INTERNAL_ERROR" {
+		if code == "" || code == "INTERNAL_ERROR" {
 			wantPolls = 0
 		}
 		if mutations != runs || polls != wantPolls {
@@ -293,13 +293,15 @@ func TestConfirmedMutationDiagnosticsSanitizedOnce(t *testing.T) {
 		run, stderr := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
 			redact.Register(ctx, "REDA")
 			redact.Register(ctx, "Tools")
-			return &command.Result{
+			res := &command.Result{
 				Effects:  []output.Effect{{Kind: "create", Resource: "instance", Id: "GetTools"}},
 				Warnings: []string{message}, MetaExtra: map[string]any{"note": message},
-			}, output.NewCLIError(&output.Failure{
+			}
+			err := output.NewCLIError(&output.Failure{
 				Code: "NETWORK_ERROR", Kind: output.KindNetwork, Retryable: true,
 				Message: message, Details: map[string]any{"Operation": message},
 			})
+			return res, err
 		})
 		body := run(output.ExitNetwork, "json", "--secret-key", "Get")
 		var env output.Envelope
@@ -314,6 +316,97 @@ func TestConfirmedMutationDiagnosticsSanitizedOnce(t *testing.T) {
 		if !strings.Contains(log, "Error: "+want+"\n") || !strings.Contains(log, "Operation: "+want+"\n") ||
 			!strings.Contains(log, "Effects: create instance Get[REDACTED]\n") || strings.Contains(log, "[[REDACTED]CTED]") || strings.Contains(log, "Fix: agr doctor") {
 			t.Fatalf("unexpected diagnostics: %s", log)
+		}
+	})
+}
+
+func TestWriteConfirmedEffectsWithoutID(t *testing.T) {
+	_, _, stderr := installRegistrySpinnerGlobals(t)
+	secret := output.Effect{Kind: "create", Resource: "secret"}
+	writeConfirmedEffects([]output.Effect{secret})
+	if got := stderr.String(); got != "Effects: create secret\n" {
+		t.Fatalf("stderr = %q", got)
+	}
+	stderr.Reset()
+	writeConfirmedEffects([]output.Effect{
+		secret,
+		{Kind: "delete", Resource: "tool", Id: "sdt-1"},
+		{Kind: "create", Resource: "token", Id: "  "},
+	})
+	if got := stderr.String(); got != "Effects: create secret, delete tool sdt-1, create token\n" {
+		t.Fatalf("stderr = %q", got)
+	}
+}
+
+func TestConfirmedMutationJQEvalFailure(t *testing.T) {
+	for _, tc := range []struct{ name, code string }{
+		{"success", ""},
+		{"failed-wait", "WAIT_TIMEOUT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFreshCLI(t, func() {
+				_, next := mockMutation(t, "deployment.delete", tc.code)
+				want := []output.Effect{{Kind: "delete", Resource: "deployment", Id: "[REDACTED]"}}
+				for _, expr := range []string{`error("boom")`, "nan"} {
+					for _, broken := range []bool{false, true} {
+						streams, _, stdout, stderr := iostreams.Test()
+						writer := &brokenStdout{}
+						if broken {
+							streams.Out = writer
+						}
+						SetIOStreams(streams)
+						rootCmd.SetContext(next())
+						os.Args = []string{"agr", "deployment", "delete", "REDA", "-o", "json", "--jq", expr, "--secret-id", "mock-id", "--secret-key", "mock-key"}
+						if tc.code != "" {
+							os.Args = append(os.Args, "--wait")
+						}
+						exit := execute()
+						if broken {
+							log := stderr.String()
+							if exit != output.ExitGenericError || writer.calls != 1 || !strings.Contains(log, "Code: INTERNAL_ERROR\n") ||
+								!strings.Contains(log, "Path: stdout\n") || strings.Count(log, "Effects: delete deployment [REDACTED]\n") != 1 {
+								t.Fatalf("jq=%q exit=%d writes=%d stderr=%q", expr, exit, writer.calls, log)
+							}
+							continue
+						}
+						var env output.Envelope
+						if err := json.Unmarshal(stdout.Bytes(), &env); err != nil || exit != output.ExitUsage || stderr.Len() != 0 ||
+							env.Failure == nil || env.Failure.Code != "INVALID_JQ_EXPRESSION" || env.Meta == nil || !slices.Equal(env.Meta.Effects, want) {
+							t.Fatalf("jq=%q exit=%d stdout=%q stderr=%q err=%v", expr, exit, stdout, stderr, err)
+						}
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestDirectFailureWithEffectsFixParity(t *testing.T) {
+	withFreshCLI(t, func() {
+		run, stderr := installScopeCommand(t, func(context.Context, command.Request) (*command.Result, error) {
+			return &command.Result{
+				Failure: &output.Failure{Code: "NETWORK_ERROR", Kind: output.KindNetwork},
+				Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}},
+			}, nil
+		})
+		def, ok := lookupDef("scope-test")
+		if !ok {
+			t.Fatal("missing test command")
+		}
+		outcome := invocation.Run(t.Context(), def, command.Request{}, invocation.Options{})
+		want := outcome.Envelope.Failure
+		if outcome.ExitCode != output.ExitNetwork || want == nil || want.Fix != "agr doctor" {
+			t.Fatalf("invocation exit=%d failure=%+v", outcome.ExitCode, want)
+		}
+		body := run(outcome.ExitCode, "json")
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(body), &env); err != nil || env.Failure == nil || env.Failure.Fix != want.Fix ||
+			env.Meta == nil || !slices.Equal(env.Meta.Effects, outcome.Envelope.Meta.Effects) {
+			t.Fatalf("CLI=%s invocation=%+v err=%v", body, want, err)
+		}
+		run(outcome.ExitCode, "text")
+		if !strings.Contains(stderr.String(), "Fix: "+want.Fix+"\n") {
+			t.Fatalf("stderr = %q", stderr)
 		}
 	})
 }

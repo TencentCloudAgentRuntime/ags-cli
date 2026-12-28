@@ -989,3 +989,23 @@ func TestBuildCommandFailedWaitLeavesStdoutEmpty(t *testing.T) {
 		t.Fatalf("stdout=%q error=%#v", stdout, err)
 	}
 }
+
+func TestBuildCommandFailureCannotExitSuccessfully(t *testing.T) {
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+			return &command.Result{Failure: &output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindSuccess}}, nil
+		})}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	err = cmd.ExecuteContext(t.Context())
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.ExitCode != output.ExitGenericError {
+		t.Fatalf("error=%#v", err)
+	}
+}

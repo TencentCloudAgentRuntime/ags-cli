@@ -517,6 +517,10 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		errorJQ := jqExpr
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
 			errorJQ = ""
+			var evalErr *jqErrorWithEffects
+			if errors.As(err, &evalErr) {
+				env.Meta.Effects = evalErr.effects
+			}
 		}
 		renderErr := renderEnvelope(ios.Out, env, errorJQ)
 		var jqErr *output.JQError
@@ -529,7 +533,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 			debugError(renderErr)
 			var outputErr *output.OutputWriteError
 			if errors.As(renderErr, &outputErr) {
-				return reportStdoutFailure(cmdID, nil, updateCh)
+				return reportStdoutFailure(cmdID, env.Meta.Effects, updateCh)
 			}
 			failure := ClassifyCLIError(renderErr).Failure
 			output.CheckFailure(cmdID, failure)

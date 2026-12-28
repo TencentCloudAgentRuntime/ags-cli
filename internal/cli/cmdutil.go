@@ -53,7 +53,11 @@ func jqUsageError(err *output.JQError) *output.CLIError {
 func classifyEnvelopeRenderError(err error, effects ...output.Effect) error {
 	var jqErr *output.JQError
 	if errors.As(err, &jqErr) {
-		return jqUsageError(jqErr)
+		usage := jqUsageError(jqErr)
+		if jqErr.Phase == output.JQPhaseEval && len(effects) > 0 {
+			return &jqErrorWithEffects{CLIError: usage, effects: effects}
+		}
+		return usage
 	}
 	var writeErr *output.OutputWriteError
 	if errors.As(err, &writeErr) {
@@ -61,6 +65,13 @@ func classifyEnvelopeRenderError(err error, effects ...output.Effect) error {
 	}
 	return err
 }
+
+type jqErrorWithEffects struct {
+	*output.CLIError
+	effects []output.Effect // Already sanitized in the original envelope.
+}
+
+func (e *jqErrorWithEffects) Unwrap() error { return e.CLIError }
 
 type stdoutWriteError struct {
 	err     error
@@ -160,6 +171,7 @@ type CmdResult struct {
 
 	// invocation.Execute already sanitized Failure, Warnings, Effects and MetaExtra.
 	diagnosticsSanitized bool
+	confirmedEffectError bool
 }
 
 // OK returns a successful command result with optional text rendering.
@@ -209,6 +221,7 @@ func FromCommandResult(result *command.Result) *CmdResult {
 		MetaExtra:            result.MetaExtra,
 		Cause:                result.Cause,
 		diagnosticsSanitized: true,
+		confirmedEffectError: result.ConfirmedEffectError,
 	}
 }
 
@@ -292,7 +305,10 @@ func writeConfirmedEffects(effects []output.Effect) {
 	}
 	parts := make([]string, len(effects))
 	for i, effect := range effects {
-		parts[i] = fmt.Sprintf("%s %s %s", effect.Kind, effect.Resource, effect.Id)
+		parts[i] = effect.Kind + " " + effect.Resource
+		if strings.TrimSpace(effect.Id) != "" {
+			parts[i] += " " + effect.Id
+		}
 	}
 	fmt.Fprintln(ios.ErrOut, "Effects:", strings.Join(parts, ", "))
 }
@@ -350,7 +366,7 @@ func prepareResultFailure(result *CmdResult) {
 		if !result.diagnosticsSanitized {
 			result.Failure = sanitizeFailure(result.Failure)
 		}
-		if !result.diagnosticsSanitized || len(result.Effects) == 0 {
+		if !result.confirmedEffectError {
 			client.AttachFix(result.Failure)
 		}
 	}
@@ -364,7 +380,7 @@ func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *outpu
 	if !result.diagnosticsSanitized && (response.Failure != nil || len(response.Warnings) != 0 || len(response.MetaExtra) != 0 || len(response.Effects) != 0) {
 		response = invocation.SanitizeDiagnostics(response, cliRedactor())
 	}
-	if response.Failure != nil && (!result.diagnosticsSanitized || len(result.Effects) == 0) {
+	if response.Failure != nil && !result.confirmedEffectError {
 		client.AttachFix(response.Failure)
 	}
 	def := command.Def{Spec: command.Spec{ID: commandID}}

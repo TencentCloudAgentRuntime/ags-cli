@@ -56,6 +56,12 @@ func attachFix(cliErr *output.CLIError) *output.CLIError {
 	return &classified
 }
 
+// IsTransportFailure includes SDK and custom classifiers that retain a
+// network code without setting the corresponding failure kind.
+func IsTransportFailure(f *output.Failure) bool {
+	return f.Kind == output.KindNetwork || f.Code == "NETWORK_ERROR" || f.Code == "ClientError.NetworkError"
+}
+
 // AttachFix populates the Failure.Fix field with an actionable command based
 // on the error kind. Exported so that non-error result paths (e.g.
 // CmdResult{Failure: ...}) can also apply Fix consistently.

@@ -217,7 +217,7 @@ func normalizeConfirmedEffectError(ctx context.Context, deps command.Deps, raw *
 		// A transport can obscure cancellation. Carry its original details
 		// into classification so they are redacted exactly once.
 		f := deps.ClassifyRaw(err).Failure
-		if f.Kind == output.KindNetwork || f.Code == "NETWORK_ERROR" || f.Code == "ClientError.NetworkError" {
+		if client.IsTransportFailure(f) {
 			cause = output.WithContext(ctxErr, f.Details)
 		}
 	}
@@ -232,6 +232,7 @@ func normalizeConfirmedEffectError(ctx context.Context, deps command.Deps, raw *
 		failure.Hint = "The operation was accepted. Inspect Meta.Effects or the returned resource ID and check the remote state before retrying."
 	}
 	result.Failure = &failure
+	result.ConfirmedEffectError = true
 	result.ExitCode = cmp.Or(classified.ExitCode, output.ExitCodeForKind(failure.Kind), output.ExitGenericError)
 	if deps.PreserveCause {
 		result.Cause = err
