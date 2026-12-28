@@ -91,8 +91,8 @@ func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
 				}
 				return nil
 			}
-			if result.Text != nil {
-				result.Text(ios.Out)
+			if err := renderText(result.TextErr, result.Text, result.ExitCode); err != nil {
+				return err
 			}
 			if result.ExitCode != 0 {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: resultDiagnosticCause(FromCommandResult(result))}

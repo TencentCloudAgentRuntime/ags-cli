@@ -369,10 +369,10 @@ var errorDefinitions = map[string]errorDefinition{
 	},
 	"INVALID_JQ_EXPRESSION": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
-		Meaning: "The command line arguments or input JSON are invalid.",
+		Meaning: "The --jq filter failed to parse or compile before command execution, or failed while evaluating or encoding the JSON envelope after execution.",
 		Fix: []string{
-			"agr schema -o json",
-			"Review the command help and retry with valid flags or request fields.",
+			"For syntax or compile errors, fix the --jq expression and retry.",
+			"For evaluation or encoding errors, the command may already have completed; verify its effects before retrying, and check your --jq expression against the JSON envelope structure.",
 		},
 	},
 	"INVALID_JSON_FLAG": {

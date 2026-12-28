@@ -45,6 +45,8 @@ func EnableStrictFailureCodeCheck() {
 
 func validPreflight(commandID string, failure *output.Failure) bool {
 	switch failure.Code {
+	case "INVALID_JQ_EXPRESSION":
+		return commandID != serveSpec.ID && failure.IsPreflightFrom(jqPreflightErr)
 	case "JQ_REQUIRES_JSON":
 		return jqExpr != "" && !hasExplicitJSONOutput(rootCmd)
 	case "SKELETON_UNSUPPORTED":

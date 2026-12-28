@@ -16,11 +16,12 @@ func init() {
 	rootCmd.AddCommand(statusCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "status",
-			Path:         []string{"status"},
-			Use:          "status",
-			Short:        "Show current CLI configuration status",
-			SupportsJSON: true,
+			ID:                  "status",
+			SkipConfigPreflight: true,
+			Path:                []string{"status"},
+			Use:                 "status",
+			Short:               "Show current CLI configuration status",
+			SupportsJSON:        true,
 		},
 		Source: command.SourceBuiltin,
 	})

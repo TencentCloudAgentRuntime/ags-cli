@@ -921,6 +921,35 @@ func TestHelpInvalidJQCommand(t *testing.T) {
 	}
 }
 
+func TestImplicitGroupHelpInvalidJQ(t *testing.T) {
+	badConfig := filepath.Join(t.TempDir(), "bad.toml")
+	if err := os.WriteFile(badConfig, []byte("region = ["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testchannel.Both(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			args          []string
+			expr, command string
+		}{
+			{[]string{"registry"}, "invalid[", "help"},
+			{[]string{"config"}, "invalid[", "help"},
+			{[]string{"registry", "record", "version"}, "invalid[", "help"},
+			{[]string{"registry"}, "error(1)", "help"},
+			{[]string{"config", "--config", badConfig}, "invalid[", "help"},
+			// Registry validates configuration before it can delegate to help.
+			{[]string{"registry", "--config", badConfig}, "invalid[", "registry"},
+		} {
+			args := append(tc.args, "-o", "json", "--jq", tc.expr)
+			exit, stdout, stderr := runObservedCLICapture(t, cliInvocation{args: args})
+			var env output.Envelope
+			if err := json.Unmarshal([]byte(stdout), &env); err != nil || exit != output.ExitUsage || stderr != "" ||
+				env.Command != tc.command || env.Failure == nil || env.Failure.Code != "INVALID_JQ_EXPRESSION" {
+				t.Errorf("agr %v: exit=%d stdout=%q stderr=%q, want %s INVALID_JQ_EXPRESSION", args, exit, stdout, stderr, tc.command)
+			}
+		}
+	})
+}
+
 func TestDisabledHelpFlagPreservesCommandError(t *testing.T) {
 	for _, tc := range []struct {
 		name string

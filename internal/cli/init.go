@@ -28,10 +28,11 @@ func init() {
 	rootCmd.AddCommand(initCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:    "init",
-			Path:  []string{"init"},
-			Use:   "init",
-			Short: "Initialize local AGR CLI configuration",
+			ID:                  "init",
+			SkipConfigPreflight: true,
+			Path:                []string{"init"},
+			Use:                 "init",
+			Short:               "Initialize local AGR CLI configuration",
 			Flags: []command.FlagSpec{
 				{Name: "secret-id", Type: command.FlagString},
 				{Name: "secret-key", Type: command.FlagString},

@@ -36,11 +36,12 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "version",
-			Path:         []string{"version"},
-			Use:          "version",
-			Short:        "Print version information",
-			SupportsJSON: true,
+			ID:                  "version",
+			SkipConfigPreflight: true,
+			Path:                []string{"version"},
+			Use:                 "version",
+			Short:               "Print version information",
+			SupportsJSON:        true,
 		},
 		Source: command.SourceBuiltin,
 	})

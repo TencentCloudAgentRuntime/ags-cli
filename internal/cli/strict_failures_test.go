@@ -39,6 +39,20 @@ func TestStrictFailureRejectsUndeclaredCode(t *testing.T) {
 	}
 }
 
+func TestStrictFailureRejectsUndeclaredCodeBeforeJQCompile(t *testing.T) {
+	for _, expr := range []string{"invalid[", "unknown_filter"} {
+		t.Run(expr, func(t *testing.T) {
+			defer func() {
+				if got := recover(); got != "config.path emitted undeclared failure PORT_IN_USE" {
+					t.Fatalf("unexpected strict check result: %v", got)
+				}
+			}()
+			env := output.NewFailedEnvelope("config.path", &output.Failure{Code: "PORT_IN_USE"}, "cloud", 0)
+			_ = output.RenderEnvelopeWithProtection(io.Discard, env, expr, false)
+		})
+	}
+}
+
 func TestStrictFailureAllowsOriginalSDKCodeOnly(t *testing.T) {
 	for _, code := range []string{"AuthFailure.SignatureFailure", "ResourceNotFound", "SOME_CLOUD_CODE"} {
 		classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "denied", ""))
@@ -87,6 +101,46 @@ func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
 				}
 			}()
 			output.CheckFailure(id, failure)
+		})
+	}
+}
+
+func TestStrictFailureRequiresJQPreflightProvenance(t *testing.T) {
+	flag := rootCmd.PersistentFlags().Lookup("output")
+	oldExpr, oldOutput, oldChanged := jqExpr, outputFmt, flag.Changed
+	oldErr := jqPreflightErr
+	t.Cleanup(func() {
+		jqExpr, outputFmt, flag.Changed = oldExpr, oldOutput, oldChanged
+		jqPreflightErr = oldErr
+	})
+	jqExpr, outputFmt, flag.Changed = "invalid[", "json", true
+	err := persistentPreRun(rootCmd, nil)
+	if err == nil || err != jqPreflightErr {
+		t.Fatalf("expected a recorded jq preflight error, got %v", err)
+	}
+	genuine := ClassifyCLIError(err).Failure
+	output.CheckFailure("status", genuine)
+	output.CheckFailure("instance.login", genuine)
+	forged := preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", "forged", "")).Failure
+	for _, tc := range []struct {
+		name, id, expr string
+		explicit       bool
+		failure        *output.Failure
+	}{
+		{"empty", "config.path", "", true, forged},
+		{"valid", "config.path", ".Data", true, forged},
+		{"implicit-json", "config.path", "invalid[", false, forged},
+		{"explicit-json", "config.path", "invalid[", true, forged},
+		{"mcp-serve", "mcp.serve", "invalid[", true, genuine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jqExpr, outputFmt, flag.Changed = tc.expr, "json", tc.explicit
+			defer func() {
+				if got := fmt.Sprint(recover()); !strings.Contains(got, "undeclared failure INVALID_JQ_EXPRESSION during preflight") {
+					t.Fatalf("unexpected strict check result: %s", got)
+				}
+			}()
+			output.CheckFailure(tc.id, tc.failure)
 		})
 	}
 }

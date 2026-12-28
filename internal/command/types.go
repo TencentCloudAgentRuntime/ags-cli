@@ -64,6 +64,10 @@ type Spec struct {
 	LocalMutation bool
 	// LocalOnly marks a workflow that needs no cloud credentials.
 	LocalOnly bool
+	// SkipConfigPreflight lets local, diagnostic and config-management commands
+	// bypass startup config validation. LocalOnly is independent: mcp.serve
+	// and instance.mobile.* still validate config and output flags.
+	SkipConfigPreflight bool
 	// AggregatesCloudFailures marks workflows that report per-resource cloud
 	// errors in a summary instead of returning them as the envelope failure.
 	AggregatesCloudFailures bool
@@ -191,6 +195,7 @@ type Request struct {
 type Result struct {
 	Data     any
 	Text     func(io.Writer)
+	TextErr  func(io.Writer) error // Preferred over Text so render failures reach the caller.
 	Warnings []string
 	Effects  []output.Effect
 	Failure  *output.Failure

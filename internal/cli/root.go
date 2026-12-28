@@ -36,6 +36,9 @@ var (
 	secretKey        string
 	tokenFlag        string
 	jqExpr           string
+	jqPreflightErr   error
+	compiledJQExpr   string
+	compiledJQ       *output.CompiledJQ
 	nonInteractive   bool
 	noColor          bool
 	debugFlag        bool
@@ -141,7 +144,11 @@ func init() {
 				return output.NewUsageError("INVALID_PAGINATION", err.Error(), "Use an integer offset >= 0 and a limit from 1 to 100.").WithCause(err)
 			}
 		}
-		return err
+		var cliErr *output.CLIError
+		if errors.As(err, &cliErr) {
+			return err
+		}
+		return &cobraFlagUsageError{err}
 	})
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.agr/config.toml)")
@@ -161,12 +168,13 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&generateSkeleton, "generate-skeleton", false, "print an empty JSON request skeleton for request-based commands")
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "help",
-			Path:         []string{"help"},
-			Use:          "help [command]",
-			Short:        "Help about any command",
-			Args:         []command.ArgSpec{{Name: "command", Repeatable: true}},
-			SupportsJSON: true,
+			ID:                  "help",
+			SkipConfigPreflight: true,
+			Path:                []string{"help"},
+			Use:                 "help [command]",
+			Short:               "Help about any command",
+			Args:                []command.ArgSpec{{Name: "command", Repeatable: true}},
+			SupportsJSON:        true,
 		},
 		Source: command.SourceBuiltin,
 	})
@@ -178,8 +186,19 @@ func preflight(err *output.CLIError) *output.CLIError {
 }
 
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
+	jqPreflightErr = nil
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
 		return preflight(output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'."))
+	}
+	// Groups delegate to Help, which renders filter errors under the help ID.
+	// The root and all leaves must validate the filter before running.
+	if cmd == rootCmd || !cmd.HasSubCommands() {
+		compiled, err := output.CompileJQ(jqExpr)
+		if err != nil {
+			jqPreflightErr = preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), jqCompileHint).WithCause(err))
+			return jqPreflightErr
+		}
+		compiledJQExpr, compiledJQ = jqExpr, compiled
 	}
 	if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
 		return preflight(output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json"))
@@ -284,6 +303,8 @@ func resetInvocation(cmd *cobra.Command) error {
 }
 
 func execute() int {
+	jqPreflightErr = nil
+	compiledJQExpr, compiledJQ = "", nil
 	initIOStreams()
 	closeSecrets := startSecretScope()
 	defer closeSecrets()
@@ -453,8 +474,24 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 	return ""
 }
 
+func reportStdoutFailure(cmdID string, updateCh <-chan *updatecheck.Result) int {
+	failure := sanitizeFailure(&output.Failure{
+		Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
+		Message: "Failed to write command output.",
+		Details: map[string]any{"Path": "stdout"},
+	})
+	output.CheckFailure(cmdID, failure)
+	writeFailureText(ios.ErrOut, failure)
+	printUpdateNotice(updateCh)
+	return output.ExitGenericError
+}
+
 func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-chan *updatecheck.Result) int {
 	debugError(err)
+	var writeErr *stdoutWriteError
+	if errors.As(err, &writeErr) {
+		return reportStdoutFailure(cmdID, updateCh)
+	}
 	var envDone *envelopeAlreadyWritten
 	if errors.As(err, &envDone) {
 		printUpdateNotice(updateCh)
@@ -477,15 +514,25 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
 			errorJQ = ""
 		}
-		if jqErr := renderEnvelope(ios.Out, env, errorJQ); jqErr != nil {
-			jqFailure := output.NewUsageError("INVALID_JQ_EXPRESSION", redactSensitive(jqErr.Error()), "Check your --jq expression syntax.")
-			jqEnv := output.NewFailedEnvelope(cmdID, jqFailure.Failure, config.GetBackend(), 0)
-			_ = renderEnvelope(ios.Out, jqEnv, "")
-			// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.
-			printUpdateNotice(updateCh)
-			return output.ExitUsage
+		renderErr := renderEnvelope(ios.Out, env, errorJQ)
+		var jqErr *output.JQError
+		if errors.As(renderErr, &jqErr) {
+			cliErr = ClassifyCLIError(jqUsageError(jqErr))
+			jqEnv := output.NewFailedEnvelope(cmdID, cliErr.Failure, config.GetBackend(), 0)
+			renderErr = renderEnvelope(ios.Out, jqEnv, "")
 		}
-		// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.
+		if renderErr != nil {
+			debugError(renderErr)
+			var outputErr *output.OutputWriteError
+			if errors.As(renderErr, &outputErr) {
+				return reportStdoutFailure(cmdID, updateCh)
+			}
+			failure := ClassifyCLIError(renderErr).Failure
+			output.CheckFailure(cmdID, failure)
+			writeFailureText(ios.ErrOut, failure)
+			printUpdateNotice(updateCh)
+			return output.ExitGenericError
+		}
 		printUpdateNotice(updateCh)
 		return cliErr.ExitCode
 	}
@@ -572,8 +619,8 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 	if err != nil {
 		cliErr := ClassifyCLIError(err)
 		failure := &CmdResult{Failure: cliErr.Failure, diagnosticsSanitized: true}
-		if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); jqErr != nil {
-			return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
+		if renderErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); renderErr != nil {
+			return classifyEnvelopeRenderError(renderErr)
 		}
 		return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
 	}
@@ -582,8 +629,8 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 		return nil
 	}
 
-	if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
-		return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
+	if renderErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); renderErr != nil {
+		return classifyEnvelopeRenderError(renderErr)
 	}
 	if result.ExitCode != 0 {
 		return &envelopeAlreadyWritten{code: result.ExitCode, cause: resultDiagnosticCause(result)}
@@ -936,19 +983,31 @@ func commandSupportsJSON(commandID string) bool {
 	return !ok || def.Spec.SupportsJSON
 }
 
+type cobraFlagUsageError struct{ err error }
+
+func (e *cobraFlagUsageError) Error() string { return e.err.Error() }
+func (e *cobraFlagUsageError) Unwrap() error { return e.err }
+
 func isCobraUsageError(err error) bool {
+	var flagErr *cobraFlagUsageError
 	var syntax *pflag.InvalidSyntaxError
+	var invalid *pflag.InvalidValueError
+	var unknown *pflag.NotExistError
 	var missingValue *pflag.ValueRequiredError
+	if errors.As(err, &flagErr) || errors.As(err, &syntax) || errors.As(err, &invalid) ||
+		errors.As(err, &unknown) || errors.As(err, &missingValue) {
+		return true
+	}
+	// Cobra returns untyped errors for command, argument and flag-group validation.
 	msg := err.Error()
-	return errors.As(err, &syntax) ||
-		errors.As(err, &missingValue) ||
-		strings.Contains(msg, "accepts ") ||
-		strings.Contains(msg, "required") ||
-		strings.Contains(msg, "requires ") ||
-		strings.Contains(msg, "unknown command") ||
-		strings.Contains(msg, "unknown flag") ||
-		strings.Contains(msg, "invalid argument") ||
-		strings.Contains(msg, "unknown shorthand")
+	return (strings.HasPrefix(msg, `unknown command "`) && strings.Contains(msg, `" for "`)) ||
+		strings.HasPrefix(msg, "unknown command: ") ||
+		(strings.HasPrefix(msg, `invalid argument "`) && strings.Contains(msg, `" for "`)) ||
+		(strings.HasPrefix(msg, `required flag(s) "`) && strings.HasSuffix(msg, `" not set`)) ||
+		(strings.HasPrefix(msg, "if any flags in the group [") && strings.Contains(msg, "] are set ")) ||
+		(strings.HasPrefix(msg, "at least one of the flags in the group [") && strings.HasSuffix(msg, "] is required")) ||
+		(strings.Contains(msg, " arg(s), received ") || strings.Contains(msg, " arg(s), got ") || strings.Contains(msg, " arg(s), only received ")) &&
+			(strings.Contains(msg, "accepts ") || strings.Contains(msg, "requires at least "))
 }
 
 func isNDJSONAllowedCommand(cmd *cobra.Command) bool {
@@ -965,13 +1024,12 @@ func isNDJSONAllowedCommand(cmd *cobra.Command) bool {
 }
 
 func shouldSkipConfigPreflight(cmd *cobra.Command) bool {
-	for c := cmd; c != nil; c = c.Parent() {
-		switch c.Name() {
-		case "help", "version", "completion", "docs", "status", "schema", "doctor", "init", "explain", "config":
-			return true
-		}
+	id := canonicalCommandID(cmd)
+	if id == "config" {
+		return true
 	}
-	return false
+	def, ok := lookupDefIncludingHidden(id)
+	return ok && def.Spec.SkipConfigPreflight
 }
 
 func initConfig() {

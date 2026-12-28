@@ -203,3 +203,29 @@ func TestNewDefRuntimeRendererPropagatesWriteError(t *testing.T) {
 		})
 	}
 }
+
+func TestNewDefTextErrPropagatesRenderErrors(t *testing.T) {
+	data := apivalue.Object{"RequestId": "req-test"}
+	def := NewDef(BindingFor("registry.list"))
+	runtime, err := def.Build(command.Deps{ControlPlane: stubControlPlane{response: data}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Handler.Run(t.Context(), command.Request{Flags: map[string]command.FlagValue{
+		"request": {Changed: true, String: "{}"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TextErr == nil || result.Text == nil {
+		t.Fatal("expected both text callbacks")
+	}
+	if err := result.TextErr(closedPipeWriter{}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("write error = %v, want closed pipe", err)
+	}
+	data["unsupported"] = make(chan int)
+	var unsupported *json.UnsupportedTypeError
+	if err := result.TextErr(io.Discard); !errors.As(err, &unsupported) {
+		t.Fatalf("encode error = %v, want unsupported type", err)
+	}
+}

@@ -43,14 +43,15 @@ func init() {
 	rootCmd.AddCommand(completionCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "completion",
-			Path:         []string{"completion"},
-			Use:          "completion [bash|zsh|fish|powershell]",
-			Short:        "Generate shell completion script",
-			Args:         []command.ArgSpec{{Name: "shell", Required: true}},
-			SupportsJSON: false,
-			Unattended:   true,
-			Failures:     []string{"INVALID_SHELL"},
+			ID:                  "completion",
+			SkipConfigPreflight: true,
+			Path:                []string{"completion"},
+			Use:                 "completion [bash|zsh|fish|powershell]",
+			Short:               "Generate shell completion script",
+			Args:                []command.ArgSpec{{Name: "shell", Required: true}},
+			SupportsJSON:        false,
+			Unattended:          true,
+			Failures:            []string{"INVALID_SHELL"},
 		},
 		Source: command.SourceBuiltin,
 	})

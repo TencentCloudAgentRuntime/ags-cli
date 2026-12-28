@@ -20,11 +20,12 @@ func init() {
 	rootCmd.AddCommand(doctorCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "doctor",
-			Path:         []string{"doctor"},
-			Use:          "doctor",
-			Short:        "Diagnose CLI configuration issues",
-			SupportsJSON: true,
+			ID:                  "doctor",
+			SkipConfigPreflight: true,
+			Path:                []string{"doctor"},
+			Use:                 "doctor",
+			Short:               "Diagnose CLI configuration issues",
+			SupportsJSON:        true,
 			// doctor stores the per-check MISSING_CLOUD_CREDENTIALS and
 			// NETWORK_ERROR failures in DoctorCheck.Failure and always returns
 			// DOCTOR_CHECKS_FAILED as the envelope Failure.Code; the check's kind
