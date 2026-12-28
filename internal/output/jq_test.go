@@ -31,6 +31,28 @@ func TestJQExactNumbers(t *testing.T) {
 	}
 }
 
+func TestRenderEnvelopeChecksFailureBeforeJQCompile(t *testing.T) {
+	for _, expr := range []string{"invalid[", "unknown_filter"} {
+		t.Run(expr, func(t *testing.T) {
+			old := FailureCheckForTest
+			t.Cleanup(func() { FailureCheckForTest = old })
+			env := NewFailedEnvelope("probe", &Failure{Code: "INTERNAL_ERROR"}, "cloud", 0)
+			checks := 0
+			FailureCheckForTest = func(id string, failure *Failure) {
+				if id != env.Command || failure != env.Failure {
+					t.Fatalf("unexpected failure check: %q, %v", id, failure)
+				}
+				checks++
+			}
+			err := RenderEnvelopeWithProtection(io.Discard, env, expr, false)
+			var jqErr *JQError
+			if !errors.As(err, &jqErr) || jqErr.Phase != JQPhaseCompile || checks != 1 {
+				t.Fatalf("got %d failure checks and %v, want one check and a compile error", checks, err)
+			}
+		})
+	}
+}
+
 func TestRenderEnvelopeJQEvalErrorProtection(t *testing.T) {
 	const secret = "jq-eval-leak-credential"
 	env := &Envelope{Data: map[string]any{"Token": secret}}

@@ -1002,9 +1002,10 @@ func isCobraUsageError(err error) bool {
 	msg := err.Error()
 	return (strings.HasPrefix(msg, `unknown command "`) && strings.Contains(msg, `" for "`)) ||
 		strings.HasPrefix(msg, "unknown command: ") ||
-		strings.HasPrefix(msg, "required flag(s) ") ||
-		strings.HasPrefix(msg, "if any flags in the group ") ||
-		strings.Contains(msg, "at least one of the flags in the group ") ||
+		(strings.HasPrefix(msg, `invalid argument "`) && strings.Contains(msg, `" for "`)) ||
+		(strings.HasPrefix(msg, `required flag(s) "`) && strings.HasSuffix(msg, `" not set`)) ||
+		(strings.HasPrefix(msg, "if any flags in the group [") && strings.Contains(msg, "] are set ")) ||
+		(strings.HasPrefix(msg, "at least one of the flags in the group [") && strings.HasSuffix(msg, "] is required")) ||
 		(strings.Contains(msg, " arg(s), received ") || strings.Contains(msg, " arg(s), got ") || strings.Contains(msg, " arg(s), only received ")) &&
 			(strings.Contains(msg, "accepts ") || strings.Contains(msg, "requires at least "))
 }

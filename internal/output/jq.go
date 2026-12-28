@@ -81,11 +81,12 @@ func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
 // protectEvalErrors is true, gojq evaluation errors are redacted instead of
 // echoing values that may contain credentials.
 func RenderEnvelopeWithProtection(w io.Writer, env *Envelope, jqExpr string, protectEvalErrors bool) error {
+	FinalizeEnvelope(env)
 	compiled, err := CompileJQ(jqExpr)
 	if err != nil {
 		return err
 	}
-	return RenderEnvelopeCompiled(w, env, compiled, protectEvalErrors)
+	return renderFinalizedEnvelope(w, env, compiled, protectEvalErrors)
 }
 
 type envelopeWriter struct {
@@ -102,6 +103,10 @@ func (w *envelopeWriter) Write(p []byte) (int, error) {
 // RenderEnvelopeCompiled writes the full envelope when compiled is nil.
 func RenderEnvelopeCompiled(w io.Writer, env *Envelope, compiled *CompiledJQ, protectEvalErrors bool) error {
 	FinalizeEnvelope(env)
+	return renderFinalizedEnvelope(w, env, compiled, protectEvalErrors)
+}
+
+func renderFinalizedEnvelope(w io.Writer, env *Envelope, compiled *CompiledJQ, protectEvalErrors bool) error {
 	if compiled == nil {
 		ew := envelopeWriter{w: w}
 		err := json.NewEncoder(&ew).Encode(env)

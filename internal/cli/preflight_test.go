@@ -79,7 +79,9 @@ func TestCobraUsageClassification(t *testing.T) {
 		check(flags.Parse([]string{arg}), "INVALID_USAGE", output.ExitUsage)
 	}
 
-	cmd := &cobra.Command{Use: "test"}
+	root := &cobra.Command{Use: "agr"}
+	cmd := &cobra.Command{Use: "demo", ValidArgs: []string{"good"}}
+	root.AddCommand(cmd)
 	cmd.Flags().Bool("first", false, "")
 	cmd.Flags().Bool("second", false, "")
 	if err := cmd.MarkFlagRequired("first"); err != nil {
@@ -89,6 +91,7 @@ func TestCobraUsageClassification(t *testing.T) {
 	cmd.MarkFlagsRequiredTogether("first", "second")
 	for _, err := range []error{
 		cobra.NoArgs(cmd, []string{"bad"}),
+		cobra.OnlyValidArgs(cmd, []string{"bad"}),
 		cobra.MinimumNArgs(1)(cmd, nil),
 		cobra.ExactArgs(1)(cmd, nil),
 		cobra.MaximumNArgs(0)(cmd, []string{"bad"}),
@@ -113,6 +116,8 @@ func TestCobraUsageClassification(t *testing.T) {
 		"authentication required", "service accepts JSON only", "invalid argument",
 		"backend returned unknown command", "unknown flag in internal metadata",
 		"unknown command metadata failed", "internal codec accepts optional arg(s)",
+		"required flag(s) metadata missing",
+		"backend at least one of the flags in the group metadata is missing",
 	} {
 		check(errors.New(msg), "INTERNAL_ERROR", output.ExitGenericError)
 	}

@@ -32,6 +32,22 @@ func TestExplainCloudNetworkErrorMatchesClassification(t *testing.T) {
 	}
 }
 
+func TestExplainInvalidJQExpression(t *testing.T) {
+	got := readExplainData(t, "INVALID_JQ_EXPRESSION")
+	if got.Kind != output.KindUsage || got.ExitCode != output.ExitUsage {
+		t.Errorf("got kind %q, exit %d, want usage, exit 2", got.Kind, got.ExitCode)
+	}
+	if !strings.Contains(got.Meaning, "parse or compile before command execution") ||
+		!strings.Contains(got.Meaning, "evaluating or encoding the JSON envelope after execution") {
+		t.Errorf("missing --jq failure phases in %q", got.Meaning)
+	}
+	if len(got.Fix) != 2 || !strings.Contains(got.Fix[0], "syntax or compile errors") ||
+		!strings.Contains(got.Fix[1], "evaluation or encoding errors") ||
+		!strings.Contains(got.Fix[1], "verify its effects before retrying") {
+		t.Errorf("unexpected --jq retry guidance: %q", got.Fix)
+	}
+}
+
 func TestExplainCompatibilityCodes(t *testing.T) {
 	if got := readExplainData(t, "TOOL_NOT_FOUND"); slices.Contains(got.AffectedCommands, "instance.create") {
 		t.Errorf("TOOL_NOT_FOUND lists instance.create: %v", got.AffectedCommands)

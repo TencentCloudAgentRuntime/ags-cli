@@ -39,6 +39,20 @@ func TestStrictFailureRejectsUndeclaredCode(t *testing.T) {
 	}
 }
 
+func TestStrictFailureRejectsUndeclaredCodeBeforeJQCompile(t *testing.T) {
+	for _, expr := range []string{"invalid[", "unknown_filter"} {
+		t.Run(expr, func(t *testing.T) {
+			defer func() {
+				if got := recover(); got != "config.path emitted undeclared failure PORT_IN_USE" {
+					t.Fatalf("unexpected strict check result: %v", got)
+				}
+			}()
+			env := output.NewFailedEnvelope("config.path", &output.Failure{Code: "PORT_IN_USE"}, "cloud", 0)
+			_ = output.RenderEnvelopeWithProtection(io.Discard, env, expr, false)
+		})
+	}
+}
+
 func TestStrictFailureAllowsOriginalSDKCodeOnly(t *testing.T) {
 	for _, code := range []string{"AuthFailure.SignatureFailure", "ResourceNotFound", "SOME_CLOUD_CODE"} {
 		classified := client.ClassifyError(sdkerrors.NewTencentCloudSDKError(code, "denied", ""))
