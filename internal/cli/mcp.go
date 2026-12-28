@@ -157,7 +157,7 @@ func writeMCPFailure(id string, err error) int {
 	if errors.As(err, &writeErr) {
 		return reportStdoutFailure(id, writeErr.effects, nil)
 	}
-	cliErr := ClassifyCLIError(err)
+	cliErr := sanitizedOrClassifyCLIError(err)
 	if id == serveSpec.ID && cliErr.Failure.Code == "INTERNAL_ERROR" {
 		cliErr.Failure.Hint = "Check the MCP client protocol version and stdio messages."
 	}
@@ -166,7 +166,7 @@ func writeMCPFailure(id string, err error) int {
 	if id == "mcp" && isJSON() && jqExpr != "" && cliErr.Failure.Code != "INVALID_JQ_EXPRESSION" {
 		env := output.NewFailedEnvelope(id, cliErr.Failure, config.GetBackend(), 0)
 		if renderErr := renderEnvelope(io.Discard, env, jqExpr); renderErr != nil {
-			cliErr = ClassifyCLIError(classifyEnvelopeRenderError(renderErr))
+			cliErr = sanitizedOrClassifyCLIError(classifyEnvelopeRenderError(renderErr))
 		}
 	}
 	output.CheckFailure(id, cliErr.Failure)

@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,18 @@ func (p Plan) decode(raw json.RawMessage) (map[string]any, error) {
 	return args, nil
 }
 
+type sanitizedError struct{ err error }
+
+func (e sanitizedError) Error() string { return e.err.Error() }
+func (e sanitizedError) Unwrap() error { return e.err }
+
+// IsSanitizedError distinguishes invocation diagnostics from adapter validation
+// errors that still need the request's redaction policy.
+func IsSanitizedError(err error) bool {
+	var sanitized sanitizedError
+	return errors.As(err, &sanitized)
+}
+
 func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Options, guard *fsguard.Guard) (*output.Envelope, error) {
 	args, err := p.decode(raw)
 	if err != nil {
@@ -195,10 +208,11 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 		return nil, invalid(err.Error())
 	}
 	opts.InputSource = request.InlineOnly
+	opts.PreserveCause = false // MCP must only receive sanitized invocation errors.
 	start := time.Now()
 	result, err := invocation.Execute(ctx, def, opts, func() (command.Request, error) { return req, nil })
 	if err != nil {
-		return nil, err
+		return nil, sanitizedError{err: err}
 	}
 	if result == nil {
 		return nil, invalid("missing command result")
@@ -230,7 +244,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 		}
 	}
 	if result.Failure == nil && result.Cause != nil {
-		return nil, result.Cause
+		return nil, sanitizedError{err: result.Cause}
 	}
 	env := invocation.BuildEnvelope(def, result, time.Since(start).Milliseconds())
 	output.FinalizeEnvelope(env)

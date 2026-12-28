@@ -350,6 +350,24 @@ type sanitizedCLIError struct{ *output.CLIError }
 
 func (e *sanitizedCLIError) Unwrap() error { return e.CLIError }
 
+func unwrapSanitizedCLIError(err error) *output.CLIError {
+	switch e := err.(type) {
+	case *sanitizedCLIError:
+		return e.CLIError
+	case *jqErrorWithEffects:
+		return e.CLIError
+	default:
+		return nil
+	}
+}
+
+func sanitizedOrClassifyCLIError(err error) *output.CLIError {
+	if sanitized := unwrapSanitizedCLIError(err); sanitized != nil {
+		return sanitized
+	}
+	return ClassifyCLIError(err)
+}
+
 func resultDiagnosticCause(result *CmdResult) error {
 	if result.Cause != nil {
 		return result.Cause

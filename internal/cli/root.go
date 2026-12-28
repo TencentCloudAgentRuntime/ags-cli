@@ -501,15 +501,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		printUpdateNotice(updateCh)
 		return envDone.code
 	}
-	var cliErr *output.CLIError
-	switch sanitized := err.(type) {
-	case *sanitizedCLIError:
-		cliErr = sanitized.CLIError
-	case *jqErrorWithEffects:
-		cliErr = sanitized.CLIError
-	default:
-		cliErr = ClassifyCLIError(err)
-	}
+	cliErr := sanitizedOrClassifyCLIError(err)
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
 		if hint := commandSpecificUsageHint(cmd, err); hint != "" {
 			cliErr.Failure.Hint = hint

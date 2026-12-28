@@ -95,6 +95,74 @@ func TestJQEvalErrorProtectionResetsBetweenInvocations(t *testing.T) {
 	})
 }
 
+func TestDebugProtectedJQErrorRedactedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		effects []output.Effect
+	}{
+		{"without-effects", nil},
+		{"with-effects", []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFreshCLI(t, func() {
+				path := filepath.Join(t.TempDir(), "debug.log")
+				run, stderr := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
+					redact.Register(ctx, "REDA")
+					fmt.Fprint(ios.ErrOut, "raw RE")
+					fmt.Fprint(ios.ErrOut, "DA\npending RE")
+					debugf("DA Debug: value=%s\n", "REDA")
+					return &command.Result{Effects: tc.effects}, nil
+				})
+				body := run(output.ExitUsage, "json", "--debug", "--debug-log", path, "--jq", `error("REDA")`)
+				var env output.Envelope
+				if err := json.Unmarshal([]byte(body), &env); err != nil || env.Failure == nil || env.Failure.Message != protectedJQMessage ||
+					env.Meta == nil || len(env.Meta.Effects) != len(tc.effects) {
+					t.Fatalf("unexpected jq failure: %s", body)
+				}
+				log, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(log), "raw [REDACTED]\npending [REDACTED]") || strings.Contains(string(log), "raw REDA") {
+					t.Fatalf("unmasked stderr in debug log: %q", log)
+				}
+				if strings.Count(stderr.String(), protectedJQMessage) != 1 || strings.Contains(stderr.String(), "[[REDACTED]CTED]") ||
+					!strings.Contains(stderr.String(), "Debug: value=[REDACTED]\n") {
+					t.Errorf("unexpected stderr diagnostic: %q", stderr.String())
+				}
+			})
+		})
+	}
+}
+
+func TestDebugLogDiagnosticToRaw(t *testing.T) {
+	withFreshCLI(t, func() {
+		path := filepath.Join(t.TempDir(), "debug.log")
+		run, _ := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			redact.Register(ctx, "REDA")
+			redact.Register(ctx, "first-half\nsecond-half")
+			redact.Register(ctx, "boundaryProbe\n")
+			debugf("already RE")
+			fmt.Fprint(ios.ErrOut, "DA marker\n")
+			debugError(errors.New("failed first-half"))
+			fmt.Fprint(ios.ErrOut, "second-half detail\n")
+			debugError(errors.New("boundaryProbe"))
+			return &command.Result{}, nil
+		})
+		run(0, "json", "--debug", "--debug-log", path)
+		log, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(log)
+		if !strings.Contains(text, "already [REDACTED] marker\n") || !strings.Contains(text, "failed [REDACTED] detail\n") ||
+			strings.Contains(text, "already REDA") || strings.Contains(text, "first-half") || strings.Contains(text, "second-half") ||
+			strings.Contains(text, "boundaryProbe\n") {
+			t.Fatalf("unexpected debug log: %q", text)
+		}
+	})
+}
+
 func TestDebugLogFlushRunsBeforeSecretScopeClose(t *testing.T) {
 	for _, mode := range []string{"wrapped-error", "pending-tail"} {
 		t.Run(mode, func(t *testing.T) {
