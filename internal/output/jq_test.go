@@ -3,6 +3,8 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -19,7 +21,11 @@ func TestJQExactNumbers(t *testing.T) {
 		{".nested[4] + .nested[5]", "1.75"},
 	} {
 		var buf bytes.Buffer
-		if err := applyJQ(&buf, []byte(data), tc.expr, false); err != nil || buf.String() != tc.want+"\n" {
+		compiled, err := CompileJQ(tc.expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := compiled.apply(&buf, []byte(data), false); err != nil || buf.String() != tc.want+"\n" {
 			t.Errorf("%s: got %q, %v, want %s", tc.expr, buf.String(), err, tc.want)
 		}
 	}
@@ -43,7 +49,63 @@ func TestRenderEnvelopeJQEvalErrorProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var unprotected bytes.Buffer
-	if err := applyJQ(&unprotected, payload, expr, false); err == nil || strings.Contains(err.Error(), "[REDACTED]") {
+	compiled, err := CompileJQ(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compiled.apply(&unprotected, payload, false); err == nil || strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("applyJQ unprotected: %v", err)
+	}
+}
+
+func TestJQResultEncodingErrors(t *testing.T) {
+	for _, expr := range []string{"nan", "(-1 | sqrt)", "1, nan", "{a: nan}"} {
+		for _, protect := range []bool{false, true} {
+			var buf bytes.Buffer
+			err := RenderEnvelopeWithProtection(&buf, &Envelope{}, expr, protect)
+			var jqErr *JQError
+			var encodeErr *json.UnsupportedValueError
+			want := "--jq evaluation error: output encoding error: json: unsupported value: NaN"
+			if protect {
+				want = "--jq evaluation error: details [REDACTED] to protect credentials"
+			}
+			if !errors.As(err, &jqErr) || jqErr.Phase != JQPhaseEval || err.Error() != want ||
+				errors.As(err, &encodeErr) != !protect || buf.Len() != 0 {
+				t.Errorf("%q protected=%t: err=%v cause=%v stdout=%q", expr, protect, err, encodeErr, &buf)
+			}
+		}
+	}
+}
+
+func TestEnvelopeRenderErrorTypes(t *testing.T) {
+	for _, tc := range []struct {
+		expr  string
+		phase JQErrorPhase
+	}{
+		{"invalid[", JQPhaseCompile},
+		{"unknown_filter", JQPhaseCompile},
+		{`error("test")`, JQPhaseEval},
+	} {
+		err := RenderEnvelope(io.Discard, &Envelope{}, tc.expr)
+		var jqErr *JQError
+		if !errors.As(err, &jqErr) || jqErr.Phase != tc.phase || !errors.Is(err, jqErr.Err) {
+			t.Errorf("%s: got %v, want %s error with cause", tc.expr, err, tc.phase)
+		}
+	}
+
+	reader, writer := io.Pipe()
+	_ = reader.Close()
+	defer writer.Close()
+	for _, expr := range []string{"", ".Data"} {
+		err := RenderEnvelope(writer, &Envelope{}, expr)
+		var writeErr *OutputWriteError
+		if !errors.As(err, &writeErr) || !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("%q: write error = %v", expr, err)
+		}
+		err = RenderEnvelope(writer, &Envelope{Data: make(chan int)}, expr)
+		var encodeErr *json.UnsupportedTypeError
+		if !errors.As(err, &encodeErr) || errors.As(err, &writeErr) {
+			t.Errorf("%q: encode error = %v", expr, err)
+		}
 	}
 }

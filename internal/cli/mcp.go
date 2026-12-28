@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -152,16 +153,20 @@ func mcpIntent(args []string, target *cobra.Command) bool {
 }
 
 func writeMCPFailure(id string, err error) int {
+	var writeErr *stdoutWriteError
+	if errors.As(err, &writeErr) {
+		return reportStdoutFailure(id, nil)
+	}
 	cliErr := ClassifyCLIError(err)
 	if id == serveSpec.ID && cliErr.Failure.Code == "INTERNAL_ERROR" {
 		cliErr.Failure.Hint = "Check the MCP client protocol version and stdio messages."
 	}
 	// The group supports JSON help and jq. Preserve the CLI's filter errors
 	// without ever sending a failed envelope to the protocol stream.
-	if id == "mcp" && isJSON() && jqExpr != "" {
+	if id == "mcp" && isJSON() && jqExpr != "" && cliErr.Failure.Code != "INVALID_JQ_EXPRESSION" {
 		env := output.NewFailedEnvelope(id, cliErr.Failure, config.GetBackend(), 0)
-		if jqErr := renderEnvelope(io.Discard, env, jqExpr); jqErr != nil {
-			cliErr = output.NewUsageError("INVALID_JQ_EXPRESSION", redactSensitive(jqErr.Error()), "Check your --jq expression syntax.")
+		if renderErr := renderEnvelope(io.Discard, env, jqExpr); renderErr != nil {
+			cliErr = ClassifyCLIError(classifyEnvelopeRenderError(renderErr))
 		}
 	}
 	output.CheckFailure(id, cliErr.Failure)

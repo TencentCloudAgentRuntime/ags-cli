@@ -40,12 +40,13 @@ func init() {
 	rootCmd.AddCommand(explainCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "explain",
-			Path:         []string{"explain"},
-			Use:          "explain <CODE|exit-codes>",
-			Short:        "Explain an AGR error code or exit codes",
-			Args:         []command.ArgSpec{{Name: "code", Required: true}},
-			SupportsJSON: true,
+			ID:                  "explain",
+			SkipConfigPreflight: true,
+			Path:                []string{"explain"},
+			Use:                 "explain <CODE|exit-codes>",
+			Short:               "Explain an AGR error code or exit codes",
+			Args:                []command.ArgSpec{{Name: "code", Required: true}},
+			SupportsJSON:        true,
 		},
 		Source: command.SourceBuiltin,
 	})

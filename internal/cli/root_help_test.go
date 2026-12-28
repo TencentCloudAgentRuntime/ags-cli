@@ -209,7 +209,8 @@ func TestNonFlagErrorPreservesEnvironmentFlags(t *testing.T) {
 			Use:  "probe",
 			RunE: func(*cobra.Command, []string) error { return errorRenderFlagsProbe{} },
 		})
-		os.Args = []string{"agr", "probe", "--no-color=false", "--non-interactive=false"}
+		// Internal error details are only visible in debug diagnostics.
+		os.Args = []string{"agr", "probe", "--no-color=false", "--non-interactive=false", "--debug"}
 		Execute()
 		t.Fatal("expected Execute to exit on a command error")
 	}
@@ -218,7 +219,7 @@ func TestNonFlagErrorPreservesEnvironmentFlags(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNonFlagErrorPreservesEnvironmentFlags$")
 	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, child + "=1", "NO_COLOR=1", "AGR_NON_INTERACTIVE=1"}
 	got, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(got), "noColor=true nonInteractive=true") {
+	if err == nil || !strings.Contains(string(got), "noColor=true nonInteractive=true") || !strings.Contains(string(got), "Code: INTERNAL_ERROR") {
 		t.Fatalf("error rendering lost environment overrides: %s (%v)", got, err)
 	}
 }

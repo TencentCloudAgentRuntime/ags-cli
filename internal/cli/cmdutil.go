@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -28,8 +29,70 @@ func initIOStreams() {
 	}
 }
 
-func renderEnvelope(w io.Writer, env *output.Envelope, jqExpr string) error {
-	return output.RenderEnvelopeWithProtection(w, env, jqExpr, activeSecretScope().HasSecrets())
+func renderEnvelope(w io.Writer, env *output.Envelope, expr string) error {
+	protect := activeSecretScope().HasSecrets()
+	if compiledJQExpr == expr {
+		return output.RenderEnvelopeCompiled(w, env, compiledJQ, protect)
+	}
+	// Help, early errors and direct callers can bypass persistentPreRun.
+	return output.RenderEnvelopeWithProtection(w, env, expr, protect)
+}
+
+const jqCompileHint = "Check your --jq expression syntax."
+
+func jqUsageError(err *output.JQError) *output.CLIError {
+	hint := jqCompileHint
+	if err.Phase == output.JQPhaseEval {
+		hint = "Check your --jq expression against the JSON envelope structure (run without --jq to inspect the output)."
+	}
+	return output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
+}
+
+func classifyEnvelopeRenderError(err error) error {
+	var jqErr *output.JQError
+	if errors.As(err, &jqErr) {
+		return jqUsageError(jqErr)
+	}
+	var writeErr *output.OutputWriteError
+	if errors.As(err, &writeErr) {
+		return &stdoutWriteError{err: err}
+	}
+	return err
+}
+
+type stdoutWriteError struct{ err error }
+
+func (e *stdoutWriteError) Error() string { return "failed to write stdout: " + e.err.Error() }
+func (e *stdoutWriteError) Unwrap() error { return e.err }
+
+type writeErrTracker struct {
+	w   io.Writer
+	err error
+}
+
+func (w *writeErrTracker) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.w.Write(p)
+	w.err = err
+	return n, err
+}
+
+// Preserve an existing command failure when rendering its text also fails.
+func renderText(textErr func(io.Writer) error, text func(io.Writer), exitCode int) error {
+	var err error
+	if textErr != nil {
+		err = textErr(ios.Out)
+	} else if text != nil {
+		tracker := writeErrTracker{w: ios.Out}
+		text(&tracker)
+		err = tracker.err
+	}
+	if err != nil && exitCode == 0 {
+		return &stdoutWriteError{err: err}
+	}
+	return nil
 }
 
 // SetIOStreams allows tests to inject a custom IOStreams.
@@ -78,7 +141,8 @@ type CmdResult struct {
 	Effects    []output.Effect
 	ExitCode   int
 	Failure    *output.Failure
-	RenderText func(w io.Writer) // receives ios.Out from Wrap
+	RenderText func(w io.Writer)
+	TextErr    func(w io.Writer) error // Preferred over RenderText when present.
 	Handled    bool
 	Cause      error
 	// MetaExtra is merged into the envelope Meta object. It carries
@@ -134,6 +198,7 @@ func FromCommandResult(result *command.Result) *CmdResult {
 		ExitCode:             result.ExitCode,
 		Failure:              result.Failure,
 		RenderText:           result.Text,
+		TextErr:              result.TextErr,
 		MetaExtra:            result.MetaExtra,
 		Cause:                result.Cause,
 		diagnosticsSanitized: true,
@@ -160,8 +225,8 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			cliErr := ClassifyCLIError(err)
 			if isJSON() {
 				failure := &CmdResult{Failure: cliErr.Failure, diagnosticsSanitized: true}
-				if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); jqErr != nil {
-					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
+				if renderErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); renderErr != nil {
+					return classifyEnvelopeRenderError(renderErr)
 				}
 				return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
 			}
@@ -180,8 +245,8 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		}
 
 		if isJSON() {
-			if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
-				return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
+			if renderErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); renderErr != nil {
+				return classifyEnvelopeRenderError(renderErr)
 			}
 			if result.ExitCode != 0 {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: resultDiagnosticCause(result)}
@@ -191,11 +256,11 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 
 		prepareResultFailure(result)
 		output.CheckFailure(commandID, result.Failure)
-		if result.RenderText != nil {
-			result.RenderText(ios.Out)
+		if err := renderText(result.TextErr, result.RenderText, result.ExitCode); err != nil {
+			return err
 		}
 		if result.ExitCode != 0 {
-			if result.Failure == nil || (result.RenderText != nil && result.Failure.Kind == output.KindRemoteExecFailed) {
+			if result.Failure == nil || ((result.TextErr != nil || result.RenderText != nil) && result.Failure.Kind == output.KindRemoteExecFailed) {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
 			}
 			return &sanitizedCLIError{resultFailureError(result)}

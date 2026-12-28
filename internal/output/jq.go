@@ -14,6 +14,63 @@ import (
 	"github.com/itchyny/gojq"
 )
 
+// JQErrorPhase identifies which part of a filter failed.
+type JQErrorPhase string
+
+const (
+	JQPhaseCompile JQErrorPhase = "compile"
+	JQPhaseEval    JQErrorPhase = "eval"
+)
+
+// JQError reports a filter failure, including results that cannot be encoded as JSON.
+type JQError struct {
+	Phase JQErrorPhase
+	Err   error
+}
+
+func (e *JQError) Error() string {
+	if e.Phase == JQPhaseCompile {
+		return "invalid --jq expression: " + e.Err.Error()
+	}
+	return "--jq evaluation error: " + e.Err.Error()
+}
+
+func (e *JQError) Unwrap() error { return e.Err }
+
+func jqEvalError(err error, protect bool) *JQError {
+	// Filters can transform credentials and gojq can truncate them before
+	// the diagnostic redactor sees them. Discard the original cause too.
+	if protect {
+		err = errors.New("details [REDACTED] to protect credentials")
+	}
+	return &JQError{Phase: JQPhaseEval, Err: err}
+}
+
+// OutputWriteError identifies an error returned by the destination writer.
+type OutputWriteError struct{ Err error }
+
+func (e *OutputWriteError) Error() string { return e.Err.Error() }
+func (e *OutputWriteError) Unwrap() error { return e.Err }
+
+// CompiledJQ holds a parsed and compiled filter ready for evaluation.
+type CompiledJQ struct{ code *gojq.Code }
+
+// CompileJQ returns nil for an empty expression (unfiltered output).
+func CompileJQ(expr string) (*CompiledJQ, error) {
+	if expr == "" {
+		return nil, nil
+	}
+	query, err := gojq.Parse(expr)
+	if err != nil {
+		return nil, &JQError{Phase: JQPhaseCompile, Err: err}
+	}
+	code, err := gojq.Compile(query)
+	if err != nil {
+		return nil, &JQError{Phase: JQPhaseCompile, Err: err}
+	}
+	return &CompiledJQ{code: code}, nil
+}
+
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
@@ -24,32 +81,44 @@ func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
 // protectEvalErrors is true, gojq evaluation errors are redacted instead of
 // echoing values that may contain credentials.
 func RenderEnvelopeWithProtection(w io.Writer, env *Envelope, jqExpr string, protectEvalErrors bool) error {
-	FinalizeEnvelope(env)
-	encoder := json.NewEncoder(w)
+	compiled, err := CompileJQ(jqExpr)
+	if err != nil {
+		return err
+	}
+	return RenderEnvelopeCompiled(w, env, compiled, protectEvalErrors)
+}
 
-	if jqExpr == "" {
-		return encoder.Encode(env)
+type envelopeWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (w *envelopeWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	w.err = err
+	return n, err
+}
+
+// RenderEnvelopeCompiled writes the full envelope when compiled is nil.
+func RenderEnvelopeCompiled(w io.Writer, env *Envelope, compiled *CompiledJQ, protectEvalErrors bool) error {
+	FinalizeEnvelope(env)
+	if compiled == nil {
+		ew := envelopeWriter{w: w}
+		err := json.NewEncoder(&ew).Encode(env)
+		if ew.err != nil {
+			return &OutputWriteError{Err: ew.err}
+		}
+		return err
 	}
 
 	data, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("failed to marshal envelope: %w", err)
 	}
-
-	return applyJQ(w, data, jqExpr, protectEvalErrors)
+	return compiled.apply(w, data, protectEvalErrors)
 }
 
-func applyJQ(w io.Writer, data []byte, expr string, protectEvalErrors bool) error {
-	query, err := gojq.Parse(expr)
-	if err != nil {
-		return fmt.Errorf("invalid --jq expression: %w", err)
-	}
-
-	code, err := gojq.Compile(query)
-	if err != nil {
-		return fmt.Errorf("invalid --jq expression: %w", err)
-	}
-
+func (compiled *CompiledJQ) apply(w io.Writer, data []byte, protectEvalErrors bool) error {
 	var input any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -57,7 +126,7 @@ func applyJQ(w io.Writer, data []byte, expr string, protectEvalErrors bool) erro
 		return fmt.Errorf("failed to parse JSON for --jq: %w", err)
 	}
 
-	iter := code.Run(normalizeJQNumbers(input))
+	iter := compiled.code.Run(normalizeJQNumbers(input))
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 
@@ -67,24 +136,16 @@ func applyJQ(w io.Writer, data []byte, expr string, protectEvalErrors bool) erro
 			break
 		}
 		if e, isErr := v.(error); isErr {
-			// After acquiring credentials the CLI cannot safely echo gojq
-			// errors. Filters can transform values and gojq truncates them
-			// before the diagnostic redactor sees them.
-			if protectEvalErrors {
-				return errors.New("--jq evaluation error: details [REDACTED] to protect credentials")
-			}
-			return fmt.Errorf("--jq evaluation error: %w", e)
+			return jqEvalError(e, protectEvalErrors)
 		}
 		if s, isStr := v.(string); isStr {
 			fmt.Fprintln(&buf, s)
-		} else {
-			if err := encoder.Encode(v); err != nil {
-				return fmt.Errorf("--jq output encoding error: %w", err)
-			}
+		} else if err := encoder.Encode(v); err != nil {
+			return jqEvalError(fmt.Errorf("output encoding error: %w", err), protectEvalErrors)
 		}
 	}
 	if _, err := w.Write(buf.Bytes()); err != nil {
-		return fmt.Errorf("--jq output write error: %w", err)
+		return &OutputWriteError{Err: err}
 	}
 	return nil
 }

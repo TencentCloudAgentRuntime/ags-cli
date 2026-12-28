@@ -21,12 +21,13 @@ func init() {
 	rootCmd.AddCommand(schemaCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "schema",
-			Path:         []string{"schema"},
-			Use:          "schema [command-name]",
-			Short:        "Show command schema for machine consumption",
-			Args:         []command.ArgSpec{{Name: "command-name"}},
-			SupportsJSON: true,
+			ID:                  "schema",
+			SkipConfigPreflight: true,
+			Path:                []string{"schema"},
+			Use:                 "schema [command-name]",
+			Short:               "Show command schema for machine consumption",
+			Args:                []command.ArgSpec{{Name: "command-name"}},
+			SupportsJSON:        true,
 		},
 		Source: command.SourceBuiltin,
 	})
@@ -429,8 +430,13 @@ func isPublicCommand(cmd *cobra.Command) bool {
 var builtinSchemaDefs []command.Def
 
 func lookupDef(id string) (command.Def, bool) {
+	def, ok := lookupDefIncludingHidden(id)
+	return def, ok && !def.Spec.Hidden
+}
+
+func lookupDefIncludingHidden(id string) (command.Def, bool) {
 	if def, ok := commandRegistry.Lookup(id); ok {
-		return def, !def.Spec.Hidden
+		return def, true
 	}
 	for _, def := range builtinSchemaDefs {
 		if def.Spec.ID == id {

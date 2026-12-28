@@ -46,33 +46,36 @@ func init() {
 	rootCmd.AddCommand(configCmd)
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "config.path",
-			Path:         []string{"config", "path"},
-			Use:          "path",
-			Short:        "Print the configuration file path",
-			SupportsJSON: true,
-			Output:       command.OutputSpec{DataType: "ConfigPath"},
-			Failures:     []string{"INVALID_JQ_EXPRESSION"},
+			ID:                  "config.path",
+			SkipConfigPreflight: true,
+			Path:                []string{"config", "path"},
+			Use:                 "path",
+			Short:               "Print the configuration file path",
+			SupportsJSON:        true,
+			Output:              command.OutputSpec{DataType: "ConfigPath"},
+			Failures:            []string{"INVALID_JQ_EXPRESSION"},
 		},
 		Source: command.SourceBuiltin,
 	})
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:           "config.show",
-			Path:         []string{"config", "show"},
-			Use:          "show",
-			Short:        "Show current configuration values and sources",
-			SupportsJSON: true,
-			Output:       command.OutputSpec{DataType: "ConfigStatus"},
-			Failures:     []string{"INVALID_JQ_EXPRESSION"},
+			ID:                  "config.show",
+			SkipConfigPreflight: true,
+			Path:                []string{"config", "show"},
+			Use:                 "show",
+			Short:               "Show current configuration values and sources",
+			SupportsJSON:        true,
+			Output:              command.OutputSpec{DataType: "ConfigStatus"},
+			Failures:            []string{"INVALID_JQ_EXPRESSION"},
 		},
 		Source: command.SourceBuiltin,
 	})
 	registerBuiltinSchemaDef(command.Def{
 		Spec: command.Spec{
-			ID:   "config.set",
-			Path: []string{"config", "set"},
-			Use:  "set <key> <value>",
+			ID:                  "config.set",
+			SkipConfigPreflight: true,
+			Path:                []string{"config", "set"},
+			Use:                 "set <key> <value>",
 			Args: []command.ArgSpec{
 				{Name: "key", Required: true},
 				{Name: "value", Required: true},

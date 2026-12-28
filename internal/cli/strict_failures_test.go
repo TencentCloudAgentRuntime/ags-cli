@@ -90,3 +90,27 @@ func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictFailureRejectsForgedJQPreflight(t *testing.T) {
+	flag := rootCmd.PersistentFlags().Lookup("output")
+	oldExpr, oldOutput, oldChanged := jqExpr, outputFmt, flag.Changed
+	t.Cleanup(func() { jqExpr, outputFmt, flag.Changed = oldExpr, oldOutput, oldChanged })
+	for _, tc := range []struct {
+		name, expr string
+		explicit   bool
+	}{
+		{"empty", "", true},
+		{"valid", ".Data", true},
+		{"implicit-json", "invalid[", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jqExpr, outputFmt, flag.Changed = tc.expr, "json", tc.explicit
+			defer func() {
+				if got := fmt.Sprint(recover()); !strings.Contains(got, "undeclared failure INVALID_JQ_EXPRESSION during preflight") {
+					t.Fatalf("unexpected strict check result: %s", got)
+				}
+			}()
+			output.CheckFailure("config.path", preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", "forged", "")).Failure)
+		})
+	}
+}

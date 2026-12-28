@@ -69,8 +69,11 @@ func NewDef(desc command.APIBinding) command.Def {
 					if err != nil || result == nil {
 						return result, err
 					}
-					if result.Text == nil {
+					if result.Text == nil && result.TextErr == nil {
 						data := result.Data
+						// CLI Wrap prefers TextErr to propagate write and encode errors.
+						// Keep Text for callers using the original callback.
+						result.TextErr = func(w io.Writer) error { return renderJSON(w, data) }
 						result.Text = func(w io.Writer) {
 							_ = renderJSON(w, data)
 						}
