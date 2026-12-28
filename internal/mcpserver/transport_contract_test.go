@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -12,8 +14,10 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/pb/process/processconnect"
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type recordingTransport struct {
@@ -132,14 +136,133 @@ func installContractEnv(t *testing.T, inner http.RoundTripper) *contractEnv {
 	return &contractEnv{Clients: clients, Ctx: ctx, Cancel: cancel, Source: source, Key: key, Base: rec}
 }
 
-func sizedConnectHandler(bodyBytes int) http.Handler {
+func connectEnvelope(flags uint8, payload []byte) []byte {
+	frame := make([]byte, connectEnvelopePrefix+len(payload))
+	frame[0] = flags
+	binary.BigEndian.PutUint32(frame[1:connectEnvelopePrefix], uint32(len(payload)))
+	copy(frame[connectEnvelopePrefix:], payload)
+	return frame
+}
+
+const connectEnvelopePrefix = 5
+
+func connectEventFrame(t *testing.T, event *process.ProcessEvent) []byte {
+	t.Helper()
+	payload, err := protojson.Marshal(&process.StartResponse{Event: event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return connectEnvelope(0, payload)
+}
+
+func connectDataFrameWire(stdoutLen int) int {
+	return connectEnvelopePrefix + 32 + base64.StdEncoding.EncodedLen(stdoutLen)
+}
+
+func connectDataFrame(t *testing.T, stdoutLen int) []byte {
+	t.Helper()
+	stdout := make([]byte, stdoutLen)
+	return connectEventFrame(t, &process.ProcessEvent{Event: &process.ProcessEvent_Data{Data: &process.ProcessEvent_DataEvent{
+		Output: &process.ProcessEvent_DataEvent_Stdout{Stdout: stdout},
+	}}})
+}
+
+func connectStartStreamFrames(t *testing.T) (start, endMessage, endStream []byte) {
+	t.Helper()
+	start = connectEventFrame(t, &process.ProcessEvent{Event: &process.ProcessEvent_Start{Start: &process.ProcessEvent_StartEvent{Pid: 1}}})
+	endMessage = connectEventFrame(t, &process.ProcessEvent{Event: &process.ProcessEvent_End{End: &process.ProcessEvent_EndEvent{ExitCode: 0}}})
+	endStream = connectEnvelope(0x02, []byte("{}"))
+	return start, endMessage, endStream
+}
+
+func stdoutLenForDataWire(t *testing.T, wire int) int {
+	t.Helper()
+	if wire < connectEnvelopePrefix+32 {
+		t.Fatalf("data wire %d too small", wire)
+	}
+	want := wire - (connectEnvelopePrefix + 32)
+	if want%4 != 0 {
+		t.Fatalf("data wire %d not reachable with protojson stdout", wire)
+	}
+	lo, hi := 0, (want/4)*3+3
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if connectDataFrameWire(mid) < wire {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if connectDataFrameWire(lo) != wire {
+		t.Fatalf("no stdout length for data wire %d", wire)
+	}
+	return lo
+}
+
+// solveDataWireTarget returns stdout lengths whose Connect data frames sum to target.
+func solveDataWireTarget(t *testing.T, target int) []int {
+	t.Helper()
+	if target == 0 {
+		return nil
+	}
+	for nSmall := 0; nSmall < 4; nSmall++ {
+		rem := target
+		var small []int
+		for range nSmall {
+			rem -= connectDataFrameWire(0)
+			small = append(small, 0)
+		}
+		if rem == 0 {
+			return small
+		}
+		if rem < connectDataFrameWire(0) || rem%4 != 1 {
+			continue
+		}
+		out := append(small, stdoutLenForDataWire(t, rem))
+		sum := 0
+		for _, n := range out {
+			sum += connectDataFrameWire(n)
+		}
+		if sum != target {
+			t.Fatalf("data wire solve mismatch got %d want %d", sum, target)
+		}
+		return out
+	}
+	t.Fatalf("cannot solve data wire target %d", target)
+	return nil
+}
+
+// buildProcessStartConnectBody assembles Start, Data, and End frames so the
+// first countedWire bytes end at the End event message. The Connect EOS trailer
+// is appended after countedWire because clients return once they decode End.
+func buildProcessStartConnectBody(t *testing.T, countedWire int) []byte {
+	t.Helper()
+	start, endMessage, endStream := connectStartStreamFrames(t)
+	dataTarget := countedWire - len(start) - len(endMessage)
+	if dataTarget < 0 {
+		t.Fatalf("countedWire=%d too small for start/end frames", countedWire)
+	}
+	var body []byte
+	body = append(body, start...)
+	for _, stdoutLen := range solveDataWireTarget(t, dataTarget) {
+		body = append(body, connectDataFrame(t, stdoutLen)...)
+	}
+	body = append(body, endMessage...)
+	if len(body) != countedWire {
+		t.Fatalf("counted connect body len=%d want %d", len(body), countedWire)
+	}
+	body = append(body, endStream...)
+	return body
+}
+
+func processStartConnectBodyHandler(body []byte) http.Handler {
 	path, handler := processconnect.NewProcessHandler(processconnect.UnimplementedProcessHandler{})
 	mux := http.NewServeMux()
 	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/Start") {
 			w.Header().Set("Content-Type", "application/connect+json")
 			w.WriteHeader(http.StatusOK)
-			_, _ = io.Copy(w, sizedByteBody(bodyBytes))
+			_, _ = w.Write(body)
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -350,16 +473,20 @@ func TestDataTransportSDKContract(t *testing.T) {
 				},
 			},
 			{
-				name:  "Commands.Run",
-				setup: func() http.RoundTripper { return handlerTransport(sizedConnectHandler(documentedOutputLimit + 1)) },
+				name: "Commands.Run",
+				setup: func() http.RoundTripper {
+					return handlerTransport(processStartConnectBodyHandler(buildProcessStartConnectBody(t, documentedOutputLimit+1)))
+				},
 				call: func(e *contractEnv) error {
 					_, err := e.Clients.Commands.Run(e.Ctx, "true", nil, nil)
 					return err
 				},
 			},
 			{
-				name:  "RunSh",
-				setup: func() http.RoundTripper { return handlerTransport(sizedConnectHandler(documentedOutputLimit + 1)) },
+				name: "RunSh",
+				setup: func() http.RoundTripper {
+					return handlerTransport(processStartConnectBodyHandler(buildProcessStartConnectBody(t, documentedOutputLimit+1)))
+				},
 				call: func(e *contractEnv) error {
 					_, err := e.Clients.RunSh(e.Ctx, "true", nil, nil)
 					return err
@@ -406,6 +533,26 @@ func TestDataTransportSDKContract(t *testing.T) {
 				},
 				call: func(e *contractEnv) error {
 					_, err := e.Clients.Code.RunCode(e.Ctx, "print(1)", &code.RunCodeConfig{MaxBufferSize: 8 << 20}, nil)
+					return err
+				},
+			},
+			{
+				name: "Commands.Run",
+				setup: func() http.RoundTripper {
+					return handlerTransport(processStartConnectBodyHandler(buildProcessStartConnectBody(t, documentedOutputLimit)))
+				},
+				call: func(e *contractEnv) error {
+					_, err := e.Clients.Commands.Run(e.Ctx, "true", nil, nil)
+					return err
+				},
+			},
+			{
+				name: "RunSh",
+				setup: func() http.RoundTripper {
+					return handlerTransport(processStartConnectBodyHandler(buildProcessStartConnectBody(t, documentedOutputLimit)))
+				},
+				call: func(e *contractEnv) error {
+					_, err := e.Clients.RunSh(e.Ctx, "true", nil, nil)
 					return err
 				},
 			},

@@ -36,6 +36,7 @@ var (
 	secretKey        string
 	tokenFlag        string
 	jqExpr           string
+	jqPreflightErr   error
 	compiledJQExpr   string
 	compiledJQ       *output.CompiledJQ
 	nonInteractive   bool
@@ -185,6 +186,7 @@ func preflight(err *output.CLIError) *output.CLIError {
 }
 
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
+	jqPreflightErr = nil
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
 		return preflight(output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'."))
 	}
@@ -193,7 +195,8 @@ func persistentPreRun(cmd *cobra.Command, _ []string) error {
 	if cmd == rootCmd || !cmd.HasSubCommands() {
 		compiled, err := output.CompileJQ(jqExpr)
 		if err != nil {
-			return preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), jqCompileHint).WithCause(err))
+			jqPreflightErr = preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), jqCompileHint).WithCause(err))
+			return jqPreflightErr
 		}
 		compiledJQExpr, compiledJQ = jqExpr, compiled
 	}
@@ -300,6 +303,7 @@ func resetInvocation(cmd *cobra.Command) error {
 }
 
 func execute() int {
+	jqPreflightErr = nil
 	compiledJQExpr, compiledJQ = "", nil
 	initIOStreams()
 	closeSecrets := startSecretScope()
@@ -996,11 +1000,13 @@ func isCobraUsageError(err error) bool {
 	}
 	// Cobra returns untyped errors for command, argument and flag-group validation.
 	msg := err.Error()
-	return strings.HasPrefix(msg, "unknown command ") || strings.HasPrefix(msg, "unknown command:") ||
+	return (strings.HasPrefix(msg, `unknown command "`) && strings.Contains(msg, `" for "`)) ||
+		strings.HasPrefix(msg, "unknown command: ") ||
 		strings.HasPrefix(msg, "required flag(s) ") ||
 		strings.HasPrefix(msg, "if any flags in the group ") ||
 		strings.Contains(msg, "at least one of the flags in the group ") ||
-		strings.Contains(msg, " arg(s)") && (strings.Contains(msg, "accepts ") || strings.Contains(msg, "requires at least "))
+		(strings.Contains(msg, " arg(s), received ") || strings.Contains(msg, " arg(s), got ") || strings.Contains(msg, " arg(s), only received ")) &&
+			(strings.Contains(msg, "accepts ") || strings.Contains(msg, "requires at least "))
 }
 
 func isNDJSONAllowedCommand(cmd *cobra.Command) bool {

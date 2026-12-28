@@ -91,17 +91,33 @@ func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
 	}
 }
 
-func TestStrictFailureRejectsForgedJQPreflight(t *testing.T) {
+func TestStrictFailureRequiresJQPreflightProvenance(t *testing.T) {
 	flag := rootCmd.PersistentFlags().Lookup("output")
 	oldExpr, oldOutput, oldChanged := jqExpr, outputFmt, flag.Changed
-	t.Cleanup(func() { jqExpr, outputFmt, flag.Changed = oldExpr, oldOutput, oldChanged })
+	oldErr := jqPreflightErr
+	t.Cleanup(func() {
+		jqExpr, outputFmt, flag.Changed = oldExpr, oldOutput, oldChanged
+		jqPreflightErr = oldErr
+	})
+	jqExpr, outputFmt, flag.Changed = "invalid[", "json", true
+	err := persistentPreRun(rootCmd, nil)
+	if err == nil || err != jqPreflightErr {
+		t.Fatalf("expected a recorded jq preflight error, got %v", err)
+	}
+	genuine := ClassifyCLIError(err).Failure
+	output.CheckFailure("status", genuine)
+	output.CheckFailure("instance.login", genuine)
+	forged := preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", "forged", "")).Failure
 	for _, tc := range []struct {
-		name, expr string
-		explicit   bool
+		name, id, expr string
+		explicit       bool
+		failure        *output.Failure
 	}{
-		{"empty", "", true},
-		{"valid", ".Data", true},
-		{"implicit-json", "invalid[", false},
+		{"empty", "config.path", "", true, forged},
+		{"valid", "config.path", ".Data", true, forged},
+		{"implicit-json", "config.path", "invalid[", false, forged},
+		{"explicit-json", "config.path", "invalid[", true, forged},
+		{"mcp-serve", "mcp.serve", "invalid[", true, genuine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			jqExpr, outputFmt, flag.Changed = tc.expr, "json", tc.explicit
@@ -110,7 +126,7 @@ func TestStrictFailureRejectsForgedJQPreflight(t *testing.T) {
 					t.Fatalf("unexpected strict check result: %s", got)
 				}
 			}()
-			output.CheckFailure("config.path", preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", "forged", "")).Failure)
+			output.CheckFailure(tc.id, tc.failure)
 		})
 	}
 }

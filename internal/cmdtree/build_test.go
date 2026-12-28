@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -73,6 +74,34 @@ func TestBuildCommandMissingRequiredFlag(t *testing.T) {
 	if !errors.As(err, &usage) || usage.ExitCode != output.ExitUsage || usage.Failure == nil ||
 		usage.Failure.Code != "INVALID_USAGE" || !strings.Contains(usage.Failure.Message, "--provider-id") {
 		t.Fatalf("missing flag error = %#v", err)
+	}
+}
+
+func TestBuildCommandDefaultRenderPrefersTextErr(t *testing.T) {
+	ios, _, stdout, _ := iostreams.Test()
+	renderErr := errors.New("render failed")
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+			return &command.Result{
+				TextErr: func(w io.Writer) error {
+					if w != ios.Out {
+						t.Fatal("TextErr received the wrong writer")
+					}
+					return renderErr
+				},
+				Text: func(io.Writer) { t.Fatal("unexpected Text fallback") },
+			}, nil
+		})}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{IO: ios, PreserveCause: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	if err := cmd.ExecuteContext(t.Context()); !errors.Is(err, renderErr) || stdout.Len() != 0 {
+		t.Fatalf("renderer error = %v, stdout = %q", err, stdout)
 	}
 }
 

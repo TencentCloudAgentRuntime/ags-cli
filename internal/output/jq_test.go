@@ -95,7 +95,7 @@ func TestEnvelopeRenderErrorTypes(t *testing.T) {
 
 	reader, writer := io.Pipe()
 	_ = reader.Close()
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 	for _, expr := range []string{"", ".Data"} {
 		err := RenderEnvelope(writer, &Envelope{}, expr)
 		var writeErr *OutputWriteError

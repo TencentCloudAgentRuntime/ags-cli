@@ -102,9 +102,17 @@ func TestCobraUsageClassification(t *testing.T) {
 	}
 	check(cmd.ValidateFlagGroups(), "INVALID_USAGE", output.ExitUsage)
 	for _, msg := range []string{
+		`unknown command "x" for "agr"`, "unknown command: foo",
+		"accepts 1 arg(s), received 2", "accepts at most 1 arg(s), got 2",
+		"requires at least 1 arg(s), only received 0",
+	} {
+		check(errors.New(msg), "INVALID_USAGE", output.ExitUsage)
+	}
+	for _, msg := range []string{
 		"instance.delete requires command.Deps.InstanceDeletion",
 		"authentication required", "service accepts JSON only", "invalid argument",
 		"backend returned unknown command", "unknown flag in internal metadata",
+		"unknown command metadata failed", "internal codec accepts optional arg(s)",
 	} {
 		check(errors.New(msg), "INTERNAL_ERROR", output.ExitGenericError)
 	}

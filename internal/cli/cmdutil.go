@@ -43,7 +43,7 @@ const jqCompileHint = "Check your --jq expression syntax."
 func jqUsageError(err *output.JQError) *output.CLIError {
 	hint := jqCompileHint
 	if err.Phase == output.JQPhaseEval {
-		hint = "Check your --jq expression against the JSON envelope structure (run without --jq to inspect the output)."
+		hint = "The command may already have completed. Verify its effects before retrying. Check your --jq expression against the JSON envelope structure."
 	}
 	return output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
 }
@@ -82,17 +82,19 @@ func (w *writeErrTracker) Write(p []byte) (int, error) {
 // Preserve an existing command failure when rendering its text also fails.
 func renderText(textErr func(io.Writer) error, text func(io.Writer), exitCode int) error {
 	var err error
+	tracker := writeErrTracker{w: ios.Out}
 	if textErr != nil {
-		err = textErr(ios.Out)
+		err = textErr(&tracker)
 	} else if text != nil {
-		tracker := writeErrTracker{w: ios.Out}
 		text(&tracker)
-		err = tracker.err
 	}
-	if err != nil && exitCode == 0 {
-		return &stdoutWriteError{err: err}
+	if exitCode != 0 {
+		return nil
 	}
-	return nil
+	if tracker.err != nil {
+		return &stdoutWriteError{err: tracker.err}
+	}
+	return err
 }
 
 // SetIOStreams allows tests to inject a custom IOStreams.

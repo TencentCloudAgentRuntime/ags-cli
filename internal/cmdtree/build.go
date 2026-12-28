@@ -878,6 +878,9 @@ func missingRequiredArgsError(spec command.Spec, names []string, required, got i
 }
 
 func defaultRender(deps command.Deps, result *command.Result) error {
+	if result.TextErr != nil {
+		return result.TextErr(deps.IO.Out)
+	}
 	if result.Text != nil {
 		result.Text(deps.IO.Out)
 		return nil
