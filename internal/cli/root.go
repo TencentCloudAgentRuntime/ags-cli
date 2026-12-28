@@ -460,7 +460,12 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		printUpdateNotice(updateCh)
 		return envDone.code
 	}
-	cliErr := ClassifyCLIError(err)
+	var cliErr *output.CLIError
+	if sanitized, ok := err.(*sanitizedCLIError); ok {
+		cliErr = sanitized.CLIError
+	} else {
+		cliErr = ClassifyCLIError(err)
+	}
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
 		if hint := commandSpecificUsageHint(cmd, err); hint != "" {
 			cliErr.Failure.Hint = hint
@@ -566,7 +571,8 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 
 	if err != nil {
 		cliErr := ClassifyCLIError(err)
-		if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
+		failure := &CmdResult{Failure: cliErr.Failure, diagnosticsSanitized: true}
+		if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); jqErr != nil {
 			return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 		}
 		return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}

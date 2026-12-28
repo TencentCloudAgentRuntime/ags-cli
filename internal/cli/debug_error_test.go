@@ -279,6 +279,35 @@ func TestDataPlaneTokensAreMasked(t *testing.T) {
 			}
 		})
 	}
+	sdk := deps.ControlPlane.(*controlplane.SDK)
+	sdk.Config = &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}}
+	for _, tc := range []struct {
+		name    string
+		acquire func(context.Context, string) (string, error)
+	}{
+		{"cli-cached-miss", deps.GetCachedTokenOrAcquire},
+		{"cli-acquire-miss", deps.AcquireInstanceToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, value := "ins-"+tc.name, "fresh-token-"+tc.name
+			calls := 0
+			sdk.RawSender = func(_ context.Context, action, _ string, raw []byte) ([]byte, error) {
+				calls++
+				var req struct{ InstanceID string }
+				if action != "AcquireSandboxInstanceToken" || json.Unmarshal(raw, &req) != nil || req.InstanceID != id {
+					t.Fatalf("unexpected request: %s %s", action, raw)
+				}
+				return fmt.Appendf(nil, `{"Response":{"Token":%q}}`, value), nil
+			}
+			got, err := tc.acquire(t.Context(), id)
+			if err != nil || got != value || calls != 1 {
+				t.Fatalf("token=%q err=%v calls=%d", got, err, calls)
+			}
+			if masked := redact.New(activeSecretScope()).RedactString(value); masked != "[REDACTED]" {
+				t.Fatalf("fresh token not registered in CLI scope: %q", masked)
+			}
+		})
+	}
 }
 
 // Header maps printed or marshaled in any shape keep every neighbouring field;
@@ -413,6 +442,7 @@ func TestOrdinaryFailureProcessPreservesLongContext(t *testing.T) {
 }
 
 func TestCLIResponseDiagnostics(t *testing.T) {
+	t.Cleanup(startSecretScope())
 	_, out, _ := installRegistrySpinnerGlobals(t)
 	previousJQ := jqExpr
 	t.Cleanup(func() { jqExpr = previousJQ })

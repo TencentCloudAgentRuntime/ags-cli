@@ -11,6 +11,9 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
+// cliScope assumes sequential CLI invocations in one process. execute calls
+// startSecretScope and defers closeSecrets. Tests bypassing execute should
+// use t.Cleanup(startSecretScope()) to isolate direct registrations.
 var (
 	cliScopeMu sync.Mutex
 	cliScope   *redact.SecretScope
@@ -91,6 +94,10 @@ func debugError(err error) {
 	if done, ok := err.(*envelopeAlreadyWritten); ok {
 		err = done.cause
 	}
+	sanitized, ok := err.(*sanitizedCLIError)
+	if ok {
+		err = sanitized.CLIError
+	}
 	defer debugTunnelLog(err)
 	var nodes []error
 	remaining := 32
@@ -120,8 +127,11 @@ func debugError(err error) {
 	limit := (diagnosticLimit-len("Debug: error=\n")-(len(nodes)-1)*len(separator))/len(nodes) - len(" [truncated]")
 	var parts []string
 	var fullParts []string
-	for _, current := range nodes {
-		message := redactSensitive(current.Error())
+	for i, current := range nodes {
+		message := current.Error()
+		if i != 0 || sanitized == nil {
+			message = redactSensitive(message)
+		}
 		if message != "" && !strings.Contains(strings.Join(fullParts, "\n"), message) {
 			fullParts = append(fullParts, fmt.Sprintf("%T: %s", current, message))
 		}
@@ -130,6 +140,6 @@ func debugError(err error) {
 		}
 	}
 	if len(parts) > 0 {
-		writeDebugDiagnostic("Debug: error="+strings.Join(parts, separator)+"\n", "Debug: error="+strings.Join(fullParts, separator)+"\n")
+		writeRedactedDebugDiagnostic("Debug: error="+strings.Join(parts, separator)+"\n", "Debug: error="+strings.Join(fullParts, separator)+"\n")
 	}
 }

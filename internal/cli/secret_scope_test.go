@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -20,7 +23,7 @@ import (
 
 // Install a registry leaf in withFreshCLI's isolated process. Repeated runs
 // share the real Cobra tree, including execute's reset of the previous command.
-func installScopeCommand(t *testing.T, handler command.HandlerFunc) (run func(int, ...string) string, stderr *bytes.Buffer) {
+func installScopeCommand(t *testing.T, handler command.HandlerFunc) (run func(int, string, ...string) string, stderr *bytes.Buffer) {
 	t.Helper()
 	const id = "scope-test"
 	def := command.Def{
@@ -52,15 +55,15 @@ func installScopeCommand(t *testing.T, handler command.HandlerFunc) (run func(in
 
 	streams, _, stdout, stderr := iostreams.Test()
 	SetIOStreams(streams)
-	return func(wantExit int, args ...string) string {
+	return func(wantExit int, format string, args ...string) string {
 		t.Helper()
 		stdout.Reset()
 		stderr.Reset()
-		os.Args = append([]string{"agr", id, "-o", "json"}, args...)
+		os.Args = append([]string{"agr", id, "-o", format}, args...)
 		if got := execute(); got != wantExit {
 			t.Fatalf("exit = %d, want %d, stdout=%q stderr=%q", got, wantExit, stdout, stderr)
 		}
-		if !json.Valid(stdout.Bytes()) {
+		if format == "json" && !json.Valid(stdout.Bytes()) {
 			t.Fatalf("invalid JSON output %q", stdout)
 		}
 		return stdout.String()
@@ -79,12 +82,12 @@ func TestJQEvalErrorProtectionResetsBetweenInvocations(t *testing.T) {
 			return &command.Result{Data: map[string]any{"ApiKey": secret}}, nil
 		})
 		const expr = ".Data.ApiKey | tonumber"
-		first := run(output.ExitUsage, "--jq", expr)
+		first := run(output.ExitUsage, "json", "--jq", expr)
 		if !strings.Contains(first, protected) || strings.Contains(first, secret) {
 			t.Fatalf("unprotected jq error: %s", first)
 		}
 		register = false
-		second := run(output.ExitUsage, "--jq", expr)
+		second := run(output.ExitUsage, "json", "--jq", expr)
 		if !strings.Contains(second, "INVALID_JQ_EXPRESSION") || !strings.Contains(second, "evaluation error") ||
 			strings.Contains(second, protected) {
 			t.Fatalf("unexpected second jq error: %s", second)
@@ -122,7 +125,7 @@ func TestDebugLogFlushRunsBeforeSecretScopeClose(t *testing.T) {
 				if mode == "wrapped-error" {
 					exit = output.ExitUsage
 				}
-				run(exit, "--debug", "--debug-log", path)
+				run(exit, "json", "--debug", "--debug-log", path)
 				if scope == nil || scope.HasSecrets() {
 					t.Fatal("execute did not close the invocation scope")
 				}
@@ -165,7 +168,7 @@ func TestExecutePreservesPublicAPIMetadata(t *testing.T) {
 						"url":          "https://user:pass@host/?token=Sandbox",
 					}}, nil
 				})
-				body := run(0, "--secret-key", key)
+				body := run(0, "json", "--secret-key", key)
 				var env output.Envelope
 				if err := json.Unmarshal([]byte(body), &env); err != nil {
 					t.Fatal(err)
@@ -181,5 +184,98 @@ func TestExecutePreservesPublicAPIMetadata(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestExecuteSanitizesDiagnosticsOnce(t *testing.T) {
+	for _, route := range []string{"result", "handler-error"} {
+		t.Run(route, func(t *testing.T) {
+			withFreshCLI(t, func() {
+				run, stderr := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
+					redact.Register(ctx, "REDA")
+					err := output.NewUsageError("INVALID_USAGE", "failed REDA", "")
+					if route == "handler-error" {
+						return nil, err.WithCause(errors.New("cause REDA"))
+					}
+					return &command.Result{
+						Failure: err.Failure, ExitCode: err.ExitCode,
+						Warnings: []string{"warning REDA"},
+					}, nil
+				})
+				body := run(output.ExitUsage, "json")
+				var env output.Envelope
+				if err := json.Unmarshal([]byte(body), &env); err != nil || env.Failure == nil || env.Failure.Message != "failed [REDACTED]" {
+					t.Fatalf("unexpected failure: %s", body)
+				}
+				if route == "result" && (len(env.Warnings) != 1 || env.Warnings[0] != "warning [REDACTED]") {
+					t.Fatalf("unexpected warnings: %v", env.Warnings)
+				}
+
+				if stdout := run(output.ExitUsage, "text"); stdout != "" || stderr.String() != "Error: failed [REDACTED]\nCode: INVALID_USAGE\n" {
+					t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+				}
+				stdout := run(output.ExitUsage, "text", "--debug")
+				got := stderr.String()
+				if stdout != "" || !strings.Contains(got, "Error: failed [REDACTED]\n") || strings.Contains(got, "[[REDACTED]CTED]") {
+					t.Fatalf("stdout=%q stderr=%q", stdout, got)
+				}
+				if route == "handler-error" && strings.Count(got, "cause [REDACTED]") != 1 {
+					t.Fatalf("missing or duplicated debug cause: %q", got)
+				}
+			})
+		})
+	}
+}
+
+func TestExecutePreservesOriginalWarningBoundaries(t *testing.T) {
+	withFreshCLI(t, func() {
+		run, _ := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			redact.Register(ctx, "Tools")
+			return &command.Result{Warnings: []string{"GetTools"}}, nil
+		})
+		body := run(0, "json", "--secret-key", "Get")
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(body), &env); err != nil || len(env.Warnings) != 1 || env.Warnings[0] != "Get[REDACTED]" {
+			t.Fatalf("unexpected warning: %s", body)
+		}
+	})
+}
+
+func TestLegacyWrapSanitizesMetaExtraOnce(t *testing.T) {
+	t.Cleanup(startSecretScope())
+	activeSecretScope().Register("REDA")
+	_, out, _ := installRegistrySpinnerGlobals(t)
+	oldJQ := jqExpr
+	t.Cleanup(func() { jqExpr = oldJQ })
+	outputFmt, jqExpr = "json", ""
+	run := Wrap("api.call", func(*cobra.Command, []string) (*CmdResult, error) {
+		return &CmdResult{MetaExtra: map[string]any{
+			"Action": "GetREDA", "url": "https://example.test/REDA",
+		}}, nil
+	})
+	if err := run(&cobra.Command{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil || env.Meta == nil ||
+		env.Meta.Extra["Action"] != "GetREDA" || env.Meta.Extra["url"] != "https://example.test/[REDACTED]" {
+		t.Fatalf("unexpected metadata: %s", out)
+	}
+}
+
+func TestDirectSecretScopeCleanupRestoresJQErrors(t *testing.T) {
+	t.Cleanup(startSecretScope())
+	evaluate := func() error {
+		return renderEnvelope(io.Discard, &output.Envelope{Data: "not-a-number"}, ".Data | tonumber")
+	}
+	t.Run("direct-registration", func(t *testing.T) {
+		t.Cleanup(startSecretScope())
+		activeSecretScope().Register("response-token")
+		if err := evaluate(); err == nil || !strings.Contains(err.Error(), "[REDACTED] to protect credentials") {
+			t.Fatalf("unprotected evaluation error: %v", err)
+		}
+	})
+	if err := evaluate(); err == nil || !strings.Contains(err.Error(), "evaluation error") || strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("unexpected evaluation error after cleanup: %v", err)
 	}
 }

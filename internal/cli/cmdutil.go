@@ -86,6 +86,9 @@ type CmdResult struct {
 	// DurationMs / Effects, e.g. raw API call metadata
 	// (RequestMode, Action, Service, ApiVersion, CloudEndpoint).
 	MetaExtra map[string]any
+
+	// invocation.Execute already sanitized Failure, Warnings and MetaExtra.
+	diagnosticsSanitized bool
 }
 
 // OK returns a successful command result with optional text rendering.
@@ -116,24 +119,24 @@ func StreamDone(exitCode int) *CmdResult {
 	return &CmdResult{Handled: true, ExitCode: exitCode}
 }
 
-// FromCommandResult adapts the registry command.Result type to the legacy
-// CmdResult wrapper used by older cli package code.
+// FromCommandResult adapts a sanitized result from invocation.Execute for Wrap.
 func FromCommandResult(result *command.Result) *CmdResult {
 	if result == nil {
 		return nil
 	}
 	if result.StreamDone {
-		return &CmdResult{Handled: true, ExitCode: result.ExitCode, Cause: result.Cause}
+		return &CmdResult{Handled: true, ExitCode: result.ExitCode, Cause: result.Cause, diagnosticsSanitized: true}
 	}
 	return &CmdResult{
-		Data:       result.Data,
-		Warnings:   result.Warnings,
-		Effects:    result.Effects,
-		ExitCode:   result.ExitCode,
-		Failure:    result.Failure,
-		RenderText: result.Text,
-		MetaExtra:  result.MetaExtra,
-		Cause:      result.Cause,
+		Data:                 result.Data,
+		Warnings:             result.Warnings,
+		Effects:              result.Effects,
+		ExitCode:             result.ExitCode,
+		Failure:              result.Failure,
+		RenderText:           result.Text,
+		MetaExtra:            result.MetaExtra,
+		Cause:                result.Cause,
+		diagnosticsSanitized: true,
 	}
 }
 
@@ -156,12 +159,13 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		if err != nil {
 			cliErr := ClassifyCLIError(err)
 			if isJSON() {
-				if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
+				failure := &CmdResult{Failure: cliErr.Failure, diagnosticsSanitized: true}
+				if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); jqErr != nil {
 					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 				}
 				return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
 			}
-			return cliErr
+			return &sanitizedCLIError{cliErr}
 		}
 
 		if result == nil {
@@ -194,7 +198,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			if result.Failure == nil || (result.RenderText != nil && result.Failure.Kind == output.KindRemoteExecFailed) {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
 			}
-			return resultFailureError(result)
+			return &sanitizedCLIError{resultFailureError(result)}
 		}
 		return nil
 	}
@@ -225,23 +229,34 @@ func (e *envelopeAlreadyWritten) Error() string { return "envelope already writt
 
 func (e *envelopeAlreadyWritten) Unwrap() error { return e.cause }
 
+// sanitizedCLIError keeps the classified error accessible via errors.As while
+// telling the CLI exit path that its failure is ready to print.
+type sanitizedCLIError struct{ *output.CLIError }
+
+func (e *sanitizedCLIError) Unwrap() error { return e.CLIError }
+
 func resultDiagnosticCause(result *CmdResult) error {
 	if result.Cause != nil {
 		return result.Cause
 	}
 	if result.Failure != nil {
+		if result.diagnosticsSanitized {
+			return &sanitizedCLIError{resultFailureError(result)}
+		}
 		return resultFailureError(result)
 	}
 	return nil
 }
 
-func resultFailureError(result *CmdResult) error {
+func resultFailureError(result *CmdResult) *output.CLIError {
 	return &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode, Cause: result.Cause}
 }
 
 func prepareResultFailure(result *CmdResult) {
 	if result.Failure != nil {
-		result.Failure = sanitizeFailure(result.Failure)
+		if !result.diagnosticsSanitized {
+			result.Failure = sanitizeFailure(result.Failure)
+		}
 		client.AttachFix(result.Failure)
 	}
 }
@@ -249,15 +264,14 @@ func prepareResultFailure(result *CmdResult) {
 func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *output.Envelope {
 	response := &command.Result{
 		Data: result.Data, Warnings: result.Warnings, Effects: result.Effects,
-		Failure: result.Failure, ExitCode: result.ExitCode,
+		Failure: result.Failure, ExitCode: result.ExitCode, MetaExtra: result.MetaExtra,
 	}
-	if response.Failure != nil || len(response.Warnings) != 0 {
+	if !result.diagnosticsSanitized && (response.Failure != nil || len(response.Warnings) != 0 || len(response.MetaExtra) != 0) {
 		response = invocation.SanitizeDiagnostics(response, cliRedactor())
+	}
+	if response.Failure != nil {
 		client.AttachFix(response.Failure)
 	}
-	// Registry execution already ran SanitizeMetaExtra, preserving trusted
-	// API metadata verbatim while redacting diagnostic fields.
-	response.MetaExtra = result.MetaExtra
 	def := command.Def{Spec: command.Spec{ID: commandID}}
 	if response.Failure != nil && response.Failure.Retryable {
 		if registered, ok := lookupDef(commandID); ok {
@@ -292,8 +306,8 @@ func debugf(format string, args ...any) {
 	if !debugFlag {
 		return
 	}
-	text := fmt.Sprintf(format, args...)
-	writeDebugDiagnostic(text, text)
+	text := redactSensitive(fmt.Sprintf(format, args...))
+	writeRedactedDebugDiagnostic(text, text)
 }
 
 func debugCommand(commandID string) {

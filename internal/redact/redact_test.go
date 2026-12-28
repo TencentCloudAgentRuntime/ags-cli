@@ -127,7 +127,7 @@ func TestSanitizeMetaExtraPublicAPIFields(t *testing.T) {
 		"RequestType":  "DescribeSandboxInstancesRequest",
 		"ResponseType": "DescribeSandboxInstancesResponse",
 		"Service":      "Sandbox", "ApiVersion": "2026-01-01", "RequestMode": "raw_action_call",
-		"DryRun": true, "Skipped": nil, "PageOffset": json.Number("9223372036854775809"),
+		"DryRun": true, "Skipped": nil,
 		"CloudEndpoint": "Sandbox.example.test:443",
 	}
 	secrets := []string{"Sandbox", "2026-01-01", "raw_action_call"}
@@ -136,6 +136,10 @@ func TestSanitizeMetaExtraPublicAPIFields(t *testing.T) {
 	}
 	if got := New(nil, secrets...).SanitizeMetaExtra(public); !reflect.DeepEqual(got, public) {
 		t.Fatalf("public metadata changed: %#v", got)
+	}
+	extra := map[string]any{"PageOffset": "Sandbox"}
+	if got := New(nil, "PageOffset", "Sandbox").SanitizeMetaExtra(extra); got["[REDACTED]"] != "[REDACTED]" {
+		t.Fatalf("unexpected public metadata exemption: %#v", got)
 	}
 }
 
@@ -291,14 +295,19 @@ func TestSecretScopeRegisterAndHasSecrets(t *testing.T) {
 
 func TestRegisterNoScopeIsNoOp(t *testing.T) {
 	const secret = "must-not-leak-globally"
-	var otherScope SecretScope
+	var scope, otherScope SecretScope
+	defer scope.Close()
 	defer otherScope.Close()
 	Register(t.Context(), secret)
-	if otherScope.HasSecrets() || New(&otherScope).RedactString(secret) != secret {
+	if New(nil).RedactString(secret) != secret || otherScope.HasSecrets() || New(&otherScope).RedactString(secret) != secret {
 		t.Fatal("bare registration leaked into another scope")
 	}
 	if Scope(t.Context()) != nil {
 		t.Fatal("unexpected scope on bare context")
+	}
+	Register(WithScope(t.Context(), &scope), secret)
+	if New(&scope).RedactString(secret) != "[REDACTED]" || New(&otherScope).RedactString(secret) != secret {
+		t.Fatal("scoped registration should affect only its own scope")
 	}
 }
 

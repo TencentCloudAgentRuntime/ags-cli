@@ -81,7 +81,8 @@ func TestSDKCallRegistersResponseCredentials(t *testing.T) {
 }
 
 func TestSDKWithoutScopeNormalizesNilContext(t *testing.T) {
-	if (&SDK{}).TokenContext(nil) == nil {
+	var nilCtx context.Context
+	if (&SDK{}).TokenContext(nilCtx) == nil {
 		t.Fatal("nil token context")
 	}
 	sdk := &SDK{
@@ -93,7 +94,7 @@ func TestSDKWithoutScopeNormalizesNilContext(t *testing.T) {
 			return []byte(`{"Response":{"Token":"fixture-token"}}`), nil
 		},
 	}
-	got, err := sdk.Call(nil, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": "ins-test"})
+	got, err := sdk.Call(nilCtx, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": "ins-test"})
 	if err != nil || got.String("Token") != "fixture-token" {
 		t.Fatalf("nil-context call: response=%v err=%v", got, err)
 	}

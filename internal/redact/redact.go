@@ -190,7 +190,7 @@ func (r Redactor) SanitizeMetaExtra(extra map[string]any) map[string]any {
 
 func (r Redactor) sanitizeMetaField(key string, value any) (string, any) {
 	switch key {
-	case "Action", "RequestType", "ResponseType", "Service", "ApiVersion", "RequestMode", "DryRun", "Skipped", "PageOffset":
+	case "Action", "RequestType", "ResponseType", "Service", "ApiVersion", "RequestMode", "DryRun", "Skipped":
 		switch value.(type) {
 		case string, bool, json.Number, nil:
 			return key, value
