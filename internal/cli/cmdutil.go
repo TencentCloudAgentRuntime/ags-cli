@@ -28,6 +28,10 @@ func initIOStreams() {
 	}
 }
 
+func renderEnvelope(w io.Writer, env *output.Envelope, jqExpr string) error {
+	return output.RenderEnvelopeWithProtection(w, env, jqExpr, activeSecretScope().HasSecrets())
+}
+
 // SetIOStreams allows tests to inject a custom IOStreams.
 func SetIOStreams(s *iostreams.IOStreams) {
 	ios = s
@@ -152,7 +156,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		if err != nil {
 			cliErr := ClassifyCLIError(err)
 			if isJSON() {
-				if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
+				if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
 					return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 				}
 				return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
@@ -172,7 +176,7 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		}
 
 		if isJSON() {
-			if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
+			if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
 				return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 			}
 			if result.ExitCode != 0 {
@@ -251,7 +255,8 @@ func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *outpu
 		response = invocation.SanitizeDiagnostics(response, cliRedactor())
 		client.AttachFix(response.Failure)
 	}
-	// The CLI publishes API metadata such as raw action names verbatim.
+	// Registry execution already ran SanitizeMetaExtra, preserving trusted
+	// API metadata verbatim while redacting diagnostic fields.
 	response.MetaExtra = result.MetaExtra
 	def := command.Def{Spec: command.Spec{ID: commandID}}
 	if response.Failure != nil && response.Failure.Retryable {

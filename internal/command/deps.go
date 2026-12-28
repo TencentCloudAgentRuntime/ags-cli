@@ -136,8 +136,10 @@ type Deps struct {
 	ClassifyError    func(error) *output.CLIError
 	DiagnosticWriter func(io.Writer) io.Writer
 
-	// UseProcessSecrets lets the single-run CLI own registration and diagnostics.
-	UseProcessSecrets bool
+	// PreserveCause keeps the raw error chain on diagnostics for the single-run
+	// CLI (--debug). Embedded and MCP callers leave this false so errors.Unwrap
+	// cannot leak unsanitized credentials.
+	PreserveCause bool
 }
 
 // Redactor matches fixed and dynamically registered secrets together, including
@@ -149,9 +151,6 @@ func (d Deps) Redactor() redact.Redactor {
 		auth = config.Resolve(d.Config).Auth
 	}
 	secrets := []string{auth.SecretID, auth.SecretKey, auth.Token, d.Globals.SecretID, d.Globals.SecretKey, d.Globals.Token}
-	if d.UseProcessSecrets && d.RedactScope == nil {
-		secrets = append(secrets, output.RuntimeSecrets()...)
-	}
 	return redact.New(d.RedactScope, secrets...)
 }
 
@@ -168,16 +167,14 @@ func (d Deps) Classify(err error) *output.CLIError {
 		}
 		classified = client.ClassifyErrorWithConfig(err, cfg)
 	}
-	if classified == nil || (d.RedactScope == nil && !d.UseProcessSecrets) {
+	if classified == nil {
 		return classified
 	}
 	clean := *classified
-	// The single-run CLI uses the cause for its own debug renderer. Scoped
-	// callers must not inherit unsanitized credentials via errors.Unwrap.
-	if d.RedactScope != nil {
+	clean.Failure = d.Redactor().SanitizeFailure(classified.Failure)
+	if !d.PreserveCause {
 		clean.Cause = nil
 	}
-	clean.Failure = d.Redactor().SanitizeFailure(classified.Failure)
 	return &clean
 }
 

@@ -3,12 +3,43 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
+
+var (
+	cliScopeMu sync.Mutex
+	cliScope   *redact.SecretScope
+)
+
+func activeSecretScope() *redact.SecretScope {
+	cliScopeMu.Lock()
+	defer cliScopeMu.Unlock()
+	if cliScope == nil {
+		cliScope = &redact.SecretScope{}
+	}
+	return cliScope
+}
+
+func startSecretScope() func() {
+	scope := &redact.SecretScope{}
+	cliScopeMu.Lock()
+	prev := cliScope
+	cliScope = scope
+	cliScopeMu.Unlock()
+	return func() {
+		scope.Close()
+		cliScopeMu.Lock()
+		if cliScope == scope {
+			cliScope = prev
+		}
+		cliScopeMu.Unlock()
+	}
+}
 
 const diagnosticLimit = 8192
 
@@ -17,9 +48,10 @@ const diagnosticLimit = 8192
 func cliDiagnosticDeps() command.Deps {
 	ensureSecretsLoadedForRedaction()
 	return command.Deps{
-		Globals:           command.Globals{SecretID: secretID, SecretKey: secretKey, Token: tokenFlag},
-		UseProcessSecrets: true,
-		ClassifyError:     classifyWithUsage,
+		Globals:       command.Globals{SecretID: secretID, SecretKey: secretKey, Token: tokenFlag},
+		RedactScope:   activeSecretScope(),
+		PreserveCause: true,
+		ClassifyError: classifyWithUsage,
 	}
 }
 

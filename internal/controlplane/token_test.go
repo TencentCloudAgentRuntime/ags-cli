@@ -13,12 +13,10 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 func TestSDKCallRegistersResponseCredentials(t *testing.T) {
-	before := output.RuntimeSecrets()
 	for _, tc := range []struct {
 		action, field string
 		request       map[string]any
@@ -35,43 +33,80 @@ func TestSDKCallRegistersResponseCredentials(t *testing.T) {
 		{"AcquireOAuth2AccessToken", "AccessToken", map[string]any{"CredentialProviderId": "agc-test", "WorkloadIdentityToken": "wti", "OAuth2Flow": "AUTHORIZATION_CODE"}},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			value := "fixture-response-credential"
-			if strings.HasSuffix(tc.field, "URL") {
-				value = "https://cos.example.test/pkg.tar?q-signature=fake-signature&q-ak=fake-key"
-			}
+			var value string
 			sdk := &SDK{
 				Config: &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
 				RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
 					return fmt.Appendf(nil, `{"Response":{%q:%q,"Name":"public-name"}}`, tc.field, value), nil
 				},
 			}
-			var scope redact.SecretScope
-			defer scope.Close()
-			response, err := sdk.Call(redact.WithScope(t.Context(), &scope), tc.action, tc.request)
-			if err != nil || response.String(tc.field) != value {
-				t.Fatalf("unexpected response or error: %v", err)
+			call := func(ctx context.Context, id string) string {
+				t.Helper()
+				value = "fixture-response-credential-" + id
+				if strings.HasSuffix(tc.field, "URL") {
+					value = "https://cos.example.test/" + id + ".tar?q-signature=fake-signature&q-ak=fake-key"
+				}
+				response, err := sdk.Call(ctx, tc.action, tc.request)
+				if err != nil || response.String(tc.field) != value {
+					t.Fatalf("call %s: unexpected response or error: %v", id, err)
+				}
+				return value
 			}
-			// A downstream error can contain the complete URL as a query value.
-			diagnostic := value + " public-name " + url.QueryEscape(value)
-			if redact.New(&scope).RedactString(diagnostic) != "[REDACTED] public-name [REDACTED]" {
-				t.Error("response credential or its escaped form missing from request scope")
+
+			var scopeA, scopeB redact.SecretScope
+			defer scopeA.Close()
+			defer scopeB.Close()
+			ctxA := redact.WithScope(t.Context(), &scopeA)
+			a := call(ctxA, "a")
+			b := call(redact.WithScope(t.Context(), &scopeB), "b")
+			bare := call(t.Context(), "unscoped")
+			check := func(scope *redact.SecretScope, own, other string) {
+				t.Helper()
+				// Escaped URLs avoid automatic query redaction for unrelated scopes.
+				diagnostic := own + " public-name " + url.QueryEscape(own) + " " + url.QueryEscape(other) + " " + url.QueryEscape(bare)
+				want := "[REDACTED] public-name [REDACTED] " + url.QueryEscape(other) + " " + url.QueryEscape(bare)
+				if got := redact.New(scope).RedactString(diagnostic); got != want {
+					t.Errorf("scope isolation: got %q, want %q", got, want)
+				}
 			}
-			if _, err := sdk.Call(t.Context(), tc.action, tc.request); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(before, output.RuntimeSecrets()) {
-				t.Fatal("SDK call registered a credential globally")
+			check(&scopeA, a, b)
+			check(&scopeB, b, a)
+			scopeA.Close()
+			late := call(ctxA, "late")
+			if scopeA.HasSecrets() || redact.New(&scopeB).RedactString(url.QueryEscape(late)) != url.QueryEscape(late) {
+				t.Error("late call revived a closed scope or leaked to another request")
 			}
 		})
 	}
 }
 
-func TestSDKProcessSecrets(t *testing.T) {
-	const access, traffic = "fixture-cache-access-token", "fixture-cache-traffic-token"
+func TestSDKWithoutScopeNormalizesNilContext(t *testing.T) {
+	if (&SDK{}).TokenContext(nil) == nil {
+		t.Fatal("nil token context")
+	}
 	sdk := &SDK{
-		Config:            &config.Config{Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
-		UseProcessSecrets: true,
-		tokenCache:        &recordingCache{err: errors.New("write failed")},
+		Config: &config.Config{Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RawSender: func(ctx context.Context, _, _ string, _ []byte) ([]byte, error) {
+			if ctx == nil || redact.Scope(ctx) != nil {
+				t.Fatal("expected a non-nil, unscoped transport context")
+			}
+			return []byte(`{"Response":{"Token":"fixture-token"}}`), nil
+		},
+	}
+	got, err := sdk.Call(nil, "AcquireSandboxInstanceToken", map[string]any{"InstanceId": "ins-test"})
+	if err != nil || got.String("Token") != "fixture-token" {
+		t.Fatalf("nil-context call: response=%v err=%v", got, err)
+	}
+}
+
+func TestSDKRedactScopeRegistersBeforeCacheWarning(t *testing.T) {
+	const access, traffic = "fixture-cache-access-token", "fixture-cache-traffic-token"
+	var scope redact.SecretScope
+	defer scope.Close()
+	sdk := &SDK{
+		Config:      &config.Config{Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RedactScope: &scope,
+		tokenCache:  &recordingCache{err: errors.New("write failed")},
 		RawSender: func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
 			switch action {
 			case "StartSandboxInstance":
@@ -86,8 +121,10 @@ func TestSDKProcessSecrets(t *testing.T) {
 	warned := false
 	sdk.Warnf = func(string, ...any) {
 		warned = true
-		values := output.RuntimeSecrets()
-		if !slices.Contains(values, access) || !slices.Contains(values, traffic) {
+		if !scope.HasSecrets() {
+			t.Error("scope must contain tokens before cache warning")
+		}
+		if redact.New(&scope).RedactString(access+" "+traffic) != "[REDACTED] [REDACTED]" {
 			t.Error("access and traffic tokens must be registered before the cache warning")
 		}
 	}
@@ -97,13 +134,11 @@ func TestSDKProcessSecrets(t *testing.T) {
 }
 
 func TestSDKBoundScopeWithFreshContext(t *testing.T) {
-	before := output.RuntimeSecrets()
 	var scope redact.SecretScope
 	defer scope.Close()
 	sdk := &SDK{
-		Config:            &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
-		RedactScope:       &scope,
-		UseProcessSecrets: true,
+		Config:      &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}},
+		RedactScope: &scope,
 		RawSender: func(ctx context.Context, action, _ string, _ []byte) ([]byte, error) {
 			if redact.Scope(ctx) != &scope {
 				t.Error("transport missing bound scope")
@@ -122,9 +157,6 @@ func TestSDKBoundScopeWithFreshContext(t *testing.T) {
 	}
 	if redact.New(&scope).RedactString("private-token traffic-credential unrelated-field") != "[REDACTED] [REDACTED] unrelated-field" {
 		t.Error("bound scope did not match credentials by action")
-	}
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Error("request scope must take priority over process registration")
 	}
 }
 

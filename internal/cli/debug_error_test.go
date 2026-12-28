@@ -24,6 +24,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Exercise the real process exit with an unregistered handler: diagnostic
@@ -253,16 +254,23 @@ func TestDataPlaneTokensAreMasked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	deps := registryRuntimeDeps("instance.exec")
 	for _, tc := range []struct {
 		name    string
+		ctx     context.Context
 		acquire func(context.Context, string) (string, error)
-	}{{"cached", sandbox.GetCachedTokenOrAcquire}, {"acquire", sandbox.AcquireInstanceToken}} {
+	}{
+		{"cli-cached", t.Context(), deps.GetCachedTokenOrAcquire},
+		{"cli-acquire", t.Context(), deps.AcquireInstanceToken},
+		{"scoped-cached", redact.WithScope(t.Context(), activeSecretScope()), sandbox.GetCachedTokenOrAcquire},
+		{"scoped-acquire", redact.WithScope(t.Context(), activeSecretScope()), sandbox.AcquireInstanceToken},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := "data-plane-token-" + tc.name
 			if err := cache.Set("ins-"+tc.name, value); err != nil {
 				t.Fatal(err)
 			}
-			got, err := tc.acquire(t.Context(), "ins-"+tc.name)
+			got, err := tc.acquire(tc.ctx, "ins-"+tc.name)
 			if err != nil || got != value {
 				t.Fatalf("token=%q err=%v", got, err)
 			}

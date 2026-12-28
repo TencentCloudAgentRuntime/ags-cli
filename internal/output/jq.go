@@ -17,6 +17,13 @@ import (
 // RenderEnvelope writes an Envelope to w as JSON. If jqExpr is non-empty,
 // the expression is applied and only the filtered result is written.
 func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
+	return RenderEnvelopeWithProtection(w, env, jqExpr, false)
+}
+
+// RenderEnvelopeWithProtection writes env like RenderEnvelope. When
+// protectEvalErrors is true, gojq evaluation errors are redacted instead of
+// echoing values that may contain credentials.
+func RenderEnvelopeWithProtection(w io.Writer, env *Envelope, jqExpr string, protectEvalErrors bool) error {
 	FinalizeEnvelope(env)
 	encoder := json.NewEncoder(w)
 
@@ -29,10 +36,10 @@ func RenderEnvelope(w io.Writer, env *Envelope, jqExpr string) error {
 		return fmt.Errorf("failed to marshal envelope: %w", err)
 	}
 
-	return applyJQ(w, data, jqExpr)
+	return applyJQ(w, data, jqExpr, protectEvalErrors)
 }
 
-func applyJQ(w io.Writer, data []byte, expr string) error {
+func applyJQ(w io.Writer, data []byte, expr string, protectEvalErrors bool) error {
 	query, err := gojq.Parse(expr)
 	if err != nil {
 		return fmt.Errorf("invalid --jq expression: %w", err)
@@ -63,7 +70,7 @@ func applyJQ(w io.Writer, data []byte, expr string) error {
 			// After acquiring credentials the CLI cannot safely echo gojq
 			// errors. Filters can transform values and gojq truncates them
 			// before the diagnostic redactor sees them.
-			if len(RuntimeSecrets()) != 0 {
+			if protectEvalErrors {
 				return errors.New("--jq evaluation error: details [REDACTED] to protect credentials")
 			}
 			return fmt.Errorf("--jq evaluation error: %w", e)

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,7 +245,6 @@ func (cp rejectingSecretPlane) Call(_ context.Context, action string, params map
 
 func TestSecretSetRedactsRejectedValue(t *testing.T) {
 	const secret = "fixture-managed/value"
-	before := output.RuntimeSecrets()
 	for _, source := range []string{"secret", "from-stdin"} {
 		t.Run(source, func(t *testing.T) {
 			req := command.Request{Flags: map[string]command.FlagValue{
@@ -272,9 +270,6 @@ func TestSecretSetRedactsRejectedValue(t *testing.T) {
 			if f := got.Envelope.Failure; f == nil || f.Code != "AUTH_FAILED" || f.Message != "rejected [REDACTED]" {
 				t.Error("expected a redacted failure in the envelope")
 			}
-			if !slices.Equal(before, output.RuntimeSecrets()) {
-				t.Error("managed secret registered globally")
-			}
 		})
 	}
 }
@@ -291,7 +286,6 @@ func secretGetRequest() (command.Request, error) {
 
 func TestReturnedCredentialRedactsRendererError(t *testing.T) {
 	const value = "returned-credential-fixture"
-	before := output.RuntimeSecrets()
 	for _, tc := range []struct {
 		def   command.Def
 		field string
@@ -319,13 +313,9 @@ func TestReturnedCredentialRedactsRendererError(t *testing.T) {
 			}
 		})
 	}
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Error("returned credential registered globally")
-	}
 }
 
 func TestExecuteSecretGetRedaction(t *testing.T) {
-	before := output.RuntimeSecrets()
 	def := secretGetDef()
 	for _, tc := range []struct {
 		name, source, fixed string
@@ -370,9 +360,6 @@ func TestExecuteSecretGetRedaction(t *testing.T) {
 			}
 			if err == nil || err.Error() != "rejected [REDACTED]" || output.ClassifyError(err).Failure.Message != "rejected [REDACTED]" {
 				t.Error("expected redacted error before and after classification")
-			}
-			if !slices.Equal(before, output.RuntimeSecrets()) {
-				t.Error("request token registered globally")
 			}
 		})
 	}

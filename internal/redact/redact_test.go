@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,12 +68,11 @@ func TestDiagnosticURLAndAuth(t *testing.T) {
 func TestShortCredentialDiagnostics(t *testing.T) {
 	var scope SecretScope
 	defer scope.Close()
-	before := output.RuntimeSecrets()
 	for _, space := range []string{" ", "\n", "\r\n\t"} {
 		Register(t.Context(), space)
 		Register(WithScope(t.Context(), &scope), space)
 	}
-	if len(scope.values) != 0 || !slices.Equal(before, output.RuntimeSecrets()) {
+	if len(scope.values) != 0 {
 		t.Error("registered whitespace as a credential")
 	}
 	Register(WithScope(t.Context(), &scope), "R")
@@ -120,6 +118,70 @@ func TestFailureDetailKeys(t *testing.T) {
 	f := New(nil, "Request").SanitizeFailure(&output.Failure{Details: map[string]any{"RequestId": "Request"}})
 	if f.Details["RequestId"] != "[REDACTED]" {
 		t.Errorf("partial match changed the field name: %#v", f.Details)
+	}
+}
+
+func TestSanitizeMetaExtraPublicAPIFields(t *testing.T) {
+	public := map[string]any{
+		"Action":       "DescribeSandboxInstances",
+		"RequestType":  "DescribeSandboxInstancesRequest",
+		"ResponseType": "DescribeSandboxInstancesResponse",
+		"Service":      "Sandbox", "ApiVersion": "2026-01-01", "RequestMode": "raw_action_call",
+		"DryRun": true, "Skipped": nil, "PageOffset": json.Number("9223372036854775809"),
+		"CloudEndpoint": "Sandbox.example.test:443",
+	}
+	secrets := []string{"Sandbox", "2026-01-01", "raw_action_call"}
+	for key := range public {
+		secrets = append(secrets, key)
+	}
+	if got := New(nil, secrets...).SanitizeMetaExtra(public); !reflect.DeepEqual(got, public) {
+		t.Fatalf("public metadata changed: %#v", got)
+	}
+}
+
+func TestSanitizeMetaExtraDiagnostics(t *testing.T) {
+	r := New(nil, "Action", "Sandbox", "CloudEndpoint", "secret")
+	input := map[string]any{
+		"Action":        map[string]string{"secret": "secret"},
+		"RequestType":   []string{"Sandbox"},
+		"CloudEndpoint": "https://user:pass@host/?Signature=x",
+		"url":           "https://user:pass@host/?token=Sandbox",
+		"Authorization": "private header",
+		"nested":        []map[string]string{{"Action": "Sandbox", "CloudEndpoint": "Sandbox.example"}},
+		"secret":        "Sandbox", "[REDACTED]": "reserved",
+	}
+	want := map[string]any{
+		"Action":         map[string]any{"[REDACTED]": "[REDACTED]"},
+		"RequestType":    []any{"[REDACTED]"},
+		"CloudEndpoint":  "https://user:REDACTED@host/?Signature=REDACTED",
+		"url":            "https://user:REDACTED@host/?token=REDACTED",
+		"Authorization":  "[REDACTED]",
+		"nested":         []any{map[string]any{"[REDACTED]": "[REDACTED]", "[REDACTED] (2)": "[REDACTED].example"}},
+		"[REDACTED] (2)": "[REDACTED]", "[REDACTED]": "reserved",
+	}
+	if got := r.SanitizeMetaExtra(input); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sanitized metadata = %#v, want %#v", got, want)
+	}
+	for _, endpoint := range []string{"https://Sandbox.example", "Sandbox@host", "host?Sandbox", "host#Sandbox", "host/Sandbox", "host\u2003Sandbox"} {
+		got := r.SanitizeMetaExtra(map[string]any{"CloudEndpoint": endpoint})
+		if got["CloudEndpoint"] != strings.ReplaceAll(endpoint, "Sandbox", "[REDACTED]") {
+			t.Errorf("unexpected endpoint redaction: %#v", got)
+		}
+	}
+}
+
+func TestWithScope(t *testing.T) {
+	var scope SecretScope
+	defer scope.Close()
+	bg := context.Background()
+	for _, ctx := range []context.Context{nil, bg} {
+		if got := WithScope(ctx, nil); got != bg || Scope(got) != nil {
+			t.Errorf("WithScope(%v, nil) = %v, want unscoped background", ctx, got)
+		}
+		got := WithScope(ctx, &scope)
+		if Scope(got) != &scope || WithScope(got, &scope) != got || WithScope(got, nil) != got {
+			t.Errorf("WithScope(%v, scope) did not retain the scope", ctx)
+		}
 	}
 }
 
@@ -186,7 +248,6 @@ func TestSanitizeDiagnosticKeyCollisionGroups(t *testing.T) {
 }
 
 func TestScopeIsolationAndClose(t *testing.T) {
-	before := output.RuntimeSecrets()
 	var wg sync.WaitGroup
 	for i := range 32 {
 		wg.Go(func() {
@@ -207,8 +268,37 @@ func TestScopeIsolationAndClose(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Fatal("scoped token escaped into process list")
+}
+
+func TestSecretScopeRegisterAndHasSecrets(t *testing.T) {
+	var scope SecretScope
+	if scope.HasSecrets() {
+		t.Fatal("empty scope")
+	}
+	scope.Register("   ")
+	if scope.HasSecrets() {
+		t.Fatal("whitespace secret")
+	}
+	scope.Register("tok-a")
+	if !scope.HasSecrets() {
+		t.Fatal("expected secrets after register")
+	}
+	scope.Close()
+	if scope.HasSecrets() {
+		t.Fatal("closed scope must not report secrets")
+	}
+}
+
+func TestRegisterNoScopeIsNoOp(t *testing.T) {
+	const secret = "must-not-leak-globally"
+	var otherScope SecretScope
+	defer otherScope.Close()
+	Register(t.Context(), secret)
+	if otherScope.HasSecrets() || New(&otherScope).RedactString(secret) != secret {
+		t.Fatal("bare registration leaked into another scope")
+	}
+	if Scope(t.Context()) != nil {
+		t.Fatal("unexpected scope on bare context")
 	}
 }
 

@@ -59,10 +59,6 @@ func (c Connector) token(ctx context.Context, id string, requireCache bool) (str
 	if err != nil {
 		return "", err
 	}
-	// The SDK already registered fresh credentials in the request scope.
-	if redact.Scope(ctx) == nil {
-		output.MaskSecret(value)
-	}
 	if cache != nil {
 		_ = cache.Set(id, value)
 	}

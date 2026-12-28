@@ -160,7 +160,7 @@ func writeMCPFailure(id string, err error) int {
 	// without ever sending a failed envelope to the protocol stream.
 	if id == "mcp" && isJSON() && jqExpr != "" {
 		env := output.NewFailedEnvelope(id, cliErr.Failure, config.GetBackend(), 0)
-		if jqErr := output.RenderEnvelope(io.Discard, env, jqExpr); jqErr != nil {
+		if jqErr := renderEnvelope(io.Discard, env, jqExpr); jqErr != nil {
 			cliErr = output.NewUsageError("INVALID_JQ_EXPRESSION", redactSensitive(jqErr.Error()), "Check your --jq expression syntax.")
 		}
 	}
