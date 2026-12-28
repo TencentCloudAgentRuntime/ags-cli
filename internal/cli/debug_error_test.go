@@ -24,6 +24,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
 
 // Exercise the real process exit with an unregistered handler: diagnostic
@@ -253,21 +254,57 @@ func TestDataPlaneTokensAreMasked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	deps := registryRuntimeDeps("instance.exec")
 	for _, tc := range []struct {
 		name    string
+		ctx     context.Context
 		acquire func(context.Context, string) (string, error)
-	}{{"cached", sandbox.GetCachedTokenOrAcquire}, {"acquire", sandbox.AcquireInstanceToken}} {
+	}{
+		{"cli-cached", t.Context(), deps.GetCachedTokenOrAcquire},
+		{"cli-acquire", t.Context(), deps.AcquireInstanceToken},
+		{"scoped-cached", redact.WithScope(t.Context(), activeSecretScope()), sandbox.GetCachedTokenOrAcquire},
+		{"scoped-acquire", redact.WithScope(t.Context(), activeSecretScope()), sandbox.AcquireInstanceToken},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := "data-plane-token-" + tc.name
 			if err := cache.Set("ins-"+tc.name, value); err != nil {
 				t.Fatal(err)
 			}
-			got, err := tc.acquire(t.Context(), "ins-"+tc.name)
+			got, err := tc.acquire(tc.ctx, "ins-"+tc.name)
 			if err != nil || got != value {
 				t.Fatalf("token=%q err=%v", got, err)
 			}
 			if masked := redactSensitive("connect failed with " + value); masked != "connect failed with [REDACTED]" {
 				t.Fatalf("data-plane token not masked: %q", masked)
+			}
+		})
+	}
+	sdk := deps.ControlPlane.(*controlplane.SDK)
+	sdk.Config = &config.Config{Region: "ap-shanghai", Auth: config.AuthConfig{SecretID: "sid", SecretKey: "skey"}}
+	for _, tc := range []struct {
+		name    string
+		acquire func(context.Context, string) (string, error)
+	}{
+		{"cli-cached-miss", deps.GetCachedTokenOrAcquire},
+		{"cli-acquire-miss", deps.AcquireInstanceToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, value := "ins-"+tc.name, "fresh-token-"+tc.name
+			calls := 0
+			sdk.RawSender = func(_ context.Context, action, _ string, raw []byte) ([]byte, error) {
+				calls++
+				var req struct{ InstanceID string }
+				if action != "AcquireSandboxInstanceToken" || json.Unmarshal(raw, &req) != nil || req.InstanceID != id {
+					t.Fatalf("unexpected request: %s %s", action, raw)
+				}
+				return fmt.Appendf(nil, `{"Response":{"Token":%q}}`, value), nil
+			}
+			got, err := tc.acquire(t.Context(), id)
+			if err != nil || got != value || calls != 1 {
+				t.Fatalf("token=%q err=%v calls=%d", got, err, calls)
+			}
+			if masked := redact.New(activeSecretScope()).RedactString(value); masked != "[REDACTED]" {
+				t.Fatalf("fresh token not registered in CLI scope: %q", masked)
 			}
 		})
 	}
@@ -405,6 +442,7 @@ func TestOrdinaryFailureProcessPreservesLongContext(t *testing.T) {
 }
 
 func TestCLIResponseDiagnostics(t *testing.T) {
+	t.Cleanup(startSecretScope())
 	_, out, _ := installRegistrySpinnerGlobals(t)
 	previousJQ := jqExpr
 	t.Cleanup(func() { jqExpr = previousJQ })

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +33,6 @@ type expectedConfig struct{}
 
 func TestConcurrentSnapshots(t *testing.T) {
 	t.Setenv("TENCENTCLOUD_TOKEN", "must-never-be-used")
-	before := output.RuntimeSecrets()
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	http.DefaultTransport = snapshotTransport(func(req *http.Request) (*http.Response, error) {
@@ -103,13 +101,9 @@ func TestConcurrentSnapshots(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Fatal("acquired token retained globally")
-	}
 }
 
 func TestNewDepsBindsSecretScope(t *testing.T) {
-	before := output.RuntimeSecrets()
 	cloudmock.Install(t, func(action string, args map[string]any) (map[string]any, error) {
 		if action == "AcquireDeploymentToken" {
 			return map[string]any{
@@ -178,9 +172,6 @@ func TestNewDepsBindsSecretScope(t *testing.T) {
 			}
 		})
 	}
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Error("direct service retained a token globally")
-	}
 }
 
 func TestRequestScopeOwnership(t *testing.T) {
@@ -242,7 +233,6 @@ func TestRequestScopeOwnership(t *testing.T) {
 
 func TestTokenServiceOverrides(t *testing.T) {
 	const token = "sensitive-service-token"
-	before := output.RuntimeSecrets()
 	cloudmock.Install(t, func(action string, _ map[string]any) (map[string]any, error) {
 		if action != "AcquireSandboxInstanceToken" {
 			t.Fatalf("unexpected action %q", action)
@@ -299,9 +289,6 @@ func TestTokenServiceOverrides(t *testing.T) {
 			}
 		})
 	}
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Fatal("service override registered a credential globally")
-	}
 }
 
 func TestConcurrentDefaultOptionsRun(t *testing.T) {
@@ -331,7 +318,6 @@ func TestConcurrentDefaultOptionsRun(t *testing.T) {
 }
 
 func TestConcurrentExecuteSecretScopes(t *testing.T) {
-	before := output.RuntimeSecrets()
 	opts := Options{Override: func(d *command.Deps) {
 		d.AcquireInstanceToken = func(ctx context.Context, id string) (string, error) {
 			redact.Register(ctx, id)
@@ -371,9 +357,6 @@ func TestConcurrentExecuteSecretScopes(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Error("service registered a token globally")
-	}
 }
 
 func TestOverrideStreamsReachServices(t *testing.T) {

@@ -97,16 +97,16 @@ func (l *debugLog) Write(p []byte) (int, error) {
 // Unwrap exposes the terminal for capability checks such as terminal sizing.
 func (l *debugLog) Unwrap() io.Writer { return l.terminal }
 
-func writeDebugDiagnostic(terminal, full string) {
+func writeRedactedDebugDiagnostic(terminal, full string) {
 	initIOStreams()
 	if l := activeDebugLog.Load(); l != nil {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.writeFile(redactSensitive(full))
-		fmt.Fprint(l.terminal, redactDiagnostic(terminal))
+		l.writeFile(full)
+		fmt.Fprint(l.terminal, truncateDiagnostic(terminal, diagnosticLimit))
 		return
 	}
-	fmt.Fprint(ios.ErrOut, redactDiagnostic(terminal))
+	fmt.Fprint(ios.ErrOut, truncateDiagnostic(terminal, diagnosticLimit))
 }
 
 func closeDebugLog() {

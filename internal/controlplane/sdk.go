@@ -28,9 +28,6 @@ type SDK struct {
 	// RedactScope keeps credentials local to this invocation even when a
 	// service callback starts with a fresh context.
 	RedactScope *redact.SecretScope
-	// UseProcessSecrets opts the single-run CLI into registering response
-	// credentials even without a request scope. A scope always takes priority.
-	UseProcessSecrets bool
 	// The legacy disk cache is keyed only by instance ID. Isolated snapshots
 	// must opt in explicitly to share it with the CLI.
 	UseDiskCache bool
@@ -61,9 +58,7 @@ func (s *SDK) Call(ctx context.Context, action string, request map[string]any) (
 	if err != nil {
 		return response, err
 	}
-	if redact.Scope(ctx) != nil || s.UseProcessSecrets {
-		RegisterResponseCredential(ctx, action, response)
-	}
+	RegisterResponseCredential(ctx, action, response)
 	if action != "StartSandboxInstance" {
 		return response, nil
 	}

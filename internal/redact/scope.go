@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 type scopeKey struct{}
@@ -21,6 +19,9 @@ type SecretScope struct {
 }
 
 func WithScope(ctx context.Context, scope *SecretScope) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if scope == nil || Scope(ctx) == scope {
 		return ctx
 	}
@@ -35,16 +36,32 @@ func Scope(ctx context.Context) *SecretScope {
 	return scope
 }
 
-// Register retains the single-run CLI behavior when no scope is installed.
+// Register adds a secret to the scope on ctx. No-op when ctx has no scope.
 func Register(ctx context.Context, secret string) {
 	if strings.TrimSpace(secret) == "" {
 		return
 	}
 	if scope := Scope(ctx); scope != nil {
 		scope.add(secret)
+	}
+}
+
+// Register adds secret to this scope when non-nil and non-blank.
+func (s *SecretScope) Register(secret string) {
+	if s == nil || strings.TrimSpace(secret) == "" {
 		return
 	}
-	output.MaskSecret(secret)
+	s.add(secret)
+}
+
+// HasSecrets reports whether any secret was registered and the scope is not closed.
+func (s *SecretScope) HasSecrets() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && len(s.values) > 0
 }
 
 func (s *SecretScope) add(secret string) {
@@ -53,6 +70,10 @@ func (s *SecretScope) add(secret string) {
 	if s.closed {
 		return
 	}
+	s.addLocked(secret)
+}
+
+func (s *SecretScope) addLocked(secret string) {
 	if s.values == nil {
 		s.values = make(map[string][]string)
 	}

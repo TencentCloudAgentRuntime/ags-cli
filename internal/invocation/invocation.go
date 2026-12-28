@@ -43,8 +43,8 @@ type Options struct {
 	// Enable it only for a single-profile CLI, never across config snapshots.
 	UseDiskCache bool
 	WatchSignals func(context.Context) (context.Context, context.CancelFunc)
-	// UseProcessSecrets is reserved for the single-run CLI.
-	UseProcessSecrets bool
+	// PreserveCause is reserved for the single-run CLI (--debug error chain).
+	PreserveCause bool
 	// Override runs once, with the request's scope and default services.
 	Override func(*command.Deps)
 	services *command.Deps
@@ -56,7 +56,7 @@ func FromDeps(d command.Deps) Options {
 	return Options{
 		Observer: d.Observer, MaxOutputBytes: d.MaxOutputBytes, InputSource: d.InputSource,
 		Config: d.Config, Globals: d.Globals, IO: d.IO, WatchSignals: d.WatchSignals,
-		RedactScope: d.RedactScope, UseProcessSecrets: d.UseProcessSecrets, services: &d,
+		RedactScope: d.RedactScope, PreserveCause: d.PreserveCause, services: &d,
 	}
 }
 
@@ -68,7 +68,7 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	if scope == nil {
 		scope = redact.Scope(ctx)
 	}
-	if scope == nil && !opts.UseProcessSecrets {
+	if scope == nil {
 		scope = &redact.SecretScope{}
 		release = scope.Close
 	}
@@ -83,7 +83,7 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	if d.Config != nil || d.InputSource != requestio.InlineOnly {
 		d.Config = config.Resolve(d.Config)
 	}
-	d.WatchSignals, d.RedactScope, d.UseProcessSecrets = opts.WatchSignals, scope, opts.UseProcessSecrets
+	d.WatchSignals, d.RedactScope, d.PreserveCause = opts.WatchSignals, scope, opts.PreserveCause
 	var sdk *controlplane.SDK
 	if opts.services == nil {
 		sdk = wireServices(id, &d, opts.UseDiskCache, opts.TokenSource)
@@ -92,7 +92,7 @@ func NewDeps(ctx context.Context, id string, opts Options) (command.Deps, func()
 	if opts.Override != nil {
 		opts.Override(&d)
 		// Ownership is fixed before any services can be captured.
-		d.RedactScope, d.UseProcessSecrets = scope, opts.UseProcessSecrets
+		d.RedactScope, d.PreserveCause = scope, opts.PreserveCause
 		if d.Config != nil {
 			d.Config = config.Resolve(d.Config)
 		}
@@ -126,7 +126,7 @@ func wireServices(id string, d *command.Deps, useDiskCache bool, source sandbox.
 	}
 	sdk := &controlplane.SDK{
 		Config: d.Config, RedactScope: d.RedactScope,
-		UseProcessSecrets: d.UseProcessSecrets, UseDiskCache: useDiskCache,
+		UseDiskCache: useDiskCache,
 		Warnf: func(format string, args ...any) {
 			d.Stderr("%s", d.Redactor().RedactString(fmt.Sprintf(format, args...)))
 		},
@@ -149,7 +149,7 @@ func wireServices(id string, d *command.Deps, useDiskCache bool, source sandbox.
 }
 
 // Execute returns sanitized diagnostics. The single-run CLI explicitly opts
-// into process secrets and retains raw causes for its own renderer.
+// into PreserveCause to retain raw causes for its own --debug renderer.
 func Execute(ctx context.Context, def command.Def, opts Options, request func() (command.Request, error)) (*command.Result, error) {
 	return execute(ctx, def, opts, request, false, nil)
 }
@@ -161,16 +161,21 @@ func ExecuteAndRender(ctx context.Context, def command.Def, opts Options, reques
 }
 
 func execute(ctx context.Context, def command.Def, opts Options, request func() (command.Request, error), render bool, fallback command.Renderer) (*command.Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	deps, release := NewDeps(ctx, def.Spec.ID, opts)
 	defer release()
 	ctx = redact.WithScope(ctx, deps.RedactScope)
 	raw, renderer, err := runHandler(ctx, def, deps, request)
 	result := raw
-	if raw != nil && deps.RedactScope != nil {
+	if raw != nil {
 		result = SanitizeDiagnostics(raw, deps.Redactor())
 		if raw.Cause != nil {
-			// Streaming handlers already classified the cause for their final event.
-			if result.Failure != nil {
+			if deps.PreserveCause {
+				result.Cause = raw.Cause
+			} else if result.Failure != nil {
+				// Streaming handlers already classified the cause for their final event.
 				result.Cause = &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode}
 			} else {
 				result.Cause = deps.Classify(raw.Cause)
@@ -185,7 +190,7 @@ func execute(ctx context.Context, def command.Def, opts Options, request func() 
 			err = renderer.Render(ctx, result)
 		}
 	}
-	if err != nil && deps.RedactScope != nil {
+	if err != nil && !deps.PreserveCause {
 		err = deps.Classify(err)
 	}
 	return result, err

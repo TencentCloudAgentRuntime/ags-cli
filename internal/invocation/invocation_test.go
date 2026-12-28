@@ -18,7 +18,6 @@ import (
 
 func TestRunSanitizesDiagnosticFieldsAndPreservesResult(t *testing.T) {
 	apimeta.UseChannel(t, apimeta.Preview)
-	before := output.RuntimeSecrets()
 	cfg := &config.Config{Auth: config.AuthConfig{SecretKey: "fixed/key"}}
 	raw := &command.Result{
 		Data: "unchanged", ExitCode: output.ExitPartialSuccess,
@@ -64,7 +63,7 @@ func TestRunSanitizesDiagnosticFieldsAndPreservesResult(t *testing.T) {
 	if raw.Warnings[0] != "dynamic-value" || raw.Failure.Hint != "dynamic-value" || raw.MetaExtra["url"] != "fixed%2Fkey" {
 		t.Fatal("mutated raw result")
 	}
-	if !slices.Equal(before, output.RuntimeSecrets()) || redact.New(scope).RedactString("dynamic-value") != "dynamic-value" {
+	if redact.New(scope).RedactString("dynamic-value") != "dynamic-value" {
 		t.Fatal("leaked scope")
 	}
 }
@@ -205,6 +204,37 @@ func TestOnlyExecuteAndRenderUsesRuntimeRenderer(t *testing.T) {
 	}
 }
 
+func TestExecutePreserveCauseControlsErrorChain(t *testing.T) {
+	const token = "preserve-cause-dynamic-token"
+	raw := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+	wrapped := fmt.Errorf("invoke: %w", raw)
+	def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			redact.Register(ctx, token)
+			return nil, wrapped
+		})}, nil
+	}}
+	for _, preserve := range []bool{true, false} {
+		t.Run(fmt.Sprintf("preserve=%t", preserve), func(t *testing.T) {
+			result, err := Execute(t.Context(), def, Options{PreserveCause: preserve, Config: &config.Config{}}, func() (command.Request, error) {
+				return command.Request{}, nil
+			})
+			if preserve {
+				if err != wrapped || errors.Unwrap(err) != raw {
+					t.Fatalf("expected preserved chain: %v", err)
+				}
+			} else {
+				if err == nil || err.Error() != "rejected [REDACTED]" || errors.Unwrap(err) != nil {
+					t.Fatalf("expected sanitized leaf error: %v", err)
+				}
+			}
+			if result != nil {
+				t.Fatal("unexpected result on handler error")
+			}
+		})
+	}
+}
+
 func TestRunFailureFallbacks(t *testing.T) {
 	const token = "invocation-fallback-token"
 	shared := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
@@ -224,7 +254,7 @@ func TestRunFailureFallbacks(t *testing.T) {
 			def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
 				return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) { return tc.raw, tc.err })}, nil
 			}}
-			opts := Options{UseProcessSecrets: true, Config: &config.Config{}, Globals: command.Globals{Token: token}, Override: func(d *command.Deps) {
+			opts := Options{Config: &config.Config{}, Globals: command.Globals{Token: token}, Override: func(d *command.Deps) {
 				d.ClassifyError = func(error) *output.CLIError { return shared }
 			}}
 			got := Run(t.Context(), def, command.Request{}, opts)

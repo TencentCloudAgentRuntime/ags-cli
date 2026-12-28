@@ -285,6 +285,8 @@ func resetInvocation(cmd *cobra.Command) error {
 
 func execute() int {
 	initIOStreams()
+	closeSecrets := startSecretScope()
+	defer closeSecrets()
 	if previousCommand != nil {
 		if err := resetInvocation(previousCommand); err != nil {
 			fmt.Fprintln(ios.ErrOut, err)
@@ -458,7 +460,12 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		printUpdateNotice(updateCh)
 		return envDone.code
 	}
-	cliErr := ClassifyCLIError(err)
+	var cliErr *output.CLIError
+	if sanitized, ok := err.(*sanitizedCLIError); ok {
+		cliErr = sanitized.CLIError
+	} else {
+		cliErr = ClassifyCLIError(err)
+	}
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
 		if hint := commandSpecificUsageHint(cmd, err); hint != "" {
 			cliErr.Failure.Hint = hint
@@ -470,10 +477,10 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
 			errorJQ = ""
 		}
-		if jqErr := output.RenderEnvelope(ios.Out, env, errorJQ); jqErr != nil {
+		if jqErr := renderEnvelope(ios.Out, env, errorJQ); jqErr != nil {
 			jqFailure := output.NewUsageError("INVALID_JQ_EXPRESSION", redactSensitive(jqErr.Error()), "Check your --jq expression syntax.")
 			jqEnv := output.NewFailedEnvelope(cmdID, jqFailure.Failure, config.GetBackend(), 0)
-			_ = output.RenderEnvelope(ios.Out, jqEnv, "")
+			_ = renderEnvelope(ios.Out, jqEnv, "")
 			// JSON mode: notice is suppressed by printUpdateNotice's isJSON() check.
 			printUpdateNotice(updateCh)
 			return output.ExitUsage
@@ -564,7 +571,8 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 
 	if err != nil {
 		cliErr := ClassifyCLIError(err)
-		if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, &CmdResult{Failure: cliErr.Failure}, dm), jqExpr); jqErr != nil {
+		failure := &CmdResult{Failure: cliErr.Failure, diagnosticsSanitized: true}
+		if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, failure, dm), jqExpr); jqErr != nil {
 			return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 		}
 		return &envelopeAlreadyWritten{code: cliErr.ExitCode, cause: err}
@@ -574,7 +582,7 @@ func renderJSONSchemaEnvelope(commandID string, cmd *cobra.Command, args []strin
 		return nil
 	}
 
-	if jqErr := output.RenderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
+	if jqErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); jqErr != nil {
 		return output.NewUsageError("INVALID_JQ_EXPRESSION", jqErr.Error(), "Check your --jq expression syntax.")
 	}
 	if result.ExitCode != 0 {

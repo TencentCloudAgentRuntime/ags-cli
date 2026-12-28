@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -217,7 +216,6 @@ func TestStdioEndpointKeepsLazyToken(t *testing.T) {
 func TestPrepareEndpointUsesSnapshotAndScopedToken(t *testing.T) {
 	var scope redact.SecretScope
 	defer scope.Close()
-	before := output.RuntimeSecrets()
 	ctx := redact.WithScope(t.Context(), &scope)
 	plane := &preparePlane{}
 	deps := command.Deps{ControlPlane: plane, Deployments: plane, Config: &config.Config{
@@ -231,7 +229,7 @@ func TestPrepareEndpointUsesSnapshotAndScopedToken(t *testing.T) {
 	if err != nil || endpoint.URL != "https://8080-dpl-test.ap-singapore.agents.example.com/acp" {
 		t.Fatalf("endpoint=%q err=%v", endpoint.URL, err)
 	}
-	if redact.New(&scope).RedactString("dpt-prefetched") != "[REDACTED]" || !slices.Equal(before, output.RuntimeSecrets()) {
+	if redact.New(&scope).RedactString("dpt-prefetched") != "[REDACTED]" {
 		t.Fatal("prefetched token registered outside the request")
 	}
 }

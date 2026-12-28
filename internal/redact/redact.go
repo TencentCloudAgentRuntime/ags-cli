@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -150,14 +151,14 @@ func (r Redactor) SanitizeFailure(failure *output.Failure) *output.Failure {
 	copy.Message = r.RedactString(copy.Message)
 	copy.Hint = r.RedactString(copy.Hint)
 	copy.Fix = r.RedactString(copy.Fix)
-	copy.Details = r.sanitizeFields(failure.Details, r.failureDetailKey)
+	copy.Details = r.sanitizeFields(failure.Details, r.sanitizeFailureDetail)
 	return &copy
 }
 
 // Only fixed, top-level Failure.Details names are part of the output contract.
 // A credential can equal a field name or a substring of it. Values and dynamic
 // keys (including nested keys with these same names) still need redaction.
-func (r Redactor) failureDetailKey(key string) string {
+func (r Redactor) sanitizeFailureDetail(key string, value any) (string, any) {
 	switch key {
 	case "Stage", "Operation", "Target", "Program", "Path", "Field", "Line", "Column",
 		"RequestId", "Endpoint", "HTTPStatus", "StatusCode", "ConnectCode", "TimeoutMs",
@@ -167,9 +168,9 @@ func (r Redactor) failureDetailKey(key string) string {
 		"ResourceType", "ResourceId", "LastStatus", "StatusReason", "StopReason", "Attempts", "Elapsed",
 		"HarnessId", "HarnessEngine", "AvailableVersions", "Created", "Revision",
 		"SessionId", "AffinityId", "Reply", "ToolCalls", "DurationMs":
-		return key
+		return key, r.sanitizeDiagnosticValue(value)
 	default:
-		return r.RedactString(key)
+		return r.sanitizeDiagnosticField(key, value)
 	}
 }
 
@@ -181,10 +182,27 @@ func (r Redactor) SanitizeWarnings(warnings []string) []string {
 	return clean
 }
 
-// SanitizeMetaExtra normalizes nested typed objects without mutating them or
-// rounding integers through float64.
+// SanitizeMetaExtra preserves public API metadata only at the root. Nested
+// objects and diagnostic fields can contain credentials in both keys and values.
 func (r Redactor) SanitizeMetaExtra(extra map[string]any) map[string]any {
-	return r.sanitizeFields(extra, r.RedactString)
+	return r.sanitizeFields(extra, r.sanitizeMetaField)
+}
+
+func (r Redactor) sanitizeMetaField(key string, value any) (string, any) {
+	switch key {
+	case "Action", "RequestType", "ResponseType", "Service", "ApiVersion", "RequestMode", "DryRun", "Skipped":
+		switch value.(type) {
+		case string, bool, json.Number, nil:
+			return key, value
+		}
+	case "CloudEndpoint":
+		if host, ok := value.(string); ok && !strings.ContainsAny(host, "@?#/") && !strings.ContainsFunc(host, unicode.IsSpace) {
+			return key, host
+		}
+	default:
+		return r.sanitizeDiagnosticField(key, value)
+	}
+	return key, r.sanitizeDiagnosticValue(value)
 }
 
 // SanitizeData normalizes typed tool results and redacts values recursively.
@@ -221,7 +239,10 @@ func (r Redactor) sanitizeDataValue(v any) any {
 	return v
 }
 
-func (r Redactor) sanitizeFields(extra map[string]any, redactKey func(string) string) map[string]any {
+type fieldSanitizer func(string, any) (string, any)
+
+// Normalize nested typed objects without mutating them or rounding integers.
+func (r Redactor) sanitizeFields(extra map[string]any, sanitize fieldSanitizer) map[string]any {
 	if extra == nil {
 		return nil
 	}
@@ -231,19 +252,19 @@ func (r Redactor) sanitizeFields(extra map[string]any, redactKey func(string) st
 		decoder.UseNumber()
 		var details map[string]any
 		if decoder.Decode(&details) == nil {
-			return r.sanitizeMap(details, redactKey)
+			return r.sanitizeMap(details, sanitize)
 		}
 	}
 	return map[string]any{"Diagnostic": "details could not be encoded"}
 }
 
-func (r Redactor) sanitizeMap(fields map[string]any, redactKey func(string) string) map[string]any {
+func (r Redactor) sanitizeMap(fields map[string]any, sanitize fieldSanitizer) map[string]any {
 	clean := make(map[string]any, len(fields))
 	nextSuffix := make(map[string]int)
 	// Reserve original names. Number colliding redacted keys in source
 	// key order, resuming each base after its last occupied suffix.
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		name := redactKey(key)
+		name, value := sanitize(key, fields[key])
 		if name != key {
 			base := name
 			for {
@@ -257,13 +278,17 @@ func (r Redactor) sanitizeMap(fields map[string]any, redactKey func(string) stri
 				name = base + " (" + strconv.Itoa(n) + ")"
 			}
 		}
-		if sensitiveDetailKey(key) {
-			clean[name] = "[REDACTED]"
-		} else {
-			clean[name] = r.sanitizeDiagnosticValue(fields[key])
-		}
+		clean[name] = value
 	}
 	return clean
+}
+
+func (r Redactor) sanitizeDiagnosticField(key string, value any) (string, any) {
+	name := r.RedactString(key)
+	if sensitiveDetailKey(key) {
+		return name, "[REDACTED]"
+	}
+	return name, r.sanitizeDiagnosticValue(value)
 }
 
 func (r Redactor) sanitizeDiagnosticValue(value any) any {
@@ -271,7 +296,7 @@ func (r Redactor) sanitizeDiagnosticValue(value any) any {
 	case string:
 		return r.RedactString(typed)
 	case map[string]any:
-		return r.sanitizeMap(typed, r.RedactString)
+		return r.sanitizeMap(typed, r.sanitizeDiagnosticField)
 	case []any:
 		for i, item := range typed {
 			typed[i] = r.sanitizeDiagnosticValue(item)

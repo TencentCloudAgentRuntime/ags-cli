@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"testing"
 
@@ -154,7 +153,6 @@ func TestInvocationExecutionFailures(t *testing.T) {
 // replacing Sandbox. Neither may lose the request when given a fresh context.
 func TestExecCapturedCredentials(t *testing.T) {
 	const token = "mock-captured-credential"
-	before := output.RuntimeSecrets()
 	cloudmock.Install(t, func(action string, _ map[string]any) (map[string]any, error) {
 		if action != "AcquireSandboxInstanceToken" {
 			t.Fatalf("unexpected action %q", action)
@@ -209,8 +207,5 @@ func TestExecCapturedCredentials(t *testing.T) {
 				}
 			})
 		}
-	}
-	if !slices.Equal(before, output.RuntimeSecrets()) {
-		t.Fatal("captured SDK method registered a credential globally")
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestDebugLogProcess(t *testing.T) {
@@ -284,8 +283,9 @@ func useTestSecrets(t *testing.T) {
 	t.Cleanup(func() {
 		secretID, secretKey, tokenFlag = oldID, oldKey, oldToken
 	})
+	t.Cleanup(startSecretScope())
 	secretID, secretKey, tokenFlag = "test-access-id", "active-private/key", "test-session-token"
-	output.MaskSecret("runtime-access-token-value")
+	activeSecretScope().Register("runtime-access-token-value")
 }
 
 var testSecrets = []string{"test-access-id", "active-private/key", url.QueryEscape("active-private/key"), "test-session-token", "runtime-access-token-value"}
@@ -325,7 +325,7 @@ func TestDebugLogChunkingEquivalence(t *testing.T) {
 	selfOverlap, left, right := "ABCD1234567890ABCD", "cross-left-XYZW", "XYZW-cross-right"
 	secrets := []string{selfOverlap, left, right}
 	for _, secret := range secrets {
-		output.MaskSecret(secret)
+		activeSecretScope().Register(secret)
 	}
 	for _, tc := range []struct{ raw, want string }{
 		{selfOverlap + "\n", "[REDACTED]\n"},

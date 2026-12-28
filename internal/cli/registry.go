@@ -146,11 +146,12 @@ func registryOptions() invocation.Options {
 		GenerateSkeleton:     generateSkeleton,
 	}
 	return invocation.Options{
-		Config:            cfg,
-		Globals:           globals,
-		IO:                streams,
-		UseDiskCache:      true,
-		UseProcessSecrets: true,
+		Config:        cfg,
+		Globals:       globals,
+		IO:            streams,
+		UseDiskCache:  true,
+		RedactScope:   activeSecretScope(),
+		PreserveCause: true,
 		Override: func(deps *command.Deps) {
 			deps.ClassifyError = classifyWithUsage
 			deps.DiagnosticWriter = DiagnosticWriter

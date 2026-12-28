@@ -19,6 +19,7 @@ func testHome(t *testing.T) string {
 }
 
 func TestOverlayAcquiresOnceAtConnectAndLeavesCacheOnStop(t *testing.T) {
+	t.Cleanup(startSecretScope())
 	testHome(t)
 	const id = "ins-overlay"
 	const secret = "overlay-mock-token"

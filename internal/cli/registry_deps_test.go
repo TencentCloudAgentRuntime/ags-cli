@@ -10,7 +10,6 @@ import (
 )
 
 func registryRuntimeDeps(commandID string) command.Deps {
-	// The CLI owns process secrets, so it never borrows a request scope.
 	deps, release := invocation.NewDeps(context.Background(), commandID, registryOptions())
 	defer release()
 	return deps
