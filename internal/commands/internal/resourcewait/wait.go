@@ -680,7 +680,7 @@ func waitContextError(
 		Kind:      output.KindTimeout,
 		Message:   fmt.Sprintf("timed out waiting for %s %s %s", resourceType, resourceID, policy.Operation),
 		Hint:      hint,
-		Retryable: true,
+		Retryable: policy.Operation == OperationGet,
 		Details:   waitDetails(resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt),
 	})
 }

@@ -8,6 +8,7 @@
 package invocation
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -168,8 +169,8 @@ func execute(ctx context.Context, def command.Def, opts Options, request func() 
 	defer release()
 	ctx = redact.WithScope(ctx, deps.RedactScope)
 	raw, renderer, err := runHandler(ctx, def, deps, request)
-	result := raw
-	if raw != nil {
+	result, err := normalizeConfirmedEffectError(ctx, deps, raw, err)
+	if result == nil && raw != nil && (err == nil || len(raw.Effects) > 0) {
 		result = SanitizeDiagnostics(raw, deps.Redactor())
 		if raw.Cause != nil {
 			if deps.PreserveCause {
@@ -187,13 +188,57 @@ func execute(ctx context.Context, def command.Def, opts Options, request func() 
 			renderer = fallback
 		}
 		if renderer != nil {
-			err = renderer.Render(ctx, result)
+			if result.Failure != nil || result.ExitCode != 0 {
+				// A broken writer must not replace the command's failure.
+				_ = renderer.Render(ctx, result)
+			} else {
+				err = renderer.Render(ctx, result)
+			}
 		}
 	}
 	if err != nil && !deps.PreserveCause {
 		err = deps.Classify(err)
 	}
 	return result, err
+}
+
+// normalizeConfirmedEffectError returns a sanitized terminal result only when
+// a handler confirmed a mutation before failing. Otherwise leave the error
+// for the caller's usual handling.
+func normalizeConfirmedEffectError(ctx context.Context, deps command.Deps, raw *command.Result, err error) (*command.Result, error) {
+	if err == nil || raw == nil || len(raw.Effects) == 0 || raw.StreamDone || raw.Failure != nil {
+		return nil, err
+	}
+	result := SanitizeDiagnostics(raw, deps.Redactor())
+	// The handler's text describes success before the wait was attempted.
+	result.Text, result.TextErr = nil, nil
+	cause := err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// A transport can obscure cancellation. Carry its original details
+		// into classification so they are redacted exactly once.
+		f := deps.ClassifyRaw(err).Failure
+		if f.Kind == output.KindNetwork || f.Code == "NETWORK_ERROR" || f.Code == "ClientError.NetworkError" {
+			cause = output.WithContext(ctxErr, f.Details)
+		}
+	}
+	classified := deps.Classify(cause)
+	failure := *classified.Failure
+	failure.Retryable = false
+	switch failure.Code {
+	case "WAIT_TIMEOUT", "WAIT_FAILED", "WAIT_PREEMPTED":
+		// The waiter already suggests a resource-specific status check.
+	default:
+		failure.Fix = ""
+		failure.Hint = "The operation was accepted. Inspect Meta.Effects or the returned resource ID and check the remote state before retrying."
+	}
+	result.Failure = &failure
+	result.ExitCode = cmp.Or(classified.ExitCode, output.ExitCodeForKind(failure.Kind), output.ExitGenericError)
+	if deps.PreserveCause {
+		result.Cause = err
+	} else {
+		result.Cause = &output.CLIError{Failure: result.Failure, ExitCode: result.ExitCode}
+	}
+	return result, nil
 }
 
 // Build precedes input validation, so a failed build never consumes stdin.
@@ -235,6 +280,17 @@ func SanitizeDiagnostics(raw *command.Result, r redact.Redactor) *command.Result
 	clean.Failure = r.SanitizeFailure(raw.Failure)
 	clean.Warnings = r.SanitizeWarnings(raw.Warnings)
 	clean.MetaExtra = r.SanitizeMetaExtra(raw.MetaExtra)
+	clean.Effects = nil
+	if len(raw.Effects) > 0 {
+		clean.Effects = make([]output.Effect, len(raw.Effects))
+		for i, effect := range raw.Effects {
+			clean.Effects[i] = output.Effect{
+				Kind:     r.RedactString(effect.Kind),
+				Resource: r.RedactString(effect.Resource),
+				Id:       r.RedactString(effect.Id),
+			}
+		}
+	}
 	return &clean
 }
 
@@ -254,24 +310,26 @@ func Run(ctx context.Context, def command.Def, req command.Request, opts Options
 	req.CommandID = def.Spec.ID
 	raw, _, err := runHandler(ctx, def, deps, func() (command.Request, error) { return req, nil })
 	duration := time.Since(start).Milliseconds()
-	result := &command.Result{}
-	if err == nil && raw != nil {
-		result = SanitizeDiagnostics(raw, deps.Redactor())
-		if result.Failure == nil {
-			err = raw.Cause
+	result, err := normalizeConfirmedEffectError(ctx, deps, raw, err)
+	if result == nil {
+		result = &command.Result{}
+		if err == nil && raw != nil {
+			result = SanitizeDiagnostics(raw, deps.Redactor())
+			if result.Failure == nil {
+				err = raw.Cause
+			}
+		}
+		if err != nil {
+			classified := deps.Classify(err)
+			result.Failure = classified.Failure
+			result.ExitCode = cmp.Or(result.ExitCode, classified.ExitCode)
+		}
+		if result.Failure != nil {
+			failure := *result.Failure
+			result.ExitCode = cmp.Or(result.ExitCode, output.ExitCodeForKind(failure.Kind), output.ExitGenericError)
+			result.Failure = client.AttachFix(&failure)
 		}
 	}
-	if err != nil {
-		classified := deps.Classify(err)
-		result.Failure = classified.Failure
-		if result.ExitCode == 0 {
-			result.ExitCode = classified.ExitCode
-		}
-	}
-	if result.ExitCode == 0 && result.Failure != nil {
-		result.ExitCode = output.ExitCodeForKind(result.Failure.Kind)
-	}
-	result.Failure = client.AttachFix(result.Failure)
 	env := BuildEnvelope(def, result, duration)
 	output.FinalizeEnvelope(env)
 	return Outcome{Envelope: env, ExitCode: result.ExitCode, Result: raw}

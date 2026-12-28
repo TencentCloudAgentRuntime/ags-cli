@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -48,19 +50,22 @@ func jqUsageError(err *output.JQError) *output.CLIError {
 	return output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
 }
 
-func classifyEnvelopeRenderError(err error) error {
+func classifyEnvelopeRenderError(err error, effects ...output.Effect) error {
 	var jqErr *output.JQError
 	if errors.As(err, &jqErr) {
 		return jqUsageError(jqErr)
 	}
 	var writeErr *output.OutputWriteError
 	if errors.As(err, &writeErr) {
-		return &stdoutWriteError{err: err}
+		return &stdoutWriteError{err: err, effects: effects}
 	}
 	return err
 }
 
-type stdoutWriteError struct{ err error }
+type stdoutWriteError struct {
+	err     error
+	effects []output.Effect
+}
 
 func (e *stdoutWriteError) Error() string { return "failed to write stdout: " + e.err.Error() }
 func (e *stdoutWriteError) Unwrap() error { return e.err }
@@ -80,7 +85,7 @@ func (w *writeErrTracker) Write(p []byte) (int, error) {
 }
 
 // Preserve an existing command failure when rendering its text also fails.
-func renderText(textErr func(io.Writer) error, text func(io.Writer), exitCode int) error {
+func renderText(textErr func(io.Writer) error, text func(io.Writer), exitCode int, effects ...output.Effect) error {
 	var err error
 	tracker := writeErrTracker{w: ios.Out}
 	if textErr != nil {
@@ -92,7 +97,7 @@ func renderText(textErr func(io.Writer) error, text func(io.Writer), exitCode in
 		return nil
 	}
 	if tracker.err != nil {
-		return &stdoutWriteError{err: tracker.err}
+		return &stdoutWriteError{err: tracker.err, effects: effects}
 	}
 	return err
 }
@@ -153,7 +158,7 @@ type CmdResult struct {
 	// (RequestMode, Action, Service, ApiVersion, CloudEndpoint).
 	MetaExtra map[string]any
 
-	// invocation.Execute already sanitized Failure, Warnings and MetaExtra.
+	// invocation.Execute already sanitized Failure, Warnings, Effects and MetaExtra.
 	diagnosticsSanitized bool
 }
 
@@ -239,6 +244,10 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 			return nil
 		}
 
+		if result.Failure != nil && result.ExitCode == 0 {
+			result.ExitCode = cmp.Or(output.ExitCodeForKind(result.Failure.Kind), output.ExitGenericError)
+		}
+
 		if result.Handled {
 			if result.ExitCode != 0 {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
@@ -247,8 +256,9 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		}
 
 		if isJSON() {
-			if renderErr := renderEnvelope(ios.Out, buildEnvelope(commandID, result, dm), jqExpr); renderErr != nil {
-				return classifyEnvelopeRenderError(renderErr)
+			env := buildEnvelope(commandID, result, dm)
+			if renderErr := renderEnvelope(ios.Out, env, jqExpr); renderErr != nil {
+				return classifyEnvelopeRenderError(renderErr, env.Meta.Effects...)
 			}
 			if result.ExitCode != 0 {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: resultDiagnosticCause(result)}
@@ -258,10 +268,15 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 
 		prepareResultFailure(result)
 		output.CheckFailure(commandID, result.Failure)
-		if err := renderText(result.TextErr, result.RenderText, result.ExitCode); err != nil {
+		effects := result.Effects
+		if !result.diagnosticsSanitized && len(effects) != 0 {
+			effects = invocation.SanitizeDiagnostics(&command.Result{Effects: effects}, cliRedactor()).Effects
+		}
+		if err := renderText(result.TextErr, result.RenderText, result.ExitCode, effects...); err != nil {
 			return err
 		}
 		if result.ExitCode != 0 {
+			writeConfirmedEffects(effects)
 			if result.Failure == nil || ((result.TextErr != nil || result.RenderText != nil) && result.Failure.Kind == output.KindRemoteExecFailed) {
 				return &envelopeAlreadyWritten{code: result.ExitCode, cause: result.Cause}
 			}
@@ -269,6 +284,17 @@ func Wrap(commandID string, fn CmdFunc) func(*cobra.Command, []string) error {
 		}
 		return nil
 	}
+}
+
+func writeConfirmedEffects(effects []output.Effect) {
+	if len(effects) == 0 {
+		return
+	}
+	parts := make([]string, len(effects))
+	for i, effect := range effects {
+		parts[i] = fmt.Sprintf("%s %s %s", effect.Kind, effect.Resource, effect.Id)
+	}
+	fmt.Fprintln(ios.ErrOut, "Effects:", strings.Join(parts, ", "))
 }
 
 // WrapNoJSON rejects JSON/NDJSON output modes before running text-only commands.
@@ -324,7 +350,9 @@ func prepareResultFailure(result *CmdResult) {
 		if !result.diagnosticsSanitized {
 			result.Failure = sanitizeFailure(result.Failure)
 		}
-		client.AttachFix(result.Failure)
+		if !result.diagnosticsSanitized || len(result.Effects) == 0 {
+			client.AttachFix(result.Failure)
+		}
 	}
 }
 
@@ -333,10 +361,10 @@ func buildEnvelope(commandID string, result *CmdResult, durationMs int64) *outpu
 		Data: result.Data, Warnings: result.Warnings, Effects: result.Effects,
 		Failure: result.Failure, ExitCode: result.ExitCode, MetaExtra: result.MetaExtra,
 	}
-	if !result.diagnosticsSanitized && (response.Failure != nil || len(response.Warnings) != 0 || len(response.MetaExtra) != 0) {
+	if !result.diagnosticsSanitized && (response.Failure != nil || len(response.Warnings) != 0 || len(response.MetaExtra) != 0 || len(response.Effects) != 0) {
 		response = invocation.SanitizeDiagnostics(response, cliRedactor())
 	}
-	if response.Failure != nil {
+	if response.Failure != nil && (!result.diagnosticsSanitized || len(result.Effects) == 0) {
 		client.AttachFix(response.Failure)
 	}
 	def := command.Def{Spec: command.Spec{ID: commandID}}

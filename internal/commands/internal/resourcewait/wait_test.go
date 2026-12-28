@@ -1028,3 +1028,27 @@ func TestWaitForInstanceTerminalStatusAfterThrottle(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTimeoutRetryability(t *testing.T) {
+	for _, tc := range []struct {
+		op        Operation
+		retryable bool
+	}{
+		{OperationGet, true},
+		{OperationCreate, false},
+		{OperationFork, false},
+		{OperationUpdate, false},
+		{OperationPause, false},
+		{OperationResume, false},
+		{OperationDelete, false},
+		{OperationPublish, false},
+	} {
+		t.Run(string(tc.op), func(t *testing.T) {
+			err := waitContextError(t.Context(), "instance", "ins-1", Policy{Operation: tc.op}, "PENDING", 1, time.Now())
+			var cliErr *output.CLIError
+			if !errors.As(err, &cliErr) || cliErr.Failure.Code != "WAIT_TIMEOUT" || cliErr.Failure.Retryable != tc.retryable {
+				t.Fatalf("expected WAIT_TIMEOUT with retryable=%t, got %+v", tc.retryable, cliErr)
+			}
+		})
+	}
+}

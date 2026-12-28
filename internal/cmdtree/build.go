@@ -885,7 +885,7 @@ func defaultRender(deps command.Deps, result *command.Result) error {
 		result.Text(deps.IO.Out)
 		return nil
 	}
-	if result.Data != nil {
+	if result.Data != nil && result.Failure == nil {
 		enc := json.NewEncoder(deps.IO.Out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result.Data)

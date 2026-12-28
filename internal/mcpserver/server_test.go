@@ -330,9 +330,12 @@ func TestOversizedResponsePreservesCompletedEffects(t *testing.T) {
 		RedactScope: scope,
 	}
 
-	env := output.NewSuccessEnvelope("instance.delete", nil, config.GetBackend(), 0)
-	env.Meta.Effects = []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-" + cfgSecret}}
-	env.Failure = &output.Failure{Code: "ERR_" + scopeSecret}
+	redact.Register(redact.WithScope(t.Context(), scope), "REDA")
+	result := invocation.SanitizeDiagnostics(&command.Result{
+		Effects: []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-" + cfgSecret}},
+		Failure: &output.Failure{Code: "ERR_" + scopeSecret},
+	}, deps.Redactor())
+	env := invocation.BuildEnvelope(p.Def, result, 0)
 	failure := deps.Classify(fsguard.TooLarge()).Failure
 	summary := oversizedResponse(p, env, failure, deps.Redactor())
 
@@ -343,11 +346,11 @@ func TestOversizedResponsePreservesCompletedEffects(t *testing.T) {
 	if got := summary.Meta.Extra["OriginalFailureCode"]; got != "ERR_[REDACTED]" {
 		t.Fatalf("OriginalFailureCode = %v, want ERR_[REDACTED]", got)
 	}
-	if env.Meta.Effects[0].Id != "ins-"+cfgSecret {
+	if env.Meta.Effects[0].Id != "ins-[REDACTED]" {
 		t.Fatalf("oversizedResponse mutated input effects: %+v", env.Meta.Effects)
 	}
 	summary.Meta.Effects[0].Id = "mutated"
-	if env.Meta.Effects[0].Id != "ins-"+cfgSecret {
+	if env.Meta.Effects[0].Id != "ins-[REDACTED]" {
 		t.Fatalf("oversizedResponse aliased input effects slice")
 	}
 
@@ -355,6 +358,7 @@ func TestOversizedResponsePreservesCompletedEffects(t *testing.T) {
 	p.Def.Build = func(d command.Deps) (command.Runtime, error) {
 		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
 			redact.Register(ctx, scopeSecret)
+			redact.Register(ctx, "REDA")
 			f := &output.Failure{Code: "ERR_" + cfgSecret, Kind: output.KindGenericError, Message: "failed"}
 			f.RecordSDKCode(f.Code)
 			return &command.Result{
@@ -390,6 +394,23 @@ func TestOversizedResponsePreservesCompletedEffects(t *testing.T) {
 	}
 	if got.Meta.Extra["OriginalFailureCode"] != "ERR_[REDACTED]" {
 		t.Fatalf("unexpected OriginalFailureCode: %+v", got.Meta.Extra)
+	}
+}
+
+func TestConfirmedEffectRedactedOnce(t *testing.T) {
+	p := core(t, Options{Include: []string{"instance.delete"}})[0]
+	p.Def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+			redact.Register(ctx, "REDA")
+			return &command.Result{
+				Effects: []output.Effect{{Kind: "delete", Resource: "instance", Id: "REDA"}},
+			}, output.NewCLIError(&output.Failure{Code: "WAIT_TIMEOUT", Kind: output.KindTimeout})
+		})}, nil
+	}
+	opts := invocation.Options{Config: &config.Config{}, WatchSignals: context.WithCancel}
+	env := callTool(t, p, opts, map[string]any{"instance_id": []string{"ins-1"}, "confirm": true})
+	if env.Failure == nil || env.Failure.Code != "WAIT_TIMEOUT" || env.Meta == nil || len(env.Meta.Effects) != 1 || env.Meta.Effects[0].Id != "[REDACTED]" {
+		t.Fatalf("failure=%+v meta=%+v", env.Failure, env.Meta)
 	}
 }
 

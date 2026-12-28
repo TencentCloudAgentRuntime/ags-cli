@@ -155,7 +155,7 @@ func mcpIntent(args []string, target *cobra.Command) bool {
 func writeMCPFailure(id string, err error) int {
 	var writeErr *stdoutWriteError
 	if errors.As(err, &writeErr) {
-		return reportStdoutFailure(id, nil)
+		return reportStdoutFailure(id, writeErr.effects, nil)
 	}
 	cliErr := ClassifyCLIError(err)
 	if id == serveSpec.ID && cliErr.Failure.Code == "INTERNAL_ERROR" {

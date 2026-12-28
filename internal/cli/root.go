@@ -474,12 +474,16 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 	return ""
 }
 
-func reportStdoutFailure(cmdID string, updateCh <-chan *updatecheck.Result) int {
+func reportStdoutFailure(cmdID string, effects []output.Effect, updateCh <-chan *updatecheck.Result) int {
 	failure := sanitizeFailure(&output.Failure{
 		Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
 		Message: "Failed to write command output.",
 		Details: map[string]any{"Path": "stdout"},
 	})
+	if len(effects) > 0 {
+		failure.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
+		writeConfirmedEffects(effects)
+	}
 	output.CheckFailure(cmdID, failure)
 	writeFailureText(ios.ErrOut, failure)
 	printUpdateNotice(updateCh)
@@ -490,7 +494,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 	debugError(err)
 	var writeErr *stdoutWriteError
 	if errors.As(err, &writeErr) {
-		return reportStdoutFailure(cmdID, updateCh)
+		return reportStdoutFailure(cmdID, writeErr.effects, updateCh)
 	}
 	var envDone *envelopeAlreadyWritten
 	if errors.As(err, &envDone) {
@@ -525,7 +529,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 			debugError(renderErr)
 			var outputErr *output.OutputWriteError
 			if errors.As(renderErr, &outputErr) {
-				return reportStdoutFailure(cmdID, updateCh)
+				return reportStdoutFailure(cmdID, nil, updateCh)
 			}
 			failure := ClassifyCLIError(renderErr).Failure
 			output.CheckFailure(cmdID, failure)

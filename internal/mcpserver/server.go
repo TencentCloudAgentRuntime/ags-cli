@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -184,9 +185,6 @@ func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.P
 		if data, ok := env.Data.(map[string]any); ok && content != nil {
 			data["Content"] = content
 		}
-		if env.Meta != nil && len(env.Meta.Effects) > 0 {
-			env.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
-		}
 		result, err := toolResult(env)
 		if err != nil {
 			return nil, err
@@ -232,22 +230,11 @@ func oversizedResponse(p adapter.Plan, env *output.Envelope, failure *output.Fai
 		summary.Meta.Extra["OriginalFailureCode"] = r.RedactString(env.Failure.Code)
 	}
 	if env.Meta != nil && len(env.Meta.Effects) > 0 {
-		summary.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
+		// Invocation already sanitized the effects. Redaction is not idempotent.
+		summary.Meta.Effects = slices.Clone(env.Meta.Effects)
 	}
 	output.FinalizeEnvelope(summary)
 	return summary
-}
-
-func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect {
-	clean := make([]output.Effect, len(effects))
-	for i, effect := range effects {
-		clean[i] = output.Effect{
-			Kind:     r.RedactString(effect.Kind),
-			Resource: r.RedactString(effect.Resource),
-			Id:       r.RedactString(effect.Id),
-		}
-	}
-	return clean
 }
 
 func cliAdvice(s string) bool {
