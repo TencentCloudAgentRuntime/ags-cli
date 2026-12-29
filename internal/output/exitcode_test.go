@@ -48,18 +48,18 @@ var _ = Describe("Exit codes", func() {
 		Expect(err.ExitCode).To(Equal(ExitUsage))
 		Expect(err.Failure.Kind).To(Equal(KindUsage))
 		for _, kind := range []string{"", KindSuccess, "bogus", KindUsage} {
-			Expect(func() { NewErrorWithKind(failure.WebReadyFailed, kind, "", "") }).To(Panic())
+			Expect(func() { _ = NewErrorWithKind(failure.WebReadyFailed, kind, "", "") }).To(Panic())
 		}
 		for _, code := range []failure.Code{failure.CommandFailed, failure.RemoteCommandFailed} {
-			Expect(func() { NewErrorWithKind(code, KindUsage, "", "") }).To(Panic())
+			Expect(func() { _ = NewErrorWithKind(code, KindUsage, "", "") }).To(Panic())
 		}
-		Expect(func() { NewErrorWithKind(failure.InvalidUsage, KindNetwork, "", "") }).To(Panic())
+		Expect(func() { _ = NewErrorWithKind(failure.InvalidUsage, KindNetwork, "", "") }).To(Panic())
 	})
 
 	It("rejects unregistered and explain-only codes", func() {
 		for _, code := range []failure.Code{"UNKNOWN_TEST_CODE", failure.AuthFailed, failure.Success} {
-			Expect(func() { NewError(code, "", "") }).To(Panic())
-			Expect(func() { NewErrorWithKind(code, KindAuthOrPermission, "", "") }).To(Panic())
+			Expect(func() { _ = NewError(code, "", "") }).To(Panic())
+			Expect(func() { _ = NewErrorWithKind(code, KindAuthOrPermission, "", "") }).To(Panic())
 		}
 	})
 
