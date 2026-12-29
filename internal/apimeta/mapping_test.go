@@ -2,6 +2,7 @@ package apimeta_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
@@ -262,5 +263,154 @@ func testOptionalPositionalMapping(t *testing.T) {
 	binding, ok := catalog.Binding("pre-cache-image-task.get")
 	if !ok || len(binding.Args) != 1 || binding.Args[0].Required || binding.Args[0].Name != "image-digest" {
 		t.Fatal("generated catalog lost optional positional mapping")
+	}
+}
+
+func TestMappedCommandMetadata(t *testing.T) {
+	spec := &apimeta.Spec{
+		Actions: map[string]apimeta.Action{"Fetch": {Input: "Request"}},
+		Objects: map[string]*apimeta.Object{"Request": {Members: []apimeta.Member{{Name: "ItemId"}}}},
+	}
+	for _, tc := range []struct {
+		name, code string
+		change     func(*apimeta.ActionMapping)
+	}{
+		{"missing", "MISSING_EFFECTS", func(a *apimeta.ActionMapping) { a.Effects = nil }},
+		{"empty", "MISSING_EFFECTS", func(a *apimeta.ActionMapping) { a.Effects = []string{} }},
+		{"unknown kind", "INVALID_EFFECT", func(a *apimeta.ActionMapping) { a.Effects = []string{"read:item", "list:item"} }},
+		{"empty resource", "INVALID_EFFECT", func(a *apimeta.ActionMapping) { a.Effects = []string{"read:  "} }},
+		{"duplicate", "DUPLICATE_EFFECT", func(a *apimeta.ActionMapping) { a.Effects = []string{"read:item", "read:item"} }},
+		{"trimmed duplicate", "DUPLICATE_EFFECT", func(a *apimeta.ActionMapping) { a.Effects = []string{"read:item", "read: item "} }},
+		{"tab separator", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch\t<id>" }},
+		{"newline", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <id>\nnext" }},
+		{"carriage return", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <id>\rnext" }},
+		{"delete control", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <i\x7fd>" }},
+		{"next line", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <i\u0085d>" }},
+		{"control sequence introducer", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <i\u009bd>" }},
+		{"line separator", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <i\u2028d>" }},
+		{"paragraph separator", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <i\u2029d>" }},
+		{"unicode separator", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch\u00a0<id>" }},
+		{"wrong command", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch-all <id>" }},
+		{"leading whitespace", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = " fetch" }},
+		{"trailing whitespace", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = "fetch <id> " }},
+		{"whitespace only", "INVALID_USE", func(a *apimeta.ActionMapping) { a.Use = " " }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := &apimeta.ActionMapping{
+				Status: apimeta.StatusMapped, Command: "store.item.fetch", Request: "Request",
+				Use: "fetch <id>", Effects: []string{"read:item"},
+				Fields: map[string]*apimeta.FieldMapping{"ItemId": {Positional: true}},
+			}
+			mapping := &apimeta.Mapping{Actions: map[string]*apimeta.ActionMapping{"Fetch": action}}
+			tc.change(action)
+			issues := mapping.Validate(spec)
+			for _, issue := range issues {
+				if issue.Code == tc.code && issue.IsError() && issue.Action == "Fetch" {
+					return
+				}
+			}
+			t.Fatalf("want error %s, got %v", tc.code, issues)
+		})
+	}
+}
+
+func TestUnmappedCommandMetadata(t *testing.T) {
+	spec := &apimeta.Spec{Actions: map[string]apimeta.Action{"Fetch": {}}}
+	for _, status := range []string{apimeta.StatusRawOnly, apimeta.StatusDeferredOnly} {
+		for _, action := range []*apimeta.ActionMapping{
+			{Effects: []string{"read:item"}}, {Aliases: []string{"f"}}, {Use: "fetch"},
+			{Effects: []string{}}, {Aliases: []string{}},
+		} {
+			action.Status, action.Reason = status, "no resource command"
+			mapping := &apimeta.Mapping{Actions: map[string]*apimeta.ActionMapping{"Fetch": action}}
+			if issues := mapping.Validate(spec); !hasIssueCode(issues, "UNEXPECTED_METADATA") {
+				t.Errorf("expected UNEXPECTED_METADATA for %+v, got %v", action, issues)
+			}
+		}
+	}
+}
+
+func TestMappedGroupsAndAliases(t *testing.T) {
+	spec := &apimeta.Spec{Actions: map[string]apimeta.Action{"Fetch": {}}}
+	action := &apimeta.ActionMapping{Status: apimeta.StatusMapped, Command: "store.item.fetch", Effects: []string{"read:item"}}
+	mapping := &apimeta.Mapping{Actions: map[string]*apimeta.ActionMapping{"Fetch": action}}
+	for _, id := range []string{"store", "store.item", "item", "store.item.fetch", "unknown"} {
+		mapping.Groups = map[string]*apimeta.GroupMapping{id: {Aliases: []string{"s"}}}
+		wantStale := id != "store" && id != "store.item"
+		if issues := mapping.Validate(spec); hasIssueCode(issues, "STALE_GROUP") != wantStale {
+			t.Errorf("group %q: want stale=%v, got %v", id, wantStale, issues)
+		}
+	}
+	group := &apimeta.GroupMapping{}
+	mapping.Groups = map[string]*apimeta.GroupMapping{"store.item": group}
+	for _, tc := range []struct {
+		aliases                      []string
+		invalidCommand, invalidGroup bool
+	}{
+		{nil, false, true},
+		{[]string{""}, true, true},
+		{[]string{"x "}, true, true},
+		{[]string{"get me"}, true, true},
+		{[]string{"--remove"}, true, true},
+		{[]string{"get\u00a0me"}, true, true},
+		{[]string{"get\x7fme"}, true, true},
+		{[]string{"get\u0085me"}, true, true},
+		{[]string{"get\u009bme"}, true, true},
+		{[]string{"get\u2028me"}, true, true},
+		{[]string{"get\u2029me"}, true, true},
+		{[]string{" x"}, true, true},
+		{[]string{"x", "x"}, true, true},
+		{[]string{"item"}, false, true},
+		{[]string{"fetch"}, true, false},
+		{[]string{"x", "y"}, false, false},
+	} {
+		action.Aliases, group.Aliases = tc.aliases, tc.aliases
+		issues := mapping.Validate(spec)
+		if hasIssueCode(issues, "INVALID_ALIAS") != tc.invalidCommand ||
+			hasIssueCode(issues, "INVALID_GROUP_ALIAS") != tc.invalidGroup {
+			t.Errorf("unexpected validation for aliases %q: %v", tc.aliases, issues)
+		}
+	}
+}
+
+func TestSiblingAliasConflicts(t *testing.T) {
+	spec := &apimeta.Spec{Actions: map[string]apimeta.Action{"Get": {}, "List": {}, "Nested": {}, "Other": {}}}
+	for _, tc := range []struct{ name, commandAlias, groupAlias, want string }{
+		{"command name", "list", "i", "ALIAS_CONFLICT"},
+		{"command alias", "ls", "i", "ALIAS_CONFLICT"},
+		{"implicit group name", "other", "i", "ALIAS_CONFLICT"},
+		{"group alias", "i", "i", "ALIAS_CONFLICT"},
+		{"group shadows command", "g", "get", "GROUP_ALIAS_CONFLICT"},
+		{"group shadows group", "g", "other", "GROUP_ALIAS_CONFLICT"},
+		{"separate parents", "show", "i", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := &apimeta.Mapping{
+				Actions: map[string]*apimeta.ActionMapping{
+					"Get":    {Status: apimeta.StatusMapped, Command: "store.get", Aliases: []string{tc.commandAlias}, Effects: []string{"read:item"}},
+					"List":   {Status: apimeta.StatusMapped, Command: "store.list", Aliases: []string{"ls"}, Effects: []string{"read:item"}},
+					"Nested": {Status: apimeta.StatusMapped, Command: "store.item.show", Effects: []string{"read:item"}},
+					"Other":  {Status: apimeta.StatusMapped, Command: "store.other.show", Effects: []string{"read:item"}},
+				},
+				Groups: map[string]*apimeta.GroupMapping{"store.item": {Aliases: []string{tc.groupAlias}}},
+			}
+			issues := mapping.Validate(spec)
+			if tc.want == "" && len(issues) != 0 || tc.want != "" && !hasIssueCode(issues, tc.want) {
+				t.Errorf("want %q, got %v", tc.want, issues)
+			}
+		})
+	}
+}
+
+func TestMappingRejectsRepeatableField(t *testing.T) {
+	_, err := apimetapatch.ParseMapping([]byte(`actions:
+  Fetch:
+    fields:
+      ItemId:
+        positional: true
+        repeatable: true
+`))
+	if err == nil || !strings.Contains(err.Error(), "repeatable") {
+		t.Fatalf("expected unknown repeatable field, got %v", err)
 	}
 }

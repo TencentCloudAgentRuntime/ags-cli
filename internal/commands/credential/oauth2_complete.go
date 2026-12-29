@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -36,11 +37,11 @@ has been received. This finalizes the session so AccessToken can be obtained.`,
 	return apicli.Workflow(spec, oauth2Groups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		sessionURI := req.Flags["session-uri"].String
 		if strings.TrimSpace(sessionURI) == "" {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--session-uri must not be empty", "Pass the session URI returned by agr credential oauth2 acquire.")
+			return nil, output.NewError(failure.InvalidRequestInput, "--session-uri must not be empty", "Pass the session URI returned by agr credential oauth2 acquire.")
 		}
 		userID := req.Flags["user-id"].String
 		if strings.TrimSpace(userID) == "" {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--user-id must not be empty", "Pass the current logged-in user ID.")
+			return nil, output.NewError(failure.InvalidRequestInput, "--user-id must not be empty", "Pass the current logged-in user ID.")
 		}
 		params := map[string]any{
 			"SessionUri": sessionURI,

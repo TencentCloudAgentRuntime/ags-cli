@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -47,7 +48,7 @@ func jqUsageError(err *output.JQError) *output.CLIError {
 	if err.Phase == output.JQPhaseEval {
 		hint = "The command may already have completed. Verify its effects before retrying. Check your --jq expression against the JSON envelope structure."
 	}
-	usage := output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), hint).WithCause(err)
+	usage := output.NewError(failure.InvalidJQExpression, err.Error(), hint).WithCause(err)
 	if err.Protected {
 		// Both the replacement message and hint are static. Redacting again
 		// can corrupt the marker when a secret is a substring of it.
@@ -130,7 +131,7 @@ func SetIOStreams(s *iostreams.IOStreams) {
 func requireOnePositional(argName, hint string) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
-			return output.NewUsageError("MISSING_REQUIRED_ARG", "missing required argument <"+argName+">", hint)
+			return output.NewError(failure.MissingRequiredArg, "missing required argument <"+argName+">", hint)
 		}
 		if len(args) != 1 {
 			return fmt.Errorf("%s accepts 1 arg(s), received %d", cmd.CommandPath(), len(args))
@@ -323,8 +324,7 @@ func writeConfirmedEffects(effects []output.Effect) {
 func WrapNoJSON(fn func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if isJSON() || isNDJSON() {
-			return output.NewUsageError(
-				"UNSUPPORTED_OUTPUT",
+			return output.NewError(failure.UnsupportedOutput,
 				"this command does not support -o json or -o ndjson",
 				"Use text output for this command, or run 'agr schema -o json' for machine-readable command metadata.",
 			)

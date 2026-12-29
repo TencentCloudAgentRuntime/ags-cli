@@ -1333,6 +1333,35 @@ func TestToolAdviceWithoutCLI(t *testing.T) {
 	}
 }
 
+func TestToolAdviceHintConditions(t *testing.T) {
+	const account = "Pass an existing sandbox account in the user parameter, or verify the sandbox access token."
+	for _, tc := range []struct {
+		code, hint, fix, want string
+	}{
+		{"FILE_AUTH_FAILED", "  ", "", account},
+		{"FILE_AUTH_FAILED", "Run agr doctor.", "", account},
+		{"FILE_AUTH_FAILED", "Check access.", "", "Check access."},
+		{"FILE_AUTH_FAILED", "Check access. Run agr doctor.", "Verify account.", "Check access."},
+		{"WAIT_TIMEOUT", "Creation succeeded.", "", "Creation succeeded."},
+		{"WAIT_TIMEOUT", "", "", ""},
+		{"REMOTE_CODE_FAILED", "Use -o json.", "", "Inspect Data.Error in the tool result."},
+		{"REMOTE_COMMAND_FAILED", "Use -o json.", "", "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result."},
+		{"CLIENT_TOKEN_CONFLICT", "Change --client-token.", "", "Use a different client_token only for a new operation."},
+		{"LOCAL_FILE_ACCESS_DISABLED", "Use --allow-dir.", "", "Use inline transfer or ask the server operator to authorize a local directory."},
+	} {
+		f := &output.Failure{Code: tc.code, Hint: tc.hint, Fix: tc.fix}
+		toolAdvice(adapter.Plan{}, "", f)
+		if f.Hint != tc.want || f.Fix != tc.fix {
+			t.Errorf("%s with hint %q: got %+v, want hint %q and fix %q", tc.code, tc.hint, f, tc.want, tc.fix)
+		}
+	}
+	f := &output.Failure{Code: "PARTIAL_DELETE_FAILED", Retryable: true, Hint: "Retry now.", Fix: "Retry."}
+	toolAdvice(adapter.Plan{ClientTokenIdempotent: true}, "stable", f)
+	if f.Retryable || f.Fix != "" || !strings.Contains(f.Hint, "Data.FailedIds") {
+		t.Errorf("unsafe partial deletion advice: %+v", f)
+	}
+}
+
 func TestToolAdviceCloudRemediation(t *testing.T) {
 	for code, want := range map[string]string{
 		"LimitExceeded":                            "Release idle instances or request a quota increase.",

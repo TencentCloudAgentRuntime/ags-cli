@@ -5,13 +5,10 @@
 package patch
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
@@ -45,13 +42,9 @@ func LoadContract(dir string, channel apimeta.Channel) (*Contract, error) {
 			return nil, err
 		}
 		if name == "mapping" {
-			var value map[string]any
-			if err := yaml.Unmarshal(base, &value); err != nil {
-				return nil, fmt.Errorf("decode mapping: %w", err)
-			}
-			base, err = json.Marshal(value)
+			base, err = mappingYAMLToJSON(base)
 			if err != nil {
-				return nil, fmt.Errorf("mapping must use JSON-compatible string keys: %w", err)
+				return nil, err
 			}
 		}
 		if channel == apimeta.Preview {
@@ -73,7 +66,7 @@ func LoadContract(dir string, channel apimeta.Channel) (*Contract, error) {
 	if err != nil {
 		return nil, err
 	}
-	mapping, err := ParseMapping(parts["mapping"])
+	mapping, err := ParseMappingJSON(parts["mapping"])
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +122,30 @@ func validateHelp(spec *apimeta.Spec, mapping *apimeta.Mapping, help *apimeta.He
 	if help.APIVersion != mapping.APIVersion {
 		return fmt.Errorf("api_version does not match mapping")
 	}
+	groups := mapping.MappedGroups()
+	for id := range help.Groups {
+		if _, ok := groups[id]; !ok {
+			return fmt.Errorf("unknown group %s", id)
+		}
+	}
 	commands := map[string]*apimeta.ActionMapping{}
+	args := map[string]bool{}
 	for _, name := range mapping.MappedActionNames() {
 		a := mapping.Actions[name]
 		commands[a.Command] = a
+		for field, fm := range a.Fields {
+			if fm.Positional && !fm.Excluded {
+				args[apimeta.KebabCase(field)] = true
+			}
+		}
+	}
+	for name, description := range help.Args {
+		if !args[name] {
+			return fmt.Errorf("unknown positional argument %s", name)
+		}
+		if strings.TrimSpace(description) == "" {
+			return fmt.Errorf("empty description for positional argument %s", name)
+		}
 	}
 	for id, h := range help.Commands {
 		a := commands[id]

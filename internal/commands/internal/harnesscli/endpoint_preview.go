@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -59,7 +60,7 @@ func resolveDeploymentID(ctx context.Context, client Client, harnessID string) (
 	deploymentID := harness.Object("ResourceInfo").String("DeploymentId")
 	if deploymentID == "" {
 		return "", output.NewCLIError(&output.Failure{
-			Code: "HARNESS_NOT_DEPLOYED", Kind: output.KindConflict,
+			Code: string(failure.HarnessNotDeployed), Kind: output.KindConflict,
 			Message: fmt.Sprintf("harness %s has no Deployment yet", harnessID),
 			Hint:    fmt.Sprintf("The first publish has not created the Deployment. Check with 'agr harness status %s'.", harnessID),
 		})
@@ -109,7 +110,7 @@ func AcquireToken(ctx context.Context, plane DeploymentPlane, deploymentID strin
 	token := Token{Value: value.String("Token"), ExpiresAt: value.String("ExpiresAt")}
 	if token.Value == "" {
 		return Token{}, output.NewCLIError(&output.Failure{
-			Code: "EMPTY_DEPLOYMENT_TOKEN", Kind: output.KindGenericError,
+			Code: string(failure.EmptyDeploymentToken), Kind: output.KindGenericError,
 			Message: "AcquireDeploymentToken returned no token",
 			Hint:    "Retry acquiring the Deployment token. If it is still empty, check the Deployment service response.",
 		})

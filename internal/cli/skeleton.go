@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
@@ -39,7 +40,7 @@ func skeletonResult(commandName string) (*CmdResult, error) {
 		schema = schemaFromDef(def).RequestSchema
 	}
 	if schema == nil {
-		return nil, output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
+		return nil, output.NewError(failure.SkeletonUnsupported, "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json")
 	}
 	tmpl := map[string]any{}
 	for name, prop := range schema.Properties {

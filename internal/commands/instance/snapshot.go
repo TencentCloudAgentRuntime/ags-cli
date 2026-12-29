@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -68,7 +69,7 @@ func snapshotDef(api command.APIBinding) command.Def {
 			snapshot := response.Object("Snapshot")
 			if snapshot == nil || snapshot.String("SnapshotId") == "" {
 				return nil, output.NewCLIError(&output.Failure{
-					Code:    "INTERNAL_ERROR",
+					Code:    string(failure.InternalError),
 					Kind:    output.KindGenericError,
 					Message: "snapshot response is missing SnapshotId",
 					Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
@@ -94,22 +95,22 @@ func snapshotDef(api command.APIBinding) command.Def {
 func validatePagination(request map[string]any) error {
 	offset, ok := paginationInteger(request["Offset"])
 	if !ok || offset < 0 {
-		return output.NewUsageError("INVALID_PAGINATION", "Offset must be a non-negative 64-bit integer", "Use --offset >= 0, or omit Offset.")
+		return output.NewError(failure.InvalidPagination, "Offset must be a non-negative 64-bit integer", "Use --offset >= 0, or omit Offset.")
 	}
 	limit, ok := paginationInteger(request["Limit"])
 	if !ok || limit < 0 || limit > 100 {
-		return output.NewUsageError("INVALID_PAGINATION", "Limit must be an integer between 0 and 100", "Use --limit from 1 to 100; omit it or use 0 to leave this page-size option unset.")
+		return output.NewError(failure.InvalidPagination, "Limit must be an integer between 0 and 100", "Use --limit from 1 to 100; omit it or use 0 to leave this page-size option unset.")
 	}
 	maxResults, ok := paginationInteger(request["MaxResults"])
 	if !ok || maxResults < 0 || maxResults > 100 {
-		return output.NewUsageError("INVALID_PAGINATION", "MaxResults must be an integer between 0 and 100", "Use --max-results from 1 to 100; omit it or use 0 to leave this page-size option unset.")
+		return output.NewError(failure.InvalidPagination, "MaxResults must be an integer between 0 and 100", "Use --max-results from 1 to 100; omit it or use 0 to leave this page-size option unset.")
 	}
 	next, _ := request["NextToken"].(string)
 	if next != "" && offset > 0 {
-		return output.NewUsageError("INVALID_PAGINATION", "NextToken cannot be combined with a positive Offset", "Use --next-token without a positive --offset.")
+		return output.NewError(failure.InvalidPagination, "NextToken cannot be combined with a positive Offset", "Use --next-token without a positive --offset.")
 	}
 	if maxResults > 0 && (offset > 0 || limit > 0) {
-		return output.NewUsageError("INVALID_PAGINATION", "positive MaxResults cannot be combined with positive Offset or Limit", "Use --max-results without positive --offset or --limit values.")
+		return output.NewError(failure.InvalidPagination, "positive MaxResults cannot be combined with positive Offset or Limit", "Use --max-results without positive --offset or --limit values.")
 	}
 	return nil
 }

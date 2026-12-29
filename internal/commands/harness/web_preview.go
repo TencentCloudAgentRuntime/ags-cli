@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
@@ -73,7 +74,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, deps command.Deps, re
 	if raw := harnesscli.String(req, "timeout"); raw != "" {
 		var err error
 		if timeout, err = time.ParseDuration(raw); err != nil || timeout <= 0 {
-			return nil, output.NewUsageError("INVALID_TIMEOUT", "Invalid --timeout", "Use a positive Go duration such as 90s or 2m.")
+			return nil, output.NewError(failure.InvalidTimeout, "Invalid --timeout", "Use a positive Go duration such as 90s or 2m.")
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -103,15 +104,15 @@ func runWeb(ctx context.Context, client harnesscli.Client, deps command.Deps, re
 	}
 	live, _ := harnesscli.LiveRevision(revisions)
 	if live == nil {
-		return nil, output.NewConflictError("HARNESS_NOT_PUBLISHED", "The Harness has no PUBLISHED revision",
+		return nil, output.NewError(failure.HarnessNotPublished, "The Harness has no PUBLISHED revision",
 			fmt.Sprintf("Check 'agr harness status %s' and publish a DSH revision before opening the console.", harnessID))
 	}
 	if engine := live.Object("Spec").String("HarnessEngine"); engine != "dsh" {
-		return nil, output.NewConflictError("HARNESS_WEB_UNSUPPORTED_ENGINE", fmt.Sprintf("Published revision %d uses engine %q; the Web console is available only for dsh", live.Int64("Revision"), engine),
+		return nil, output.NewError(failure.HarnessWebUnsupportedEngine, fmt.Sprintf("Published revision %d uses engine %q; the Web console is available only for dsh", live.Int64("Revision"), engine),
 			"Use a Harness with a published DSH revision. For ACP clients, use 'agr harness endpoint' or 'agr harness proxy'.")
 	}
 	if target.DeploymentStatus != "ACTIVE" {
-		return nil, output.NewConflictError("DEPLOYMENT_NOT_ACTIVE", fmt.Sprintf("Deployment %s is not ACTIVE (status %q)", target.DeploymentID, target.DeploymentStatus),
+		return nil, output.NewError(failure.DeploymentNotActive, fmt.Sprintf("Deployment %s is not ACTIVE (status %q)", target.DeploymentID, target.DeploymentStatus),
 			fmt.Sprintf("Check 'agr deployment get %s' and retry once the Deployment is ACTIVE.", target.DeploymentID))
 	}
 	webURL, err := url.Parse(target.WebURL())
@@ -158,7 +159,7 @@ func runWeb(ctx context.Context, client harnesscli.Client, deps command.Deps, re
 			if err := openBrowser(webURL.String()); err != nil {
 				// Launcher errors can contain the full command and credential URL.
 				return nil, output.NewCLIError(&output.Failure{
-					Code: "BROWSER_OPEN_FAILED", Kind: output.KindGenericError,
+					Code: string(failure.BrowserOpenFailed), Kind: output.KindGenericError,
 					Message: "Could not start the browser on this machine",
 					Hint:    fmt.Sprintf("Run 'agr harness web %s --no-open --show-token -o text', then copy AccessURL to your browser.", harnessID),
 				})

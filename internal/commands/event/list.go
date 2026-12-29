@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -55,7 +56,7 @@ func listDef() command.Def {
 }
 
 func invalidQuery(field, problem string) error {
-	return output.NewUsageError("INVALID_REQUEST_JSON", field+": "+problem,
+	return output.NewError(failure.InvalidRequestJSON, field+": "+problem,
 		"Run 'agr event list --help' for query constraints and examples, or 'agr schema event.list -o json' for request fields.")
 }
 

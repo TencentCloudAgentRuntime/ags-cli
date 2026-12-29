@@ -6,8 +6,11 @@ package apimeta
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Status values for an action's mapping state.
@@ -19,19 +22,28 @@ const (
 
 // Mapping is the parsed mapping.yaml document.
 type Mapping struct {
-	APIVersion string                    `yaml:"api_version"`
-	Actions    map[string]*ActionMapping `yaml:"actions"`
+	APIVersion string                    `yaml:"api_version" json:"api_version"`
+	Groups     map[string]*GroupMapping  `yaml:"groups,omitempty" json:"groups,omitempty"`
+	Actions    map[string]*ActionMapping `yaml:"actions" json:"actions"`
+}
+
+// GroupMapping overrides the defaults for an intermediate command group.
+type GroupMapping struct {
+	Aliases []string `yaml:"aliases,omitempty" json:"aliases,omitempty"`
 }
 
 // ActionMapping is a single action's mapping entry.
 type ActionMapping struct {
-	Name     string                   `yaml:"-"`
-	Command  string                   `yaml:"command"`
-	Request  string                   `yaml:"request"`
-	Response string                   `yaml:"response"`
-	Status   string                   `yaml:"status"`
-	Reason   string                   `yaml:"reason"`
-	Fields   map[string]*FieldMapping `yaml:"fields"`
+	Name     string                   `yaml:"-" json:"-"`
+	Command  string                   `yaml:"command" json:"command"`
+	Use      string                   `yaml:"use,omitempty" json:"use,omitempty"`
+	Aliases  []string                 `yaml:"aliases,omitempty" json:"aliases,omitempty"`
+	Effects  []string                 `yaml:"effects,omitempty" json:"effects,omitempty"`
+	Request  string                   `yaml:"request" json:"request"`
+	Response string                   `yaml:"response" json:"response"`
+	Status   string                   `yaml:"status" json:"status"`
+	Reason   string                   `yaml:"reason" json:"reason"`
+	Fields   map[string]*FieldMapping `yaml:"fields" json:"fields"`
 }
 
 // FieldMapping describes how one request member maps to a CLI flag.
@@ -43,29 +55,29 @@ type ActionMapping struct {
 // exclusion from the cobra flag set).
 type FieldMapping struct {
 	// AllowEmpty permits an explicitly supplied empty string for this field.
-	AllowEmpty bool           `yaml:"allow_empty"`
-	Flag       string         `yaml:"flag"`
-	Shorthand  string         `yaml:"shorthand"`
-	Aliases    []string       `yaml:"aliases"`
-	Parser     string         `yaml:"parser"`
-	Inputs     []InputMapping `yaml:"inputs"`
-	Positional bool           `yaml:"positional"`
+	AllowEmpty bool           `yaml:"allow_empty" json:"allow_empty"`
+	Flag       string         `yaml:"flag" json:"flag"`
+	Shorthand  string         `yaml:"shorthand" json:"shorthand"`
+	Aliases    []string       `yaml:"aliases" json:"aliases"`
+	Parser     string         `yaml:"parser" json:"parser"`
+	Inputs     []InputMapping `yaml:"inputs" json:"inputs"`
+	Positional bool           `yaml:"positional" json:"positional"`
 	// OptionalPositional relaxes only the CLI positional requirement, not the API field.
-	OptionalPositional bool `yaml:"optional_positional"`
+	OptionalPositional bool `yaml:"optional_positional" json:"optional_positional"`
 	// Excluded marks a field as not exposed via cobra flags. The field
 	// remains accepted via `--request` JSON; only the dedicated flag
 	// is suppressed. Useful for internal or unstable fields.
-	Excluded bool `yaml:"excluded"`
+	Excluded bool `yaml:"excluded" json:"excluded"`
 }
 
 // InputMapping describes one CLI input feeding an API request field.
 type InputMapping struct {
-	Flag      string   `yaml:"flag"`
-	Type      string   `yaml:"type"`
-	Form      string   `yaml:"form"`
-	Default   string   `yaml:"default"`
-	Shorthand string   `yaml:"shorthand"`
-	Aliases   []string `yaml:"aliases"`
+	Flag      string   `yaml:"flag" json:"flag"`
+	Type      string   `yaml:"type" json:"type"`
+	Form      string   `yaml:"form" json:"form"`
+	Default   string   `yaml:"default" json:"default"`
+	Shorthand string   `yaml:"shorthand" json:"shorthand"`
+	Aliases   []string `yaml:"aliases" json:"aliases"`
 }
 
 // SortedActionNames returns action names in deterministic order.
@@ -87,6 +99,21 @@ func (m *Mapping) MappedActionNames() []string {
 		}
 	}
 	return names
+}
+
+// MappedGroups returns the intermediate paths of mapped commands by dotted ID.
+func (m *Mapping) MappedGroups() map[string][]string {
+	groups := map[string][]string{}
+	for _, a := range m.Actions {
+		if a.Status != StatusMapped {
+			continue
+		}
+		parts := strings.Split(a.Command, ".")
+		for i := 1; i < len(parts); i++ {
+			groups[strings.Join(parts[:i], ".")] = parts[:i:i]
+		}
+	}
+	return groups
 }
 
 // Action returns the mapping for the given action name.
@@ -170,11 +197,107 @@ func (i Issue) String() string {
 	return fmt.Sprintf("[%s] %s", prefix, i.Detail)
 }
 
+// Cobra resolves each name or alias within its immediate parent.
+type siblingName struct{ parent, name string }
+
+func splitCommand(id string) siblingName {
+	i := strings.LastIndexByte(id, '.') + 1
+	return siblingName{id[:i], id[i:]}
+}
+
+func isControlOrLineBreak(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+}
+
+func validateAliases(owners map[siblingName]string, id string, aliases []string, issue Issue) []Issue {
+	path := splitCommand(id)
+	seen := map[string]bool{path.name: true}
+	var issues []Issue
+	for _, alias := range aliases {
+		if alias == "" || strings.HasPrefix(alias, "-") || seen[alias] ||
+			strings.ContainsFunc(alias, func(r rune) bool { return unicode.IsSpace(r) || isControlOrLineBreak(r) }) {
+			issue.Detail = fmt.Sprintf("%s: invalid or duplicate alias %q", id, alias)
+			issues = append(issues, issue)
+			continue
+		}
+		seen[alias] = true
+		key := siblingName{path.parent, alias}
+		if owner, exists := owners[key]; exists {
+			conflict := issue
+			conflict.Code = "ALIAS_CONFLICT"
+			if issue.Code == "INVALID_GROUP_ALIAS" {
+				conflict.Code = "GROUP_ALIAS_CONFLICT"
+			}
+			conflict.Detail = fmt.Sprintf("%s: alias %q conflicts with %s", id, alias, owner)
+			issues = append(issues, conflict)
+		} else {
+			owners[key] = id
+		}
+	}
+	return issues
+}
+
+func (a *ActionMapping) validateMetadata(name string) []Issue {
+	var issues []Issue
+	if len(a.Effects) == 0 {
+		issues = append(issues, Issue{Action: name, Code: "MISSING_EFFECTS", Detail: "mapped action requires at least one effect"})
+	}
+	seen := map[string]bool{}
+	for _, raw := range a.Effects {
+		kind, resource, ok := ParseEffect(raw)
+		if !ok {
+			issues = append(issues, Issue{Action: name, Code: "INVALID_EFFECT", Detail: fmt.Sprintf("invalid effect %q", raw)})
+			continue
+		}
+		effect := kind + ":" + resource
+		if seen[effect] {
+			issues = append(issues, Issue{Action: name, Code: "DUPLICATE_EFFECT", Detail: fmt.Sprintf("duplicate effect %q", raw)})
+		}
+		seen[effect] = true
+	}
+	if a.Use != "" {
+		leaf := splitCommand(a.Command).name
+		token, _, _ := strings.Cut(a.Use, " ")
+		if token != leaf || strings.TrimSpace(a.Use) != a.Use ||
+			strings.ContainsFunc(a.Use, isControlOrLineBreak) {
+			issues = append(issues, Issue{Action: name, Code: "INVALID_USE", Detail: fmt.Sprintf("use must be trimmed, contain no control characters or line breaks and start with %q", leaf)})
+		}
+	}
+	return issues
+}
+
 // Validate cross-checks the mapping against the api spec and reports any
 // invariant violations. The CI mapping invariant check fails when this
 // returns a non-empty list.
 func (m *Mapping) Validate(spec *Spec) []Issue {
 	var issues []Issue
+
+	// Reserve all canonical names before checking aliases, including groups
+	// without explicit overrides in the mapping.
+	groups := m.MappedGroups()
+	owners := make(map[siblingName]string)
+	for id := range groups {
+		owners[splitCommand(id)] = id
+	}
+	for _, name := range m.MappedActionNames() {
+		id := m.Actions[name].Command
+		key := splitCommand(id)
+		if _, exists := owners[key]; exists {
+			issues = append(issues, Issue{Action: name, Code: "ALIAS_CONFLICT", Detail: fmt.Sprintf("duplicate command or group path %q", id)})
+		}
+		owners[key] = id
+	}
+	for _, id := range slices.Sorted(maps.Keys(m.Groups)) {
+		g := m.Groups[id]
+		if _, ok := groups[id]; !ok {
+			issues = append(issues, Issue{Code: "STALE_GROUP", Detail: fmt.Sprintf("group %s has no mapped commands", id)})
+		}
+		if g == nil || len(g.Aliases) == 0 {
+			issues = append(issues, Issue{Code: "INVALID_GROUP_ALIAS", Detail: fmt.Sprintf("group %s requires at least one alias", id)})
+			continue
+		}
+		issues = append(issues, validateAliases(owners, id, g.Aliases, Issue{Code: "INVALID_GROUP_ALIAS"})...)
+	}
 
 	// Every effective API action must appear in the mapping.
 	for _, name := range spec.SortedActionNames() {
@@ -194,6 +317,8 @@ func (m *Mapping) Validate(spec *Spec) []Issue {
 
 		switch a.Status {
 		case StatusMapped:
+			issues = append(issues, a.validateMetadata(name)...)
+			issues = append(issues, validateAliases(owners, a.Command, a.Aliases, Issue{Action: name, Code: "INVALID_ALIAS"})...)
 			if a.Command == "" {
 				issues = append(issues, Issue{Action: name, Code: "MAPPED_MISSING_COMMAND", Detail: "mapped action requires a command"})
 			}
@@ -318,6 +443,9 @@ func (m *Mapping) Validate(spec *Spec) []Issue {
 			}
 
 		case StatusRawOnly, StatusDeferredOnly:
+			if a.Effects != nil || a.Aliases != nil || a.Use != "" {
+				issues = append(issues, Issue{Action: name, Code: "UNEXPECTED_METADATA", Detail: fmt.Sprintf("status=%s must not declare effects, aliases or use", a.Status)})
+			}
 			if strings.TrimSpace(a.Reason) == "" {
 				issues = append(issues, Issue{Action: name, Code: "MISSING_REASON", Detail: fmt.Sprintf("status=%s requires a reason", a.Status)})
 			}

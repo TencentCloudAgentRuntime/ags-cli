@@ -8,6 +8,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/mobileadb"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -86,7 +87,7 @@ func defaultMobileADBDeps(rt mobileADBDeps) mobileADBDeps {
 
 func runADB(ctx context.Context, req command.Request, deps command.Deps, rt mobileADBDeps) (*command.Result, error) {
 	if req.DashPos != 1 || len(req.Args) <= 1 {
-		return nil, output.NewUsageError("MISSING_SEPARATOR",
+		return nil, output.NewError(failure.MissingSeparator,
 			"usage: agr instance mobile adb <instance-id> -- <adb-args...>\nUse '--' immediately after <instance-id> to separate the adb command.",
 			"Use: agr instance mobile adb <instance-id> -- <adb-args...>")
 	}
@@ -143,5 +144,5 @@ func noActiveTunnelError(instanceID string, includeHint bool) error {
 	if includeHint {
 		message = fmt.Sprintf("no active tunnel for %s; run 'agr instance mobile connect %s' first", instanceID, instanceID)
 	}
-	return output.NewNotFoundError("NO_ACTIVE_TUNNEL", message, hint)
+	return output.NewError(failure.NoActiveTunnel, message, hint)
 }

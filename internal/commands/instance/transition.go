@@ -17,7 +17,6 @@ func transitionDef(op resourcewait.Operation) command.Def {
 	api := apicli.BindingFor(id)
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
-	spec.Output.Effects = []string{"update:instance"}
 	// MISSING_REQUIRED_ARG is derived, but it precedes INVALID_USAGE in the
 	// published failure list, so the order is pinned here.
 	failures := resourcewait.FailureCodes()

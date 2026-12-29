@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -12,13 +12,6 @@ func collectConfigWarnings(warning string) []string {
 		return nil
 	}
 	return []string{warning}
-}
-
-func requireNonEmptyValue(value, field, code, hint string) error {
-	if strings.TrimSpace(value) == "" {
-		return output.NewUsageError(code, fmt.Sprintf("%s is required", field), hint)
-	}
-	return nil
 }
 
 type configIssue struct {
@@ -59,5 +52,5 @@ func describeConfigIssue(err error) configIssue {
 
 func newConfigUsageError(err error) *output.CLIError {
 	issue := describeConfigIssue(err)
-	return output.NewUsageError("INVALID_CONFIG", err.Error(), issue.Hint).WithCause(output.WithContext(err, map[string]any{"Stage": "config_validate", "Field": issue.Name}))
+	return output.NewError(failure.InvalidConfig, err.Error(), issue.Hint).WithCause(output.WithContext(err, map[string]any{"Stage": "config_validate", "Field": issue.Name}))
 }

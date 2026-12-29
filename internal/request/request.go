@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -34,7 +35,7 @@ func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
 		details := map[string]any{"Stage": "request_input", "Field": flagName, "Path": "stdin"}
 		if stdin == nil {
 			return nil, output.NewCLIError(&output.Failure{
-				Code:    "INVALID_REQUEST_INPUT",
+				Code:    string(failure.InvalidRequestInput),
 				Kind:    output.KindUsage,
 				Message: fmt.Sprintf("stdin is not available for --%s", flagName),
 				Hint:    hint,
@@ -43,7 +44,7 @@ func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT",
+			return nil, output.NewError(failure.InvalidRequestInput,
 				fmt.Sprintf("failed to read %s from stdin: %v", inputName, err),
 				hint).WithCause(output.WithContext(err, details))
 		}
@@ -51,7 +52,7 @@ func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
 	case strings.HasPrefix(value, "@"):
 		data, err := os.ReadFile(value[1:])
 		if err != nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT",
+			return nil, output.NewError(failure.InvalidRequestInput,
 				fmt.Sprintf("failed to read %s file %s: %v", inputName, value[1:], err),
 				fmt.Sprintf("Check that the %s file exists and is readable.", inputName)).WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flagName}))
 		}
@@ -69,13 +70,13 @@ func ParseFlag(value string, stdin io.Reader) (map[string]any, error) {
 	}
 	var raw any
 	if err := DecodeJSON(data, &raw); err != nil {
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON",
+		return nil, output.NewError(failure.InvalidRequestJSON,
 			fmt.Sprintf("invalid JSON in --request: %v", err),
 			"Provide valid JSON as a string, @file, or - for stdin.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
 	}
 	result, ok := raw.(map[string]any)
 	if !ok {
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON",
+		return nil, output.NewError(failure.InvalidRequestJSON,
 			"--request must be a JSON object",
 			"The top-level value must be a JSON object, not an array or scalar.")
 	}
@@ -89,7 +90,7 @@ func ParseJSONFlagValue(flagName, value string, stdin io.Reader, target any) err
 		return err
 	}
 	if err := DecodeJSON(data, target); err != nil {
-		return output.NewUsageError("INVALID_JSON_FLAG",
+		return output.NewError(failure.InvalidJSONFlag,
 			fmt.Sprintf("invalid JSON for --%s: %v", flagName, err),
 			fmt.Sprintf("Provide a valid JSON value for --%s, @file, or - for stdin.", flagName)).WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": flagName}))
 	}
@@ -104,18 +105,18 @@ func MergePositional(rawRequest, fieldName, positional string, stdin io.Reader) 
 	}
 	var probe map[string]any
 	if err := DecodeJSON(raw, &probe); err != nil {
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON",
+		return nil, output.NewError(failure.InvalidRequestJSON,
 			fmt.Sprintf("invalid JSON in --request: %v", err),
 			"Provide a valid JSON object as --request.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
 	}
 	if probe == nil {
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON",
+		return nil, output.NewError(failure.InvalidRequestJSON,
 			"--request must be a JSON object",
 			"The top-level value must be a JSON object, not null/array/scalar.")
 	}
 	if existing, ok := probe[fieldName]; ok {
 		if s, _ := existing.(string); s != "" && s != positional {
-			return nil, output.NewUsageError("REQUEST_ARG_CONFLICT",
+			return nil, output.NewError(failure.RequestArgConflict,
 				fmt.Sprintf("%s in --request does not match positional argument", fieldName),
 				fmt.Sprintf("Use the same %s in the request JSON and positional argument, or omit it from --request.", fieldName))
 		}
@@ -127,16 +128,16 @@ func MergePositional(rawRequest, fieldName, positional string, stdin io.Reader) 
 // ValidatePayload performs CLI-layer syntax validation for a request payload.
 func ValidatePayload(commandID string, raw []byte) error {
 	if len(raw) == 0 {
-		return output.NewUsageError("INVALID_REQUEST_JSON", "--request payload is empty", "Provide a JSON object as --request.")
+		return output.NewError(failure.InvalidRequestJSON, "--request payload is empty", "Provide a JSON object as --request.")
 	}
 	var probe any
 	if err := DecodeJSON(raw, &probe); err != nil {
-		return output.NewUsageError("INVALID_REQUEST_JSON",
+		return output.NewError(failure.InvalidRequestJSON,
 			fmt.Sprintf("invalid JSON in --request: %v", err),
 			fmt.Sprintf("Provide a valid JSON object as --request. Run 'agr schema %s -o json' for the field reference.", commandID)).WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
 	}
 	if _, ok := probe.(map[string]any); !ok {
-		return output.NewUsageError("INVALID_REQUEST_JSON",
+		return output.NewError(failure.InvalidRequestJSON,
 			"--request must be a JSON object",
 			"The top-level value must be a JSON object, not an array or scalar.")
 	}

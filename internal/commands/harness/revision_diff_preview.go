@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -133,14 +134,14 @@ func (r *resolver) resolve(ref string) (side, error) {
 			pick = live
 		}
 		if pick == nil {
-			return side{}, output.NewNotFoundError("REVISION_NOT_FOUND", fmt.Sprintf("harness %s has no %s revision", r.harnessID, strings.ToLower(ref)),
+			return side{}, output.NewError(failure.RevisionNotFound, fmt.Sprintf("harness %s has no %s revision", r.harnessID, strings.ToLower(ref)),
 				fmt.Sprintf("List revisions with 'agr harness revision list %s'.", r.harnessID))
 		}
 		return fromRevision(strings.ToLower(ref), pick), nil
 	}
 	number, err := strconv.ParseInt(ref, 10, 64)
 	if err != nil || number < 1 {
-		return side{}, output.NewUsageError("INVALID_REVISION_REF", fmt.Sprintf("%q is not a revision number, live, latest or draft", ref),
+		return side{}, output.NewError(failure.InvalidRevisionRef, fmt.Sprintf("%q is not a revision number, live, latest or draft", ref),
 			"Example: agr harness revision diff <harness-id> live draft")
 	}
 	revision, err := r.client.Revision(r.ctx, r.harnessID, number)

@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/deploymenttoken"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -91,7 +92,7 @@ func runtimeOf(runtime Runtime) Runtime {
 
 func runProxy(ctx context.Context, req command.Request, deps command.Deps, client harnesscli.Client, plane command.DeploymentPlane, runtime Runtime) (*command.Result, error) {
 	if deps.Globals.IsJSON {
-		return nil, output.NewUsageError("UNSUPPORTED_OUTPUT", "harness proxy does not support -o json",
+		return nil, output.NewError(failure.UnsupportedOutput, "harness proxy does not support -o json",
 			"Use -o ndjson for streaming ready/affinity/completed events, or -o text for local testing.")
 	}
 	port := req.Flags["port"].Int
@@ -99,7 +100,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, clien
 		port = harnesscli.ACPPort
 	}
 	if port < 0 || port > 65535 {
-		return nil, output.NewUsageError("INVALID_PORT", fmt.Sprintf("--port must be between 0 and 65535, got %d", port), "Use --port 0 to pick a free port.")
+		return nil, output.NewError(failure.InvalidPort, fmt.Sprintf("--port must be between 0 and 65535, got %d", port), "Use --port 0 to pick a free port.")
 	}
 	address := harnesscli.String(req, "address")
 	if address == "" {
@@ -117,7 +118,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, clien
 	}
 	affinityID := harnesscli.String(req, "affinity-id")
 	if affinityID != "" && target.AffinityHeader == "" {
-		return nil, output.NewUsageError("AFFINITY_DISABLED", fmt.Sprintf("the Deployment of %s does not enable affinity", target.HarnessID), "Remove --affinity-id.")
+		return nil, output.NewError(failure.AffinityDisabled, fmt.Sprintf("the Deployment of %s does not enable affinity", target.HarnessID), "Remove --affinity-id.")
 	}
 	if address != "127.0.0.1" && address != "localhost" && address != "::1" {
 		fmt.Fprintf(deps.IO.ErrOut, "Warning: binding to %s exposes an authenticated harness endpoint to the network.\n", address)
@@ -166,7 +167,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, clien
 	}
 	actual, err := proxy.Start()
 	if err != nil {
-		return nil, output.NewUsageError("PROXY_BIND_FAILED", fmt.Sprintf("cannot listen on %s: %v", net.JoinHostPort(address, strconv.Itoa(port)), err), "Choose another port with --port, or --port 0 for a free one.")
+		return nil, output.NewError(failure.ProxyBindFailed, fmt.Sprintf("cannot listen on %s: %v", net.JoinHostPort(address, strconv.Itoa(port)), err), "Choose another port with --port, or --port 0 for a free one.")
 	}
 	localURL := "http://" + actual + harnesscli.ACPPath
 	ready := map[string]any{"AcpURL": localURL, "RemoteAcpURL": target.URL(), "HarnessId": target.HarnessID, "DeploymentId": target.DeploymentID, "AffinityHeader": target.AffinityHeader}

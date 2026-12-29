@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
@@ -67,11 +68,11 @@ func runToolList(ctx context.Context, client harnesscli.Client, req command.Requ
 	}
 	all := harnesscli.Bool(req, "all")
 	if name := harnesscli.ChangedAny(req, "offset", "limit"); all && name != "" {
-		return nil, output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--all cannot be combined with --%s", name), "Use --all for every page, or --offset/--limit for one page.")
+		return nil, output.NewError(failure.InvalidPagination, fmt.Sprintf("--all cannot be combined with --%s", name), "Use --all for every page, or --offset/--limit for one page.")
 	}
 	offset, limit := req.Flags["offset"].Int, req.Flags["limit"].Int
 	if offset < 0 || limit < 1 || limit > 100 {
-		return nil, output.NewUsageError("INVALID_PAGINATION", "--offset must be >= 0 and --limit between 1 and 100", "Example: --offset 0 --limit 50")
+		return nil, output.NewError(failure.InvalidPagination, "--offset must be >= 0 and --limit between 1 and 100", "Example: --offset 0 --limit 50")
 	}
 	kind := harnesscli.String(req, "type")
 	filters, err := harnesscli.ToolFilters(kind, harnesscli.String(req, "search"), engine.Name, engine.Version)
@@ -99,7 +100,7 @@ func targetEngine(ctx context.Context, client harnesscli.Client, req command.Req
 	engine := harnesscli.Engine{Name: harnesscli.String(req, "engine"), Version: harnesscli.String(req, "engine-version")}
 	switch {
 	case harnessID != "" && (engine.Name != "" || engine.Version != ""):
-		return engine, output.NewUsageError("FLAG_CONFLICT", "--compatible-with cannot be combined with --engine or --engine-version", "Use a harness ID, or an engine and version.")
+		return engine, output.NewError(failure.FlagConflict, "--compatible-with cannot be combined with --engine or --engine-version", "Use a harness ID, or an engine and version.")
 	case harnessID != "":
 		harness, err := client.Harness(ctx, harnessID)
 		if err != nil {
@@ -107,7 +108,7 @@ func targetEngine(ctx context.Context, client harnesscli.Client, req command.Req
 		}
 		return harnesscli.HarnessEngine(harness), nil
 	case (engine.Name == "") != (engine.Version == ""):
-		return engine, output.NewUsageError("MISSING_REQUIRED_FLAG", "--engine and --engine-version must be used together", "List values with 'agr harness engine list'.")
+		return engine, output.NewError(failure.MissingRequiredFlag, "--engine and --engine-version must be used together", "List values with 'agr harness engine list'.")
 	}
 	return engine, nil
 }

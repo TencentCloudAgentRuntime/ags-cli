@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -16,18 +17,15 @@ import (
 func createDef() command.Def {
 	api := apicli.BindingFor("apikey.create")
 	spec := api.CommandSpec()
-	spec.Output = command.OutputSpec{
-		DataType:    "APIKeyCreateData",
-		Description: "API key create result.",
-		Effects:     []string{"create:apikey"},
-	}
+	spec.Output.DataType = "APIKeyCreateData"
+	spec.Output.Description = "API key create result."
 	spec.Failures = []string{"MISSING_REQUIRED_FLAG"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		deps := call.Deps
 		if !req.HasRequest() {
 			name := req.Flags["name"].String
 			if strings.TrimSpace(name) == "" {
-				return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "API key name (-n/--name) is required", "Provide a non-empty value for --name.")
+				return nil, output.NewError(failure.MissingRequiredFlag, "API key name (-n/--name) is required", "Provide a non-empty value for --name.")
 			}
 		}
 		apiReq, err := call.Builder.Build(req)

@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -43,7 +44,7 @@ func getDef() command.Def {
 					instanceID = req.Args[0]
 				}
 				if strings.TrimSpace(instanceID) == "" {
-					return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing instance id", "Provide <instance-id>.")
+					return nil, output.NewError(failure.MissingRequiredArg, "missing instance id", "Provide <instance-id>.")
 				}
 				var instance apivalue.Object
 				var err error

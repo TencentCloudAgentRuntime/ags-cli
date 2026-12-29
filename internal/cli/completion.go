@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -37,7 +38,7 @@ func init() {
 			return rootCmd.GenPowerShellCompletionWithDesc(ios.Out)
 		default:
 			supported := strings.Join(cmd.ValidArgs, ", ")
-			return output.NewUsageError("INVALID_SHELL", "unsupported shell: "+args[0]+" (supported: "+supported+")", "Supported shells: "+supported+".")
+			return output.NewError(failure.InvalidShell, "unsupported shell: "+args[0]+" (supported: "+supported+")", "Supported shells: "+supported+".")
 		}
 	})
 	rootCmd.AddCommand(completionCmd)

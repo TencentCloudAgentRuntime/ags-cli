@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -79,7 +80,7 @@ type Path struct {
 
 func (g *Guard) Resolve(path string) (Path, error) {
 	if g == nil || len(g.roots) == 0 {
-		return Path{}, output.NewUsageError("LOCAL_FILE_ACCESS_DISABLED", "local file access is disabled", "Use inline transfer or start agr mcp serve with --allow-dir.")
+		return Path{}, output.NewError(failure.LocalFileAccessDisabled, "local file access is disabled", "Use inline transfer or start agr mcp serve with --allow-dir.")
 	}
 	_, leaf := filepath.Split(path)
 	if leaf == "" || leaf == "." || strings.ContainsRune(path, 0) || strings.Contains(string(filepath.Separator)+filepath.FromSlash(path)+string(filepath.Separator), string(filepath.Separator)+".."+string(filepath.Separator)) {
@@ -141,7 +142,7 @@ func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
 	return data, err
 }
 func TooLarge() error {
-	return output.NewUsageError("OUTPUT_TOO_LARGE", "response exceeds the transfer or execution limit", "Reduce the output or transfer a smaller file.")
+	return output.NewError(failure.OutputTooLarge, "response exceeds the transfer or execution limit", "Reduce the output or transfer a smaller file.")
 }
 
 // WriteTarget pins the destination directory across a remote download.

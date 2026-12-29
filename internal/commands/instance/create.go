@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -27,11 +28,8 @@ func createDef() command.Def {
 			spec.Flags[i].SchemaType = "enum"
 		}
 	}
-	spec.Output = command.OutputSpec{
-		DataType:    "Instance",
-		Description: "Instance create result with normalized instance data.",
-		Effects:     []string{"create:instance"},
-	}
+	spec.Output.DataType = "Instance"
+	spec.Output.Description = "Instance create result with normalized instance data."
 	spec.Failures = append([]string{"CLIENT_TOKEN_CONFLICT", "CONFLICTING_FLAGS", "INTERNAL_ERROR", "INSTANCE_NOT_FOUND"}, resourcewait.FailureCodes()...)
 	spec.Idempotency = "client_token_cloud_only"
 	spec.RequestAnyOf = [][]string{{"ToolName"}, {"ToolId"}, {"SourceInstanceId"}, {"SnapshotId"}}
@@ -50,16 +48,15 @@ func createDef() command.Def {
 		sourceID, _ := apiReq["SourceInstanceId"].(string)
 		snapshotID, _ := apiReq["SnapshotId"].(string)
 		if sourceID != "" && snapshotID != "" {
-			return nil, output.NewUsageError("CONFLICTING_FLAGS", "cannot specify both SourceInstanceId and SnapshotId", "Use --source-instance-id to clone an instance or --snapshot-id to restore a saved snapshot; choose one source in --request as well.")
+			return nil, output.NewError(failure.ConflictingFlags, "cannot specify both SourceInstanceId and SnapshotId", "Use --source-instance-id to clone an instance or --snapshot-id to restore a saved snapshot; choose one source in --request as well.")
 		}
 		toolID, _ := apiReq["ToolId"].(string)
 		toolName, _ := apiReq["ToolName"].(string)
 		if snapshotID != "" && (toolID != "" || toolName != "") {
-			return nil, output.NewUsageError("CONFLICTING_FLAGS", "cannot specify ToolId or ToolName with SnapshotId", "Use --snapshot-id without --tool-id or --tool-name/-t; omit ToolId and ToolName from --request when restoring a saved snapshot.")
+			return nil, output.NewError(failure.ConflictingFlags, "cannot specify ToolId or ToolName with SnapshotId", "Use --snapshot-id without --tool-id or --tool-name/-t; omit ToolId and ToolName from --request when restoring a saved snapshot.")
 		}
 		if mounts, _ := apiReq["StorageMounts"].([]any); sourceID != "" && len(mounts) > 0 {
-			return nil, output.NewUsageError(
-				"CONFLICTING_FLAGS",
+			return nil, output.NewError(failure.ConflictingFlags,
 				"cannot specify non-empty StorageMounts with SourceInstanceId",
 				"Clones inherit the source instance's mounts. Omit --storage-mounts or omit StorageMounts from --request.",
 			)
@@ -82,7 +79,7 @@ func createDef() command.Def {
 		if response.Object("Instance") == nil || response.Object("Instance").String("InstanceId") == "" {
 			sp.Stop("✗", "Failed to create instance")
 			return nil, output.NewCLIError(&output.Failure{
-				Code:    "INTERNAL_ERROR",
+				Code:    string(failure.InternalError),
 				Kind:    output.KindGenericError,
 				Message: "no instance returned from API",
 				Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
@@ -118,7 +115,7 @@ func createDef() command.Def {
 
 func missingInstanceIDError() error {
 	return output.NewCLIError(&output.Failure{
-		Code:    "INTERNAL_ERROR",
+		Code:    string(failure.InternalError),
 		Kind:    output.KindGenericError,
 		Message: "the create response did not include an instance id",
 		Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
@@ -129,10 +126,10 @@ func validateToolSelection(req command.Request) error {
 	toolName := req.Flags["tool-name"].String
 	toolID := req.Flags["tool-id"].String
 	if toolName != "" && toolID != "" {
-		return output.NewUsageError("CONFLICTING_FLAGS", "cannot specify both --tool-name and --tool-id", "Provide either --tool-name or --tool-id.")
+		return output.NewError(failure.ConflictingFlags, "cannot specify both --tool-name and --tool-id", "Provide either --tool-name or --tool-id.")
 	}
 	if toolName == "" && toolID == "" && req.Flags["source-instance-id"].String == "" && req.Flags["snapshot-id"].String == "" {
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", "must specify --tool-name/-t, --tool-id, --source-instance-id, or --snapshot-id", "Provide a tool name or ID, --source-instance-id to clone an instance, or --snapshot-id to restore a saved snapshot.")
+		return output.NewError(failure.MissingRequiredFlag, "must specify --tool-name/-t, --tool-id, --source-instance-id, or --snapshot-id", "Provide a tool name or ID, --source-instance-id to clone an instance, or --snapshot-id to restore a saved snapshot.")
 	}
 	return nil
 }

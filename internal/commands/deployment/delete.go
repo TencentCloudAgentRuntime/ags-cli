@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -17,11 +18,8 @@ func deleteDef() command.Def {
 	api := apicli.BindingFor("deployment.delete")
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
-	spec.Output = command.OutputSpec{
-		DataType:    "DeleteDeploymentResponse",
-		Description: "Deployment delete response.",
-		Effects:     []string{"delete:deployment"},
-	}
+	spec.Output.DataType = "DeleteDeploymentResponse"
+	spec.Output.Description = "Deployment delete response."
 	spec.Failures = resourcewait.StatusFailureCodes()
 
 	return apicli.Mixed(api, spec, func(deps command.Deps) (command.Runtime, error) {
@@ -41,7 +39,7 @@ func deleteDef() command.Def {
 			}
 			deploymentID, _ := apiRequest["DeploymentId"].(string)
 			if strings.TrimSpace(deploymentID) == "" {
-				return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing deployment id", "Provide <deployment-id>.")
+				return nil, output.NewError(failure.MissingRequiredArg, "missing deployment id", "Provide <deployment-id>.")
 			}
 			result, err := executor.Execute(ctx, apiRequest)
 			if err != nil {

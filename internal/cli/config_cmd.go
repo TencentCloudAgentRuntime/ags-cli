@@ -9,6 +9,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	toml "github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
@@ -161,14 +162,14 @@ func configSetFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		for k := range validKeys {
 			keys = append(keys, k)
 		}
-		return nil, output.NewUsageError("INVALID_CONFIG_KEY",
+		return nil, output.NewError(failure.InvalidConfigKey,
 			fmt.Sprintf("unknown config key: %s", key),
 			fmt.Sprintf("Valid keys: %s", strings.Join(keys, ", ")))
 	}
 
 	path := config.ConfigFilePath()
 	if path == "" {
-		return nil, output.NewUsageError("CONFIG_INIT_FAILED", "cannot determine config file path", "Set HOME or pass --config <path>.")
+		return nil, output.NewError(failure.ConfigInitFailed, "cannot determine config file path", "Set HOME or pass --config <path>.")
 	}
 
 	// Read existing config or start fresh
@@ -181,8 +182,7 @@ func configSetFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	switch key {
 	case "output":
 		if value == "ndjson" {
-			return nil, output.NewUsageError(
-				"INVALID_CONFIG",
+			return nil, output.NewError(failure.InvalidConfig,
 				"ndjson is only supported for streaming when passed explicitly with -o ndjson",
 				"Set output to 'text' or 'json' in config, and use explicit -o ndjson with 'instance code run --stream' or 'instance exec --stream'.",
 			)
@@ -224,14 +224,14 @@ func configSetFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 
 	// Marshal and write
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, output.NewUsageError("CONFIG_WRITE_FAILED", err.Error(), "Check directory permissions.")
+		return nil, output.NewError(failure.ConfigWriteFailed, err.Error(), "Check directory permissions.")
 	}
 	out, err := toml.Marshal(cfg)
 	if err != nil {
-		return nil, output.NewUsageError("CONFIG_WRITE_FAILED", err.Error(), "")
+		return nil, output.NewError(failure.ConfigWriteFailed, err.Error(), "")
 	}
 	if err := os.WriteFile(path, out, 0o600); err != nil {
-		return nil, output.NewUsageError("CONFIG_WRITE_FAILED", err.Error(), "Check file permissions.")
+		return nil, output.NewError(failure.ConfigWriteFailed, err.Error(), "Check file permissions.")
 	}
 
 	data := map[string]any{"Key": key, "Value": configSetDisplayValue(key, value), "Path": path}
@@ -247,27 +247,27 @@ func parseConfigSetArgs(cmd *cobra.Command, args []string) (string, string, erro
 	// while still rejecting a standalone empty `agr config set --token=`.
 	if len(args) == 0 && cmd.Flags().Changed("token") {
 		if strings.TrimSpace(tokenFlag) == "" {
-			return "", "", output.NewUsageError("INVALID_USAGE", "--token requires a non-empty token value", "Run: agr config set --token <token>")
+			return "", "", output.NewError(failure.InvalidUsage, "--token requires a non-empty token value", "Run: agr config set --token <token>")
 		}
 		return "token", tokenFlag, nil
 	}
 	if tokenFlag != "" && len(args) != 0 {
-		return "", "", output.NewUsageError("INVALID_USAGE", "--token cannot be combined with positional config set arguments", "Run: agr config set --token <token>")
+		return "", "", output.NewError(failure.InvalidUsage, "--token cannot be combined with positional config set arguments", "Run: agr config set --token <token>")
 	}
 	switch len(args) {
 	case 1:
 		key, value, ok := strings.Cut(args[0], "=")
 		if !ok {
-			return "", "", output.NewUsageError("MISSING_REQUIRED_ARG", "missing required argument <value>", "Run: agr config set <key> <value> or agr config set <key>=<value>.")
+			return "", "", output.NewError(failure.MissingRequiredArg, "missing required argument <value>", "Run: agr config set <key> <value> or agr config set <key>=<value>.")
 		}
 		if key == "" {
-			return "", "", output.NewUsageError("INVALID_USAGE", "invalid config key/value pair; key cannot be empty", "Run: agr config set <key> <value> or agr config set <key>=<value>.")
+			return "", "", output.NewError(failure.InvalidUsage, "invalid config key/value pair; key cannot be empty", "Run: agr config set <key> <value> or agr config set <key>=<value>.")
 		}
 		return key, value, nil
 	case 2:
 		return args[0], args[1], nil
 	default:
-		return "", "", output.NewUsageError("MISSING_REQUIRED_ARG", "missing required arguments <key> <value>", "Run: agr config set <key> <value>, agr config set <key>=<value>, or agr config set --token <token>.")
+		return "", "", output.NewError(failure.MissingRequiredArg, "missing required arguments <key> <value>", "Run: agr config set <key> <value>, agr config set <key>=<value>, or agr config set --token <token>.")
 	}
 }
 

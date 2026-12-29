@@ -1,6 +1,81 @@
 [
   {
     "op": "add",
+    "path": "/groups/harness",
+    "value": {
+      "short": "Manage managed agent harnesses and their revisions",
+      "long": "Manage managed agent harnesses. A harness is an editable draft configuration (Harness Engine, models, prompt, Skills, Plugins, MCP servers) plus immutable revisions that are published to a platform-managed Sandbox Tool and Deployment.\n\nLifecycle:\n  1. create      saves the draft, creates revision 1, and starts publishing it\n  2. update      edits the draft only; running instances are unchanged\n  3. revision create --publish   freezes the draft and publishes it\n  4. revision publish <id> <rev>  republishes any earlier revision (rollback)\n\nPublishing affects only instances created afterwards. PUBLISHED means the platform resources are active, not that an instance is ready to chat; verify with 'agr harness endpoint --check'. Delete removes the Deployment and harness records but keeps the Sandbox Tool, model providers, and session spaces.",
+      "examples": [
+        "Example - Create a harness and wait for revision 1 to publish:\n  agr harness engine list -o text\n  agr harness create --name my-agent --engine pi --engine-version 1.3.0 \\\n    --model mp-a1b2c3d4:hy3 --role-arn qcs::cam::uin/100000000001:roleName/AgentRole \\\n    --subnet-id subnet-a1b2c3d4 --security-group-id sg-a1b2c3d4 --wait -o text",
+        "Example - Change the draft, then publish it:\n  agr harness update hns-a1b2c3d4 --system-prompt @prompt.md -o text\n  agr harness revision diff hns-a1b2c3d4 live draft -o text\n  agr harness revision create hns-a1b2c3d4 --publish --wait -o text",
+        "Example - Check what is live and connect:\n  agr harness status hns-a1b2c3d4 -o text\n  agr harness prompt hns-a1b2c3d4 'Say hello' -o text",
+        "Example - Add an official MCP server from the tool market:\n  agr harness tool list --type mcp -o text\n  agr harness tool get rec-a1b2c3d4 -o text\n  agr harness update hns-a1b2c3d4 --mcp deepwiki=MARKETPLACE/rec-a1b2c3d4/rv-a1b2c3d4 -o text"
+      ]
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/harness.engine",
+    "value": {
+      "short": "Discover available Harness Engines and versions"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/harness.revision",
+    "value": {
+      "short": "Manage immutable harness revisions and publishing",
+      "long": "A revision is an immutable snapshot of the harness draft. Creating a revision pins the latest revision of every referenced model provider. Status: UNPUBLISHED, PUBLISHING, PUBLISHED (at most one per harness), PUBLISH_FAILED (retry the same number), SUPERSEDED (republish to roll back)."
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/model-provider",
+    "value": {
+      "short": "Manage model connections used by harnesses",
+      "long": "Manage model connections. A model provider records one model service source (OpenAI-compatible endpoint or TokenHub) and its registered models. Every create or update saves a new immutable revision; harness revisions pin the latest provider revision when they are created, so provider changes reach a harness only after 'agr harness revision create'."
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/model-provider.revision",
+    "value": {
+      "short": "Inspect immutable model provider revisions"
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/volume",
+    "value": {
+      "short": "Manage sandbox volumes",
+      "long": "Manage sandbox volumes. A volume binds one concrete storage location that sandbox instances can mount."
+    }
+  },
+  {
+    "op": "add",
+    "path": "/groups/volume-template",
+    "value": {
+      "short": "Manage sandbox volume templates",
+      "long": "Manage sandbox volume templates. A template derives or reuses a concrete volume per reuse key instead of binding one fixed path."
+    }
+  },
+  {
+    "op": "add",
+    "path": "/args/harness-id",
+    "value": "Harness ID, such as hns-a1b2c3d4."
+  },
+  {
+    "op": "add",
+    "path": "/args/model-provider-id",
+    "value": "Model provider ID, such as mp-a1b2c3d4."
+  },
+  {
+    "op": "add",
+    "path": "/args/revision",
+    "value": "Revision number."
+  },
+  {
+    "op": "add",
     "path": "/commands/volume.create",
     "value": {
       "short": "Create a volume",

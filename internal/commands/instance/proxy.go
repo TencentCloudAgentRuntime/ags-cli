@@ -12,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -94,7 +95,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, rt pr
 
 	localPort, remotePort, err := parsePortSpec(portSpec)
 	if err != nil {
-		return nil, output.NewUsageError("INVALID_PORT", fmt.Sprintf("invalid port specification: %v", err), "Use [local_port:]remote_port with values between 1 and 65535.")
+		return nil, output.NewError(failure.InvalidPort, fmt.Sprintf("invalid port specification: %v", err), "Use [local_port:]remote_port with values between 1 and 65535.")
 	}
 	address := req.Flags["address"].String
 	if address == "" {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -67,7 +68,7 @@ func ToolFilters(kind, search, engine, version string) ([]map[string]any, error)
 	if kind != "" {
 		t, ok := toolTypes[kind]
 		if !ok {
-			return nil, output.NewUsageError("INVALID_TOOL_TYPE", fmt.Sprintf("--type %q is not supported", kind), "Use mcp, skill or plugin.")
+			return nil, output.NewError(failure.InvalidToolType, fmt.Sprintf("--type %q is not supported", kind), "Use mcp, skill or plugin.")
 		}
 		filters = append(filters, map[string]any{"Name": "descriptor_type", "Values": []string{t.descriptor}})
 	}

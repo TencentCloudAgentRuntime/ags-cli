@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -73,7 +74,7 @@ func runVNC(ctx context.Context, req command.Request, deps command.Deps, rt brow
 		port = 9000
 	}
 	if port <= 0 || port > 65535 {
-		return nil, output.NewUsageError("INVALID_PORT", fmt.Sprintf("invalid port: %d", port), "Provide a port between 1 and 65535.")
+		return nil, output.NewError(failure.InvalidPort, fmt.Sprintf("invalid port: %d", port), "Provide a port between 1 and 65535.")
 	}
 	cfg := config.Resolve(deps.Config)
 	if err := cfg.Validate(); err != nil {

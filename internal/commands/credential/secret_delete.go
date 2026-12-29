@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -42,7 +43,7 @@ If omitted, all secrets for the user are deleted.`,
 		}
 		if scope := req.Flags["scope"]; scope.Changed {
 			if strings.TrimSpace(scope.String) == "" {
-				return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope to delete, or omit --scope to delete all scopes for this user.")
+				return nil, output.NewError(failure.InvalidRequestInput, "--scope must not be empty", "Pass the scope to delete, or omit --scope to delete all scopes for this user.")
 			}
 			params["Scope"] = scope.String
 		}

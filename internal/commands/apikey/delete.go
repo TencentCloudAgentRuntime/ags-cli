@@ -13,11 +13,8 @@ import (
 func deleteDef() command.Def {
 	api := apicli.BindingFor("apikey.delete")
 	spec := api.CommandSpec()
-	spec.Output = command.OutputSpec{
-		DataType:    "APIKeyDeleteData",
-		Description: "API key delete result.",
-		Effects:     []string{"delete:apikey"},
-	}
+	spec.Output.DataType = "APIKeyDeleteData"
+	spec.Output.Description = "API key delete result."
 	spec.Failures = []string{"MISSING_REQUIRED_ARG"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		apiReq, err := call.Builder.Build(req)

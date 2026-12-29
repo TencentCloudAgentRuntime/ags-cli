@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -187,7 +188,7 @@ func executeMCP(raw rawArgs) int {
 	if raw.target == serveCmd && !raw.hasEnabledHelpFlag() {
 		skeleton, _ := strconv.ParseBool(raw.flagValue("generate-skeleton"))
 		if skeleton || raw.hasFlag("jq") || raw.hasFlag("output") && raw.flagValue("output") != "text" {
-			return writeMCPFailure(id, output.NewUsageError("UNSUPPORTED_OUTPUT", "mcp serve reserves stdout for JSON-RPC", "Omit -o, --jq and --generate-skeleton."))
+			return writeMCPFailure(id, output.NewError(failure.UnsupportedOutput, "mcp serve reserves stdout for JSON-RPC", "Omit -o, --jq and --generate-skeleton."))
 		}
 	}
 	cmd, err := rootCmd.ExecuteC()

@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/pty"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -77,7 +78,7 @@ func defaultLoginDeps(rt LoginDeps, deps command.Deps) LoginDeps {
 	if rt.RequireTTY == nil {
 		rt.RequireTTY = func() error {
 			if !deps.IO.IsStdinTTY() {
-				return output.NewUsageError("TTY_REQUIRED", "this command requires a TTY", "Run the command from an interactive terminal.")
+				return output.NewError(failure.TTYRequired, "this command requires a TTY", "Run the command from an interactive terminal.")
 			}
 			return nil
 		}
@@ -101,7 +102,7 @@ func runLogin(ctx context.Context, req command.Request, deps command.Deps, rt Lo
 		return nil, err
 	}
 	if !rt.Interactive() {
-		return nil, output.NewUsageError("TTY_REQUIRED", "instance login requires interactive mode", "Run the command from an interactive terminal.")
+		return nil, output.NewError(failure.TTYRequired, "instance login requires interactive mode", "Run the command from an interactive terminal.")
 	}
 
 	instanceID := req.ArgValues["instance-id"]
@@ -172,7 +173,7 @@ func classifySessionError(err error) error {
 	if errors.As(err, &connectErr) {
 		code := strings.ToUpper(strings.ReplaceAll(connectErr.Code().String(), " ", "_"))
 		return output.NewCLIError(&output.Failure{
-			Code:    "DATA_PLANE_SESSION_ERROR",
+			Code:    string(failure.DataPlaneSessionError),
 			Kind:    output.KindGenericError,
 			Message: "data-plane PTY session failed: " + connectErr.Error(),
 			Hint:    "This error came from the envd data-plane session. Rerun with --debug and share stderr diagnostics if it persists.",
@@ -181,7 +182,7 @@ func classifySessionError(err error) error {
 	}
 
 	return output.NewCLIError(&output.Failure{
-		Code:    "DATA_PLANE_SESSION_ERROR",
+		Code:    string(failure.DataPlaneSessionError),
 		Kind:    output.KindGenericError,
 		Message: "data-plane PTY session failed: " + msg,
 		Hint:    "Rerun with --debug and share stderr diagnostics if the problem persists.",

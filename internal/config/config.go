@@ -18,6 +18,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -584,7 +585,7 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.Auth.SecretID == "" || c.Auth.SecretKey == "" {
-		return output.NewAuthError("MISSING_CLOUD_CREDENTIALS",
+		return output.NewError(failure.MissingCloudCredentials,
 			"cloud API credentials are required",
 			"Run: agr init --secret-id <id> --secret-key <key>, or set TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY.")
 	}

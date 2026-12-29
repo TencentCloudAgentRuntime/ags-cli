@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -36,7 +37,7 @@ func getDef() command.Def {
 			item, _ = set[0].(map[string]any)
 		}
 		if item == nil {
-			return nil, output.NewNotFoundError("IDENTITY_NOT_FOUND",
+			return nil, output.NewError(failure.IdentityNotFound,
 				fmt.Sprintf("identity %s not found", wid),
 				"Verify the identity ID with: agr identity list")
 		}

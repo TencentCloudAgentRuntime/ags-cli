@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -61,20 +62,20 @@ func initFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		sessionToken = os.Getenv("TENCENTCLOUD_TOKEN")
 	}
 	if sid == "" || skey == "" {
-		return nil, output.NewUsageError("MISSING_CLOUD_CREDENTIALS", "cloud credentials are required", "Run: agr init --secret-id <id> --secret-key <key>")
+		return nil, output.NewErrorWithKind(failure.MissingCloudCredentials, output.KindUsage, "cloud credentials are required", "Run: agr init --secret-id <id> --secret-key <key>")
 	}
 
 	path := config.ConfigFilePath()
 	if path == "" {
-		return nil, output.NewUsageError("CONFIG_INIT_FAILED", "failed to determine config file path", "Set HOME or pass --config <path>.")
+		return nil, output.NewError(failure.ConfigInitFailed, "failed to determine config file path", "Set HOME or pass --config <path>.")
 	}
 	if _, err := os.Stat(path); err == nil && !initOverwrite {
-		return nil, output.NewUsageError("CONFIG_EXISTS", "config file already exists", "Run: agr init --overwrite --secret-id <id> --secret-key <key>")
+		return nil, output.NewError(failure.ConfigExists, "config file already exists", "Run: agr init --overwrite --secret-id <id> --secret-key <key>")
 	} else if err != nil && !os.IsNotExist(err) {
-		return nil, output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Check the config file path and permissions.")
+		return nil, output.NewError(failure.ConfigInitFailed, err.Error(), "Check the config file path and permissions.")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Check that the config directory is writable.")
+		return nil, output.NewError(failure.ConfigInitFailed, err.Error(), "Check that the config directory is writable.")
 	}
 
 	content := fmt.Sprintf("output = \"text\"\nregion = \"ap-guangzhou\"\ndomain = \"tencentags.com\"\ncloud_endpoint = \"ags.tencentcloudapi.com\"\n\n[auth]\nsecret_id = %q\nsecret_key = %q\n", sid, skey)
@@ -83,7 +84,7 @@ func initFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	}
 	content += "\n[sandbox]\n# default_user = \"user\"\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		return nil, output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Check that the config file is writable.")
+		return nil, output.NewError(failure.ConfigInitFailed, err.Error(), "Check that the config file is writable.")
 	}
 	_ = os.Chmod(path, 0o600)
 

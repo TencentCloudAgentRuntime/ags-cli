@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -75,7 +76,7 @@ func Upload(ctx context.Context, req command.Request, deps command.Deps, instanc
 		switch {
 		case consumed.overflow:
 			err = output.NewCLIError(&output.Failure{
-				Code: "FILE_AUTH_FAILED", Kind: output.KindAuthOrPermission,
+				Code: string(failure.FileAuthFailed), Kind: output.KindAuthOrPermission,
 				Message: "Sandbox user 'user' is missing and input exceeded the 4 MiB replay limit. Retry with --user root or a local file path.",
 				Fix:     "Provide --user root or upload from a local file path.",
 				Details: map[string]any{"HTTPStatus": http.StatusUnauthorized},

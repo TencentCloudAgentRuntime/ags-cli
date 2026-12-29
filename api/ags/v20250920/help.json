@@ -1,5 +1,101 @@
 {
     "api_version": "v20250920",
+    "groups": {
+        "apikey": {
+            "short": "Manage API keys",
+            "long": "Manage API keys for AGR sandbox access."
+        },
+        "deployment": {
+            "short": "Manage deployments",
+            "long": "Manage deployments and related data-plane workflows."
+        },
+        "event": {
+            "short": "Query operational events",
+            "long": "Browse operational events in the configured account and region. Use list to filter resources, switch between Raw details and Aggregate results, and page through a fixed time window. Session conversation events use 'agr session event list'.",
+            "examples": [
+                "Example - Browse recent operational events:\n  agr event list -o text",
+                "Example - Inspect aggregate results:\n  agr event list --mode Aggregate --limit 20 -o json"
+            ]
+        },
+        "gpu": {
+            "short": "Manage GPU resources and resource groups",
+            "long": "Find purchased GPU groups in the configured account and region, inspect allocation of individual GPU resources, and check which GPU specifications are available for purchase. Use a group ID from 'agr gpu group list' as Resources.GPUResourceGroupId when configuring a custom sandbox tool.",
+            "examples": [
+                "agr gpu group list -o text",
+                "agr gpu resource list --resource-group-id gpug-example --allocation-state Idle -o text",
+                "agr gpu spec list -o text"
+            ]
+        },
+        "gpu.group": {
+            "short": "Manage purchased GPU resource groups"
+        },
+        "gpu.resource": {
+            "short": "Inspect purchased GPU resources"
+        },
+        "gpu.spec": {
+            "short": "Inspect GPU specifications available for purchase"
+        },
+        "instance": {
+            "short": "Manage sandbox instances",
+            "long": "Manage sandbox instances and related data-plane workflows."
+        },
+        "instance.snapshot": {
+            "short": "Manage sandbox snapshots (Beta)",
+            "long": "Create, list, and delete sandbox snapshots. The Runtime Snapshot API is Beta and may change incompatibly or be discontinued. Use --memory=false for disk-only snapshots. Restore an ACTIVE saved snapshot into a new instance with instance create --snapshot-id. To clone an existing instance instead, use instance create --source-instance-id with an instance ID.",
+            "examples": [
+                "Example - Create and inspect a disk-only snapshot:\n  agr instance snapshot create --instance-id ins-xxxx --memory=false -o text\n  agr instance snapshot list -o text",
+                "Example - Restore an ACTIVE snapshot into a new instance:\n  agr instance create --snapshot-id snapshot-xxxx -o text",
+                "Example - Request snapshot deletion:\n  agr instance snapshot delete snapshot-xxxx -o text"
+            ]
+        },
+        "pre-cache-image-cleanup-policy": {
+            "short": "Manage image pre-cache cleanup policies",
+            "long": "Manage account-level policies that clean up pre-cached images after they stay idle for a configured duration.\n\nWorkflow:\n  1. create  saves a policy with a positive idle time such as 3d and an optional registry host and repository pattern\n  2. list    finds policies by ID or by name, enabled state, and registry host\n  3. update  replaces the fields you provide and keeps the rest\n  4. delete  removes one policy\n\nCleanup runs against images this account pre-cached; the policy does not change which images are pre-cached.",
+            "examples": [
+                "Example - Create a policy and inspect it through the list command:\n  agr pre-cache-image-cleanup-policy create --name demo --idle-ttl 3d -o text\n  agr pre-cache-image-cleanup-policy list --filters '[{\"Name\":\"name\",\"Values\":[\"demo\"]}]' -o text",
+                "Example - Change or remove a policy by ID:\n  agr pre-cache-image-cleanup-policy update pccp-example --idle-ttl 7d -o text\n  agr pre-cache-image-cleanup-policy delete pccp-example -o text"
+            ]
+        },
+        "pre-cache-image-task": {
+            "short": "Manage image pre-cache tasks"
+        },
+        "session": {
+            "short": "Manage session spaces, sessions, and events",
+            "long": "Manage session spaces, persistent conversations, and their event history.\n\nStart by choosing or creating a space with 'agr session space list/create', then create a session and append events. SpaceId scopes the business data; UserId identifies a user in your application. Keep the same SpaceId, UserId, and SessionId when reading or updating a conversation. Use 'agr session event list' with pagination for the full history.",
+            "examples": [
+                "Example - Choose or create a business space:\n  agr session space list -o text\n  agr session space create --name customer-support -o text",
+                "Example - Create a conversation using the returned SpaceId:\n  agr session create --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --title 'Support request' -o text",
+                "Example - Append an event and read the conversation:\n  agr session event append --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --event @event.json -o text\n  agr session get --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 -o text\n  agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --limit 50 -o text"
+            ]
+        },
+        "session.event": {
+            "short": "Manage session events",
+            "long": "Append interactions and read a session's event history. Identify the session with --space-id, --user-id, and --session-id. List results are paginated; a session snapshot is not the complete event history.",
+            "examples": [
+                "Example - Append a prepared event:\n  agr session event append --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --event @event.json -o text",
+                "Example - Read the next page of history:\n  agr session event list --space-id space-a1b2c3d4 --user-id user-123 --session-id session-123 --offset 50 --limit 50 -o text"
+            ]
+        },
+        "session.space": {
+            "short": "Manage session spaces",
+            "long": "Manage spaces that isolate users, sessions, events, and state by business purpose. Use the server-returned SpaceId with session and event commands. Only spaces with no sessions, events, or user state can be deleted; default spaces are protected.",
+            "examples": [
+                "Example - Choose a space and inspect its scope:\n  agr session space list -o text\n  agr session space get --space-id space-a1b2c3d4 -o text",
+                "Example - Create a business space:\n  agr session space create --name customer-support --description 'Customer support sessions' -o text"
+            ]
+        },
+        "tool": {
+            "short": "Manage sandbox tools",
+            "long": "Manage sandbox tools (templates). Tools define the type and capabilities of sandbox instances."
+        }
+    },
+    "args": {
+        "deployment-id": "Deployment ID.",
+        "image-digest": "Image digest.",
+        "instance-id": "Sandbox instance ID.",
+        "key-id": "API key ID.",
+        "tool-id": "Sandbox tool ID."
+    },
     "commands": {
         "gpu.group.list": {
             "short": "List purchased GPU resource groups",
@@ -80,6 +176,7 @@
             ]
         },
         "deployment.create": {
+            "output": "Deployment create response.",
             "short": "Create a deployment",
             "long": "Create a remotely managed Deployment. Complex configuration fields accept a JSON value, @file, or - for stdin.",
             "preserve_flag_order": true,
@@ -164,6 +261,7 @@
             }
         },
         "deployment.delete": {
+            "output": "Deployment delete response.",
             "short": "Delete a deployment",
             "long": "Delete a remotely managed Deployment. By default, return after the delete request is accepted. Use --wait to poll until deletion completes or fails.",
             "examples": [
@@ -172,6 +270,7 @@
             ]
         },
         "deployment.get": {
+            "output": "Deployment details response.",
             "short": "Describe a deployment",
             "examples": [
                 "Example - Inspect the Deployment in a human-readable form:\n  agr deployment get dpl-a1b2c3d4",
@@ -180,6 +279,7 @@
             ]
         },
         "deployment.list": {
+            "output": "Deployment list response.",
             "short": "List deployments",
             "examples": [
                 "Example - List Deployments with compact status and capacity summaries:\n  agr deployment list",
@@ -224,6 +324,7 @@
             }
         },
         "deployment.update": {
+            "output": "Deployment update response.",
             "short": "Update a deployment",
             "long": "Update the mutable configuration of a remotely managed Deployment. Provided configuration objects replace their current values in full.",
             "preserve_flag_order": true,
@@ -278,6 +379,7 @@
             }
         },
         "instance.create": {
+            "output": "Instance create response.",
             "short": "Create a new sandbox instance",
             "long": "Create a new sandbox instance from a tool template, clone an existing instance, or restore a saved snapshot.\n\nTo create an instance from a tool, the tool must already exist. Create one first with `agr tool create`, or pass an existing --tool-id.\n\nUse --tool-name/-t for tool name or --tool-id for tool ID.\n\nTo clone an existing instance, use --source-instance-id. The source must have disk snapshot support enabled. Instances without this capability cannot be cloned. The new instance inherits the source tool, so a tool selector is optional. If supplied, it must match the source tool. Cloning copies the source system disk into a separate new instance without preserving running processes or memory state. SourceInstanceId is an instance ID, not a saved snapshot ID.\n\nTo restore a saved disk-only snapshot into a new instance, use --snapshot-id. The snapshot must be ACTIVE. Restoration uses the tool configuration saved in the snapshot. Do not supply --tool-id or --tool-name/-t with --snapshot-id. Running processes and memory state are not restored. --snapshot-id conflicts with --source-instance-id, --tool-id, and --tool-name/-t. In --request, SnapshotId cannot be combined with SourceInstanceId, ToolId, or ToolName. The Runtime Snapshot API is Beta and may change incompatibly or be discontinued.\n\nComplex API fields such as --mount-options, --metadata, --custom-configuration, and --computer-configuration accept JSON, @file, or - for stdin. For WAA sandboxes, --computer-configuration can override desktop resolution (Resolution) and a one-time initialization script (InitScript) for this start. Pass InitScript.Content as an explicit empty string \"\" to disable the init script for this start.\n\nAuth mode (--auth-mode):\n  DEFAULT  Use backend default (currently TOKEN)\n  TOKEN    All ports require X-Access-Token\n  PUBLIC   envd management port (49983) requires token; other ports open\n  NONE     No authentication on any port\n\n--start-mode WAIT_UNTIL_HEALTHY requests durable background creation for supported WAA and GPU sandboxes. Acceptance can return STARTING; use --wait to wait for RUNNING and check the final result. It cannot be combined with cloning or snapshot restoration.",
             "examples": [
@@ -482,6 +584,7 @@
             }
         },
         "instance.list": {
+            "output": "Instance list response.",
             "short": "List instances",
             "long": "List sandbox instances with optional filters.\n\nIf a Status filter includes RUNNING and UNHEALTHY, filtering, pagination and total count are equivalent to omitting UNHEALTHY. This applies to both --offset/--limit and --max-results/--next-token. RUNNING results may be displayed as UNHEALTHY when live health observation is enabled. Standalone UNHEALTHY ignores --offset/--limit and does not support token pagination (--next-token). Combining UNHEALTHY with another status without RUNNING (for example, PAUSED with UNHEALTHY) returns InvalidParameter.\n\nDuring a rolling release or rollback, use an equivalent lifecycle filter such as [RUNNING] or [RUNNING, PAUSED]. Use -o json and read the next cursor from .Data.Pagination.NextCursor; keep Filters, page size, and --need-total-count unchanged when continuing pagination. Clear NextToken and restart from the first page when changing filters.",
             "examples": [
@@ -585,6 +688,7 @@
             }
         },
         "instance.update": {
+            "output": "Instance update response.",
             "short": "Update instance",
             "fields": {
                 "Timeout": {
@@ -610,6 +714,7 @@
             }
         },
         "instance.pause": {
+            "output": "Instance pause response.",
             "short": "Pause instance",
             "long": "Pause a sandbox instance. Use --memory to preserve process and memory state; omit it to use the service default.",
             "examples": [
@@ -628,6 +733,7 @@
             }
         },
         "instance.resume": {
+            "output": "Instance resume response.",
             "short": "Resume instance",
             "long": "Resume a paused sandbox instance, optionally setting the automatic recycle timeout.",
             "examples": [
@@ -646,10 +752,12 @@
             }
         },
         "instance.delete": {
+            "output": "Instance stop response.",
             "short": "Delete instances",
             "long": "Delete one or more sandbox instances. When stdin is a TTY, deletion requires confirmation and defaults to cancel. Use --yes (-y) to skip confirmation. With --non-interactive or non-TTY stdin, deletion proceeds without prompting."
         },
         "tool.create": {
+            "output": "Sandbox tool create response.",
             "short": "Create a new sandbox tool",
             "long": "Create a new sandbox tool template.\n\nTool names must be unique within the current AppId.\n\nFor a minimal code-interpreter tool, provide a unique name, `--tool-type code-interpreter`, and a network configuration such as `{\"NetworkMode\":\"SANDBOX\"}`.",
             "examples": [
@@ -846,6 +954,7 @@
             }
         },
         "tool.list": {
+            "output": "Sandbox tool list response.",
             "short": "List available tools",
             "long": "List sandbox tools by ID or by filters. Filters across dimensions are intersected, and each dimension accepts multiple string values. When top-level --tool-ids (ToolIds in --request) is non-empty, the service queries by those IDs and ignores Filters.",
             "examples": [
@@ -908,6 +1017,7 @@
             }
         },
         "tool.update": {
+            "output": "Sandbox tool update response.",
             "short": "Update a sandbox tool",
             "fields": {
                 "Description": {
@@ -1037,9 +1147,11 @@
             }
         },
         "tool.delete": {
+            "output": "Sandbox tool delete response.",
             "short": "Delete sandbox tools"
         },
         "apikey.create": {
+            "output": "API key create response.",
             "short": "Create a new API key",
             "fields": {
                 "Name": {
@@ -1053,12 +1165,15 @@
             }
         },
         "apikey.list": {
+            "output": "API key list response.",
             "short": "List API keys"
         },
         "apikey.delete": {
+            "output": "API key delete response.",
             "short": "Delete an API key"
         },
         "pre-cache-image-task.create": {
+            "output": "Image pre-cache task create response.",
             "short": "Create an image pre-cache task",
             "fields": {
                 "Image": {
@@ -1302,6 +1417,7 @@
             ]
         },
         "pre-cache-image-task.get": {
+            "output": "Image pre-cache task response.",
             "short": "Describe an image pre-cache task",
             "fields": {
                 "Image": {
@@ -1358,6 +1474,7 @@
             ]
         },
         "pre-cache-image-cleanup-policy.create": {
+            "output": "Image pre-cache cleanup policy create response.",
             "short": "Create an image pre-cache cleanup policy",
             "long": "Create an account-level policy that cleans up pre-cached images that stay idle for longer than IdleTTL.\n\nName and IdleTTL are required. IdleTTL is a positive integer followed by one unit: m, h, or d, for example 30m, 12h, or 3d. RegistryHost matches one registry host exactly and accepts at most 255 characters; omit it or pass an empty string to cover every registry. RepoPattern is a regular expression matched against the namespace/repository path and accepts at most 256 characters; omit it or pass an empty string to cover every repository. The service also limits compiled pattern size per policy and across the account's enabled policies.\n\nWhen --enabled is omitted, the service stores the policy as enabled. Pass --enabled=false to create a disabled policy. The result contains the new CleanupPolicyId; use it with `list --cleanup-policy-ids`, or with update and delete.",
             "examples": [
@@ -1414,6 +1531,7 @@
             }
         },
         "pre-cache-image-cleanup-policy.delete": {
+            "output": "Image pre-cache cleanup policy delete response.",
             "short": "Delete an image pre-cache cleanup policy",
             "long": "Delete one image pre-cache cleanup policy by ID in a single request. The ID comes from create or list output as CleanupPolicy.CleanupPolicyId / CleanupPolicyId. The service returns an error when the ID never existed in this account. Deleting an ID this account already deleted returns success, so retrying a successful delete is safe at the response level.",
             "examples": [
@@ -1432,6 +1550,7 @@
             }
         },
         "pre-cache-image-cleanup-policy.list": {
+            "output": "Image pre-cache cleanup policy list response.",
             "short": "List image pre-cache cleanup policies",
             "long": "List the account's image pre-cache cleanup policies.\n\nQuery by ID or filter the whole account, not both. --cleanup-policy-ids takes one ID per flag occurrence: repeat the flag for several IDs, for example --cleanup-policy-ids pccp-a --cleanup-policy-ids pccp-b. A comma-separated value is treated as one ID, not as a list. Up to 100 IDs are accepted; when any ID is supplied, Offset, Limit, and Filters are ignored and unknown or deleted IDs are silently skipped.\n\n--filters takes a JSON array, @file, or - for stdin: [{\"Name\":\"name\",\"Values\":[\"demo\"]}]. --filter is a compatibility spelling of the same input; choose one spelling per invocation, and a call that passes both is rejected. Supported filter names are name, enabled, and registry-host. Up to 10 filters are accepted, each with a Name and at least one Value; up to 10 values per filter, each at most 255 characters.\n\nEach call returns one page. Offset defaults to 0 and Limit accepts 1–100 with a service default of 20. Pass the next --offset yourself; pages are not fetched automatically. TotalCount counts all matches before pagination. JSON output contains CleanupPolicySet, TotalCount, and RequestId. The text table lists the policy scope in REGISTRY HOST and REPO PATTERN; a - in either column means the policy does not limit that dimension, and any other value is shown as stored, so use -o json when you need a value that is literally a dash.",
             "examples": [
@@ -1486,6 +1605,7 @@
             }
         },
         "pre-cache-image-cleanup-policy.update": {
+            "output": "Image pre-cache cleanup policy update response.",
             "short": "Update an image pre-cache cleanup policy",
             "long": "Update one image pre-cache cleanup policy selected by the positional CleanupPolicyId. Provide at least one of --name, --registry-host, --repo-pattern, --idle-ttl, or --enabled; every provided field replaces the stored value and omitted fields keep their current values.\n\nAn explicit empty --registry-host or --repo-pattern clears the limit so the policy matches every registry or repository. --enabled=false disables the policy. IdleTTL uses the same positive integer plus m, h, or d format as create. The result contains the updated policy; verify the effective values from the response or list.",
             "examples": [

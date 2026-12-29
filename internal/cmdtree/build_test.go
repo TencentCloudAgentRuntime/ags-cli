@@ -1041,6 +1041,22 @@ func TestBuildCommandFailureCannotExitSuccessfully(t *testing.T) {
 	}
 }
 
+func TestRepeatableArgsRequireWorkflow(t *testing.T) {
+	d := command.Def{
+		Spec: command.Spec{ID: "test", Path: []string{"test"},
+			Args:   []command.ArgSpec{{Name: "id", Repeatable: true}},
+			Output: command.OutputSpec{DataType: "Result"}},
+		API: &command.APIBinding{}, Source: command.SourceAPICli,
+	}
+	if err := validateDef(d); err == nil || !strings.Contains(err.Error(), "cannot be repeatable") {
+		t.Fatalf("generated definition: %v", err)
+	}
+	d.Source = command.SourceMixedAPI
+	if err := validateDef(d); err != nil {
+		t.Fatalf("mixed definition: %v", err)
+	}
+}
+
 func TestValidateDefRejectsContradictoryMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		flag   command.FlagSpec

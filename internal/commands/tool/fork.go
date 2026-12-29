@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -36,7 +37,7 @@ func forkDef() command.Def {
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					sourceID := sourceToolID(req)
 					if strings.TrimSpace(sourceID) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing source tool id", "Provide <source-tool-id>.")
+						return nil, output.NewError(failure.MissingRequiredArg, "missing source tool id", "Provide <source-tool-id>.")
 					}
 					overrides, err := builder.Build(req)
 					if err != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/spf13/cobra"
 )
 
@@ -90,52 +90,35 @@ func exitCodeTable() map[string]string {
 	return map[string]string{"0": "success", "1": "error", "2": "usage", "4": "auth", "255": "remote_execution_failed"}
 }
 
-func normalizeExplainCode(code string) string {
-	switch code {
-	case "0":
-		return "SUCCESS"
-	case "1":
-		return "ERROR"
-	case "2":
-		return "USAGE"
-	case "4":
-		return "AUTH"
-	case "255":
-		return "REMOTE_EXECUTION_FAILED"
-	default:
-		return code
-	}
-}
-
 // CLI codes and exit aliases take precedence over public Cloud API codes.
 // Only the CLI registry uses uppercase identifiers for display.
 func explainCodeData(code string) ExplainData {
 	upper := strings.ToUpper(code)
-	key := normalizeExplainCode(upper)
+	key := failure.NormalizeExplainCode(upper)
 	base := ExplainData{Code: upper}
-	if def, ok := errorDefinitions[key]; ok {
+	if def, ok := failure.Lookup(key); ok {
 		base.Related = []string{"agr doctor"}
 		base.Kind, base.ExitCode, base.ExitCodeVaries = def.Kind, def.ExitCode, def.ExitCodeVaries
-		base.Retryable, base.Meaning, base.Fix = def.Retryable, def.Meaning, slices.Clone(def.Fix)
+		base.Retryable, base.Meaning, base.Fix = def.Retryable, def.Meaning, def.Fix
 		if def.Related != nil {
-			base.Related = slices.Clone(def.Related)
+			base.Related = def.Related
 		}
-		base.AffectedCommands = def.Scope.commands(key)
+		base.AffectedCommands = commandsForScope(def.Scope, key)
 		return base
 	}
 	switch {
 	case strings.HasPrefix(upper, "DATA_PLANE_"):
 		base.Related = []string{"agr doctor"}
-		base.Kind = output.KindGenericError
-		base.ExitCode = output.ExitGenericError
+		base.Kind = failure.KindGenericError
+		base.ExitCode = failure.ExitGenericError
 		base.Meaning = "The data-plane PTY session failed inside the sandbox. The suffix is the observed connect error code."
-		base.AffectedCommands = affectedCommands("DATA_PLANE_SESSION_ERROR")
+		base.AffectedCommands = affectedCommands(failure.DataPlaneSessionError)
 		base.Fix = []string{"Rerun with --debug and share stderr diagnostics if it persists.", "Verify the instance is RUNNING and the requested user exists."}
 	case upper == "CLIENTERROR.NETWORKERROR":
 		base.Code = "ClientError.NetworkError"
 		base.Related = []string{"agr doctor"}
-		base.Kind = output.KindNetwork
-		base.ExitCode = output.ExitNetwork
+		base.Kind = failure.KindNetwork
+		base.ExitCode = failure.ExitNetwork
 		base.Meaning = "The CLI received no Tencent Cloud API response, for example because DNS failed, the connection was refused or the request timed out. Failure.Details includes Stage=http_request, Operation and Endpoint when available."
 		base.AffectedCommands = []string{}
 		base.Fix = []string{"Check network connectivity, proxy settings and cloud_endpoint (AGR_CLOUD_ENDPOINT).", "agr doctor", "The request may have reached the service; check the operation's outcome before retrying."}
@@ -150,22 +133,22 @@ func explainCodeData(code string) ExplainData {
 			base.AffectedCommands = []string{"tool.create", "tool.update", "instance.create"}
 		case entry.Code == "ResourceInsufficient.SubnetIP" || entry.Code == "LimitExceeded.CPU" || entry.Code == "LimitExceeded.Memory" || entry.Code == "LimitExceeded.SandboxInstance":
 			base.AffectedCommands = []string{"instance.create", "instance.resume"}
-		case entry.Kind == output.KindRateLimit || entry.Kind == output.KindAuthOrPermission:
-			base.AffectedCommands = affectedCommands("AUTH_FAILED")
+		case entry.Kind == failure.KindRateLimit || entry.Kind == failure.KindAuthOrPermission:
+			base.AffectedCommands = affectedCommands(failure.AuthFailed)
 		case entry.Code == "ResourceNotFound.SandboxTool":
 			base.AffectedCommands = []string{"tool.get", "tool.delete", "tool.update", "instance.create"}
 		case entry.Code == "ResourceNotFound.SandboxInstance":
-			base.AffectedCommands = affectedCommands("INSTANCE_NOT_FOUND")
+			base.AffectedCommands = affectedCommands(failure.InstanceNotFound)
 		}
 	}
 	return base
 }
 
-func (scope commandScope) commands(code string) []string {
+func commandsForScope(scope failure.Scope, code failure.Code) []string {
 	switch scope {
-	case allCommands:
+	case failure.AllCommands:
 		return slices.Clone(buildSchemaCatalog(rootCmd).allCommands)
-	case startupConfigCommands:
+	case failure.StartupConfigCommands:
 		ids := affectedCommands(code)
 		for _, id := range buildSchemaCatalog(rootCmd).allCommands {
 			if !channelIndependent(id) {
@@ -173,26 +156,26 @@ func (scope commandScope) commands(code string) []string {
 			}
 		}
 		return uniqueSorted(ids)
-	case authenticatedCommands:
-		return affectedCommands("AUTH_FAILED")
-	case remoteCommands:
-		return uniqueSorted(append(affectedCommands("REMOTE_CODE_FAILED"), affectedCommands("REMOTE_COMMAND_FAILED")...))
-	case tunnelParent:
+	case failure.AuthenticatedCommands:
+		return affectedCommands(failure.AuthFailed)
+	case failure.RemoteCommands:
+		return uniqueSorted(append(affectedCommands(failure.RemoteCodeFailed), affectedCommands(failure.RemoteCommandFailed)...))
+	case failure.TunnelParent:
 		return []string{"instance.mobile.connect"}
-	case tunnelCommands:
+	case failure.TunnelCommands:
 		// The hidden child reports these to its public parent.
 		return []string{"instance.mobile.tunnel", "instance.mobile.connect"}
-	case withoutJSON:
+	case failure.WithoutJSON:
 		return uniqueSorted(append(commandsWithoutJSONOutput(), affectedCommands(code)...))
-	case declaredArray:
+	case failure.DeclaredArray:
 		return append([]string{}, affectedCommands(code)...)
 	default:
 		return affectedCommands(code)
 	}
 }
 
-func affectedCommands(code string) []string {
-	return slices.Clone(buildSchemaCatalog(rootCmd).byFailure[code])
+func affectedCommands(code failure.Code) []string {
+	return slices.Clone(buildSchemaCatalog(rootCmd).byFailure[string(code)])
 }
 
 func commandsWithoutJSONOutput() []string {

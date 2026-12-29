@@ -20,6 +20,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -110,7 +111,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 	logger := log.New(deps.Diagnostics(), "", log.LstdFlags)
 	port := req.Flags["port"].Int
 	if port < 0 || port > 65535 {
-		return nil, output.NewUsageError("INVALID_PORT", "--port must be between 0 and 65535", "Use 0 for an automatically assigned port, or a port from 1 to 65535.")
+		return nil, output.NewError(failure.InvalidPort, "--port must be between 0 and 65535", "Use 0 for an automatically assigned port, or a port from 1 to 65535.")
 	}
 	if err := rt.ValidateConfig(); err != nil {
 		return nil, err
@@ -144,7 +145,7 @@ func runTunnel(ctx context.Context, req command.Request, deps command.Deps, rt M
 	addr, err := tunnel.Start()
 	if err != nil {
 		if isAddressInUse(err) {
-			return nil, output.NewUsageError("PORT_IN_USE", fmt.Sprintf("local port %d is already in use", port), "Choose another --port or use --port 0.").WithCause(err)
+			return nil, output.NewError(failure.PortInUse, fmt.Sprintf("local port %d is already in use", port), "Choose another --port or use --port 0.").WithCause(err)
 		}
 		return nil, classifyTunnelError(fmt.Errorf("failed to start tunnel: %w", err), cfg)
 	}
@@ -204,7 +205,7 @@ func mustAtoi(s string) int {
 func classifyTunnelError(err error, cfg *config.Config) error {
 	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" {
-		return output.NewCLIError(&output.Failure{Code: "TUNNEL_ERROR", Kind: output.KindGenericError, Message: err.Error(), Hint: "Inspect the reported tunnel operation; use --debug for the underlying cause."}).WithCause(err)
+		return output.NewCLIError(&output.Failure{Code: string(failure.TunnelError), Kind: output.KindGenericError, Message: err.Error(), Hint: "Inspect the reported tunnel operation; use --debug for the underlying cause."}).WithCause(err)
 	}
 	return classified
 }
@@ -216,11 +217,11 @@ func classifyProbeError(err error, cfg *config.Config) error {
 	}
 	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" && (handshake.HTTPStatus == http.StatusUnauthorized || handshake.HTTPStatus == http.StatusForbidden) {
-		classified = output.NewCLIError(&output.Failure{Code: "TUNNEL_AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: err.Error(), Hint: "Check the tunnel access token and permissions, then reconnect."}).WithCause(err)
+		classified = output.NewCLIError(&output.Failure{Code: string(failure.TunnelAuthFailed), Kind: output.KindAuthOrPermission, Message: err.Error(), Hint: "Check the tunnel access token and permissions, then reconnect."}).WithCause(err)
 	}
 	if classified.Failure.Code == "INTERNAL_ERROR" {
 		classified = output.NewCLIError(&output.Failure{
-			Code: "NETWORK_ERROR", Kind: output.KindNetwork, Message: err.Error(),
+			Code: string(failure.NetworkError), Kind: output.KindNetwork, Message: err.Error(),
 			Hint: "Check the tunnel endpoint, network, and access token. Inspect Failure.Details.HTTPStatus when present.",
 		}).WithCause(err)
 	}

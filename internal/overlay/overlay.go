@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -101,7 +102,7 @@ func ResolveCleanupPolicy(value string) (CleanupPolicy, error) {
 	case CleanupAlways, CleanupSuccess, CleanupNever:
 		return CleanupPolicy(value), nil
 	}
-	return "", output.NewUsageError("INVALID_CLEANUP",
+	return "", output.NewError(failure.InvalidCleanup,
 		fmt.Sprintf("invalid --cleanup value: %q", value),
 		"Use one of: always, success, never. To keep a temporary instance, use --cleanup never.")
 }
@@ -131,7 +132,7 @@ func ResolveOverlay(
 	hasInstanceID := len(args) > 0 && args[0] != ""
 	if hasInstanceID {
 		if flags.CreateTempInstance {
-			return nil, output.NewUsageError("CONFLICTING_FLAGS",
+			return nil, output.NewError(failure.ConflictingFlags,
 				"--create-temp-instance cannot be used together with a positional instance id",
 				"Provide either an existing instance id or --create-temp-instance, not both.")
 		}
@@ -146,18 +147,18 @@ func ResolveOverlay(
 	}
 
 	if !flags.CreateTempInstance {
-		return nil, output.NewUsageError("MISSING_INSTANCE",
+		return nil, output.NewError(failure.MissingInstance,
 			"no instance id provided",
 			"Provide an instance id, or add --create-temp-instance to spin up a temporary sandbox.")
 	}
 
 	if flags.ToolName == "" && flags.ToolID == "" {
-		return nil, output.NewUsageError("MISSING_REQUIRED_FLAG",
+		return nil, output.NewError(failure.MissingRequiredFlag,
 			"--create-temp-instance requires --tool-name/-t or --tool-id",
 			"Provide --tool-name <existing-tool-name> or --tool-id sdt-xxxx.")
 	}
 	if flags.ToolName != "" && flags.ToolID != "" {
-		return nil, output.NewUsageError("CONFLICTING_FLAGS",
+		return nil, output.NewError(failure.ConflictingFlags,
 			"--tool-name and --tool-id are mutually exclusive",
 			"Pick exactly one.")
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/instance"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -49,7 +50,7 @@ func localError(err error) error {
 	if errors.As(err, &cli) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return output.NewUsageError("INVALID_LOCAL_PATH", "local transfer failed: "+err.Error(), "Check the authorized path, file size and overwrite setting.")
+	return output.NewError(failure.InvalidLocalPath, "local transfer failed: "+err.Error(), "Check the authorized path, file size and overwrite setting.")
 }
 
 // Classify source errors before io.Copy merges them with local write errors.

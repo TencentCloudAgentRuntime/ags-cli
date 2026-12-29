@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -60,7 +61,7 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			Status:  "error",
 			Message: configInitErr.Error(),
 			Hint:    "Run: fix the config file path or TOML syntax",
-			Failure: output.NewUsageError("DOCTOR_CHECKS_FAILED", "doctor found one or more configuration errors", "Run: fix the reported issue and rerun agr doctor").Failure,
+			Failure: output.NewError(failure.DoctorChecksFailed, "doctor found one or more configuration errors", "Run: fix the reported issue and rerun agr doctor").Failure,
 		})
 		return doctorResult(checks)
 	}
@@ -87,7 +88,7 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			Status:  "error",
 			Message: "SecretId is not configured",
 			Hint:    "Run: agr init --secret-id <id> --secret-key <key>",
-			Failure: output.NewAuthError("MISSING_CLOUD_CREDENTIALS", "SecretId is not configured", "Run: agr init --secret-id <id> --secret-key <key>").Failure,
+			Failure: output.NewError(failure.MissingCloudCredentials, "SecretId is not configured", "Run: agr init --secret-id <id> --secret-key <key>").Failure,
 		})
 	}
 	if hasSecretKey {
@@ -98,7 +99,7 @@ func doctorFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 			Status:  "error",
 			Message: "SecretKey is not configured",
 			Hint:    "Run: agr init --secret-id <id> --secret-key <key>",
-			Failure: output.NewAuthError("MISSING_CLOUD_CREDENTIALS", "SecretKey is not configured", "Run: agr init --secret-id <id> --secret-key <key>").Failure,
+			Failure: output.NewError(failure.MissingCloudCredentials, "SecretKey is not configured", "Run: agr init --secret-id <id> --secret-key <key>").Failure,
 		})
 	}
 	if hasToken {
@@ -146,7 +147,7 @@ func doctorConfigCheck(err error) DoctorCheck {
 		Status:  "error",
 		Message: err.Error(),
 		Hint:    "Run: " + issue.Hint,
-		Failure: output.NewUsageError("DOCTOR_CHECKS_FAILED", "doctor found one or more configuration errors", "Run: fix the reported issue and rerun agr doctor").Failure,
+		Failure: output.NewError(failure.DoctorChecksFailed, "doctor found one or more configuration errors", "Run: fix the reported issue and rerun agr doctor").Failure,
 	}
 }
 
@@ -166,7 +167,7 @@ func classifyDoctorError(err error) *output.CLIError {
 	}
 	if isNetworkProbeMessage(msg) {
 		return output.NewCLIError(&output.Failure{
-			Code:      "NETWORK_ERROR",
+			Code:      string(failure.NetworkError),
 			Kind:      output.KindNetwork,
 			Message:   err.Error(),
 			Hint:      "Check network connectivity and DNS settings, then retry.",
@@ -230,7 +231,7 @@ func doctorFailure(checks []DoctorCheck) *output.CLIError {
 				}
 			}
 			return output.NewCLIError(&output.Failure{
-				Code:      "DOCTOR_CHECKS_FAILED",
+				Code:      string(failure.DoctorChecksFailed),
 				Kind:      kind,
 				Message:   message,
 				Hint:      hint,

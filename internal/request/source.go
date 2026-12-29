@@ -4,6 +4,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -26,7 +27,7 @@ func (s InputSource) Check(value string) error {
 // RequireLocal guards explicit paths and stdin-only options.
 func (s InputSource) RequireLocal() error {
 	if s != CLI {
-		return output.NewUsageError("INVALID_REQUEST_INPUT", "local files and stdin are disabled", "Supply an inline value.")
+		return output.NewError(failure.InvalidRequestInput, "local files and stdin are disabled", "Supply an inline value.")
 	}
 	return nil
 }

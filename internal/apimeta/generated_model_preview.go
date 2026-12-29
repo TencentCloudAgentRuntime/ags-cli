@@ -867,7 +867,7 @@ var previewCatalog = Catalog{
 				"agr instance create --snapshot-id snapshot-xxxx -o text",
 				"agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --wait -o json",
 				"agr instance create --tool-id sdt-xxxx --start-mode WAIT_UNTIL_HEALTHY --computer-configuration '{\"WAAConfiguration\":{\"Resolution\":{\"Width\":1920,\"Height\":1080},\"InitScript\":{\"Type\":\"powershell\",\"Content\":\"Write-Output \\\"Sandbox ready\\\"\",\"TimeoutSeconds\":30}}}'",
-			}, Aliases: []string{"c"}, Output: "Instance create response.", Fields: []FieldSpec{
+			}, Aliases: []string{"c"}, Output: "Instance create response.", Effects: []string{"create:instance"}, Fields: []FieldSpec{
 				{Name: "ToolId", Parser: "common.default_string", Inputs: []InputSpec{
 					{Name: "tool-id", Flag: "tool-id", Usage: "Tool ID; conflicts with --snapshot-id", Type: "string"},
 				}},
@@ -986,7 +986,7 @@ var previewCatalog = Catalog{
 		&sharedBinding[21],
 		{ID: "instance.update", Action: "UpdateSandboxInstance", Use: "update <instance-id>", Short: "Update instance", Args: []ArgSpec{
 			{Name: "instance-id", Description: "Sandbox instance ID.", Required: true},
-		}, Output: "Instance update response.", Fields: []FieldSpec{
+		}, Output: "Instance update response.", Effects: []string{"update:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "instance-id", Positional: true},
 			}},
@@ -1275,7 +1275,7 @@ var previewCatalog = Catalog{
 		&sharedBinding[61],
 		{ID: "tool.update", Action: "UpdateSandboxTool", Use: "update <tool-id>", Short: "Update a sandbox tool", Args: []ArgSpec{
 			{Name: "tool-id", Description: "Sandbox tool ID.", Required: true},
-		}, Output: "Sandbox tool update response.", Fields: []FieldSpec{
+		}, Output: "Sandbox tool update response.", Effects: []string{"update:tool"}, Fields: []FieldSpec{
 			{Name: "ToolId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "tool-id", Positional: true},
 			}},

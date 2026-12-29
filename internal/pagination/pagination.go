@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -421,7 +422,7 @@ func paginationLimitError[T any](opts Options[T], pagesFetched, itemsFetched int
 		details["FilterHint"] = opts.FilterHint
 	}
 	return output.NewCLIError(&output.Failure{
-		Code:    "INVALID_PAGINATION",
+		Code:    string(failure.InvalidPagination),
 		Kind:    output.KindUsage,
 		Message: message,
 		Hint:    cmp.Or(opts.FilterHint, "Narrow the query with filter flags, or paginate with --offset and --limit."),

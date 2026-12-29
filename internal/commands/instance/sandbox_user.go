@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -50,7 +51,7 @@ func classifyFileError(err error) error {
 		return err
 	}
 	failure := &output.Failure{
-		Code: "FILE_AUTH_FAILED", Kind: output.KindAuthOrPermission,
+		Code: string(failure.FileAuthFailed), Kind: output.KindAuthOrPermission,
 		Message: "Sandbox file authentication failed (HTTP 401).",
 		Fix:     "Check the sandbox access token and the selected user.",
 		Details: map[string]any{"HTTPStatus": http.StatusUnauthorized},

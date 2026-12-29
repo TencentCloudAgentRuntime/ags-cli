@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -678,7 +679,7 @@ func waitContextError(
 		hint = policy.TimeoutHint(resourceID)
 	}
 	return output.NewCLIError(&output.Failure{
-		Code:      "WAIT_TIMEOUT",
+		Code:      string(failure.WaitTimeout),
 		Kind:      output.KindTimeout,
 		Message:   fmt.Sprintf("timed out waiting for %s %s %s", resourceType, resourceID, policy.Operation),
 		Hint:      hint,

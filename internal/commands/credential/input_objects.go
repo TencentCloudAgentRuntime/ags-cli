@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
@@ -17,7 +18,7 @@ func parseObjectArrayFlag(flagName, raw, keyName string, stdin io.Reader, source
 	}
 	invalid := func(problem string) error {
 		return output.NewCLIError(&output.Failure{
-			Code:    "INVALID_JSON_FLAG",
+			Code:    string(failure.InvalidJSONFlag),
 			Kind:    output.KindUsage,
 			Message: fmt.Sprintf("--%s %s", flagName, problem),
 			Hint:    fmt.Sprintf(`Use a JSON array of {"%s":"...","Value":"..."} objects.`, keyName),

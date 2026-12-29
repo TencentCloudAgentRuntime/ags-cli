@@ -16,6 +16,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -77,7 +78,7 @@ func promptDef() command.Def {
 func promptText(req command.Request) (string, error) {
 	text, ok := req.ArgValues["text"]
 	if !ok || strings.TrimSpace(text) == "" {
-		return "", output.NewUsageError("MISSING_REQUIRED_ARG", "missing prompt text",
+		return "", output.NewError(failure.MissingRequiredArg, "missing prompt text",
 			"Pass the prompt as an argument, or '-' to read it from stdin: agr harness prompt <harness-id> 'Say hello'")
 	}
 	if text != "-" {
@@ -87,7 +88,7 @@ func promptText(req command.Request) (string, error) {
 		return "", err
 	}
 	if req.Stdin == nil {
-		return "", output.NewUsageError("INVALID_PROMPT_INPUT", "stdin is not available", "Pass the prompt as an argument instead.")
+		return "", output.NewError(failure.InvalidPromptInput, "stdin is not available", "Pass the prompt as an argument instead.")
 	}
 	const maxPromptBytes = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(req.Stdin, maxPromptBytes+1))
@@ -95,10 +96,10 @@ func promptText(req command.Request) (string, error) {
 		return "", err
 	}
 	if len(data) > maxPromptBytes {
-		return "", output.NewUsageError("INVALID_PROMPT_INPUT", "stdin prompt exceeds 4 MiB", "Reduce the size of the prompt and retry.")
+		return "", output.NewError(failure.InvalidPromptInput, "stdin prompt exceeds 4 MiB", "Reduce the size of the prompt and retry.")
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return "", output.NewUsageError("INVALID_PROMPT_INPUT", "stdin was empty", "Pipe the prompt text into the command.")
+		return "", output.NewError(failure.InvalidPromptInput, "stdin was empty", "Pipe the prompt text into the command.")
 	}
 	return string(data), nil
 }
@@ -118,7 +119,7 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	timeout := 10 * time.Minute
 	if raw := harnesscli.String(req, "timeout"); raw != "" {
 		if timeout, err = time.ParseDuration(raw); err != nil || timeout <= 0 {
-			return nil, output.NewUsageError("INVALID_TIMEOUT", fmt.Sprintf("invalid --timeout %q", raw), "Use a positive Go duration such as 30s or 5m.")
+			return nil, output.NewError(failure.InvalidTimeout, fmt.Sprintf("invalid --timeout %q", raw), "Use a positive Go duration such as 30s or 5m.")
 		}
 	}
 	cwd := harnesscli.String(req, "cwd")
@@ -152,7 +153,7 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	if sessionID == "" {
 		created, err := session.Conn.NewSession(signalCtx, acp.NewSessionRequest{Cwd: cwd, McpServers: []acp.McpServer{}})
 		if err != nil {
-			return nil, rpcFailure("SESSION_CREATE_FAILED", session.Err(err), "Check that --cwd exists inside the instance; the default image provides /workspace.")
+			return nil, rpcFailure(failure.SessionCreateFailed, session.Err(err), "Check that --cwd exists inside the instance; the default image provides /workspace.")
 		}
 		sessionID = string(created.SessionId)
 	} else if err := restore(signalCtx, session, sessionID, cwd); err != nil {
@@ -182,16 +183,16 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 		"DurationMs": time.Since(started).Milliseconds(),
 	}
 	if promptErr != nil {
-		failure := rpcFailure("PROMPT_FAILED", session.Err(promptErr), "The turn outcome is unknown and was not resent. Inspect the session or send the next prompt explicitly.")
+		cliErr := rpcFailure(failure.PromptFailed, session.Err(promptErr), "The turn outcome is unknown and was not resent. Inspect the session or send the next prompt explicitly.")
 		if errors.Is(signalCtx.Err(), context.DeadlineExceeded) {
-			failure = output.NewCLIError(&output.Failure{Code: "PROMPT_TIMEOUT", Kind: output.KindTimeout, Message: fmt.Sprintf("no reply within %s; %s; the turn outcome is unknown", timeout, cancelNote), Hint: "Raise --timeout, or continue with --session-id and --affinity-id."})
+			cliErr = output.NewCLIError(&output.Failure{Code: string(failure.PromptTimeout), Kind: output.KindTimeout, Message: fmt.Sprintf("no reply within %s; %s; the turn outcome is unknown", timeout, cancelNote), Hint: "Raise --timeout, or continue with --session-id and --affinity-id."})
 		}
-		failure.Failure.Details = data
+		cliErr.Failure.Details = data
 		if mode == renderNDJSON {
-			_ = sink.events.WriteFailed(data, deps.Redactor().SanitizeFailure(failure.Failure))
-			return &command.Result{StreamDone: true, ExitCode: failure.ExitCode, Failure: failure.Failure, Cause: failure}, nil
+			_ = sink.events.WriteFailed(data, deps.Redactor().SanitizeFailure(cliErr.Failure))
+			return &command.Result{StreamDone: true, ExitCode: cliErr.ExitCode, Failure: cliErr.Failure, Cause: cliErr}, nil
 		}
-		return nil, failure
+		return nil, cliErr
 	}
 	data["StopReason"] = string(response.StopReason)
 	return finish(mode, sink, data), nil
@@ -206,7 +207,7 @@ func restore(ctx context.Context, session *acpclient.Session, sessionID, cwd str
 		_, err = session.Conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: id, Cwd: cwd, McpServers: []acp.McpServer{}})
 	}
 	if err != nil {
-		return rpcFailure("SESSION_RESTORE_FAILED", session.Err(err),
+		return rpcFailure(failure.SessionRestoreFailed, session.Err(err),
 			"Pass the --affinity-id from the run that created the session, and the same --cwd. Without a session space, history exists only on the original instance.")
 	}
 	return nil
@@ -233,8 +234,8 @@ func connectFailure(err error, harnessID string) error {
 	return acpclient.Classify(err, fmt.Sprintf("The Deployment may still be starting an instance. Check 'agr harness endpoint %s --check'.", harnessID))
 }
 
-func rpcFailure(code string, err error, hint string) *output.CLIError {
-	return output.NewCLIError(&output.Failure{Code: code, Kind: output.KindGenericError, Message: err.Error(), Hint: hint})
+func rpcFailure(code failure.Code, err error, hint string) *output.CLIError {
+	return output.NewCLIError(&output.Failure{Code: string(code), Kind: output.KindGenericError, Message: err.Error(), Hint: hint})
 }
 
 type renderMode int

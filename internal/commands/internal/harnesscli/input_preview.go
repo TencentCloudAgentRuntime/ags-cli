@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
@@ -21,7 +22,7 @@ func SingleStdin(req command.Request, names ...string) error {
 		}
 	}
 	if len(readers) > 1 {
-		return output.NewUsageError("STDIN_CONFLICT",
+		return output.NewError(failure.StdinConflict,
 			fmt.Sprintf("only one flag can read stdin, got %s", strings.Join(readers, ", ")),
 			"Pass the other values inline or as @file.")
 	}
@@ -35,7 +36,7 @@ func JSONFlag(req command.Request, name string, target any) error {
 		return err
 	}
 	if err := requestio.DecodeJSON(raw, target); err != nil {
-		return output.NewUsageError("INVALID_JSON_FLAG",
+		return output.NewError(failure.InvalidJSONFlag,
 			fmt.Sprintf("invalid JSON for --%s: %v", name, err),
 			fmt.Sprintf("Provide a valid JSON value for --%s, @file, or - for stdin.", name)).
 			WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": name}))
@@ -54,7 +55,7 @@ func TextFlag(req command.Request, name string) (string, error) {
 	}
 	data, err := os.ReadFile(value[1:])
 	if err != nil {
-		return "", output.NewUsageError("INVALID_FILE_INPUT",
+		return "", output.NewError(failure.InvalidFileInput,
 			fmt.Sprintf("failed to read --%s file %s: %v", name, value[1:], err),
 			"Check that the file exists and is readable, or use --request for a literal value starting with @.")
 	}
@@ -81,11 +82,11 @@ func RegisteredModels(values []string) ([]map[string]any, error) {
 			}
 		}
 		if id == "" {
-			return nil, output.NewUsageError("INVALID_MODEL", fmt.Sprintf("--model %q has an empty model ID", value),
+			return nil, output.NewError(failure.InvalidModel, fmt.Sprintf("--model %q has an empty model ID", value),
 				"Example: --model hy3 or --model qwen-vl:TEXT,IMAGE")
 		}
 		if seen[id] {
-			return nil, output.NewUsageError("DUPLICATE_MODEL", fmt.Sprintf("model %q is repeated", id), "Register each model ID once.")
+			return nil, output.NewError(failure.DuplicateModel, fmt.Sprintf("model %q is repeated", id), "Register each model ID once.")
 		}
 		seen[id] = true
 		out = append(out, map[string]any{"ID": id, "Input": inputs})

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -88,7 +89,7 @@ func waitForWeb(ctx context.Context, entry *url.URL, transport http.RoundTripper
 
 func webReadinessFailure(ctx context.Context, status int) error {
 	failure := &output.Failure{
-		Code: "WEB_READY_FAILED", Kind: output.KindNetwork,
+		Code: string(failure.WebReadyFailed), Kind: output.KindNetwork,
 		Message: "Could not verify native Web console readiness",
 		Hint:    "Check Deployment/instance health and network access, then retry 'agr harness web'.",
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -45,7 +46,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 	return apicli.Workflow(spec, secretGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		scope := req.Flags["scope"].String
 		if strings.TrimSpace(scope) == "" {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass the scope used to store the secret.")
+			return nil, output.NewError(failure.InvalidRequestInput, "--scope must not be empty", "Pass the scope used to store the secret.")
 		}
 		token := req.Flags["workload-identity-token"].String
 		redact.Register(ctx, token)

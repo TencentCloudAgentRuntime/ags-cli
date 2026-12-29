@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -17,11 +18,8 @@ func createDef() command.Def {
 	api := apicli.BindingFor("tool.create")
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
-	spec.Output = command.OutputSpec{
-		DataType:    "Tool",
-		Description: "Sandbox tool create result.",
-		Effects:     []string{"create:tool"},
-	}
+	spec.Output.DataType = "Tool"
+	spec.Output.Description = "Sandbox tool create result."
 	spec.Failures = append([]string{"CLIENT_TOKEN_CONFLICT", "MISSING_REQUIRED_FLAG", "INTERNAL_ERROR", "TOOL_NOT_FOUND"}, resourcewait.FailureCodes()...)
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		deps := call.Deps
@@ -80,7 +78,7 @@ func createDef() command.Def {
 
 func missingToolIDError() error {
 	return output.NewCLIError(&output.Failure{
-		Code:    "INTERNAL_ERROR",
+		Code:    string(failure.InternalError),
 		Kind:    output.KindGenericError,
 		Message: "the create response did not include a tool id",
 		Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
@@ -134,13 +132,13 @@ func printCreationDetails(w io.Writer, pairs []kv) {
 
 func validateConvenienceRequest(req map[string]any) error {
 	if strings.TrimSpace(stringValue(req["ToolName"])) == "" {
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", "tool name (-n/--tool-name) is required", "Provide a non-empty value for --tool-name.")
+		return output.NewError(failure.MissingRequiredFlag, "tool name (-n/--tool-name) is required", "Provide a non-empty value for --tool-name.")
 	}
 	if strings.TrimSpace(stringValue(req["ToolType"])) == "" {
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", "tool type (-t/--tool-type) is required", "Provide a non-empty value for --tool-type.")
+		return output.NewError(failure.MissingRequiredFlag, "tool type (-t/--tool-type) is required", "Provide a non-empty value for --tool-type.")
 	}
 	if mounts, ok := req["StorageMounts"]; ok && collectionLen(mounts) > 0 && strings.TrimSpace(stringValue(req["RoleArn"])) == "" {
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", "--role-arn is required when --storage-mounts is specified", "Provide --role-arn when using --storage-mounts.")
+		return output.NewError(failure.MissingRequiredFlag, "--role-arn is required when --storage-mounts is specified", "Provide --role-arn when using --storage-mounts.")
 	}
 	return nil
 }

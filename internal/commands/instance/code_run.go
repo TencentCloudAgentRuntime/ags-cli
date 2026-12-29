@@ -11,6 +11,7 @@ import (
 	toolcode "github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/code"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
@@ -247,7 +248,7 @@ func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts code
 		sourceCount++
 	}
 	if sourceCount > 1 {
-		return "", output.NewUsageError("CONFLICTING_INPUTS", "provide exactly one code source: -c, -f, or stdin", "Use only one of -c/--code, -f/--file, or piped stdin.")
+		return "", output.NewError(failure.ConflictingInputs, "provide exactly one code source: -c, -f, or stdin", "Use only one of -c/--code, -f/--file, or piped stdin.")
 	}
 	stdin := io.Reader(nil)
 	if stdinProvided {
@@ -258,7 +259,7 @@ func resolvePreflightCodeInput(req command.Request, deps command.Deps, opts code
 		return "", err
 	}
 	if codeStr == "" {
-		return "", output.NewUsageError("MISSING_CODE", "no code provided: use -c, -f, or pipe via stdin", "Provide code with -c/--code, -f/--file, or stdin.")
+		return "", output.NewError(failure.MissingCode, "no code provided: use -c, -f, or pipe via stdin", "Provide code with -c/--code, -f/--file, or stdin.")
 	}
 	return codeStr, nil
 }
@@ -291,7 +292,7 @@ func validateRunLanguage(language string) error {
 	case "python", "javascript", "typescript", "r", "java", "bash":
 		return nil
 	default:
-		return output.NewUsageError("UNSUPPORTED_LANGUAGE",
+		return output.NewError(failure.UnsupportedLanguage,
 			fmt.Sprintf("unsupported language: %s (must be one of: python, javascript, typescript, r, java, bash)", language),
 			"Use one of: python, javascript, typescript, r, java, bash.")
 	}

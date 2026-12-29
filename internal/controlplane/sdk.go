@@ -18,6 +18,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/token"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -136,7 +137,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 	}
 	if err := contract.ValidateRequest(action, request); err != nil {
 		hint := "Use agr schema for the active channel's fields."
-		return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.ActiveChannel(), err), hint)
+		return nil, output.NewError(failure.InvalidRequestJSON, fmt.Sprintf("%s request does not match %s contract: %v", action, apimeta.ActiveChannel(), err), hint)
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -187,7 +188,7 @@ func (s *SDK) DeleteTool(ctx context.Context, toolID string) error {
 }
 
 func (s *SDK) GetTool(ctx context.Context, toolID string) (apivalue.Object, error) {
-	return s.getResource(ctx, "DescribeSandboxToolList", map[string]any{"ToolIds": []string{toolID}}, "SandboxToolSet", "TOOL_NOT_FOUND", toolID)
+	return s.getResource(ctx, "DescribeSandboxToolList", map[string]any{"ToolIds": []string{toolID}}, "SandboxToolSet", failure.ToolNotFound, toolID)
 }
 
 func (s *SDK) DeleteInstance(ctx context.Context, instanceID string) error {
@@ -201,7 +202,7 @@ func (s *SDK) DeleteInstance(ctx context.Context, instanceID string) error {
 }
 
 func (s *SDK) GetInstance(ctx context.Context, instanceID string) (apivalue.Object, error) {
-	return s.getResource(ctx, "DescribeSandboxInstanceList", map[string]any{"InstanceIds": []string{instanceID}}, "InstanceSet", "INSTANCE_NOT_FOUND", instanceID)
+	return s.getResource(ctx, "DescribeSandboxInstanceList", map[string]any{"InstanceIds": []string{instanceID}}, "InstanceSet", failure.InstanceNotFound, instanceID)
 }
 
 func (s *SDK) GetDeployment(ctx context.Context, deploymentID string) (apivalue.Object, error) {
@@ -282,7 +283,7 @@ func (s *SDK) AcquireInstanceToken(ctx context.Context, id string) (string, erro
 	accessToken, ok := response["Token"].(string)
 	if !ok || strings.TrimSpace(accessToken) == "" {
 		return "", output.NewCLIError(&output.Failure{
-			Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
+			Code: string(failure.InternalError), Kind: output.KindGenericError,
 			Message: "AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
 			Hint:    "Check the instance authentication mode and control-plane endpoint.",
 		})
@@ -296,7 +297,7 @@ func (s *SDK) warnf(format string, args ...any) {
 	}
 }
 
-func (s *SDK) getResource(ctx context.Context, action string, request map[string]any, field, notFound, id string) (apivalue.Object, error) {
+func (s *SDK) getResource(ctx context.Context, action string, request map[string]any, field string, notFound failure.Code, id string) (apivalue.Object, error) {
 	response, err := s.Call(ctx, action, request)
 	if err != nil {
 		return nil, err
@@ -306,7 +307,7 @@ func (s *SDK) getResource(ctx context.Context, action string, request map[string
 		return nil, fmt.Errorf("%s: invalid %s array", action, field)
 	}
 	if len(resources) == 0 {
-		return nil, output.NewNotFoundError(notFound, fmt.Sprintf("resource not found: %s", id), "List resources to find an available ID.")
+		return nil, output.NewError(notFound, fmt.Sprintf("resource not found: %s", id), "List resources to find an available ID.")
 	}
 	resource := resources[0]
 	if resource == nil {

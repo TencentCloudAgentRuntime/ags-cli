@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -43,7 +44,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 	return apicli.Workflow(spec, secretGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		scope := req.Flags["scope"].String
 		if strings.TrimSpace(scope) == "" {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "--scope must not be empty", "Pass a scope such as --scope read:user.")
+			return nil, output.NewError(failure.InvalidRequestInput, "--scope must not be empty", "Pass a scope such as --scope read:user.")
 		}
 		params := map[string]any{
 			"CredentialProviderId": req.Flags["credential-provider-id"].String,
@@ -53,7 +54,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 		var secret string
 		if s := req.Flags["secret"]; s.Changed {
 			if req.Flags["from-stdin"].Bool {
-				return nil, output.NewUsageError("CONFLICTING_INPUTS", "--secret and --from-stdin are mutually exclusive", "Provide the secret via --secret OR --from-stdin, not both.")
+				return nil, output.NewError(failure.ConflictingInputs, "--secret and --from-stdin are mutually exclusive", "Provide the secret via --secret OR --from-stdin, not both.")
 			}
 			secret = s.String
 		} else if req.Flags["from-stdin"].Bool {
@@ -61,7 +62,7 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 				return nil, err
 			}
 			if req.Stdin == nil {
-				return nil, output.NewUsageError("INVALID_SECRET", "stdin is unavailable", "Pipe the secret to stdin or provide it via --secret.")
+				return nil, output.NewError(failure.InvalidSecret, "stdin is unavailable", "Pipe the secret to stdin or provide it via --secret.")
 			}
 			// LimitReader+ReadAll: reads all of stdin, detects overflow beyond
 			// the 65536-byte cap, and surfaces read errors instead of silently
@@ -70,14 +71,14 @@ The secret value is accepted via --secret or --from-stdin (piped input).`,
 			const maxSecretBytes = 65536
 			buf, err := io.ReadAll(io.LimitReader(req.Stdin, maxSecretBytes+1))
 			if err != nil {
-				return nil, output.NewUsageError("INVALID_SECRET", fmt.Sprintf("failed to read secret from stdin: %v", err), "Check the piped input and retry.")
+				return nil, output.NewError(failure.InvalidSecret, fmt.Sprintf("failed to read secret from stdin: %v", err), "Check the piped input and retry.")
 			}
 			if len(buf) > maxSecretBytes {
-				return nil, output.NewUsageError("INVALID_SECRET", fmt.Sprintf("secret exceeds the %d-byte limit", maxSecretBytes), "Provide a smaller secret value.")
+				return nil, output.NewError(failure.InvalidSecret, fmt.Sprintf("secret exceeds the %d-byte limit", maxSecretBytes), "Provide a smaller secret value.")
 			}
 			secret = string(buf)
 		} else {
-			return nil, output.NewUsageError("MISSING_SECRET", "must provide --secret or --from-stdin", "Provide the secret via --secret or pipe it with --from-stdin.")
+			return nil, output.NewError(failure.MissingSecret, "must provide --secret or --from-stdin", "Provide the secret via --secret or pipe it with --from-stdin.")
 		}
 		redact.Register(ctx, secret)
 		params["Secret"] = secret
