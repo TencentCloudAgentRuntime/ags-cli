@@ -14,6 +14,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -31,7 +32,7 @@ func (e *startupError) DiagnosticLogPath() string { return e.logPath }
 func startTunnelDaemon(ctx context.Context, deps command.Deps, instanceID string, port int) (TunnelReady, error) {
 	selfPath, err := os.Executable()
 	if err != nil {
-		return TunnelReady{}, daemonFailure("TUNNEL_START_FAILED", "start", "failed to locate tunnel executable", err)
+		return TunnelReady{}, daemonFailure(failure.TunnelStartFailed, "start", "failed to locate tunnel executable", err)
 	}
 	cmd := NewTunnelCommand(selfPath, deps, instanceID, port)
 	logPath, logFile := OpenTunnelLog(instanceID)
@@ -92,7 +93,7 @@ func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, l
 	stdout, childStdout, err := os.Pipe()
 	if err != nil {
 		_ = closeIfOpen(logFile)
-		return ready, daemonFailure("TUNNEL_START_FAILED", "start", "failed to create tunnel output pipe", err)
+		return ready, daemonFailure(failure.TunnelStartFailed, "start", "failed to create tunnel output pipe", err)
 	}
 	defer func() { _ = stdout.Close() }() // unblocks the reader on all outcomes
 	cmd.Stdout = childStdout
@@ -104,7 +105,7 @@ func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, l
 	if err := cmd.Start(); err != nil {
 		_ = childStdout.Close()
 		_ = closeIfOpen(logFile)
-		return ready, daemonFailure("TUNNEL_START_FAILED", "start", "failed to start tunnel process", err)
+		return ready, daemonFailure(failure.TunnelStartFailed, "start", "failed to start tunnel process", err)
 	}
 	_ = childStdout.Close()
 	exited := make(chan error, 1)
@@ -135,14 +136,14 @@ func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, l
 	if err != nil {
 		exitErr := finish(errors.Is(err, io.EOF))
 		if errors.Is(err, io.EOF) {
-			failure := daemonFailure("TUNNEL_EXITED", "exit", "tunnel process exited without a ready message", exitErr)
+			cliErr := daemonFailure(failure.TunnelExited, "exit", "tunnel process exited without a ready message", exitErr)
 			var exit *exec.ExitError
 			if errors.As(exitErr, &exit) {
-				failure.Failure.Details["ExitCode"] = exit.ExitCode()
+				cliErr.Failure.Details["ExitCode"] = exit.ExitCode()
 			} else if exitErr == nil {
-				failure.Failure.Details["ExitCode"] = 0
+				cliErr.Failure.Details["ExitCode"] = 0
 			}
-			return ready, failure
+			return ready, cliErr
 		}
 		return ready, err
 	}
@@ -154,7 +155,7 @@ func StartTunnelProcess(ctx context.Context, deps command.Deps, cmd *exec.Cmd, l
 	}
 	if msg.Status != "ready" || msg.Failure != nil || msg.ExitCode != 0 || msg.Port <= 0 || msg.Port > 65535 || msg.PID != cmd.Process.Pid {
 		_ = finish(false)
-		return ready, daemonFailure("TUNNEL_PROTOCOL_ERROR", "readiness_protocol", "invalid tunnel ready message", nil)
+		return ready, daemonFailure(failure.TunnelProtocolError, "readiness_protocol", "invalid tunnel ready message", nil)
 	}
 	return TunnelReady{Port: msg.Port, PID: msg.PID, ExePath: cmd.Path, LogPath: logPath}, nil
 }
@@ -177,12 +178,10 @@ func daemonContextFailure(cause error) *output.CLIError {
 	return failure
 }
 
-func daemonFailure(code, stage, message string, cause error) *output.CLIError {
-	kind := output.KindGenericError
-	if code == "TUNNEL_READY_TIMEOUT" {
-		kind = output.KindTimeout
-	}
-	return output.NewCLIError(&output.Failure{Code: code, Kind: kind, Message: message, Hint: "Inspect Failure.Details and use --debug for tunnel diagnostics.", Details: map[string]any{"Stage": stage}}).WithCause(cause)
+func daemonFailure(code failure.Code, stage, message string, cause error) *output.CLIError {
+	cliErr := output.NewError(code, message, "Inspect Failure.Details and use --debug for tunnel diagnostics.")
+	cliErr.Failure.Details = map[string]any{"Stage": stage}
+	return cliErr.WithCause(cause)
 }
 
 func readTunnelReady(ctx context.Context, stdout io.Reader, timeout time.Duration) (adbtunnel.ReadyMessage, error) {
@@ -211,13 +210,13 @@ func readTunnelReady(ctx context.Context, stdout io.Reader, timeout time.Duratio
 	select {
 	case result := <-results:
 		if result.err != nil && !errors.Is(result.err, io.EOF) {
-			return result.msg, daemonFailure("TUNNEL_PROTOCOL_ERROR", "readiness_protocol", "failed to read tunnel ready message", result.err)
+			return result.msg, daemonFailure(failure.TunnelProtocolError, "readiness_protocol", "failed to read tunnel ready message", result.err)
 		}
 		return result.msg, result.err
 	case <-ctx.Done():
 		return adbtunnel.ReadyMessage{}, daemonContextFailure(ctx.Err())
 	case <-timer.C:
-		err := daemonFailure("TUNNEL_READY_TIMEOUT", "readiness_wait", "tunnel did not become ready before the deadline", context.DeadlineExceeded)
+		err := daemonFailure(failure.TunnelReadyTimeout, "readiness_wait", "tunnel did not become ready before the deadline", context.DeadlineExceeded)
 		err.Failure.Details["TimeoutMs"] = timeout.Milliseconds()
 		return adbtunnel.ReadyMessage{}, err
 	}

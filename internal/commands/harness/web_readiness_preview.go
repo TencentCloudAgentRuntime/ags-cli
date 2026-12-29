@@ -88,26 +88,27 @@ func waitForWeb(ctx context.Context, entry *url.URL, transport http.RoundTripper
 }
 
 func webReadinessFailure(ctx context.Context, status int) error {
-	failure := &output.Failure{
-		Code: string(failure.WebReadyFailed), Kind: output.KindNetwork,
-		Message: "Could not verify native Web console readiness",
-		Hint:    "Check Deployment/instance health and network access, then retry 'agr harness web'.",
+	const hint = "Check Deployment/instance health and network access, then retry 'agr harness web'."
+	message := "Could not verify native Web console readiness"
+	if status != 0 {
+		message = fmt.Sprintf("Native Web console returned HTTP %d", status)
+	}
+	err := ctx.Err()
+	var cliErr *output.CLIError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		cliErr = output.NewError(failure.WebReadyTimeout, "Timed out waiting for native Web console readiness",
+			"Check Deployment/instance health or raise --timeout, then retry 'agr harness web'.")
+	case err != nil:
+		cliErr = output.NewError(failure.Canceled, "Web readiness wait was canceled", hint)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		cliErr = output.NewErrorWithKind(failure.WebReadyFailed, output.KindAuthOrPermission, message,
+			"Check Deployment access permissions, then rerun 'agr harness web' to acquire a fresh token.")
+	default:
+		cliErr = output.NewError(failure.WebReadyFailed, message, hint)
 	}
 	if status != 0 {
-		failure.Message = fmt.Sprintf("Native Web console returned HTTP %d", status)
-		failure.Details = map[string]any{"HTTPStatus": status}
+		cliErr.Failure.Details = map[string]any{"HTTPStatus": status}
 	}
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		failure.Code, failure.Kind = "WEB_READY_TIMEOUT", output.KindTimeout
-		failure.Message = "Timed out waiting for native Web console readiness"
-		failure.Hint = "Check Deployment/instance health or raise --timeout, then retry 'agr harness web'."
-	case ctx.Err() != nil:
-		failure.Code, failure.Kind = "CANCELED", output.KindGenericError
-		failure.Message = "Web readiness wait was canceled"
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		failure.Kind = output.KindAuthOrPermission
-		failure.Hint = "Check Deployment access permissions, then rerun 'agr harness web' to acquire a fresh token."
-	}
-	return output.NewCLIError(failure)
+	return cliErr
 }

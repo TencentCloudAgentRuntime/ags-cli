@@ -230,14 +230,10 @@ func doctorFailure(checks []DoctorCheck) *output.CLIError {
 					hint = check.Hint
 				}
 			}
-			return output.NewCLIError(&output.Failure{
-				Code:      string(failure.DoctorChecksFailed),
-				Kind:      kind,
-				Message:   message,
-				Hint:      hint,
-				Retryable: retryable,
-				Details:   map[string]any{"Check": check.Name},
-			})
+			cliErr := output.NewErrorWithKind(failure.DoctorChecksFailed, kind, message, hint)
+			cliErr.Failure.Retryable = retryable
+			cliErr.Failure.Details = map[string]any{"Check": check.Name}
+			return cliErr
 		}
 	}
 	return nil

@@ -396,9 +396,9 @@ func waitFor[T any](
 		case Success:
 			return resource, nil
 		case Failed:
-			return zero, withFailureHint(waitStatusError("WAIT_FAILED", output.KindGenericError, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
+			return zero, withFailureHint(waitStatusError(failure.WaitFailed, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
 		case Preempted:
-			return zero, withFailureHint(waitStatusError("WAIT_PREEMPTED", output.KindConflict, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
+			return zero, withFailureHint(waitStatusError(failure.WaitPreempted, resourceType, resourceID, policy.Operation, lastStatus, reasonField, reason, attempts, startedAt), policy, resourceID)
 		case Continue:
 		}
 
@@ -615,8 +615,7 @@ func normalizeStatus(status string) string {
 }
 
 func waitStatusError(
-	code string,
-	kind string,
+	code failure.Code,
 	resourceType string,
 	resourceID string,
 	operation Operation,
@@ -627,7 +626,7 @@ func waitStatusError(
 ) *output.CLIError {
 	message := fmt.Sprintf("%s %s %s finished with status %q", resourceType, resourceID, operation, status)
 	hint := fmt.Sprintf("Inspect the resource with 'agr %s get %s'.", resourceType, resourceID)
-	if code == "WAIT_PREEMPTED" {
+	if code == failure.WaitPreempted {
 		message = fmt.Sprintf("%s %s %s was preempted; current status is %q", resourceType, resourceID, operation, status)
 	}
 	details := waitDetails(resourceType, resourceID, operation, status, attempts, startedAt)
@@ -635,13 +634,9 @@ func waitStatusError(
 		message += ": " + reason
 		details[reasonField] = reason
 	}
-	return output.NewCLIError(&output.Failure{
-		Code:    code,
-		Kind:    kind,
-		Message: message,
-		Hint:    hint,
-		Details: details,
-	})
+	cliErr := output.NewError(code, message, hint)
+	cliErr.Failure.Details = details
+	return cliErr
 }
 
 func withFailureHint(err *output.CLIError, policy Policy, resourceID string) error {
