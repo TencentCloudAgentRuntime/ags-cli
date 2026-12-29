@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -73,6 +74,68 @@ func TestRequestBuilderBuildsStringArrayWithoutControlPlane(t *testing.T) {
 	if strings.Join(values, ",") != "sdt-a,sdt-b" {
 		t.Fatalf("ToolIds = %#v", values)
 	}
+	for _, ids := range [][]string{{""}, {"  "}, {"sdt-a", ""}, {}} {
+		_, err := builder.Build(command.Request{Flags: map[string]command.FlagValue{
+			"tool-ids": {Name: "tool-ids", Type: command.FlagStringArray, Strings: ids, Changed: true},
+		}})
+		if err == nil {
+			t.Errorf("tool-ids=%q: got nil, want INVALID_USAGE", ids)
+			continue
+		}
+		failure := output.ClassifyError(err).Failure
+		if failure.Code != "INVALID_USAGE" {
+			t.Errorf("tool-ids=%q: code=%q, want INVALID_USAGE", ids, failure.Code)
+			continue
+		}
+		if !strings.Contains(failure.Message, "--tool-ids") || !strings.Contains(failure.Hint, "--tool-ids") {
+			t.Errorf("tool-ids=%q: message=%q hint=%q, want --tool-ids in both", ids, failure.Message, failure.Hint)
+		}
+	}
+}
+
+func TestRequestBuilderReadsStringArrayFlag(t *testing.T) {
+	posBuilder := NewRequestBuilder(command.APIBinding{
+		Spec:   command.Spec{ID: "instance.lookup"},
+		Action: "DescribeSandboxInstances",
+		Fields: []FieldSpec{{
+			Name:   "InstanceIds",
+			Parser: "common.default_string_array",
+			Inputs: []InputSpec{{Name: "instance-ids", Positional: true}},
+		}},
+	})
+	assertPositionalStringArrayFailure := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("got nil, want INVALID_USAGE")
+		}
+		failure := output.ClassifyError(err).Failure
+		if failure.Code != "INVALID_USAGE" {
+			t.Fatalf("code=%q, want INVALID_USAGE", failure.Code)
+		}
+		if !strings.Contains(failure.Message, "instance-ids") || strings.Contains(failure.Message, "--") {
+			t.Fatalf("message=%q, want instance-ids without --", failure.Message)
+		}
+		if !strings.Contains(failure.Hint, "instance-ids") || strings.Contains(failure.Hint, "--") || strings.Contains(failure.Hint, "omit the flag") {
+			t.Fatalf("hint=%q, want instance-ids without -- or omit-the-flag wording", failure.Hint)
+		}
+	}
+	for _, ids := range [][]string{{""}, {"  "}} {
+		t.Run(strings.Join(ids, ","), func(t *testing.T) {
+			_, err := posBuilder.Build(command.Request{
+				Args:      ids,
+				ArgValues: map[string]string{"instance-ids": ids[0]},
+			})
+			assertPositionalStringArrayFailure(t, err)
+		})
+	}
+	t.Run("ins-1,empty", func(t *testing.T) {
+		_, _, err := parsers.FieldParsers["common.default_string_array"].Parse(parsers.FieldContext{}, parsers.FieldInputs{
+			ByFlag: map[string]parsers.FlagInput{
+				"instance-ids": {Changed: true, Values: []string{"ins-1", ""}, Positional: true},
+			},
+		})
+		assertPositionalStringArrayFailure(t, err)
+	})
 }
 
 func TestRequestBuilderSendsDefaultWhenRequested(t *testing.T) {
@@ -266,6 +329,8 @@ func TestRequestBuilderRejectsMissingRequiredFlagField(t *testing.T) {
 	}
 	if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != "MISSING_REQUIRED_FLAG" {
 		t.Fatalf("error = %#v, want MISSING_REQUIRED_FLAG usage error", err)
+	} else if cliErr.Failure.Hint != "Provide --image or include Image in --request." {
+		t.Errorf("unexpected hint: %q", cliErr.Failure.Hint)
 	}
 }
 

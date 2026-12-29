@@ -37,7 +37,7 @@ func TestIdentityCreate(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"name":                       {String: "test-agent", Changed: true},
 			"allowed-oauth2-return-urls": {Strings: []string{"https://cb.example.com"}, Changed: true},
-			"tags":                       {Strings: []string{"env=prod", "team=ai"}, Changed: true},
+			"tags":                       {Strings: []string{" env =prod", "team=ai=2026"}, Changed: true},
 		},
 	})
 	if err != nil {
@@ -47,9 +47,10 @@ func TestIdentityCreate(t *testing.T) {
 	assertEqual(t, "Name", fake.request["Name"], "test-agent")
 	urls := fake.request["AllowedOAuth2ReturnUrls"].([]string)
 	assertEqual(t, "urls[0]", urls[0], "https://cb.example.com")
-	tags := fake.request["Tags"].([]map[string]string)
+	tags := fake.request["Tags"].([]map[string]any)
 	assertEqual(t, "tag count", fmt.Sprint(len(tags)), "2")
 	assertEqual(t, "tag[0].Key", tags[0]["Key"], "env")
+	assertEqual(t, "tag[1].Value", tags[1]["Value"], "ai=2026")
 	data := result.Data.(apivalue.Object)
 	assertEqual(t, "WorkloadIdentityId", data["WorkloadIdentityId"], "wi-abc")
 }
@@ -162,6 +163,38 @@ func TestIdentityUpdateNoFields(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error when no fields provided")
+	}
+}
+
+func TestIdentityEmptyReturnURLsNormalizeToEmptySlice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  command.Def
+		args []string
+	}{
+		{"update", updateDef(), []string{"wi-upd"}},
+		{"create", createDef(), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeCP{resp: map[string]any{"WorkloadIdentityId": "wi-1"}}
+			rt, err := tc.def.Build(command.Deps{ControlPlane: fake})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rt.Handler.Run(t.Context(), command.Request{
+				Args: tc.args,
+				Flags: map[string]command.FlagValue{
+					"allowed-oauth2-return-urls": {Strings: []string{""}, Changed: true},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			urls, ok := fake.request["AllowedOAuth2ReturnUrls"].([]string)
+			if !ok || urls == nil || len(urls) != 0 {
+				t.Fatalf("AllowedOAuth2ReturnUrls = %#v, want non-nil empty slice", fake.request["AllowedOAuth2ReturnUrls"])
+			}
+		})
 	}
 }
 

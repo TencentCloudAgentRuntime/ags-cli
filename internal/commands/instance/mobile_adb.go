@@ -48,6 +48,7 @@ Examples:
 		},
 		Failures: []string{"NO_ACTIVE_TUNNEL", "REMOTE_COMMAND_FAILED", "MISSING_SEPARATOR"},
 		Output: command.OutputSpec{
+			Effects:  []string{"update:instance"},
 			DataType: "MobileADBResult",
 		},
 		SupportsJSON: true,

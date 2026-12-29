@@ -30,7 +30,12 @@ func acpDef() command.Def {
 		Flags: []command.FlagSpec{
 			harnesscli.StringFlag("affinity-id", "Initial affinity value, to reach the instance of an earlier session"),
 		},
-		Output:   command.OutputSpec{DataType: "ACPStream", Description: "Raw ACP JSON-RPC messages on stdout.", Effects: []string{"read:harness", "read:deployment-token"}},
+		Output: command.OutputSpec{
+			DataType:           "ACPStream",
+			Description:        "Raw ACP JSON-RPC messages on stdout.",
+			Effects:            []string{"read:harness", "read:deployment-token"},
+			ConditionalEffects: []string{"create:acp-session", "update:acp-session"},
+		},
 		Failures: append(harnesscli.DeploymentFailureCodes(), acpclient.FailureCodes()...),
 	}
 	return command.Def{

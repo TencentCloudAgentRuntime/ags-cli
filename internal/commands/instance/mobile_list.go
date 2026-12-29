@@ -23,7 +23,7 @@ func mobileListWithRuntime(injected mobileStoreDeps) command.Def {
 		SupportsJSON: true,
 		LocalOnly:    true,
 		Flags:        []command.FlagSpec{{Name: "prune", Usage: "Remove unreachable connections (kill tunnel, adb disconnect)", Type: command.FlagBool}},
-		Output:       command.OutputSpec{DataType: "MobileConnectionList"},
+		Output:       command.OutputSpec{DataType: "MobileConnectionList", ConditionalEffects: []string{"delete:tunnel"}},
 	}
 	return command.Def{
 		Spec:   spec,

@@ -230,6 +230,21 @@ func validateDef(desc command.Def) error {
 	if err := validateSpec(desc.Spec); err != nil {
 		return err
 	}
+	for _, flag := range desc.Spec.Flags {
+		if flag.Required && flag.Hidden {
+			return fmt.Errorf("%s: required flag --%s cannot be hidden", desc.Spec.ID, flag.Name)
+		}
+		if flag.Required && desc.API != nil && !desc.API.DisableRequestFlag {
+			return fmt.Errorf("%s: required flag --%s conflicts with --request mode", desc.Spec.ID, flag.Name)
+		}
+	}
+	out := desc.Spec.Output
+	if len(out.Effects) > 0 && !command.ValidateEffects(out.Effects) {
+		return fmt.Errorf("%s: invalid effects %q", desc.Spec.ID, out.Effects)
+	}
+	if len(out.ConditionalEffects) > 0 && !command.ValidateEffects(out.ConditionalEffects) {
+		return fmt.Errorf("%s: invalid conditional effects %q", desc.Spec.ID, out.ConditionalEffects)
+	}
 	if err := validateGeneratedAPIMetadata(desc); err != nil {
 		return err
 	}
@@ -591,6 +606,13 @@ func registerFlags(flags *pflag.FlagSet, specs []command.FlagSpec) error {
 
 func flagUsage(spec command.FlagSpec) string {
 	usage := strings.TrimSpace(spec.Usage)
+	if spec.Required && !strings.Contains(strings.ToLower(usage), "(required") {
+		first, rest, _ := strings.Cut(usage, "\n\n")
+		usage = strings.TrimSpace(first + " (required)")
+		if rest != "" {
+			usage += "\n\n" + rest
+		}
+	}
 	var sections []string
 	if spec.Format != "" {
 		sections = append(sections, "Format:\n  "+strings.TrimSpace(spec.Format))
@@ -732,7 +754,7 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command
 			return req, err
 		}
 		if flag.Required && !value.Changed {
-			return req, output.NewUsageError("INVALID_USAGE",
+			return req, output.NewUsageError("MISSING_REQUIRED_FLAG",
 				fmt.Sprintf("required flag --%s not set", flag.Name),
 				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
 		}
@@ -791,9 +813,19 @@ func readFlagValue(flags *pflag.FlagSet, spec command.FlagSpec) (command.FlagVal
 		out.Int, out.Raw = v, v
 		return out, err
 	case command.FlagStringArray:
-		v, err := flags.GetStringArray(readName)
-		out.Strings, out.Raw = v, v
-		return out, err
+		// GetStringArray round-trips through CSV, normalizing CRLF and
+		// losing a single empty item. GetSlice returns a copy of the inputs.
+		flag := flags.Lookup(readName)
+		if flag == nil || flag.Value.Type() != string(command.FlagStringArray) {
+			return out, fmt.Errorf("expected a string array flag --%s", readName)
+		}
+		value, ok := flag.Value.(pflag.SliceValue)
+		if !ok {
+			return out, fmt.Errorf("cannot read string array flag --%s", readName)
+		}
+		out.Strings = value.GetSlice()
+		out.Raw = out.Strings
+		return out, nil
 	default:
 		return out, fmt.Errorf("flag --%s has unsupported type %q", spec.Name, spec.Type)
 	}

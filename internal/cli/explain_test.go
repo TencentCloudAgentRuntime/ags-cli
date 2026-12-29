@@ -119,6 +119,11 @@ func testExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "doctor",
 		},
 		{
+			code: "MISSING_REQUIRED_FLAG", kind: output.KindUsage, exit: output.ExitUsage,
+			meaning:     "A required flag or request field was omitted, or the command rejected an empty value.",
+			fixContains: "Provide a non-empty value for the required flag",
+		},
+		{
 			code: "MISSING_CLOUD_CREDENTIALS", kind: output.KindAuthOrPermission, exit: output.ExitAuthOrPermission,
 			fixContains: "agr init",
 		},
@@ -217,10 +222,14 @@ func testExplainRegisteredCodesMetadata(t *testing.T) {
 			code: "INVALID_TAG", kind: output.KindUsage, exit: output.ExitUsage,
 			fixContains: "--tags env=prod",
 			fix: []string{
-				"For agr harness create, agr harness update, agr model-provider create, or agr model-provider update, use --tags key=value, for example --tags env=prod.",
-				"On agr harness list or agr model-provider list, use --tag key=value, for example --tag env=prod.",
+				"Use --tags key=value for each tag, for example --tags env=prod.",
+				"For commands with a --tag filter, use --tag key=value, for example --tag env=prod.",
 			},
 			references: []commandReference{
+				{path: "identity create", flags: []string{"tags"}},
+				{path: "identity update", flags: []string{"tags"}},
+				{path: "credential provider create", flags: []string{"tags"}},
+				{path: "credential provider update", flags: []string{"tags"}},
 				{path: "harness create", flags: []string{"tags"}, previewOnly: true},
 				{path: "harness update", flags: []string{"tags"}, previewOnly: true},
 				{path: "harness list", flags: []string{"tag"}, previewOnly: true},

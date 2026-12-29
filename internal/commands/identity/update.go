@@ -25,11 +25,11 @@ func updateDef() command.Def {
 		Flags: []command.FlagSpec{
 			{Name: "name", Shorthand: "n", Usage: "New name (max 128 chars)", Type: command.FlagString},
 			{Name: "allowed-oauth2-return-urls", Usage: "Allowed OAuth2 return URLs (replaces all)", Type: command.FlagStringArray},
-			{Name: "tags", Usage: "Tags in key=value format (replaces all)", Type: command.FlagStringArray},
+			apicli.TagFlag("Tags in key=value format (replaces all)"),
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"update:identity"}},
-		Failures:     []string{"NO_UPDATE_FIELDS"},
+		Failures:     append([]string{"NO_UPDATE_FIELDS"}, apicli.TagFailureCodes()...),
 	}
 	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		wid := req.Args[0]
@@ -40,11 +40,13 @@ func updateDef() command.Def {
 			hasUpdate = true
 		}
 		if urls := req.Flags["allowed-oauth2-return-urls"]; urls.Changed {
-			params["AllowedOAuth2ReturnUrls"] = urls.Strings
+			params["AllowedOAuth2ReturnUrls"] = apicli.OptionalStringList(urls.Strings)
 			hasUpdate = true
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			params["Tags"] = apicli.Tags(tags.Strings)
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 			hasUpdate = true
 		}
 		if !hasUpdate {

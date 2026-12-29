@@ -22,14 +22,15 @@ func secretListDef() command.Def {
 			"agr credential secret list --credential-provider-id agc-xxx --filter scope=read:user",
 		},
 		Flags: []command.FlagSpec{
-			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID (required)", Type: command.FlagString, Required: true},
+			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID", Type: command.FlagString, Required: true},
 			{Name: "user-ids", Usage: "Filter by user IDs (comma-separated)", Type: command.FlagString},
-			{Name: "filter", Usage: "Filter (repeatable). Supported: scope", Type: command.FlagStringArray},
+			apicli.FilterFlag("Filter in name=value format (repeatable). Supported: scope"),
 			{Name: "limit", Usage: "Max results [0-100] (default 20)", Type: command.FlagInt, Default: 20},
 			{Name: "offset", Usage: "Pagination offset", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"read:secret"}},
+		Failures:     apicli.FilterFailureCodes(),
 	}
 	return apicli.Workflow(spec, secretGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{
@@ -40,8 +41,10 @@ func secretListDef() command.Def {
 		if ids := req.Flags["user-ids"]; ids.Changed {
 			params["UserIds"] = apicli.SplitIDs(ids.String)
 		}
-		if filters := req.Flags["filter"]; filters.Changed {
-			params["Filters"] = apicli.Filters(filters.Strings)
+		if filters, changed, err := apicli.ParseFilterFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Filters"] = filters
 		}
 		data, err := cp.Call(ctx, "DescribeManagedSecretList", params)
 		if err != nil {

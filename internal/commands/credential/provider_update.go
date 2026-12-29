@@ -31,12 +31,12 @@ A provider must be DISABLED before deletion.`,
 			{Name: "name", Shorthand: "n", Usage: "New provider name (max 128 chars)", Type: command.FlagString},
 			{Name: "description", Usage: "New description (max 256 chars)", Type: command.FlagString},
 			{Name: "provider-config", Usage: "Updated config as JSON array of {Key,Value} or @file", Type: command.FlagString, Format: "json"},
-			{Name: "tags", Usage: "Tags in key=value format (repeatable, replaces all tags)", Type: command.FlagStringArray},
+			apicli.TagFlag("Tags in key=value format (repeatable, replaces all tags)"),
 			{Name: "status", Usage: "Provider status: ACTIVE or DISABLED (OAuth2/SecretMultiUser only)", Type: command.FlagString, Values: []string{"ACTIVE", "DISABLED"}},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{Effects: []string{"update:credential-provider"}},
-		Failures:     []string{"NO_UPDATE_FIELDS", "INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
+		Failures:     append([]string{"NO_UPDATE_FIELDS", "INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"}, apicli.TagFailureCodes()...),
 	}
 	return apicli.Workflow(spec, providerGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		pid := req.Args[0]
@@ -62,8 +62,10 @@ A provider must be DISABLED before deletion.`,
 			params["Config"] = config
 			hasUpdate = true
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			params["Tags"] = apicli.Tags(tags.Strings)
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 			hasUpdate = true
 		}
 		if status := req.Flags["status"]; status.Changed {

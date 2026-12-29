@@ -70,7 +70,7 @@ func ApplySpecShortcuts(req command.Request, request map[string]any, update bool
 	}
 	var refs []ModelRef
 	if Changed(req, "model") {
-		providers, parsed, err := ModelProviders(Strings(req, "model"))
+		providers, parsed, err := ModelProviders(listOrClear(Strings(req, "model")))
 		if err != nil {
 			return err
 		}
@@ -105,7 +105,7 @@ func ApplySpecShortcuts(req command.Request, request map[string]any, update bool
 		request["SessionConfiguration"] = map[string]any{"SessionSpaceId": space}
 	}
 	if Changed(req, "tags") {
-		tags, err := Tags(Strings(req, "tags"))
+		tags, err := ParseTagsOrClear(Strings(req, "tags"), update)
 		if err != nil {
 			return err
 		}

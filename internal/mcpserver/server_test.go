@@ -88,6 +88,31 @@ func TestToolSnapshots(t *testing.T) {
 	})
 }
 
+func TestExecutionPlansRequireExistingInstance(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, id := range []string{"instance.exec", "instance.code.run"} {
+			p := core(t, Options{Include: []string{id}})[0]
+			schema := p.Tool.InputSchema.(*js.Schema)
+			if p.Def.Spec.ID != id || p.CreatesResource || !slices.Contains(schema.Required, "instance_id") {
+				t.Errorf("%s must use an existing instance, got %+v", id, p)
+			}
+			for _, effect := range []string{"create:instance", "delete:instance"} {
+				if !slices.Contains(p.Def.Spec.Output.ConditionalEffects, effect) {
+					t.Errorf("%s must declare conditional effect %s", id, effect)
+				}
+			}
+			for _, name := range []string{"create-temp-instance", "cleanup"} {
+				if !slices.ContainsFunc(p.Def.Spec.Flags, func(f command.FlagSpec) bool { return f.Name == name }) {
+					t.Errorf("%s missing CLI flag --%s", id, name)
+				}
+				if _, ok := schema.Properties[strings.ReplaceAll(name, "-", "_")]; ok {
+					t.Errorf("%s exposes --%s through MCP", id, name)
+				}
+			}
+		}
+	})
+}
+
 func TestExposure(t *testing.T) {
 	testchannel.Both(t, func(t *testing.T) {
 		got := []string{}
@@ -239,6 +264,13 @@ func TestCoreInputs(t *testing.T) {
 					t.Error("blank code")
 				}
 			case "instance.exec":
+				for _, key := range []string{"env", "command"} {
+					bad := maps.Clone(args)
+					bad[key] = []string{}
+					if got := run(p, bad); got != "INVALID_USAGE" {
+						t.Errorf("empty %s: got %s", key, got)
+					}
+				}
 				if run(p, map[string]any{"instance_id": "ins-abc", "command": []any{"echo", 42}}) != "INVALID_USAGE" {
 					t.Error("accepted numeric command argument")
 				}
@@ -1464,6 +1496,30 @@ func TestSearchSelectable(t *testing.T) {
 	})
 }
 
+func TestMCPIdentityUpdateEmptyTags(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		p := core(t, Options{Include: []string{"identity.update"}})[0]
+		opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			t.Fatalf("invalid input reached %s", action)
+			return nil, nil
+		})
+		for _, tc := range []struct {
+			args map[string]any
+			code string
+		}{
+			{map[string]any{"tags": []string{}}, "INVALID_USAGE"},
+			{map[string]any{"tags": []string{""}}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}, "unknown_field": 123}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{""}}, "INVALID_TAG"},
+		} {
+			if env := callTool(t, p, opts, tc.args); env.Failure == nil || env.Failure.Code != tc.code {
+				t.Errorf("args %#v: failure=%+v, want %s", tc.args, env.Failure, tc.code)
+			}
+		}
+	})
+}
+
 func TestMCPIdentityTagValidation(t *testing.T) {
 	testchannel.Both(t, func(t *testing.T) {
 		for _, tc := range []struct {
@@ -1490,13 +1546,23 @@ func TestMCPIdentityTagValidation(t *testing.T) {
 					return []byte(`{"Response":{"WorkloadIdentityId":"wi-review"}}`), nil
 				})
 				bad := maps.Clone(tc.base)
-				bad["tags"] = []string{"env=prod", "team:runtime"}
-				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
-					t.Fatalf("malformed tags: calls=%d failure=%+v", calls, env.Failure)
-				}
-				bad["tags"] = []string{"=missing-key"}
-				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
-					t.Fatalf("empty key tag: calls=%d failure=%+v", calls, env.Failure)
+				for _, test := range []struct {
+					tags []string
+					code string
+				}{
+					{[]string{"env=prod", "team:runtime"}, "INVALID_TAG"},
+					{[]string{"=missing-key"}, "INVALID_TAG"},
+					{[]string{"  =missing"}, "INVALID_TAG"},
+					{[]string{}, "INVALID_USAGE"},
+					{[]string{"novalue"}, "INVALID_TAG"},
+					{[]string{""}, "INVALID_TAG"},
+					{[]string{"", "env=prod"}, "INVALID_TAG"},
+					{[]string{"env=prod", " env =test"}, "DUPLICATE_TAG"},
+				} {
+					bad["tags"] = test.tags
+					if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != test.code || calls != 0 {
+						t.Errorf("tags %q: calls=%d failure=%+v, want %s", test.tags, calls, env.Failure, test.code)
+					}
 				}
 				good := maps.Clone(tc.base)
 				good["tags"] = []string{"env=prod", "team=runtime=2026"}
@@ -1575,20 +1641,25 @@ func TestMCPIdentityFilterValidation(t *testing.T) {
 			if err := json.Unmarshal(payload, &req); err != nil {
 				t.Fatal(err)
 			}
-			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 2 ||
+			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 3 ||
 				req.Filters[0].Name != "tag-key" || !slices.Equal(req.Filters[0].Values, []string{"env"}) ||
-				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) {
+				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) ||
+				req.Filters[2].Name != "tag:env" || !slices.Equal(req.Filters[2].Values, []string{""}) {
 				t.Fatalf("unexpected %s filters: %+v", action, req.Filters)
 			}
 			return []byte(`{"Response":{"WorkloadIdentitySet":[]}}`), nil
 		})
-		for _, filters := range [][]string{{"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
+		for _, filters := range [][]string{{}, {""}, {"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
 			env := callTool(t, p, opts, map[string]any{"filter": filters})
-			if env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+			want := "INVALID_FILTER"
+			if len(filters) == 0 {
+				want = "INVALID_USAGE"
+			}
+			if env.Failure == nil || env.Failure.Code != want || calls != 0 {
 				t.Fatalf("invalid filters %q: calls=%d failure=%+v", filters, calls, env.Failure)
 			}
 		}
-		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b"}})
+		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b", "tag:env="}})
 		if env.Failure != nil || calls != 1 {
 			t.Fatalf("valid filters: calls=%d failure=%+v", calls, env.Failure)
 		}

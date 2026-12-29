@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 )
@@ -51,16 +50,6 @@ func BuildRequestFrom(spec command.Spec, positional, tail []string, dashPos int,
 	req, err := BuildRequest(cmd, spec, positional)
 	if err != nil {
 		return zero, err
-	}
-	// GetStringArray round-trips via CSV and loses a single empty item.
-	// Read explicit arrays directly without changing legacy argv parsing.
-	for name := range flags {
-		if known[name].Type == command.FlagStringArray {
-			value := req.Flags[name]
-			value.Strings = cmd.Flags().Lookup(name).Value.(pflag.SliceValue).GetSlice()
-			value.Raw = value.Strings
-			req.Flags[name] = value
-		}
 	}
 	req.Args = append(req.Args, tail...)
 	req.RawArgs = append([]string(nil), req.Args...)

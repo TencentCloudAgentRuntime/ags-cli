@@ -34,6 +34,35 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
+func TestRegistryMutationPolicy(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for d := range testRegistry(t).All() {
+			s := cmdschema.FromDef(d)
+			if effects := d.Spec.Output.ConditionalEffects; len(effects) > 0 {
+				if !command.ValidateEffects(effects) {
+					t.Errorf("%s: invalid conditional effects %q", s.Name, effects)
+				}
+				if policy.Classify(d) != policy.AlwaysDenied && !policy.ExplicitlyReviewed(s.Name) {
+					t.Errorf("%s: conditional effects require explicit MCP review", s.Name)
+				}
+			}
+			if s.ConditionalCreatesResource && (!s.Mutation || s.CreatesResource) {
+				t.Errorf("%s: conditional creation requires Mutation=true and CreatesResource=false", s.Name)
+			}
+			if policy.Classify(d) != policy.AlwaysDenied {
+				changed := d
+				changed.Spec.Output.ConditionalEffects = append(slices.Clone(d.Spec.Output.ConditionalEffects), "delete:x")
+				if policy.Classify(changed) != policy.AlwaysDenied {
+					t.Errorf("%s: unreviewed conditional delete remains selectable", s.Name)
+				}
+			}
+			if s.Mutation && policy.ReadOnly(d) {
+				t.Errorf("%s: mutation classified as read-only", s.Name)
+			}
+		}
+	})
+}
+
 func eachSelectable(t *testing.T, check func(*testing.T, adapter.Plan)) {
 	t.Helper()
 	for d := range testRegistry(t).All() {
@@ -594,8 +623,8 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 				continue
 			}
 			effects := d.Spec.Output.Effects
-			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && slices.Contains([]string{"instance.exec", "instance.code.run", "instance.file.download"}, id)
-			if !emptyAllowed && !policy.ValidEffects(effects) {
+			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && id == "instance.file.download"
+			if !emptyAllowed && !command.ValidateEffects(effects) {
 				t.Errorf("%s: invalid effects %q", id, effects)
 			}
 			if strings.HasSuffix(id, ".delete") && !slices.ContainsFunc(effects, func(e string) bool { return strings.HasPrefix(e, "delete:") }) {

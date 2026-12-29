@@ -1,7 +1,6 @@
 package apicli
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -80,11 +79,11 @@ type RequestBuilder struct {
 
 // NewRequestBuilder creates a builder for one generated API descriptor.
 func NewRequestBuilder(desc command.APIBinding) *RequestBuilder {
-	return &RequestBuilder{
-		desc:       desc,
-		parsers:    DefaultParserDispatcher{},
-		rawRequest: JSONRequestSource{},
+	b := &RequestBuilder{desc: desc, parsers: DefaultParserDispatcher{}}
+	if !desc.DisableRequestFlag {
+		b.rawRequest = JSONRequestSource{}
 	}
+	return b
 }
 
 // WithParserDispatcher returns a copy using dispatcher for field parsing.
@@ -123,7 +122,7 @@ func (b *RequestBuilder) Build(req command.Request) (map[string]any, error) {
 			if err := mergePositionals(raw, b.desc.Fields, req); err != nil {
 				return nil, err
 			}
-			if err := validateRequiredFields(raw, b.desc.Fields); err != nil {
+			if err := b.validateRequiredFields(raw); err != nil {
 				return nil, err
 			}
 			return raw, nil
@@ -150,7 +149,7 @@ func (b *RequestBuilder) Build(req command.Request) (map[string]any, error) {
 			out[field.Name] = value
 		}
 	}
-	if err := validateRequiredFields(out, b.desc.Fields); err != nil {
+	if err := b.validateRequiredFields(out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -241,8 +240,8 @@ func mergePositionals(raw map[string]any, fields []FieldSpec, req command.Reques
 	return nil
 }
 
-func validateRequiredFields(req map[string]any, fields []FieldSpec) error {
-	for _, field := range fields {
+func (b *RequestBuilder) validateRequiredFields(req map[string]any) error {
+	for _, field := range b.desc.Fields {
 		if !field.Required {
 			continue
 		}
@@ -250,7 +249,7 @@ func validateRequiredFields(req map[string]any, fields []FieldSpec) error {
 		if ok && (requiredValuePresent(value) || (field.AllowEmpty && value == "")) {
 			continue
 		}
-		return missingRequiredFieldError(field)
+		return missingRequiredFieldError(field, b.rawRequest != nil)
 	}
 	return nil
 }
@@ -265,13 +264,25 @@ func requiredValuePresent(value any) bool {
 	return true
 }
 
-func missingRequiredFieldError(field FieldSpec) *output.CLIError {
+func missingRequiredFieldError(field FieldSpec, allowRequest bool) *output.CLIError {
+	hint := func(input string) string {
+		if field.RequiredHint != "" {
+			return field.RequiredHint
+		}
+		if !allowRequest {
+			return fmt.Sprintf("Provide %s.", input)
+		}
+		if input == field.Name {
+			return fmt.Sprintf("Provide %s in --request.", field.Name)
+		}
+		return fmt.Sprintf("Provide %s or include %s in --request.", input, field.Name)
+	}
 	arg := requiredPositionalName(field)
 	if arg != "" {
 		return output.NewUsageError(
 			"MISSING_REQUIRED_ARG",
 			fmt.Sprintf("missing required argument %s", arg),
-			cmp.Or(field.RequiredHint, fmt.Sprintf("Provide %s or include %s in --request.", arg, field.Name)),
+			hint(arg),
 		)
 	}
 	flag := requiredFlagName(field)
@@ -279,13 +290,13 @@ func missingRequiredFieldError(field FieldSpec) *output.CLIError {
 		return output.NewUsageError(
 			"MISSING_REQUIRED_FLAG",
 			fmt.Sprintf("%s is required", flag),
-			cmp.Or(field.RequiredHint, fmt.Sprintf("Provide %s or include %s in --request.", flag, field.Name)),
+			hint(flag),
 		)
 	}
 	return output.NewUsageError(
 		"MISSING_REQUIRED_FLAG",
 		fmt.Sprintf("%s is required", field.Name),
-		cmp.Or(field.RequiredHint, fmt.Sprintf("Provide %s in --request.", field.Name)),
+		hint(field.Name),
 	)
 }
 

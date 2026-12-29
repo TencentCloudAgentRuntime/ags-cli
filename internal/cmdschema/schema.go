@@ -20,14 +20,17 @@ func cliFlag(name string) *string { return &name }
 
 // CommandSchema describes a command's interface for machine consumption.
 type CommandSchema struct {
-	Name            string         `json:"Name"`
-	Kind            string         `json:"Kind,omitempty"`
-	ResolvedFrom    string         `json:"ResolvedFrom,omitempty"`
-	Summary         string         `json:"Summary"`
-	Aliases         []string       `json:"Aliases,omitempty"`
-	Subcommands     []string       `json:"Subcommands,omitempty"`
-	Mutation        bool           `json:"Mutation"`
-	CreatesResource bool           `json:"CreatesResource"`
+	Name         string   `json:"Name"`
+	Kind         string   `json:"Kind,omitempty"`
+	ResolvedFrom string   `json:"ResolvedFrom,omitempty"`
+	Summary      string   `json:"Summary"`
+	Aliases      []string `json:"Aliases,omitempty"`
+	Subcommands  []string `json:"Subcommands,omitempty"`
+
+	Mutation                   bool `json:"Mutation"`
+	CreatesResource            bool `json:"CreatesResource"`
+	ConditionalCreatesResource bool `json:"ConditionalCreatesResource,omitempty"`
+
 	Idempotency     string         `json:"Idempotency"`
 	SupportsDryRun  bool           `json:"SupportsDryRun"`
 	Interactive     bool           `json:"Interactive"`
@@ -84,6 +87,7 @@ type FlagSchema struct {
 	Name             string   `json:"Name"`
 	Shorthand        string   `json:"Shorthand,omitempty"`
 	Type             string   `json:"Type"`
+	Required         bool     `json:"Required,omitempty"`
 	Description      string   `json:"Description,omitempty"`
 	Format           string   `json:"Format,omitempty"`
 	Fields           []string `json:"Fields,omitempty"`
@@ -96,19 +100,22 @@ type FlagSchema struct {
 
 func FromDef(desc command.Def) CommandSchema {
 	spec := desc.Spec
-	mutation, createsResource, requiresAuth := schemaEffects(spec.Output.Effects)
+	mutation, createsResource := schemaEffects(spec.Output.Effects)
+	conditionalMutation, conditionalCreate := schemaEffects(spec.Output.ConditionalEffects)
 	// Workflow and API-backed commands call the authenticated cloud control
 	// plane, even if they have no declared side-effects.
-	if desc.Source == command.SourceWorkflow || desc.API != nil {
-		requiresAuth = true
-	}
+	requiresAuth := len(spec.Output.Effects) > 0 || len(spec.Output.ConditionalEffects) > 0 ||
+		desc.Source == command.SourceWorkflow || desc.API != nil
 	schema := CommandSchema{
-		Name:            spec.ID,
-		Kind:            "command",
-		Summary:         spec.Short,
-		Aliases:         append([]string(nil), spec.Aliases...),
-		Mutation:        mutation || spec.LocalMutation,
-		CreatesResource: createsResource,
+		Name:    spec.ID,
+		Kind:    "command",
+		Summary: spec.Short,
+		Aliases: append([]string(nil), spec.Aliases...),
+
+		Mutation:                   mutation || conditionalMutation || spec.LocalMutation,
+		CreatesResource:            createsResource,
+		ConditionalCreatesResource: !createsResource && conditionalCreate,
+
 		Idempotency:     spec.Idempotency,
 		SupportsDryRun:  false,
 		Interactive:     schemaInteractive(spec),
@@ -160,23 +167,18 @@ func descriptorRequestSchema(spec command.Spec) *RequestSchema {
 	return schema
 }
 
-func schemaEffects(effects []string) (mutation, createsResource, requiresAuth bool) {
-	if len(effects) > 0 {
-		requiresAuth = true
-	}
+func schemaEffects(effects []string) (mutation, createsResource bool) {
 	for _, effect := range effects {
-		kind, _, _ := strings.Cut(effect, ":")
+		kind, _, _ := command.ParseEffect(effect)
 		switch kind {
 		case "create":
 			mutation = true
 			createsResource = true
-		case "update":
-			mutation = true
-		case "delete":
+		case "update", "delete":
 			mutation = true
 		}
 	}
-	return mutation, createsResource, requiresAuth
+	return mutation, createsResource
 }
 
 func commandArgsToSchema(args []command.ArgSpec) []ArgSchema {
@@ -223,6 +225,7 @@ func commandFlagsToSchema(flags []command.FlagSpec) []FlagSchema {
 			Name:             flag.Name,
 			Shorthand:        flag.Shorthand,
 			Type:             typ,
+			Required:         flag.Required,
 			Description:      flag.Usage,
 			Format:           flag.Format,
 			Fields:           append([]string(nil), flag.Fields...),

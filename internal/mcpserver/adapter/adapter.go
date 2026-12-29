@@ -185,24 +185,6 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	if spec.ID == "instance.code.run" && strings.TrimSpace(flags["code"].(string)) == "" {
 		return nil, invalid("provide non-empty inline code")
 	}
-	// The CLI parsers skip malformed entries. Reject the entire MCP input
-	// before a partial tag replacement or an unintentionally broader query.
-	var pairs []any
-	var label string
-	switch spec.ID {
-	case "identity.create", "identity.update":
-		pairs, _ = flags["tags"].([]any)
-		label = "tag"
-	case "identity.list":
-		pairs, _ = flags["filter"].([]any)
-		label = "filter"
-	}
-	for _, item := range pairs {
-		key, _, ok := strings.Cut(item.(string), "=")
-		if !ok || strings.TrimSpace(key) == "" {
-			return nil, invalid("each " + label + " must use key=value format")
-		}
-	}
 	req, err := cmdtree.BuildRequestFrom(spec, positional, tail, dash, flags)
 	if err != nil {
 		return nil, invalid(err.Error())

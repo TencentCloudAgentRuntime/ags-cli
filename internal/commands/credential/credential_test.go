@@ -712,3 +712,55 @@ func assertEqual(t *testing.T, field string, got, want any) {
 		t.Errorf("%s = %v, want %v", field, got, want)
 	}
 }
+
+func TestMalformedPairsNeverCallControlPlane(t *testing.T) {
+	for _, tc := range []struct {
+		def    command.Def
+		flag   string
+		values []string
+		code   string
+	}{
+		{providerCreateDef(), "tags", []string{"env=prod", " env =test"}, "DUPLICATE_TAG"},
+		{providerUpdateDef(), "tags", []string{"team=runtime", ""}, "INVALID_TAG"},
+		{providerListDef(), "filter", []string{"type=AKSK", "bad"}, "INVALID_FILTER"},
+		{secretListDef(), "filter", []string{}, "INVALID_FILTER"},
+	} {
+		t.Run(tc.def.Spec.ID, func(t *testing.T) {
+			fake := &fakeCP{}
+			rt, err := tc.def.Build(command.Deps{ControlPlane: fake})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rt.Handler.Run(t.Context(), command.Request{Args: []string{"p"}, Flags: map[string]command.FlagValue{
+				tc.flag: {Changed: true, Strings: tc.values},
+			}})
+			assertUsageError(t, err, tc.code)
+			if fake.action != "" {
+				t.Fatalf("called %s with malformed input", fake.action)
+			}
+		})
+	}
+}
+
+func TestOAuth2AcquireEmptyScopesNormalizesToEmptySlice(t *testing.T) {
+	fake := &fakeCP{resp: map[string]any{"SessionStatus": "SUCCEEDED"}}
+	rt, err := oauth2AcquireDef().Build(command.Deps{ControlPlane: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Handler.Run(t.Context(), command.Request{
+		Flags: map[string]command.FlagValue{
+			"workload-identity-token": {String: "tok", Changed: true},
+			"credential-provider-id":  {String: "agc-1", Changed: true},
+			"flow":                    {String: "AUTHORIZATION_CODE", Changed: true},
+			"scopes":                  {Strings: []string{""}, Changed: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes, ok := fake.request["Scopes"].([]string)
+	if !ok || scopes == nil || len(scopes) != 0 {
+		t.Fatalf("Scopes = %#v, want non-nil empty slice", fake.request["Scopes"])
+	}
+}

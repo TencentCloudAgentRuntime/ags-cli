@@ -1314,8 +1314,8 @@ func TestCredentialEmptyFlagFailures(t *testing.T) {
 			}
 			args := commandArgs(tc.command, tc.args...)
 			if tc.required {
-				if got := runObservedFailureCode(t, cliInvocation{args: args, env: fakeCloudCredentials}); got != "INVALID_USAGE" {
-					t.Errorf("omitted --%s returned %s, want INVALID_USAGE", tc.flag, got)
+				if got := runObservedFailureCode(t, cliInvocation{args: args, env: fakeCloudCredentials}); got != "MISSING_REQUIRED_FLAG" {
+					t.Errorf("omitted --%s returned %s, want MISSING_REQUIRED_FLAG", tc.flag, got)
 				}
 			}
 			if got := runObservedFailureCode(t, cliInvocation{args: append(args, "--"+tc.flag, ""), env: fakeCloudCredentials}); got != code {

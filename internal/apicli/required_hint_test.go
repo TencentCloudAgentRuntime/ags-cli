@@ -11,9 +11,11 @@ func TestRequiredHintIsMetadataDriven(t *testing.T) {
 		{Name: "FutureId", Inputs: []InputSpec{{Flag: "future-id"}}, RequiredHint: "Find the ID with the future list command."},
 		{Name: "FutureId", Inputs: []InputSpec{{Name: "future-id", Positional: true}}, RequiredHint: "Choose an existing ID."},
 	} {
-		err := missingRequiredFieldError(field)
-		if err.Failure.Hint != field.RequiredHint || err.ExitCode != 2 {
-			t.Fatalf("metadata hint not preserved: %+v", err)
+		for _, allowRequest := range []bool{true, false} {
+			err := missingRequiredFieldError(field, allowRequest)
+			if err.Failure.Hint != field.RequiredHint || err.ExitCode != 2 {
+				t.Fatalf("metadata hint not preserved: %+v", err)
+			}
 		}
 	}
 	desc := command.APIBinding{Spec: command.Spec{ID: "future.get"}, Fields: []FieldSpec{{Name: "FutureId", Required: true, Inputs: []InputSpec{{Flag: "future-id"}}, RequiredHint: "Custom lookup guidance."}}}

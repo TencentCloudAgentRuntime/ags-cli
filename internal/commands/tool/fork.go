@@ -20,11 +20,6 @@ func forkDef() command.Def {
 	api := forkBinding()
 	spec := api.CommandSpec()
 	spec.Flags = append(spec.Flags, resourcewait.Flag())
-	for i := range spec.Flags {
-		if spec.Flags[i].Name == "tool-name" {
-			spec.Flags[i].Required = true
-		}
-	}
 	groups := apicli.GroupsFor("tool")
 	return command.Def{
 		Spec:   spec,
@@ -48,9 +43,6 @@ func forkDef() command.Def {
 						return nil, err
 					}
 					applyExplicitEmptyStringOverrides(overrides, req, api.Fields)
-					if strings.TrimSpace(stringValue(overrides["ToolName"])) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "tool name (-n/--tool-name) is required", "Provide a non-empty value for --tool-name.")
-					}
 					source, err := cp.GetTool(ctx, sourceID)
 					if err != nil {
 						return nil, err
@@ -152,7 +144,7 @@ func forkBindingFromCreate(createAPI command.APIBinding) command.APIBinding {
 // forkHelpFields supplies editorial overrides only; it never adds fields or inputs.
 func forkHelpFields() []apicli.FieldSpec {
 	return []apicli.FieldSpec{
-		{Name: "ToolName", Parser: "common.default_string", Required: true, Inputs: []apicli.InputSpec{{Name: "tool-name", Flag: "tool-name", Shorthand: "n", Usage: "New tool name (required)", Type: command.FlagString}}},
+		{Name: "ToolName", Parser: "common.default_string", Inputs: []apicli.InputSpec{{Name: "tool-name", Flag: "tool-name", Shorthand: "n", Usage: "New tool name", Type: command.FlagString}}},
 		{Name: "ToolType", Parser: "common.default_string", Inputs: []apicli.InputSpec{{Name: "tool-type", Flag: "tool-type", Shorthand: "t", Usage: "Override tool type", Type: command.FlagString}}},
 		{Name: "NetworkConfiguration", Parser: "common.default_json", Inputs: []apicli.InputSpec{{Name: "network-configuration", Flag: "network-configuration", Usage: "Override NetworkConfiguration as JSON object, @file, or - for stdin", Examples: []string{
 			`agr tool fork sdt-xxxx -n my-copy --network-configuration '{"NetworkMode":"SANDBOX"}' -o text`,

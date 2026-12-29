@@ -461,6 +461,19 @@ func TestListListAllInstanceFilters(t *testing.T) {
 	}
 }
 
+func TestListAllRejectsEmptyInstanceID(t *testing.T) {
+	cp := &fakeListMixedControlPlane{}
+	flags := instanceAllFlags()
+	flags["instance-ids"] = command.FlagValue{Type: command.FlagStringArray, Strings: []string{""}, Changed: true}
+	_, err := runInstanceList(t, command.Deps{ControlPlane: cp}, flags)
+	if err == nil || output.ClassifyError(err).Failure.Code != "INVALID_USAGE" {
+		t.Errorf("got %v, want INVALID_USAGE", err)
+	}
+	if len(cp.requests) != 0 {
+		t.Errorf("unexpected control plane requests: %#v", cp.requests)
+	}
+}
+
 func TestListListAllChunksInstanceIDs(t *testing.T) {
 	const count = 150
 	ids := make([]string, count)

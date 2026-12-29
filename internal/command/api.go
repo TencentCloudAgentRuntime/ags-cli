@@ -23,12 +23,23 @@ func (d APIBinding) CommandSpec() Spec {
 	spec := d.Spec
 	flags := append([]FlagSpec(nil), spec.Flags...)
 	for _, field := range d.Fields {
+		flagCount := 0
+		hasPositional := false
+		for _, input := range field.Inputs {
+			if input.Positional {
+				hasPositional = true
+			} else if input.Flag != "" {
+				flagCount++
+			}
+		}
+		required := d.DisableRequestFlag && field.Required && !hasPositional && flagCount == 1
 		for _, input := range field.Inputs {
 			if input.Positional || input.Flag == "" {
 				continue
 			}
 			flags = append(flags, FlagSpec{
 				Name:      input.Flag,
+				Required:  required && !input.SendDefault,
 				Shorthand: input.Shorthand,
 				Aliases:   input.Aliases,
 				Usage:     input.Usage,

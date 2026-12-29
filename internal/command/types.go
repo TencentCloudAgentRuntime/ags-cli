@@ -58,9 +58,9 @@ type Spec struct {
 	// Idempotency overrides the derived retry semantics. Empty means derive:
 	// "client_token" when the request accepts ClientToken, otherwise "none".
 	Idempotency string
-	// LocalMutation marks a command that changes local state, such as the CLI
-	// configuration file, without cloud credentials. Cloud-backed mutations
-	// declare Output.Effects instead, which also requires authentication.
+	// LocalMutation marks changes to local state such as configuration files
+	// or the tunnel store. Authentication depends independently on LocalOnly,
+	// the workflow source and the API binding.
 	LocalMutation bool
 	// LocalOnly marks a workflow that needs no cloud credentials.
 	LocalOnly bool
@@ -154,9 +154,14 @@ type FlagSpec struct {
 type OutputSpec struct {
 	DataType    string
 	Description string
-	// Effects lists resource mutations such as creating or deleting instances.
-	// The JSON envelope exposes these so automation can reason about side effects.
+	// Effects lists unconditional effects as "<kind>:<resource>", e.g.
+	// "read:tool" or "create:instance". It drives Mutation, CreatesResource
+	// and RequiresAuth in the command schema.
 	Effects []string
+	// ConditionalEffects uses the same grammar for argument-dependent effects.
+	// This metadata contributes to Mutation, ConditionalCreatesResource and
+	// RequiresAuth, never CreatesResource. It does not record runtime effects.
+	ConditionalEffects []string
 }
 
 // FlagValue is the runtime value captured from one parsed Cobra flag.

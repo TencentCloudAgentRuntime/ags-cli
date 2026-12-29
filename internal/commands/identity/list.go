@@ -24,12 +24,13 @@ func listDef() command.Def {
 		},
 		Flags: []command.FlagSpec{
 			{Name: "identity-ids", Usage: "Filter by identity IDs (comma-separated)", Type: command.FlagString},
-			{Name: "filter", Usage: "Filter in name=value format (repeatable). Supported: tag-key, tag-value, tag:<key>", Type: command.FlagStringArray},
+			apicli.FilterFlag("Filter in name=value format (repeatable). Supported: tag-key, tag-value, tag:<key>"),
 			{Name: "limit", Usage: "Maximum results [0-100] (default 20)", Type: command.FlagInt, Default: 20},
 			{Name: "offset", Usage: "Pagination offset (default 0)", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "WorkloadIdentityList", Effects: []string{"read:identity"}},
+		Failures:     apicli.FilterFailureCodes(),
 	}
 	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{
@@ -39,8 +40,10 @@ func listDef() command.Def {
 		if ids := req.Flags["identity-ids"]; ids.Changed {
 			params["WorkloadIdentityIds"] = apicli.SplitIDs(ids.String)
 		}
-		if filters := req.Flags["filter"]; filters.Changed {
-			params["Filters"] = apicli.Filters(filters.Strings)
+		if filters, changed, err := apicli.ParseFilterFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Filters"] = filters
 		}
 
 		data, err := cp.Call(ctx, "DescribeWorkloadIdentityList", params)

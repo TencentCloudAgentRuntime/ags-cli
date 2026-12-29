@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 	"github.com/spf13/cobra"
 )
 
@@ -173,15 +176,93 @@ func cobraCommandForTest(t *testing.T, root *cobra.Command, commandID string) *c
 	return cmd
 }
 
+func TestRequiredFlagSchema(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		reg, err := commands.Registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, def := range slices.Concat(reg.Defs(), builtinSchemaDefs) {
+			if def.Spec.Hidden {
+				continue
+			}
+			cmd, err := cmdtree.BuildCommand(def, command.Deps{})
+			if err != nil {
+				t.Fatalf("build %s: %v", def.Spec.ID, err)
+			}
+			schema := finalizeSchema(schemaFromDef(def))
+			for _, flag := range def.Spec.Flags {
+				if flag.Hidden {
+					continue
+				}
+				i := slices.IndexFunc(schema.Flags, func(f FlagSchema) bool { return f.Name == flag.Name })
+				if i < 0 || schema.Flags[i].Required != flag.Required {
+					t.Errorf("%s --%s: schema must project Required=%t", schema.Name, flag.Name, flag.Required)
+				}
+				usage := strings.ToLower(flag.Usage)
+				if !strings.Contains(usage, "(required") || strings.Contains(usage, "(required unless") || flag.Required {
+					continue
+				}
+				// Generated fields can be required in flag mode yet replaceable
+				// by --request. Verify the mapping before accepting that case.
+				if !flag.Generated || !schema.SupportsRequest || !requestRequiresMappedFlag(schema, flag.Name) {
+					t.Errorf("%s --%s says required but lacks Required", schema.Name, flag.Name)
+				}
+			}
+			for _, flag := range schema.Flags {
+				if !flag.Required {
+					continue
+				}
+				if schema.SupportsRequest || !slices.Contains(schema.Failures, "MISSING_REQUIRED_FLAG") {
+					t.Errorf("%s --%s is required but SupportsRequest=%t Failures=%v", schema.Name, flag.Name, schema.SupportsRequest, schema.Failures)
+				}
+				if strings.Contains(flag.Description, "(required") || strings.Count(cmd.Flags().Lookup(flag.Name).Usage, "(required") != 1 {
+					t.Errorf("%s --%s: only help should mark the description as required, exactly once", schema.Name, flag.Name)
+				}
+			}
+		}
+	})
+}
+
+func requestRequiresMappedFlag(schema CommandSchema, name string) bool {
+	req := schema.RequestSchema
+	if req == nil {
+		return false
+	}
+	for member, property := range req.Properties {
+		if property.CliFlag == nil || *property.CliFlag != name {
+			continue
+		}
+		// apikey.create enforces --name in its handler only in flag mode.
+		if schema.Name == "apikey.create" && member == "Name" && name == "name" {
+			return true
+		}
+		if slices.Contains(req.Required, member) {
+			return true
+		}
+		// An unconditional "(required)" must hold in every alternative.
+		if len(req.AnyOf) > 0 && !slices.ContainsFunc(req.AnyOf, func(branch RequirementSchema) bool {
+			return !slices.Contains(branch.Required, member)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 	tests := []struct {
-		name            string
-		effects         []string
-		source          string
-		api             *command.APIBinding
-		mutation        bool
-		createsResource bool
-		requiresAuth    bool
+		name               string
+		effects            []string
+		conditionalEffects []string
+		localMutation      bool
+		localOnly          bool
+		conditionalCreate  bool
+		source             string
+		api                *command.APIBinding
+		mutation           bool
+		createsResource    bool
+		requiresAuth       bool
 	}{
 		{
 			name:            "create effect",
@@ -202,6 +283,13 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 			mutation:     true,
 			requiresAuth: true,
 		},
+		{name: "conditional create", conditionalEffects: []string{"create:*"}, mutation: true, conditionalCreate: true, requiresAuth: true},
+		{name: "unconditional create wins", effects: []string{"create:tool"}, conditionalEffects: []string{"create:instance"}, mutation: true, createsResource: true, requiresAuth: true},
+		{name: "conditional update", effects: []string{"read:instance"}, conditionalEffects: []string{"update:instance"}, mutation: true, requiresAuth: true},
+		{name: "conditional delete", conditionalEffects: []string{"delete:*"}, mutation: true, requiresAuth: true},
+		{name: "conditional read", conditionalEffects: []string{"read:instance"}, requiresAuth: true},
+		{name: "local configuration change", localMutation: true, mutation: true},
+		{name: "local workflow", source: command.SourceWorkflow, effects: []string{"update:instance"}, localOnly: true, mutation: true},
 		{
 			name: "no effect",
 		},
@@ -233,9 +321,11 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 				Source: tt.source,
 				API:    tt.api,
 				Spec: command.Spec{
-					ID:           "test.command",
-					Output:       command.OutputSpec{Effects: tt.effects},
-					SupportsJSON: true,
+					ID:            "test.command",
+					Output:        command.OutputSpec{Effects: tt.effects, ConditionalEffects: tt.conditionalEffects},
+					LocalOnly:     tt.localOnly,
+					LocalMutation: tt.localMutation,
+					SupportsJSON:  true,
 				},
 			})
 
@@ -244,6 +334,9 @@ func TestSchemaFromDescriptorInfersEffects(t *testing.T) {
 			}
 			if schema.CreatesResource != tt.createsResource {
 				t.Fatalf("CreatesResource = %v, want %v", schema.CreatesResource, tt.createsResource)
+			}
+			if schema.ConditionalCreatesResource != tt.conditionalCreate {
+				t.Fatalf("ConditionalCreatesResource = %v, want %v", schema.ConditionalCreatesResource, tt.conditionalCreate)
 			}
 			if schema.RequiresAuth != tt.requiresAuth {
 				t.Fatalf("RequiresAuth = %v, want %v", schema.RequiresAuth, tt.requiresAuth)

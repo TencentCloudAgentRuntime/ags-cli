@@ -7,6 +7,10 @@ import (
 	"testing"
 
 	js "github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
 func TestDecodeNumbers(t *testing.T) {
@@ -51,5 +55,25 @@ func TestDecodeNestedNumbers(t *testing.T) {
 	values := got["items"].([]any)[0].(map[string]any)["values"].([]any)
 	if values[0] != json.Number("9223372036854775809") || values[1] != json.Number("1.00000000000000001") || values[2] != json.Number("1e-1000000") {
 		t.Fatalf("wrong numeric types: %#v", values)
+	}
+}
+
+func TestDecodeMultipleEmptyArrays(t *testing.T) {
+	omitted := apicli.FilterFlag("Omitted")
+	omitted.Name = "stream" // Project excludes this flag from the tool schema.
+	p, err := Project(command.Def{Spec: command.Spec{
+		ID: "example", Flags: []command.FlagSpec{omitted, apicli.TagFlag("Tags"), apicli.FilterFlag("Filter")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"tags":[]}`, `{"filter":[]}`, `{"filter":[],"tags":[]}`,
+		`{"filter":[],"tags":[],"unknown":true}`, `{"stream":[],"tags":[]}`,
+	} {
+		_, err := p.decode(json.RawMessage(raw))
+		if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != "INVALID_USAGE" {
+			t.Errorf("%s: got %v, want INVALID_USAGE", raw, err)
+		}
 	}
 }

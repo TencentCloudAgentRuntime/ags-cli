@@ -120,19 +120,11 @@ func ExplicitlyReviewed(id string) bool {
 
 func ExplicitIDs() []string { return slices.Sorted(maps.Keys(reviewed)) }
 
-func ValidEffects(effects []string) bool {
-	for _, effect := range effects {
-		kind, resource, _ := strings.Cut(effect, ":")
-		if strings.TrimSpace(resource) == "" {
-			return false
-		}
-		switch kind {
-		case "read", "create", "update", "delete":
-		default:
-			return false
-		}
-	}
-	return len(effects) > 0
+// Conditional effects require review of the specific projected inputs, even
+// when the command itself was already approved.
+var reviewedConditionalEffects = map[string][]string{
+	"instance.exec":     {"create:instance", "delete:instance"},
+	"instance.code.run": {"create:instance", "delete:instance"},
 }
 
 func Classify(d command.Def) Tier {
@@ -141,21 +133,29 @@ func Classify(d command.Def) Tier {
 		return AlwaysDenied
 	}
 	if tier, ok := reviewed[s.ID]; ok {
+		for _, effect := range s.Output.ConditionalEffects {
+			if !slices.Contains(reviewedConditionalEffects[s.ID], effect) {
+				return AlwaysDenied
+			}
+		}
 		return tier
 	}
-	if ValidEffects(s.Output.Effects) {
+	if len(s.Output.ConditionalEffects) == 0 && command.ValidateEffects(s.Output.Effects) {
 		return OptInOnly
 	}
 	return AlwaysDenied
 }
 
 func ReadOnly(d command.Def) bool {
-	if d.Spec.LocalMutation || Classify(d) == AlwaysDenied || !ValidEffects(d.Spec.Output.Effects) {
+	out := d.Spec.Output
+	if d.Spec.LocalMutation || Classify(d) == AlwaysDenied || !command.ValidateEffects(out.Effects) {
 		return false
 	}
-	for _, e := range d.Spec.Output.Effects {
-		if !strings.HasPrefix(e, "read:") {
-			return false
+	for _, effects := range [][]string{out.Effects, out.ConditionalEffects} {
+		for _, effect := range effects {
+			if kind, _, _ := command.ParseEffect(effect); kind != "read" {
+				return false
+			}
 		}
 	}
 	return true
@@ -163,7 +163,7 @@ func ReadOnly(d command.Def) bool {
 
 func Delete(d command.Def) bool {
 	for _, e := range d.Spec.Output.Effects {
-		if strings.HasPrefix(e, "delete:") {
+		if kind, _, _ := command.ParseEffect(e); kind == "delete" {
 			return true
 		}
 	}

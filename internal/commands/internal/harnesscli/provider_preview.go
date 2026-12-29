@@ -116,7 +116,7 @@ func ApplyProviderShortcuts(req command.Request, request map[string]any, update 
 		request["Models"] = models
 	}
 	if Changed(req, "tags") {
-		tags, err := Tags(Strings(req, "tags"))
+		tags, err := ParseTagsOrClear(Strings(req, "tags"), update)
 		if err != nil {
 			return err
 		}

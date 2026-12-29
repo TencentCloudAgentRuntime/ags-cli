@@ -33,9 +33,9 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			"agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --session-uri urn:ietf:... -o json",
 		},
 		Flags: []command.FlagSpec{
-			{Name: "workload-identity-token", Usage: "WorkloadIdentityToken (required)", Type: command.FlagString, Required: true},
-			{Name: "credential-provider-id", Usage: "OAuth2 CredentialProvider ID (required)", Type: command.FlagString, Required: true},
-			{Name: "flow", Usage: "OAuth2 flow: AUTHORIZATION_CODE (required)", Type: command.FlagString, Required: true, Values: []string{"AUTHORIZATION_CODE"}},
+			{Name: "workload-identity-token", Usage: "WorkloadIdentityToken", Type: command.FlagString, Required: true},
+			{Name: "credential-provider-id", Usage: "OAuth2 CredentialProvider ID", Type: command.FlagString, Required: true},
+			{Name: "flow", Usage: "OAuth2 flow: AUTHORIZATION_CODE", Type: command.FlagString, Required: true, Values: []string{"AUTHORIZATION_CODE"}},
 			{Name: "scopes", Usage: "OAuth2 scopes (repeatable)", Type: command.FlagStringArray},
 			{Name: "return-url", Usage: "OAuth2 return URL (must be in AllowedOAuth2ReturnUrls)", Type: command.FlagString},
 			{Name: "custom-state", Usage: "Custom state for return URL callback", Type: command.FlagString},
@@ -44,7 +44,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			{Name: "session-uri", Usage: "Existing session URI to poll status", Type: command.FlagString},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "AcquireOAuth2Result"},
+		Output:       command.OutputSpec{DataType: "AcquireOAuth2Result", ConditionalEffects: []string{"create:oauth2-auth"}},
 		Failures:     []string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return apicli.Workflow(spec, oauth2Groups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
@@ -56,7 +56,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			"OAuth2Flow":            req.Flags["flow"].String,
 		}
 		if scopes := req.Flags["scopes"]; scopes.Changed {
-			params["Scopes"] = scopes.Strings
+			params["Scopes"] = apicli.OptionalStringList(scopes.Strings)
 		}
 		if url := req.Flags["return-url"]; url.Changed {
 			params["OAuth2ReturnUrl"] = url.String

@@ -19,15 +19,17 @@ type schemaCatalogSnapshot struct {
 }
 
 type schemaCommandSnapshot struct {
-	Name            string                 `json:"Name"`
-	Kind            string                 `json:"Kind"`
-	Mutation        bool                   `json:"Mutation"`
-	Idempotency     string                 `json:"Idempotency"`
-	RequiresAuth    bool                   `json:"RequiresAuth"`
-	SupportsRequest bool                   `json:"SupportsRequest"`
-	RequestSchema   *schemaRequestSnapshot `json:"RequestSchema"`
-	Flags           []schemaFlagSnapshot   `json:"Flags"`
-	Failures        []string               `json:"Failures"`
+	Name                       string                 `json:"Name"`
+	Kind                       string                 `json:"Kind"`
+	Mutation                   bool                   `json:"Mutation"`
+	CreatesResource            bool                   `json:"CreatesResource"`
+	ConditionalCreatesResource bool                   `json:"ConditionalCreatesResource"`
+	Idempotency                string                 `json:"Idempotency"`
+	RequiresAuth               bool                   `json:"RequiresAuth"`
+	SupportsRequest            bool                   `json:"SupportsRequest"`
+	RequestSchema              *schemaRequestSnapshot `json:"RequestSchema"`
+	Flags                      []schemaFlagSnapshot   `json:"Flags"`
+	Failures                   []string               `json:"Failures"`
 }
 
 type schemaRequestSnapshot struct {
@@ -40,8 +42,9 @@ type schemaPropertySnapshot struct {
 }
 
 type schemaFlagSnapshot struct {
-	Name string `json:"Name"`
-	Type string `json:"Type"`
+	Required bool   `json:"Required"`
+	Name     string `json:"Name"`
+	Type     string `json:"Type"`
 }
 
 // apiDescriptorFieldExclusions supplements mapping.excluded for API request
@@ -355,14 +358,27 @@ func testSchemaRegistryInvariants(t *testing.T) {
 			t.Errorf("schema %q: Kind = %q, want command", descriptor.Spec.ID, schema.Kind)
 		}
 
-		hasUpdateEffect := false
-		for _, effect := range descriptor.Spec.Output.Effects {
-			if strings.HasPrefix(effect, "update:") {
-				hasUpdateEffect = true
-				break
+		out := descriptor.Spec.Output
+		for _, effects := range [][]string{out.Effects, out.ConditionalEffects} {
+			if len(effects) > 0 && !command.ValidateEffects(effects) {
+				t.Errorf("descriptor %q: invalid effects %q", descriptor.Spec.ID, effects)
 			}
 		}
-		if hasUpdateEffect {
+		hasEffect := func(effects []string, want string) bool {
+			return slices.ContainsFunc(effects, func(effect string) bool {
+				kind, _, ok := command.ParseEffect(effect)
+				return ok && kind == want
+			})
+		}
+		wantCreates := hasEffect(out.Effects, "create")
+		wantConditionalCreates := !wantCreates && hasEffect(out.ConditionalEffects, "create")
+		if schema.CreatesResource != wantCreates {
+			t.Errorf("schema %q: CreatesResource = %t, want %t", schema.Name, schema.CreatesResource, wantCreates)
+		}
+		if schema.ConditionalCreatesResource != wantConditionalCreates {
+			t.Errorf("schema %q: ConditionalCreatesResource = %t, want %t", schema.Name, schema.ConditionalCreatesResource, wantConditionalCreates)
+		}
+		if hasEffect(out.Effects, "update") {
 			updateEffectCount++
 			if !schema.Mutation {
 				t.Errorf("schema %q: Mutation = false for update effect", descriptor.Spec.ID)
@@ -381,8 +397,8 @@ func testSchemaRegistryInvariants(t *testing.T) {
 		}
 		if descriptor.Source == command.SourceWorkflow || hasAPI {
 			wantAuth := !descriptor.Spec.LocalOnly
-			if descriptor.Spec.LocalOnly && (hasAPI || len(descriptor.Spec.Output.Effects) > 0) {
-				t.Errorf("descriptor %q: local workflow declares cloud operations", descriptor.Spec.ID)
+			if descriptor.Spec.LocalOnly && hasAPI {
+				t.Errorf("descriptor %q: local-only command has an API binding", descriptor.Spec.ID)
 			}
 			if schema.RequiresAuth != wantAuth {
 				t.Errorf("schema %q: RequiresAuth = %t, want %t", descriptor.Spec.ID, schema.RequiresAuth, wantAuth)
@@ -490,6 +506,9 @@ func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Def, schema 
 		if !ok {
 			t.Errorf("schema %q: missing descriptor flag %q", descriptor.Spec.ID, descriptorFlag.Name)
 			continue
+		}
+		if flag.Required != descriptorFlag.Required {
+			t.Errorf("schema %q flag %q: Required = %t, want %t", descriptor.Spec.ID, flag.Name, flag.Required, descriptorFlag.Required)
 		}
 		wantType := descriptorFlagType(descriptorFlag.Type)
 		if jsonFlags[descriptorFlag.Name] {

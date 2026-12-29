@@ -30,6 +30,7 @@ func init() {
 		Spec: command.Spec{
 			ID:                  "init",
 			SkipConfigPreflight: true,
+			LocalMutation:       true,
 			Path:                []string{"init"},
 			Use:                 "init",
 			Short:               "Initialize local AGR CLI configuration",
