@@ -528,3 +528,54 @@ func TestServeStdioNilInputReturnsEOF(t *testing.T) {
 		t.Fatalf("ServeStdio(nil) = %v, want io.EOF", err)
 	}
 }
+
+func TestNewBridgeCustomDefaultTransport(t *testing.T) {
+	orig := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = orig })
+
+	var called bool
+	http.DefaultTransport = probeTransport(func(req *http.Request) (*http.Response, error) {
+		called = true
+		return nil, context.Canceled
+	})
+
+	b := NewBridge(Endpoint{
+		URL:   "https://acp.example.invalid/acp",
+		Token: func(context.Context) (string, error) { return "fixture-token", nil },
+	}, io.Discard)
+	if b.http == nil || b.http.Transport == nil {
+		t.Fatal("bridge http client/transport is nil")
+	}
+	_, _ = b.http.Get("https://acp.example.invalid/acp")
+	if !called {
+		t.Fatal("custom http.DefaultTransport RoundTripper was not used")
+	}
+}
+
+func TestNewBridgeDoesNotMutateCallerHTTPClient(t *testing.T) {
+	var callerCalled bool
+	callerCheckRedirect := func(*http.Request, []*http.Request) error {
+		callerCalled = true
+		return nil
+	}
+	callerClient := &http.Client{
+		Transport:     probeTransport(func(*http.Request) (*http.Response, error) { return nil, context.Canceled }),
+		CheckRedirect: callerCheckRedirect,
+	}
+
+	b := NewBridge(Endpoint{
+		URL:   "https://acp.example.invalid/acp",
+		Token: func(context.Context) (string, error) { return "fixture-token", nil },
+		HTTP:  callerClient,
+	}, io.Discard)
+
+	if b.http == callerClient {
+		t.Fatal("NewBridge reused caller *http.Client pointer instead of copying")
+	}
+	if err := callerClient.CheckRedirect(nil, nil); err != nil || !callerCalled {
+		t.Fatalf("caller CheckRedirect was mutated: err=%v, callerCalled=%v", err, callerCalled)
+	}
+	if err := b.http.CheckRedirect(nil, nil); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("bridge CheckRedirect = %v, want http.ErrUseLastResponse", err)
+	}
+}

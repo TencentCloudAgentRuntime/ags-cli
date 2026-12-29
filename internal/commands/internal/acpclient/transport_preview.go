@@ -70,9 +70,16 @@ type Bridge struct {
 
 // NewBridge creates a bridge that writes inbound messages to out.
 func NewBridge(endpoint Endpoint, out io.Writer) *Bridge {
-	client := endpoint.HTTP
-	if client == nil {
-		client = &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
+	var client *http.Client
+	if endpoint.HTTP == nil {
+		transport := http.DefaultTransport
+		if dt, ok := transport.(*http.Transport); ok && dt != nil {
+			transport = dt.Clone()
+		}
+		client = &http.Client{Transport: transport}
+	} else {
+		copied := *endpoint.HTTP
+		client = &copied
 	}
 	// Go forwards custom headers on redirects, which would leak the access
 	// token to another host; the ACP entry never redirects legitimately.
