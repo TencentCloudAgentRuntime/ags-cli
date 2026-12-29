@@ -698,6 +698,10 @@ func flagDefaultForHelp(f *pflag.Flag) (suffix, zero string, ok bool) {
 // request consumed by command handlers. It records canonical flag values under
 // their declared names while also tracking changed aliases for conflict checks.
 func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command.Request, error) {
+	return buildRequest(cmd, spec, args, false)
+}
+
+func buildRequest(cmd *cobra.Command, spec command.Spec, args []string, preserveEmptyItem bool) (command.Request, error) {
 	req := command.Request{
 		CommandID:    spec.ID,
 		Path:         append([]string(nil), spec.Path...),
@@ -735,6 +739,12 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command
 			return req, output.NewUsageError("MISSING_REQUIRED_FLAG",
 				fmt.Sprintf("required flag --%s not set", flag.Name),
 				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
+		}
+		// A single --flag= historically clears a CLI list. Typed arrays
+		// distinguish an explicit [""] from an empty list.
+		if !preserveEmptyItem && len(value.Strings) == 1 && value.Strings[0] == "" {
+			value.Strings = []string{}
+			value.Raw = value.Strings
 		}
 		req.Flags[flag.Name] = value
 		if value.Changed {
@@ -791,9 +801,19 @@ func readFlagValue(flags *pflag.FlagSet, spec command.FlagSpec) (command.FlagVal
 		out.Int, out.Raw = v, v
 		return out, err
 	case command.FlagStringArray:
-		v, err := flags.GetStringArray(readName)
-		out.Strings, out.Raw = v, v
-		return out, err
+		// GetStringArray round-trips through CSV, normalizing CRLF and
+		// losing a single empty item. GetSlice returns a copy of the inputs.
+		flag := flags.Lookup(readName)
+		if flag == nil || flag.Value.Type() != string(command.FlagStringArray) {
+			return out, fmt.Errorf("expected a string array flag --%s", readName)
+		}
+		value, ok := flag.Value.(pflag.SliceValue)
+		if !ok {
+			return out, fmt.Errorf("cannot read string array flag --%s", readName)
+		}
+		out.Strings = value.GetSlice()
+		out.Raw = out.Strings
+		return out, nil
 	default:
 		return out, fmt.Errorf("flag --%s has unsupported type %q", spec.Name, spec.Type)
 	}

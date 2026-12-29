@@ -143,6 +143,10 @@ func Classify(d command.Def) Tier {
 	if tier, ok := reviewed[s.ID]; ok {
 		return tier
 	}
+	// Conditional effects require explicit review of the projected inputs.
+	if len(s.Output.ConditionalEffects) > 0 {
+		return AlwaysDenied
+	}
 	if ValidEffects(s.Output.Effects) {
 		return OptInOnly
 	}

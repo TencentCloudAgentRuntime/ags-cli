@@ -290,6 +290,41 @@ func TestBuildRejectsNonDefaultAPIModuleMissingOutputDataType(t *testing.T) {
 	}
 }
 
+func TestStringArrayBindingPreservesValues(t *testing.T) {
+	spec := command.Spec{Flags: []command.FlagSpec{apicli.TagFlag("Tags")}}
+	for _, tags := range [][]string{{""}, {"a=1,b=2"}, {"", "a=1"}, {"a=1", ""}, {"a\r\nb=c", "a\nb=z"}} {
+		cmd := &cobra.Command{}
+		if err := RegisterLeafFlags(cmd, spec); err != nil {
+			t.Fatal(err)
+		}
+		var argv []string
+		for _, tag := range tags {
+			argv = append(argv, "--tags", tag)
+		}
+		if err := cmd.ParseFlags(argv); err != nil {
+			t.Fatal(err)
+		}
+		cli, err := BuildRequest(cmd, spec, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		typed, err := BuildRequestFrom(spec, nil, nil, -1, map[string]any{"tags": tags})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCLI := tags
+		if len(tags) == 1 && tags[0] == "" {
+			wantCLI = []string{}
+		}
+		if v := cli.Flags["tags"]; !v.Changed || !reflect.DeepEqual(v.Strings, wantCLI) || !reflect.DeepEqual(v.Raw, wantCLI) {
+			t.Errorf("CLI tags %q: got %#v", tags, v)
+		}
+		if v := typed.Flags["tags"]; !v.Changed || !reflect.DeepEqual(v.Strings, tags) || !reflect.DeepEqual(v.Raw, tags) {
+			t.Errorf("typed tags %q: got %#v", tags, v)
+		}
+	}
+}
+
 func TestBuildRequestCapturesDashPosition(t *testing.T) {
 	spec := command.Spec{
 		ID: "instance.exec",

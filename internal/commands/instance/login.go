@@ -53,6 +53,7 @@ Examples:
   agr instance login ins-xxxx --user root`,
 		Args:     []command.ArgSpec{{Name: "instance-id", Required: true}},
 		Flags:    []command.FlagSpec{{Name: "user", Usage: "User to run terminal as (default: \"user\")", Type: command.FlagString}},
+		Output:   command.OutputSpec{Effects: []string{"update:instance"}},
 		Failures: []string{"TTY_REQUIRED", "DATA_PLANE_SESSION_ERROR", "INSTANCE_NOT_FOUND"},
 	}
 	return command.Def{

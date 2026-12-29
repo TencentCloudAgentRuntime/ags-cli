@@ -40,9 +40,10 @@ func mobileDisconnectWithRuntime(injected mobileStoreDeps) command.Def {
 		Output: command.OutputSpec{
 			DataType: "MobileDisconnectResult",
 		},
-		SupportsJSON: true,
-		LocalOnly:    true,
-		Failures:     []string{"NO_ACTIVE_TUNNEL"},
+		LocalMutation: true,
+		SupportsJSON:  true,
+		LocalOnly:     true,
+		Failures:      []string{"NO_ACTIVE_TUNNEL"},
 	}
 	return command.Def{
 		Spec:   spec,

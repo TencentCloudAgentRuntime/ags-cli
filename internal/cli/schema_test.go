@@ -188,18 +188,22 @@ func TestRequiredFlagSchema(t *testing.T) {
 			schema := finalizeSchema(schemaFromDef(def))
 			for _, flag := range def.Spec.Flags {
 				if flag.Hidden {
+					if flag.Required {
+						t.Errorf("%s --%s: hidden flags cannot be required", schema.Name, flag.Name)
+					}
 					continue
 				}
 				i := slices.IndexFunc(schema.Flags, func(f FlagSchema) bool { return f.Name == flag.Name })
 				if i < 0 || schema.Flags[i].Required != flag.Required {
 					t.Errorf("%s --%s: schema must project Required=%t", schema.Name, flag.Name, flag.Required)
 				}
-				if !strings.Contains(flag.Usage, "(required") || strings.Contains(flag.Usage, "(required unless") || flag.Required {
+				usage := strings.ToLower(flag.Usage)
+				if !strings.Contains(usage, "(required") || strings.Contains(usage, "(required unless") || flag.Required {
 					continue
 				}
 				// Generated fields can be required in flag mode yet replaceable
 				// by --request. Verify the mapping before accepting that case.
-				if !flag.Generated || !schema.SupportsRequest || !requestMapsFlag(schema, flag.Name) {
+				if !flag.Generated || !schema.SupportsRequest || !requestRequiresMappedFlag(schema, flag.Name) {
 					t.Errorf("%s --%s says required but lacks Required", schema.Name, flag.Name)
 				}
 			}
@@ -212,12 +216,27 @@ func TestRequiredFlagSchema(t *testing.T) {
 	})
 }
 
-func requestMapsFlag(schema CommandSchema, name string) bool {
-	if schema.RequestSchema != nil {
-		for _, property := range schema.RequestSchema.Properties {
-			if property.CliFlag != nil && *property.CliFlag == name {
-				return true
-			}
+func requestRequiresMappedFlag(schema CommandSchema, name string) bool {
+	req := schema.RequestSchema
+	if req == nil {
+		return false
+	}
+	for member, property := range req.Properties {
+		if property.CliFlag == nil || *property.CliFlag != name {
+			continue
+		}
+		// apikey.create enforces --name in its handler only in flag mode.
+		if schema.Name == "apikey.create" && member == "Name" && name == "name" {
+			return true
+		}
+		if slices.Contains(req.Required, member) {
+			return true
+		}
+		// An unconditional "(required)" must hold in every alternative.
+		if len(req.AnyOf) > 0 && !slices.ContainsFunc(req.AnyOf, func(branch RequirementSchema) bool {
+			return !slices.Contains(branch.Required, member)
+		}) {
+			return true
 		}
 	}
 	return false

@@ -44,6 +44,16 @@ func TestReadOnlyRejectsConditionalEffects(t *testing.T) {
 	}
 }
 
+func TestUnreviewedConditionalEffectsAreDenied(t *testing.T) {
+	d := command.Def{Spec: command.Spec{
+		ID: "new.command", SupportsJSON: true,
+		Output: command.OutputSpec{Effects: []string{"update:x"}, ConditionalEffects: []string{"delete:x"}},
+	}}
+	if Classify(d) != AlwaysDenied || ReadOnly(d) {
+		t.Errorf("unreviewed conditional delete: tier=%v readOnly=%t", Classify(d), ReadOnly(d))
+	}
+}
+
 func TestClassify(t *testing.T) {
 	d := command.Def{Spec: command.Spec{ID: "new.command", SupportsJSON: true}}
 	for _, effects := range [][]string{nil, {""}, {"read:"}, {"read: "}, {"read"}, {"write:tool"}, {"read:tool", "bad"}} {

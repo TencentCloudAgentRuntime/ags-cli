@@ -1049,7 +1049,7 @@
             "Type": "string"
           },
           {
-            "Description": "Filter (repeatable). Supported: scope",
+            "Description": "Filter in name=value format (repeatable). Supported: scope",
             "Name": "filter",
             "Type": "string_array"
           },
@@ -2513,6 +2513,7 @@
             "Type": "string"
           }
         ],
+        "ConditionalCreatesResource": true,
         "CreatesResource": false,
         "Examples": [
           "acpx --agent 'agr harness acp hns-a1b2c3d4' exec 'Summarize /workspace'",
@@ -2540,7 +2541,7 @@
         "Idempotency": "none",
         "Interactive": true,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "harness.acp",
         "Output": "ACPStream",
         "RequestSchema": null,
@@ -5861,7 +5862,7 @@
         "Idempotency": "none",
         "Interactive": true,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.login",
         "RequestSchema": null,
         "RequiresAuth": true,
@@ -6052,7 +6053,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.mobile.connect",
         "Output": "MobileConnection",
         "RequestSchema": null,
@@ -6092,7 +6093,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.mobile.disconnect",
         "Output": "MobileDisconnectResult",
         "RequestSchema": null,

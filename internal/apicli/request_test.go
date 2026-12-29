@@ -266,6 +266,8 @@ func TestRequestBuilderRejectsMissingRequiredFlagField(t *testing.T) {
 	}
 	if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != "MISSING_REQUIRED_FLAG" {
 		t.Fatalf("error = %#v, want MISSING_REQUIRED_FLAG usage error", err)
+	} else if cliErr.Failure.Hint != "Provide --image or include Image in --request." {
+		t.Errorf("unexpected hint: %q", cliErr.Failure.Hint)
 	}
 }
 

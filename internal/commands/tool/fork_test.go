@@ -419,6 +419,19 @@ func TestForkRejectsMissingToolName(t *testing.T) {
 	}
 }
 
+func TestForkEmptyToolNameHint(t *testing.T) {
+	cp := &fakeForkControlPlane{}
+	err := runForkErr(t, cp, command.Request{
+		Args: []string{"src"},
+		Flags: map[string]command.FlagValue{
+			"tool-name": {Name: "tool-name", Type: command.FlagString, Changed: true},
+		},
+	})
+	if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != "MISSING_REQUIRED_FLAG" || cliErr.Failure.Hint != "Provide --tool-name." {
+		t.Fatalf("unexpected empty --tool-name error: %#v", err)
+	}
+}
+
 func TestForkPropagatesLookupFailure(t *testing.T) {
 	want := errors.New("lookup failed")
 	cp := &fakeForkControlPlane{getErr: want}

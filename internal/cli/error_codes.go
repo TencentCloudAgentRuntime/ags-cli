@@ -606,10 +606,10 @@ var errorDefinitions = map[string]errorDefinition{
 	},
 	"MISSING_REQUIRED_FLAG": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
-		Meaning: "The command line arguments or input JSON are invalid.",
+		Meaning: "A required flag or its corresponding request field is missing or empty.",
 		Fix: []string{
-			"agr schema -o json",
-			"Review the command help and retry with valid flags or request fields.",
+			"Check agr schema <command> or the command's --help for required flags.",
+			"Provide a non-empty value for the required flag or, when using --request, set the corresponding field in the JSON body.",
 		},
 	},
 	"MISSING_REQUIRED_INPUT": {

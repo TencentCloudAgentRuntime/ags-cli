@@ -38,8 +38,13 @@ func TestRegistryMutationPolicy(t *testing.T) {
 	testchannel.Both(t, func(t *testing.T) {
 		for d := range testRegistry(t).All() {
 			s := cmdschema.FromDef(d)
-			if effects := d.Spec.Output.ConditionalEffects; len(effects) > 0 && !policy.ValidEffects(effects) {
-				t.Errorf("%s: invalid conditional effects %q", s.Name, effects)
+			if effects := d.Spec.Output.ConditionalEffects; len(effects) > 0 {
+				if !policy.ValidEffects(effects) {
+					t.Errorf("%s: invalid conditional effects %q", s.Name, effects)
+				}
+				if policy.Classify(d) != policy.AlwaysDenied && !policy.ExplicitlyReviewed(s.Name) {
+					t.Errorf("%s: conditional effects require explicit MCP review", s.Name)
+				}
 			}
 			if s.ConditionalCreatesResource && (!s.Mutation || s.CreatesResource) {
 				t.Errorf("%s: conditional creation requires Mutation=true and CreatesResource=false", s.Name)

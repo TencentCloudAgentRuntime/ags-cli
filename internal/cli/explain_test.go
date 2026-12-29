@@ -119,6 +119,11 @@ func testExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "doctor",
 		},
 		{
+			code: "MISSING_REQUIRED_FLAG", kind: output.KindUsage, exit: output.ExitUsage,
+			meaning:     "A required flag or its corresponding request field is missing or empty.",
+			fixContains: "Provide a non-empty value for the required flag",
+		},
+		{
 			code: "MISSING_CLOUD_CREDENTIALS", kind: output.KindAuthOrPermission, exit: output.ExitAuthOrPermission,
 			fixContains: "agr init",
 		},

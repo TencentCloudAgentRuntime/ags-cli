@@ -24,7 +24,7 @@ func secretListDef() command.Def {
 		Flags: []command.FlagSpec{
 			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID (required)", Type: command.FlagString, Required: true},
 			{Name: "user-ids", Usage: "Filter by user IDs (comma-separated)", Type: command.FlagString},
-			apicli.FilterFlag("Filter (repeatable). Supported: scope"),
+			apicli.FilterFlag("Filter in name=value format (repeatable). Supported: scope"),
 			{Name: "limit", Usage: "Max results [0-100] (default 20)", Type: command.FlagInt, Default: 20},
 			{Name: "offset", Usage: "Pagination offset", Type: command.FlagInt, Default: 0},
 		},

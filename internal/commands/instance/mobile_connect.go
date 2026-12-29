@@ -50,14 +50,15 @@ func mobileConnectDef() command.Def { return MobileConnectWithRuntime(MobileConn
 // MobileConnectWithRuntime overrides process-specific services for this command.
 func MobileConnectWithRuntime(injected MobileConnectDeps) command.Def {
 	spec := command.Spec{
-		ID:           "instance.mobile.connect",
-		Path:         []string{"instance", "mobile", "connect"},
-		Use:          "connect <instance-id>",
-		Short:        "Connect to mobile instance (background tunnel + adb connect)",
-		Args:         []command.ArgSpec{{Name: "instance-id", Required: true}},
-		Flags:        []command.FlagSpec{{Name: "port", Shorthand: "p", Usage: "Local port to listen on (0 = auto-assign)", Type: command.FlagInt, Default: 0}},
-		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "MobileConnection"},
+		ID:            "instance.mobile.connect",
+		Path:          []string{"instance", "mobile", "connect"},
+		Use:           "connect <instance-id>",
+		Short:         "Connect to mobile instance (background tunnel + adb connect)",
+		Args:          []command.ArgSpec{{Name: "instance-id", Required: true}},
+		Flags:         []command.FlagSpec{{Name: "port", Shorthand: "p", Usage: "Local port to listen on (0 = auto-assign)", Type: command.FlagInt, Default: 0}},
+		LocalMutation: true,
+		SupportsJSON:  true,
+		Output:        command.OutputSpec{DataType: "MobileConnection"},
 		Failures: []string{
 			"ADB_NOT_FOUND", "TUNNEL_START_FAILED", "TUNNEL_EXITED", "TUNNEL_PROTOCOL_ERROR",
 			"TUNNEL_READY_TIMEOUT", "TUNNEL_AUTH_FAILED", "PORT_IN_USE", "TUNNEL_ERROR", "INVALID_PORT",

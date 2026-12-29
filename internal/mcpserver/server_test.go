@@ -92,8 +92,22 @@ func TestExecutionPlansRequireExistingInstance(t *testing.T) {
 	testchannel.Both(t, func(t *testing.T) {
 		for _, id := range []string{"instance.exec", "instance.code.run"} {
 			p := core(t, Options{Include: []string{id}})[0]
-			if p.Def.Spec.ID != id || p.CreatesResource || !slices.Contains(p.Tool.InputSchema.(*js.Schema).Required, "instance_id") {
+			schema := p.Tool.InputSchema.(*js.Schema)
+			if p.Def.Spec.ID != id || p.CreatesResource || !slices.Contains(schema.Required, "instance_id") {
 				t.Errorf("%s must use an existing instance, got %+v", id, p)
+			}
+			for _, effect := range []string{"create:instance", "delete:instance"} {
+				if !slices.Contains(p.Def.Spec.Output.ConditionalEffects, effect) {
+					t.Errorf("%s must declare conditional effect %s", id, effect)
+				}
+			}
+			for _, name := range []string{"create-temp-instance", "cleanup"} {
+				if !slices.ContainsFunc(p.Def.Spec.Flags, func(f command.FlagSpec) bool { return f.Name == name }) {
+					t.Errorf("%s missing CLI flag --%s", id, name)
+				}
+				if _, ok := schema.Properties[strings.ReplaceAll(name, "-", "_")]; ok {
+					t.Errorf("%s exposes --%s through MCP", id, name)
+				}
 			}
 		}
 	})
@@ -1470,6 +1484,29 @@ func TestSearchSelectable(t *testing.T) {
 				if ok != want || ok && got != policy.ReadOnly(d) {
 					t.Errorf("search %s readOnly=%v: found=%t read=%t", d.Spec.ID, readOnly, ok, got)
 				}
+			}
+		}
+	})
+}
+
+func TestMCPIdentityUpdateEmptyTags(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		p := core(t, Options{Include: []string{"identity.update"}})[0]
+		opts := mockOptions(func(_ context.Context, action, _ string, _ []byte) ([]byte, error) {
+			t.Fatalf("invalid input reached %s", action)
+			return nil, nil
+		})
+		for _, tc := range []struct {
+			args map[string]any
+			code string
+		}{
+			{map[string]any{"tags": []string{}}, "INVALID_USAGE"},
+			{map[string]any{"tags": []string{""}}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}, "unknown_field": 123}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}}, "INVALID_TAG"},
+		} {
+			if env := callTool(t, p, opts, tc.args); env.Failure == nil || env.Failure.Code != tc.code {
+				t.Errorf("args %#v: failure=%+v, want %s", tc.args, env.Failure, tc.code)
 			}
 		}
 	})
