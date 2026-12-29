@@ -5,7 +5,9 @@ package parsers
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -117,12 +119,23 @@ func ParsePositionalInt(name, raw string) (int, error) {
 }
 
 func defaultStringArray(_ FieldContext, inputs FieldInputs) (any, bool, error) {
-	for _, in := range inputs.ByFlag {
-		if in.Changed {
-			return append([]string(nil), in.Values...), true, nil
+	var values []string
+	for _, flag := range slices.Sorted(maps.Keys(inputs.ByFlag)) {
+		in := inputs.ByFlag[flag]
+		if !in.Changed {
+			continue
+		}
+		if len(in.Values) == 0 || slices.ContainsFunc(in.Values, func(v string) bool { return strings.TrimSpace(v) == "" }) {
+			return nil, false, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("--%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for --%s or omit the flag.", flag))
+		}
+		if values == nil {
+			values = in.Values
 		}
 	}
-	return nil, false, nil
+	if values == nil {
+		return nil, false, nil
+	}
+	return append([]string(nil), values...), true, nil
 }
 
 func defaultJSON(ctx FieldContext, inputs FieldInputs) (any, bool, error) {

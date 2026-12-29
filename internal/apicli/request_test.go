@@ -73,6 +73,14 @@ func TestRequestBuilderBuildsStringArrayWithoutControlPlane(t *testing.T) {
 	if strings.Join(values, ",") != "sdt-a,sdt-b" {
 		t.Fatalf("ToolIds = %#v", values)
 	}
+	for _, ids := range [][]string{{""}, {"  "}, {"sdt-a", ""}, {}} {
+		_, err := builder.Build(command.Request{Flags: map[string]command.FlagValue{
+			"tool-ids": {Name: "tool-ids", Type: command.FlagStringArray, Strings: ids, Changed: true},
+		}})
+		if err == nil || output.ClassifyError(err).Failure.Code != "INVALID_USAGE" {
+			t.Errorf("tool-ids=%q: got %v, want INVALID_USAGE", ids, err)
+		}
+	}
 }
 
 func TestRequestBuilderSendsDefaultWhenRequested(t *testing.T) {

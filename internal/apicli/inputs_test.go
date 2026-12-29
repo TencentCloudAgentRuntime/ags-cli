@@ -61,19 +61,21 @@ func checkPairFailure(t *testing.T, got []map[string]any, err error, code string
 }
 
 func TestPairErrorContext(t *testing.T) {
-	for _, parse := range []func(string, []string) ([]map[string]any, error){ParseTags, ParseFilters} {
-		for _, tc := range []struct {
-			values []string
-			want   string
-		}{
-			{nil, "--labels requires key=value with a non-empty key"},
-			{[]string{"valid=a", "novalue"}, `--labels "novalue" must be key=value with a non-empty key`},
-		} {
-			_, err := parse("labels", tc.values)
-			var usage *output.CLIError
-			if !errors.As(err, &usage) || usage.Failure.Message != tc.want {
-				t.Errorf("values=%q: got %v, want %q", tc.values, err, tc.want)
-			}
+	for _, tc := range []struct {
+		parse  func(string, []string) ([]map[string]any, error)
+		flag   string
+		values []string
+		want   string
+	}{
+		{ParseTags, "labels", nil, "--labels requires key=value with a non-empty key"},
+		{ParseTags, "labels", []string{"valid=a", "novalue"}, `--labels "novalue" must be key=value with a non-empty key`},
+		{ParseFilters, "filter", nil, "--filter requires name=value with a non-empty name"},
+		{ParseFilters, "filter", []string{"valid=a", "novalue"}, `--filter "novalue" must be name=value with a non-empty name`},
+	} {
+		_, err := tc.parse(tc.flag, tc.values)
+		var usage *output.CLIError
+		if !errors.As(err, &usage) || usage.Failure.Message != tc.want {
+			t.Errorf("values=%q: got %v, want %q", tc.values, err, tc.want)
 		}
 	}
 }

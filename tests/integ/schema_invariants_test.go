@@ -19,15 +19,17 @@ type schemaCatalogSnapshot struct {
 }
 
 type schemaCommandSnapshot struct {
-	Name            string                 `json:"Name"`
-	Kind            string                 `json:"Kind"`
-	Mutation        bool                   `json:"Mutation"`
-	Idempotency     string                 `json:"Idempotency"`
-	RequiresAuth    bool                   `json:"RequiresAuth"`
-	SupportsRequest bool                   `json:"SupportsRequest"`
-	RequestSchema   *schemaRequestSnapshot `json:"RequestSchema"`
-	Flags           []schemaFlagSnapshot   `json:"Flags"`
-	Failures        []string               `json:"Failures"`
+	Name                       string                 `json:"Name"`
+	Kind                       string                 `json:"Kind"`
+	Mutation                   bool                   `json:"Mutation"`
+	CreatesResource            bool                   `json:"CreatesResource"`
+	ConditionalCreatesResource bool                   `json:"ConditionalCreatesResource"`
+	Idempotency                string                 `json:"Idempotency"`
+	RequiresAuth               bool                   `json:"RequiresAuth"`
+	SupportsRequest            bool                   `json:"SupportsRequest"`
+	RequestSchema              *schemaRequestSnapshot `json:"RequestSchema"`
+	Flags                      []schemaFlagSnapshot   `json:"Flags"`
+	Failures                   []string               `json:"Failures"`
 }
 
 type schemaRequestSnapshot struct {
@@ -362,14 +364,21 @@ func testSchemaRegistryInvariants(t *testing.T) {
 				t.Errorf("descriptor %q: invalid effects %q", descriptor.Spec.ID, effects)
 			}
 		}
-		hasUpdateEffect := false
-		for _, effect := range descriptor.Spec.Output.Effects {
-			if kind, _, _ := command.ParseEffect(effect); kind == "update" {
-				hasUpdateEffect = true
-				break
-			}
+		hasEffect := func(effects []string, want string) bool {
+			return slices.ContainsFunc(effects, func(effect string) bool {
+				kind, _, ok := command.ParseEffect(effect)
+				return ok && kind == want
+			})
 		}
-		if hasUpdateEffect {
+		wantCreates := hasEffect(out.Effects, "create")
+		wantConditionalCreates := !wantCreates && hasEffect(out.ConditionalEffects, "create")
+		if schema.CreatesResource != wantCreates {
+			t.Errorf("schema %q: CreatesResource = %t, want %t", schema.Name, schema.CreatesResource, wantCreates)
+		}
+		if schema.ConditionalCreatesResource != wantConditionalCreates {
+			t.Errorf("schema %q: ConditionalCreatesResource = %t, want %t", schema.Name, schema.ConditionalCreatesResource, wantConditionalCreates)
+		}
+		if hasEffect(out.Effects, "update") {
 			updateEffectCount++
 			if !schema.Mutation {
 				t.Errorf("schema %q: Mutation = false for update effect", descriptor.Spec.ID)

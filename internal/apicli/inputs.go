@@ -84,7 +84,7 @@ func ParseFilterFlag(req command.Request) ([]map[string]any, bool, error) {
 
 // ParseFilters keeps repeated names as separate entries in input order.
 func ParseFilters(flag string, values []string) ([]map[string]any, error) {
-	pairs, err := parseKeyValues(flag, "INVALID_FILTER", fmt.Sprintf("Use --%s name=value or omit the flag.", flag), values)
+	pairs, err := parseKeyValues(flag, "name", "INVALID_FILTER", fmt.Sprintf("Use --%s name=value or omit the flag.", flag), values)
 	if err != nil {
 		return nil, err
 	}
@@ -100,19 +100,19 @@ type KeyValue struct{ Key, Value string }
 
 // ParseTagPairs permits repeated keys for tag filters that group their values.
 func ParseTagPairs(flag string, values []string) ([]KeyValue, error) {
-	return parseKeyValues(flag, "INVALID_TAG", fmt.Sprintf("Example: --%s env=prod", flag), values)
+	return parseKeyValues(flag, "key", "INVALID_TAG", fmt.Sprintf("Example: --%s env=prod", flag), values)
 }
 
-func parseKeyValues(flag, code, hint string, values []string) ([]KeyValue, error) {
+func parseKeyValues(flag, label, code, hint string, values []string) ([]KeyValue, error) {
 	if len(values) == 0 {
-		return nil, output.NewUsageError(code, fmt.Sprintf("--%s requires key=value with a non-empty key", flag), hint)
+		return nil, output.NewUsageError(code, fmt.Sprintf("--%s requires %s=value with a non-empty %s", flag, label, label), hint)
 	}
 	pairs := make([]KeyValue, 0, len(values))
 	for _, value := range values {
 		key, val, ok := strings.Cut(value, "=")
 		key = strings.TrimSpace(key)
 		if !ok || key == "" {
-			return nil, output.NewUsageError(code, fmt.Sprintf("--%s %q must be key=value with a non-empty key", flag, value), hint)
+			return nil, output.NewUsageError(code, fmt.Sprintf("--%s %q must be %s=value with a non-empty %s", flag, value, label, label), hint)
 		}
 		pairs = append(pairs, KeyValue{key, val})
 	}

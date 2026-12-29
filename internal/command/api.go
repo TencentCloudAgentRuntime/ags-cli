@@ -1,10 +1,6 @@
 package command
 
-import (
-	"slices"
-
-	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
-)
+import "github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 
 // APIBinding holds the original command surface and Cloud API request mapping.
 type APIBinding struct {
@@ -27,16 +23,23 @@ func (d APIBinding) CommandSpec() Spec {
 	spec := d.Spec
 	flags := append([]FlagSpec(nil), spec.Flags...)
 	for _, field := range d.Fields {
-		required := d.DisableRequestFlag && field.Required && !slices.ContainsFunc(field.Inputs, func(input apimeta.InputSpec) bool {
-			return input.Positional
-		})
+		flagCount := 0
+		hasPositional := false
+		for _, input := range field.Inputs {
+			if input.Positional {
+				hasPositional = true
+			} else if input.Flag != "" {
+				flagCount++
+			}
+		}
+		required := d.DisableRequestFlag && field.Required && !hasPositional && flagCount == 1
 		for _, input := range field.Inputs {
 			if input.Positional || input.Flag == "" {
 				continue
 			}
 			flags = append(flags, FlagSpec{
 				Name:      input.Flag,
-				Required:  required,
+				Required:  required && !input.SendDefault,
 				Shorthand: input.Shorthand,
 				Aliases:   input.Aliases,
 				Usage:     input.Usage,

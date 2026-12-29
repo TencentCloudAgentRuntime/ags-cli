@@ -606,7 +606,7 @@ func registerFlags(flags *pflag.FlagSet, specs []command.FlagSpec) error {
 
 func flagUsage(spec command.FlagSpec) string {
 	usage := strings.TrimSpace(spec.Usage)
-	if spec.Required && !strings.Contains(usage, "(required") {
+	if spec.Required && !strings.Contains(strings.ToLower(usage), "(required") {
 		first, rest, _ := strings.Cut(usage, "\n\n")
 		usage = strings.TrimSpace(first + " (required)")
 		if rest != "" {

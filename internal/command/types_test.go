@@ -52,12 +52,19 @@ func TestCommandSpecProjectsRequiredFlags(t *testing.T) {
 		{Name: "Name", Required: true, Inputs: []apimeta.InputSpec{{Flag: "name"}}},
 		{Name: "ID", Required: true, Inputs: []apimeta.InputSpec{{Flag: "id"}, {Positional: true, Name: "id"}}},
 		{Name: "Description", Inputs: []apimeta.InputSpec{{Flag: "description"}}},
+		{Name: "Source", Required: true, Inputs: []apimeta.InputSpec{{Flag: "file"}, {Flag: "url"}}},
+		{Name: "Limit", Required: true, Inputs: []apimeta.InputSpec{{Flag: "limit", SendDefault: true, Default: 20}}},
 	}}
 	for _, disabled := range []bool{false, true} {
 		binding.DisableRequestFlag = disabled
 		flags := binding.CommandSpec().Flags
-		if len(flags) < 3 || flags[0].Required != disabled || flags[1].Required || flags[2].Required {
-			t.Errorf("DisableRequestFlag=%t: unexpected flags %+v", disabled, flags)
+		if len(flags) < 6 {
+			t.Fatalf("missing flags: %+v", flags)
+		}
+		for _, flag := range flags {
+			if want := disabled && flag.Name == "name"; flag.Required != want {
+				t.Errorf("DisableRequestFlag=%t: --%s Required = %t, want %t", disabled, flag.Name, flag.Required, want)
+			}
 		}
 	}
 }
