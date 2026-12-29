@@ -55,7 +55,7 @@
         ],
         "Flags": [
           {
-            "Description": "Raw API request body as JSON, @file, or - for stdin (required)",
+            "Description": "Raw API request body as JSON, @file, or - for stdin",
             "Name": "request",
             "Required": true,
             "Type": "string"
@@ -489,19 +489,19 @@
         ],
         "Flags": [
           {
-            "Description": "WorkloadIdentityToken (required)",
+            "Description": "WorkloadIdentityToken",
             "Name": "workload-identity-token",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "OAuth2 CredentialProvider ID (required)",
+            "Description": "OAuth2 CredentialProvider ID",
             "Name": "credential-provider-id",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "OAuth2 flow: AUTHORIZATION_CODE (required)",
+            "Description": "OAuth2 flow: AUTHORIZATION_CODE",
             "Name": "flow",
             "Required": true,
             "Type": "string",
@@ -574,13 +574,13 @@
         ],
         "Flags": [
           {
-            "Description": "OAuth2 session URI (required)",
+            "Description": "OAuth2 session URI",
             "Name": "session-uri",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "Current logged-in user ID (required)",
+            "Description": "Current logged-in user ID",
             "Name": "user-id",
             "Required": true,
             "Type": "string"
@@ -649,14 +649,14 @@
         ],
         "Flags": [
           {
-            "Description": "Provider name (required, max 128 chars)",
+            "Description": "Provider name (max 128 chars)",
             "Name": "name",
             "Required": true,
             "Shorthand": "n",
             "Type": "string"
           },
           {
-            "Description": "Provider type (required): AKSK, SecretMultiUser, OAuth2",
+            "Description": "Provider type: AKSK, SecretMultiUser, OAuth2",
             "Name": "type",
             "Required": true,
             "Shorthand": "t",
@@ -941,13 +941,13 @@
         ],
         "Flags": [
           {
-            "Description": "SecretMultiUser provider ID (required)",
+            "Description": "SecretMultiUser provider ID",
             "Name": "credential-provider-id",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "User ID (required)",
+            "Description": "User ID",
             "Name": "user-id",
             "Required": true,
             "Type": "string"
@@ -988,19 +988,19 @@
         ],
         "Flags": [
           {
-            "Description": "SecretMultiUser provider ID (required)",
+            "Description": "SecretMultiUser provider ID",
             "Name": "credential-provider-id",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "WorkloadIdentityToken (required)",
+            "Description": "WorkloadIdentityToken",
             "Name": "workload-identity-token",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "Secret scope (required, max 128 bytes)",
+            "Description": "Secret scope (max 128 bytes)",
             "Name": "scope",
             "Required": true,
             "Type": "string"
@@ -1038,7 +1038,7 @@
         ],
         "Flags": [
           {
-            "Description": "SecretMultiUser provider ID (required)",
+            "Description": "SecretMultiUser provider ID",
             "Name": "credential-provider-id",
             "Required": true,
             "Type": "string"
@@ -1101,13 +1101,13 @@
         ],
         "Flags": [
           {
-            "Description": "SecretMultiUser provider ID (required)",
+            "Description": "SecretMultiUser provider ID",
             "Name": "credential-provider-id",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "User ID (required, max 128 bytes)",
+            "Description": "User ID (max 128 bytes)",
             "Name": "user-id",
             "Required": true,
             "Type": "string"
@@ -1123,7 +1123,7 @@
             "Type": "bool"
           },
           {
-            "Description": "Secret scope (required, max 128 bytes)",
+            "Description": "Secret scope (max 128 bytes)",
             "Name": "scope",
             "Required": true,
             "Type": "string"
@@ -2700,13 +2700,13 @@
         ],
         "Flags": [
           {
-            "Description": "Workload Identity ID (required)",
+            "Description": "Workload Identity ID",
             "Name": "identity-id",
             "Required": true,
             "Type": "string"
           },
           {
-            "Description": "User ID to bind (required)",
+            "Description": "User ID to bind",
             "Name": "user-id",
             "Required": true,
             "Type": "string"
@@ -4306,7 +4306,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.mobile.list",
         "Output": "MobileConnectionList",
         "RequestSchema": null,
@@ -9425,7 +9425,7 @@
         ],
         "Flags": [
           {
-            "Description": "New tool name (required)",
+            "Description": "New tool name",
             "Name": "tool-name",
             "Required": true,
             "Shorthand": "n",

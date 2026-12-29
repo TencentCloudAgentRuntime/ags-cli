@@ -102,23 +102,38 @@ func TestRegistryRefs(t *testing.T) {
 	}
 }
 
+func TestTagClearOnlyOnUpdate(t *testing.T) {
+	for _, apply := range []func(command.Request, map[string]any, bool) error{ApplySpecShortcuts, ApplyProviderShortcuts} {
+		for _, values := range [][]string{nil, {}, {""}, {"  "}} {
+			req := request(map[string]command.FlagValue{"tags": {Strings: values}, "base-url": {String: "https://example.com"}})
+			body := map[string]any{}
+			if err := apply(req, body, false); usageCode(t, err) != "INVALID_TAG" {
+				t.Fatalf("create tags %q: %v", values, err)
+			}
+			if err := apply(req, body, true); err != nil || !reflect.DeepEqual(body["Tags"], []map[string]any{}) {
+				t.Fatalf("update tags %q: body=%v err=%v", values, body, err)
+			}
+		}
+	}
+}
+
 func TestTags(t *testing.T) {
-	tags, err := Tags([]string{"env=prod", "note=a=b", "empty="})
+	tags, err := ParseTagsOrClear([]string{"env=prod", "note=a=b", "empty="}, true)
 	if err != nil || len(tags) != 3 || tags[1]["Value"] != "a=b" || tags[2]["Value"] != "" {
 		t.Fatalf("tags=%v err=%v", tags, err)
 	}
-	if tags, err := Tags([]string{""}); err != nil || tags == nil || len(tags) != 0 {
+	if tags, err := ParseTagsOrClear([]string{""}, true); err != nil || tags == nil || len(tags) != 0 {
 		t.Fatalf("'' clears tags: %v %v", tags, err)
 	}
-	if _, err := Tags([]string{"", "env=prod"}); usageCode(t, err) != "INVALID_TAG" {
+	if _, err := ParseTagsOrClear([]string{"", "env=prod"}, true); usageCode(t, err) != "INVALID_TAG" {
 		t.Fatalf("blank tag mixed with a real tag: %v", err)
 	}
 	for value, code := range map[string]string{"novalue": "INVALID_TAG", "=x": "INVALID_TAG"} {
-		if _, err := Tags([]string{value}); usageCode(t, err) != code {
+		if _, err := ParseTagsOrClear([]string{value}, true); usageCode(t, err) != code {
 			t.Fatalf("%q: %v", value, err)
 		}
 	}
-	if _, err := Tags([]string{"a=1", "a=2"}); usageCode(t, err) != "DUPLICATE_TAG" {
+	if _, err := ParseTagsOrClear([]string{"a=1", "a=2"}, true); usageCode(t, err) != "DUPLICATE_TAG" {
 		t.Fatal(err)
 	}
 }
@@ -237,4 +252,17 @@ func TestConcurrentWorkflowFlags(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestTagFilters(t *testing.T) {
+	body := map[string]any{}
+	req := request(map[string]command.FlagValue{"tag": {Strings: []string{""}}})
+	if err := mergeFilters(req, body, nil); usageCode(t, err) != "INVALID_TAG" {
+		t.Fatal(err)
+	}
+	req = request(map[string]command.FlagValue{"tag": {Strings: []string{" env =prod", "env=test=1"}}})
+	want := []any{map[string]any{"Name": "tag:env", "Values": []string{"prod", "test=1"}}}
+	if err := mergeFilters(req, body, nil); err != nil || !reflect.DeepEqual(body["Filters"], want) {
+		t.Fatalf("filters=%v err=%v", body, err)
+	}
 }

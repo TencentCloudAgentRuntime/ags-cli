@@ -40,15 +40,13 @@ func updateDef() command.Def {
 			hasUpdate = true
 		}
 		if urls := req.Flags["allowed-oauth2-return-urls"]; urls.Changed {
-			params["AllowedOAuth2ReturnUrls"] = urls.Strings
+			params["AllowedOAuth2ReturnUrls"] = apicli.OptionalStringList(urls.Strings)
 			hasUpdate = true
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			parsed, err := apicli.ParseTags("tags", tags.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Tags"] = parsed
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 			hasUpdate = true
 		}
 		if !hasUpdate {

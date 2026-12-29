@@ -22,7 +22,7 @@ func secretListDef() command.Def {
 			"agr credential secret list --credential-provider-id agc-xxx --filter scope=read:user",
 		},
 		Flags: []command.FlagSpec{
-			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID (required)", Type: command.FlagString, Required: true},
+			{Name: "credential-provider-id", Usage: "SecretMultiUser provider ID", Type: command.FlagString, Required: true},
 			{Name: "user-ids", Usage: "Filter by user IDs (comma-separated)", Type: command.FlagString},
 			apicli.FilterFlag("Filter in name=value format (repeatable). Supported: scope"),
 			{Name: "limit", Usage: "Max results [0-100] (default 20)", Type: command.FlagInt, Default: 20},
@@ -41,12 +41,10 @@ func secretListDef() command.Def {
 		if ids := req.Flags["user-ids"]; ids.Changed {
 			params["UserIds"] = apicli.SplitIDs(ids.String)
 		}
-		if filters := req.Flags["filter"]; filters.Changed {
-			parsed, err := apicli.ParseFilters("filter", filters.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Filters"] = parsed
+		if filters, changed, err := apicli.ParseFilterFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Filters"] = filters
 		}
 		data, err := cp.Call(ctx, "DescribeManagedSecretList", params)
 		if err != nil {

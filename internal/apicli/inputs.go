@@ -19,75 +19,102 @@ func SplitIDs(raw string) []string {
 	return ids
 }
 
-// TagFlag describes the repeatable --tags input parsed by ParseTags.
-func TagFlag(usage string) command.FlagSpec {
-	return command.FlagSpec{Name: "tags", Usage: usage, Type: command.FlagStringArray, EmptyArrayError: invalidTag}
+// OptionalStringList preserves explicit string lists while turning a single
+// empty CLI item (--flag "" or --flag=) into an explicit empty slice [].
+func OptionalStringList(values []string) []string {
+	if len(values) == 1 && values[0] == "" {
+		return []string{}
+	}
+	return values
 }
 
-func invalidTag(flag string) error {
-	return output.NewUsageError("INVALID_TAG", fmt.Sprintf("--%s requires key=value with a non-empty key", flag), fmt.Sprintf("Example: --%s env=prod", flag))
+// TagFlag describes the repeatable --tags input parsed by ParseTagFlag.
+func TagFlag(usage string) command.FlagSpec {
+	return command.FlagSpec{Name: "tags", Usage: usage, Type: command.FlagStringArray}
 }
 
 // TagFailureCodes lists the usage failures returned by the tag parsers.
 func TagFailureCodes() []string { return []string{"DUPLICATE_TAG", "INVALID_TAG"} }
 
-// ParseTags parses an explicit tag list. Keys are unique after trimming, and
-// everything after the first equals sign belongs to the value.
-func ParseTags(flag string, values []string) ([]map[string]any, error) {
-	if len(values) == 0 {
-		return nil, invalidTag(flag)
+// ParseTagFlag reports whether --tags was explicitly supplied.
+func ParseTagFlag(req command.Request) ([]map[string]any, bool, error) {
+	flag := req.Flags["tags"]
+	if !flag.Changed {
+		return nil, false, nil
 	}
-	out := make([]map[string]any, 0, len(values))
-	seen := make(map[string]bool, len(values))
-	for _, v := range values {
-		key, val, ok := strings.Cut(v, "=")
-		key = strings.TrimSpace(key)
-		if !ok || key == "" {
-			return nil, invalidTag(flag)
+	tags, err := ParseTags("tags", flag.Strings)
+	return tags, true, err
+}
+
+// ParseTags parses an explicit tag list. Keys are unique after trimming.
+func ParseTags(flag string, values []string) ([]map[string]any, error) {
+	pairs, err := ParseTagPairs(flag, values)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, 0, len(pairs))
+	seen := make(map[string]bool, len(pairs))
+	for _, pair := range pairs {
+		if seen[pair.Key] {
+			return nil, output.NewUsageError("DUPLICATE_TAG", fmt.Sprintf("tag key %q is repeated in --%s", pair.Key, flag), "Pass each tag key once.")
 		}
-		if seen[key] {
-			return nil, output.NewUsageError("DUPLICATE_TAG", fmt.Sprintf("tag key %q is repeated in --%s", key, flag), "Pass each tag key once.")
-		}
-		seen[key] = true
-		out = append(out, map[string]any{"Key": key, "Value": val})
+		seen[pair.Key] = true
+		out = append(out, map[string]any{"Key": pair.Key, "Value": pair.Value})
 	}
 	return out, nil
 }
 
-// ParseTagsOrClear preserves the explicit empty list used to clear tags on
-// harness and model-provider updates.
-func ParseTagsOrClear(flag string, values []string) ([]map[string]any, error) {
-	if len(values) == 0 || (len(values) == 1 && strings.TrimSpace(values[0]) == "") {
-		return []map[string]any{}, nil
-	}
-	return ParseTags(flag, values)
-}
-
-// FilterFlag describes the repeatable --filter input parsed by ParseFilters.
+// FilterFlag describes the repeatable --filter input parsed by ParseFilterFlag.
 func FilterFlag(usage string) command.FlagSpec {
-	return command.FlagSpec{Name: "filter", Usage: usage, Type: command.FlagStringArray, EmptyArrayError: invalidFilter}
-}
-
-func invalidFilter(flag string) error {
-	return output.NewUsageError("INVALID_FILTER", fmt.Sprintf("--%s requires name=value with a non-empty name", flag), fmt.Sprintf("Use --%s name=value or omit the flag.", flag))
+	return command.FlagSpec{Name: "filter", Usage: usage, Type: command.FlagStringArray}
 }
 
 // FilterFailureCodes lists the usage failures returned by ParseFilters.
 func FilterFailureCodes() []string { return []string{"INVALID_FILTER"} }
 
+// ParseFilterFlag reports whether --filter was explicitly supplied.
+func ParseFilterFlag(req command.Request) ([]map[string]any, bool, error) {
+	flag := req.Flags["filter"]
+	if !flag.Changed {
+		return nil, false, nil
+	}
+	filters, err := ParseFilters("filter", flag.Strings)
+	return filters, true, err
+}
+
 // ParseFilters keeps repeated names as separate entries in input order.
 func ParseFilters(flag string, values []string) ([]map[string]any, error) {
-	if len(values) == 0 {
-		return nil, invalidFilter(flag)
+	pairs, err := parseKeyValues(flag, "INVALID_FILTER", fmt.Sprintf("Use --%s name=value or omit the flag.", flag), values)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]map[string]any, 0, len(values))
-	for _, v := range values {
-		name, val, ok := strings.Cut(v, "=")
-		name = strings.TrimSpace(name)
-		if !ok || name == "" {
-			return nil, invalidFilter(flag)
-		}
-		out = append(out, map[string]any{"Name": name, "Values": []string{val}})
+	out := make([]map[string]any, 0, len(pairs))
+	for _, pair := range pairs {
+		out = append(out, map[string]any{"Name": pair.Key, "Values": []string{pair.Value}})
 	}
 	return out, nil
+}
+
+// KeyValue preserves everything after the first equals sign verbatim.
+type KeyValue struct{ Key, Value string }
+
+// ParseTagPairs permits repeated keys for tag filters that group their values.
+func ParseTagPairs(flag string, values []string) ([]KeyValue, error) {
+	return parseKeyValues(flag, "INVALID_TAG", fmt.Sprintf("Example: --%s env=prod", flag), values)
+}
+
+func parseKeyValues(flag, code, hint string, values []string) ([]KeyValue, error) {
+	if len(values) == 0 {
+		return nil, output.NewUsageError(code, fmt.Sprintf("--%s requires key=value with a non-empty key", flag), hint)
+	}
+	pairs := make([]KeyValue, 0, len(values))
+	for _, value := range values {
+		key, val, ok := strings.Cut(value, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, output.NewUsageError(code, fmt.Sprintf("--%s %q must be key=value with a non-empty key", flag, value), hint)
+		}
+		pairs = append(pairs, KeyValue{key, val})
+	}
+	return pairs, nil
 }

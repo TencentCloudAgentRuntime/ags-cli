@@ -45,14 +45,12 @@ to obtain WorkloadAccessTokens and associate with CredentialProviders.`,
 			params["Name"] = name.String
 		}
 		if urls := req.Flags["allowed-oauth2-return-urls"]; urls.Changed {
-			params["AllowedOAuth2ReturnUrls"] = urls.Strings
+			params["AllowedOAuth2ReturnUrls"] = apicli.OptionalStringList(urls.Strings)
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			parsed, err := apicli.ParseTags("tags", tags.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Tags"] = parsed
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 		}
 
 		data, err := cp.Call(ctx, "CreateWorkloadIdentity", params)

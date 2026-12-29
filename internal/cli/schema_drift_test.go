@@ -64,7 +64,7 @@ func TestAPICallRequiredInputs(t *testing.T) {
 		}
 	}
 	result := runSchemaCLI(t, "schema", "api.call", "-o", "text")
-	if result.exitCode != 0 || !strings.Contains(string(result.stdout), "--request  string (required)") || !strings.Contains(string(result.stdout), "ConditionalCreatesResource: true") {
+	if result.exitCode != 0 || !strings.Contains(string(result.stdout), "--request  string (required)") || !strings.Contains(string(result.stdout), "ConditionalCreatesResource: true") || strings.Contains(string(result.stdout), "stdin (required)") {
 		t.Errorf("api.call text schema: %s, stderr=%s", result.stdout, result.stderr)
 	}
 }

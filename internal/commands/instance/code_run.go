@@ -325,6 +325,10 @@ func resolveCodeInput(stdin io.Reader, codeFlag string, files []string) (string,
 		if len(files) > 1 {
 			return "", fmt.Errorf("only one file is supported; got %d", len(files))
 		}
+		// Let preflight report MISSING_CODE just as it does for an empty file.
+		if files[0] == "" {
+			return "", nil
+		}
 		data, err := os.ReadFile(files[0])
 		if err != nil {
 			return "", fmt.Errorf("failed to read file %s: %w", files[0], err)

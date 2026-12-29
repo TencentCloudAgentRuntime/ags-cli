@@ -230,6 +230,21 @@ func validateDef(desc command.Def) error {
 	if err := validateSpec(desc.Spec); err != nil {
 		return err
 	}
+	for _, flag := range desc.Spec.Flags {
+		if flag.Required && flag.Hidden {
+			return fmt.Errorf("%s: required flag --%s cannot be hidden", desc.Spec.ID, flag.Name)
+		}
+		if flag.Required && desc.API != nil && !desc.API.DisableRequestFlag {
+			return fmt.Errorf("%s: required flag --%s conflicts with --request mode", desc.Spec.ID, flag.Name)
+		}
+	}
+	out := desc.Spec.Output
+	if len(out.Effects) > 0 && !command.ValidateEffects(out.Effects) {
+		return fmt.Errorf("%s: invalid effects %q", desc.Spec.ID, out.Effects)
+	}
+	if len(out.ConditionalEffects) > 0 && !command.ValidateEffects(out.ConditionalEffects) {
+		return fmt.Errorf("%s: invalid conditional effects %q", desc.Spec.ID, out.ConditionalEffects)
+	}
 	if err := validateGeneratedAPIMetadata(desc); err != nil {
 		return err
 	}
@@ -591,6 +606,13 @@ func registerFlags(flags *pflag.FlagSet, specs []command.FlagSpec) error {
 
 func flagUsage(spec command.FlagSpec) string {
 	usage := strings.TrimSpace(spec.Usage)
+	if spec.Required && !strings.Contains(usage, "(required") {
+		first, rest, _ := strings.Cut(usage, "\n\n")
+		usage = strings.TrimSpace(first + " (required)")
+		if rest != "" {
+			usage += "\n\n" + rest
+		}
+	}
 	var sections []string
 	if spec.Format != "" {
 		sections = append(sections, "Format:\n  "+strings.TrimSpace(spec.Format))
@@ -698,10 +720,6 @@ func flagDefaultForHelp(f *pflag.Flag) (suffix, zero string, ok bool) {
 // request consumed by command handlers. It records canonical flag values under
 // their declared names while also tracking changed aliases for conflict checks.
 func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command.Request, error) {
-	return buildRequest(cmd, spec, args, false)
-}
-
-func buildRequest(cmd *cobra.Command, spec command.Spec, args []string, preserveEmptyItem bool) (command.Request, error) {
 	req := command.Request{
 		CommandID:    spec.ID,
 		Path:         append([]string(nil), spec.Path...),
@@ -739,12 +757,6 @@ func buildRequest(cmd *cobra.Command, spec command.Spec, args []string, preserve
 			return req, output.NewUsageError("MISSING_REQUIRED_FLAG",
 				fmt.Sprintf("required flag --%s not set", flag.Name),
 				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
-		}
-		// A single --flag= historically clears a CLI list. Typed arrays
-		// distinguish an explicit [""] from an empty list.
-		if !preserveEmptyItem && len(value.Strings) == 1 && value.Strings[0] == "" {
-			value.Strings = []string{}
-			value.Raw = value.Strings
 		}
 		req.Flags[flag.Name] = value
 		if value.Changed {

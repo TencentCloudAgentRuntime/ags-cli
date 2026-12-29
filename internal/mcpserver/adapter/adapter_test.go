@@ -67,14 +67,13 @@ func TestDecodeMultipleEmptyArrays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for raw, want := range map[string]string{
-		`{"filter":[],"tags":[]}`:                "INVALID_TAG",
-		`{"filter":[],"tags":[],"unknown":true}`: "INVALID_USAGE",
-		`{"stream":[],"tags":[]}`:                "INVALID_USAGE",
+	for _, raw := range []string{
+		`{"tags":[]}`, `{"filter":[]}`, `{"filter":[],"tags":[]}`,
+		`{"filter":[],"tags":[],"unknown":true}`, `{"stream":[],"tags":[]}`,
 	} {
 		_, err := p.decode(json.RawMessage(raw))
-		if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != want {
-			t.Errorf("%s: got %v, want %s", raw, err, want)
+		if cliErr, ok := err.(*output.CLIError); !ok || cliErr.Failure.Code != "INVALID_USAGE" {
+			t.Errorf("%s: got %v, want INVALID_USAGE", raw, err)
 		}
 	}
 }

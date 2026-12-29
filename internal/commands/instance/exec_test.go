@@ -144,8 +144,10 @@ func TestParseExecEnv(t *testing.T) {
 	if envs["A"] != "B" {
 		t.Fatalf("envs = %#v", envs)
 	}
-	if _, err := parseExecEnv([]string{"=B"}); err == nil {
-		t.Fatalf("expected invalid env error")
+	for _, value := range []string{"", "=B"} {
+		if _, err := parseExecEnv([]string{value}); err == nil || output.ClassifyError(err).Failure.Code != "INVALID_ENV" {
+			t.Errorf("env %q: got %v, want INVALID_ENV", value, err)
+		}
 	}
 }
 

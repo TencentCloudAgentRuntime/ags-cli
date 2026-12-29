@@ -33,8 +33,8 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			"agr credential provider create --name my-aksk --type AKSK --provider-config @config.json -o json",
 		},
 		Flags: []command.FlagSpec{
-			{Name: "name", Shorthand: "n", Usage: "Provider name (required, max 128 chars)", Type: command.FlagString, Required: true},
-			{Name: "type", Shorthand: "t", Usage: "Provider type (required): AKSK, SecretMultiUser, OAuth2", Type: command.FlagString, Required: true, Values: []string{"AKSK", "SecretMultiUser", "OAuth2"}},
+			{Name: "name", Shorthand: "n", Usage: "Provider name (max 128 chars)", Type: command.FlagString, Required: true},
+			{Name: "type", Shorthand: "t", Usage: "Provider type: AKSK, SecretMultiUser, OAuth2", Type: command.FlagString, Required: true, Values: []string{"AKSK", "SecretMultiUser", "OAuth2"}},
 			{Name: "description", Usage: "Description (max 256 chars)", Type: command.FlagString},
 			{Name: "provider-config", Usage: "Provider config as JSON array of {Key,Value} or @file", Type: command.FlagString, Format: "json", Examples: []string{`[{"Key":"client_id","Value":"xxx"},{"Key":"client_secret","Value":"yyy"}]`}},
 			apicli.TagFlag("Tags in key=value format (repeatable)"),
@@ -61,12 +61,10 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			}
 			params["Config"] = config
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			parsed, err := apicli.ParseTags("tags", tags.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Tags"] = parsed
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 		}
 
 		data, err := cp.Call(ctx, "CreateCredentialProvider", params)

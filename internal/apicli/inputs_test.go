@@ -14,16 +14,14 @@ func TestParseTags(t *testing.T) {
 	if !slices.Equal(TagFailureCodes(), []string{"DUPLICATE_TAG", "INVALID_TAG"}) {
 		t.Fatalf("tag failures = %v", TagFailureCodes())
 	}
-	for _, parse := range []func(string, []string) ([]map[string]any, error){ParseTags, ParseTagsOrClear} {
-		got, err := parse("tags", []string{" team = runtime=2026 ", "empty=", "Team=other"})
-		want := []map[string]any{{"Key": "team", "Value": " runtime=2026 "}, {"Key": "empty", "Value": ""}, {"Key": "Team", "Value": "other"}}
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("tags = %#v, %v, want %#v", got, err, want)
-		}
-		for _, values := range [][]string{{"k=v", " k =2"}, {"a=1", "a=1"}} {
-			got, err := parse("labels", values)
-			checkPairFailure(t, got, err, "DUPLICATE_TAG")
-		}
+	got, err := ParseTags("tags", []string{" team = runtime=2026 ", "empty=", "Team=other"})
+	want := []map[string]any{{"Key": "team", "Value": " runtime=2026 "}, {"Key": "empty", "Value": ""}, {"Key": "Team", "Value": "other"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("tags = %#v, %v, want %#v", got, err, want)
+	}
+	for _, values := range [][]string{{"k=v", " k =2"}, {"a=1", "a=1"}} {
+		got, err := ParseTags("labels", values)
+		checkPairFailure(t, got, err, "DUPLICATE_TAG")
 	}
 }
 
@@ -49,14 +47,6 @@ func TestMalformedPairsRejectWholeList(t *testing.T) {
 			checkPairFailure(t, got, err, "INVALID_TAG")
 			got, err = ParseFilters("labels", values)
 			checkPairFailure(t, got, err, "INVALID_FILTER")
-			got, err = ParseTagsOrClear("labels", values)
-			if len(values) == 0 || len(values) == 1 && strings.TrimSpace(values[0]) == "" {
-				if err != nil || got == nil || len(got) != 0 {
-					t.Fatalf("clear = %#v, %v, want explicit []", got, err)
-				}
-			} else {
-				checkPairFailure(t, got, err, "INVALID_TAG")
-			}
 		})
 	}
 }
@@ -67,5 +57,23 @@ func checkPairFailure(t *testing.T, got []map[string]any, err error, code string
 	if got != nil || !errors.As(err, &usage) || usage.ExitCode != output.ExitUsage ||
 		usage.Failure.Code != code || !strings.Contains(usage.Failure.Message, "--labels") {
 		t.Fatalf("got %#v, %v, want no partial result and %s for --labels", got, err, code)
+	}
+}
+
+func TestPairErrorContext(t *testing.T) {
+	for _, parse := range []func(string, []string) ([]map[string]any, error){ParseTags, ParseFilters} {
+		for _, tc := range []struct {
+			values []string
+			want   string
+		}{
+			{nil, "--labels requires key=value with a non-empty key"},
+			{[]string{"valid=a", "novalue"}, `--labels "novalue" must be key=value with a non-empty key`},
+		} {
+			_, err := parse("labels", tc.values)
+			var usage *output.CLIError
+			if !errors.As(err, &usage) || usage.Failure.Message != tc.want {
+				t.Errorf("values=%q: got %v, want %q", tc.values, err, tc.want)
+			}
+		}
 	}
 }

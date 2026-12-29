@@ -33,24 +33,26 @@ func TestReadOnly(t *testing.T) {
 	}
 }
 
-func TestReadOnlyRejectsConditionalEffects(t *testing.T) {
-	d := command.Def{Spec: command.Spec{ID: "instance.list", SupportsJSON: true}}
-	d.Spec.Output.Effects = []string{"read:instance"}
-	for _, effect := range []string{"create:instance", "read:tool"} {
-		d.Spec.Output.ConditionalEffects = []string{effect}
-		if ReadOnly(d) {
-			t.Errorf("read-only despite conditional effect %q", effect)
+func TestConditionalEffectReview(t *testing.T) {
+	for _, tc := range []struct {
+		id          string
+		conditional []string
+		want        Tier
+	}{
+		{"new.command", []string{"delete:x"}, AlwaysDenied},
+		{"identity.update", []string{"delete:x"}, AlwaysDenied},
+		{"instance.list", []string{"read:tool"}, AlwaysDenied},
+		{"instance.exec", []string{"create:instance", "delete:instance"}, AllowedDefault},
+		{"instance.code.run", []string{"delete:instance"}, AllowedDefault},
+		{"instance.exec", []string{"create:instance", "delete:x"}, AlwaysDenied},
+		{"instance.code.run", []string{"delete:x"}, AlwaysDenied},
+	} {
+		d := command.Def{Spec: command.Spec{ID: tc.id, SupportsJSON: true,
+			Output: command.OutputSpec{Effects: []string{"read:instance"}, ConditionalEffects: tc.conditional},
+		}}
+		if got := Classify(d); got != tc.want || ReadOnly(d) {
+			t.Errorf("%s %q: tier=%v want %v, readOnly=%t", tc.id, tc.conditional, got, tc.want, ReadOnly(d))
 		}
-	}
-}
-
-func TestUnreviewedConditionalEffectsAreDenied(t *testing.T) {
-	d := command.Def{Spec: command.Spec{
-		ID: "new.command", SupportsJSON: true,
-		Output: command.OutputSpec{Effects: []string{"update:x"}, ConditionalEffects: []string{"delete:x"}},
-	}}
-	if Classify(d) != AlwaysDenied || ReadOnly(d) {
-		t.Errorf("unreviewed conditional delete: tier=%v readOnly=%t", Classify(d), ReadOnly(d))
 	}
 }
 
@@ -58,7 +60,7 @@ func TestClassify(t *testing.T) {
 	d := command.Def{Spec: command.Spec{ID: "new.command", SupportsJSON: true}}
 	for _, effects := range [][]string{nil, {""}, {"read:"}, {"read: "}, {"read"}, {"write:tool"}, {"read:tool", "bad"}} {
 		d.Spec.Output.Effects = effects
-		if ValidEffects(effects) || Classify(d) != AlwaysDenied {
+		if command.ValidateEffects(effects) || Classify(d) != AlwaysDenied {
 			t.Errorf("accepted %q", effects)
 		}
 	}
@@ -96,5 +98,17 @@ func TestClassify(t *testing.T) {
 				t.Errorf("structural denial bypassed by %s", id)
 			}
 		}
+	}
+}
+
+func TestReadOnlyWithReviewedConditionalRead(t *testing.T) {
+	const id = "instance.list"
+	reviewedConditionalEffects[id] = []string{"read:tool"}
+	t.Cleanup(func() { delete(reviewedConditionalEffects, id) })
+	d := command.Def{Spec: command.Spec{ID: id, SupportsJSON: true,
+		Output: command.OutputSpec{Effects: []string{"read:instance"}, ConditionalEffects: []string{"read:tool"}},
+	}}
+	if !ReadOnly(d) {
+		t.Error("a reviewed conditional read does not mutate state")
 	}
 }

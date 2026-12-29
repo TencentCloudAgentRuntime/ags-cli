@@ -312,11 +312,7 @@ func TestStringArrayBindingPreservesValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantCLI := tags
-		if len(tags) == 1 && tags[0] == "" {
-			wantCLI = []string{}
-		}
-		if v := cli.Flags["tags"]; !v.Changed || !reflect.DeepEqual(v.Strings, wantCLI) || !reflect.DeepEqual(v.Raw, wantCLI) {
+		if v := cli.Flags["tags"]; !v.Changed || !reflect.DeepEqual(v.Strings, tags) || !reflect.DeepEqual(v.Raw, tags) {
 			t.Errorf("CLI tags %q: got %#v", tags, v)
 		}
 		if v := typed.Flags["tags"]; !v.Changed || !reflect.DeepEqual(v.Strings, tags) || !reflect.DeepEqual(v.Raw, tags) {
@@ -1042,5 +1038,36 @@ func TestBuildCommandFailureCannotExitSuccessfully(t *testing.T) {
 	var cliErr *output.CLIError
 	if !errors.As(err, &cliErr) || cliErr.ExitCode != output.ExitGenericError {
 		t.Fatalf("error=%#v", err)
+	}
+}
+
+func TestValidateDefRejectsContradictoryMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		flag   command.FlagSpec
+		api    *command.APIBinding
+		output command.OutputSpec
+		want   string
+	}{
+		{flag: command.FlagSpec{Name: "id", Hidden: true, Required: true}, want: "cannot be hidden"},
+		{flag: command.FlagSpec{Name: "id", Required: true}, api: &command.APIBinding{}, want: "conflicts with --request"},
+		{output: command.OutputSpec{Effects: []string{"write:tool"}}, want: "invalid effects"},
+		{output: command.OutputSpec{ConditionalEffects: []string{"create: "}}, want: "invalid conditional effects"},
+	} {
+		d := command.Def{Spec: command.Spec{ID: "test", Path: []string{"test"}, Output: tc.output}, API: tc.api}
+		if tc.flag.Name != "" {
+			d.Spec.Flags = []command.FlagSpec{tc.flag}
+		}
+		if err := validateDef(d); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("validateDef returned %v, want %q", err, tc.want)
+		}
+	}
+}
+
+func TestRequiredFlagUsage(t *testing.T) {
+	for _, usage := range []string{"Name", "Name (required)", "Name\n\nDetails"} {
+		got := flagUsage(command.FlagSpec{Usage: usage, Required: true, Values: []string{"example"}})
+		if !strings.HasPrefix(got, "Name (required)\n\n") || strings.Count(got, "(required)") != 1 {
+			t.Errorf("usage %q: got %q", usage, got)
+		}
 	}
 }

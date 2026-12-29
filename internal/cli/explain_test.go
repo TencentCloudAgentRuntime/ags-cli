@@ -120,7 +120,7 @@ func testExplainRegisteredCodesMetadata(t *testing.T) {
 		},
 		{
 			code: "MISSING_REQUIRED_FLAG", kind: output.KindUsage, exit: output.ExitUsage,
-			meaning:     "A required flag or its corresponding request field is missing or empty.",
+			meaning:     "A required flag or request field was omitted, or the command rejected an empty value.",
 			fixContains: "Provide a non-empty value for the required flag",
 		},
 		{

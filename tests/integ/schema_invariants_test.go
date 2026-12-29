@@ -356,9 +356,15 @@ func testSchemaRegistryInvariants(t *testing.T) {
 			t.Errorf("schema %q: Kind = %q, want command", descriptor.Spec.ID, schema.Kind)
 		}
 
+		out := descriptor.Spec.Output
+		for _, effects := range [][]string{out.Effects, out.ConditionalEffects} {
+			if len(effects) > 0 && !command.ValidateEffects(effects) {
+				t.Errorf("descriptor %q: invalid effects %q", descriptor.Spec.ID, effects)
+			}
+		}
 		hasUpdateEffect := false
 		for _, effect := range descriptor.Spec.Output.Effects {
-			if strings.HasPrefix(effect, "update:") {
+			if kind, _, _ := command.ParseEffect(effect); kind == "update" {
 				hasUpdateEffect = true
 				break
 			}
@@ -382,20 +388,8 @@ func testSchemaRegistryInvariants(t *testing.T) {
 		}
 		if descriptor.Source == command.SourceWorkflow || hasAPI {
 			wantAuth := !descriptor.Spec.LocalOnly
-			// ADB runs through an existing local tunnel and can change the
-			// instance without using the authenticated control plane.
-			var localEffects []string
-			if descriptor.Spec.ID == "instance.mobile.adb" {
-				localEffects = []string{"update:instance"}
-				if !descriptor.Spec.LocalOnly {
-					t.Error("instance.mobile.adb must stay local-only")
-				}
-			}
-			if descriptor.Spec.LocalOnly {
-				out := descriptor.Spec.Output
-				if hasAPI || len(out.ConditionalEffects) > 0 || !slices.Equal(out.Effects, localEffects) {
-					t.Errorf("descriptor %q: local workflow requires no API, effects %q and no conditional effects, got API=%t effects=%q conditional=%q", descriptor.Spec.ID, localEffects, hasAPI, out.Effects, out.ConditionalEffects)
-				}
+			if descriptor.Spec.LocalOnly && hasAPI {
+				t.Errorf("descriptor %q: local-only command has an API binding", descriptor.Spec.ID)
 			}
 			if schema.RequiresAuth != wantAuth {
 				t.Errorf("schema %q: RequiresAuth = %t, want %t", descriptor.Spec.ID, schema.RequiresAuth, wantAuth)

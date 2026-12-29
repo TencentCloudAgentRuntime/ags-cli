@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -180,12 +181,14 @@ func mergeFilters(req command.Request, request map[string]any, shortcuts []Filte
 		}
 	}
 	tagValues := map[string][]string{}
-	for _, value := range Strings(req, "tag") {
-		key, tagValue, ok := strings.Cut(value, "=")
-		if !ok || strings.TrimSpace(key) == "" {
-			return output.NewUsageError("INVALID_TAG", fmt.Sprintf("--tag %q must be key=value", value), "Example: --tag env=prod")
+	if Changed(req, "tag") {
+		tags, err := apicli.ParseTagPairs("tag", Strings(req, "tag"))
+		if err != nil {
+			return err
 		}
-		tagValues[strings.TrimSpace(key)] = append(tagValues[strings.TrimSpace(key)], tagValue)
+		for _, tag := range tags {
+			tagValues[tag.Key] = append(tagValues[tag.Key], tag.Value)
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(tagValues)) {
 		if err := add("tag:"+key, tagValues[key]...); err != nil {

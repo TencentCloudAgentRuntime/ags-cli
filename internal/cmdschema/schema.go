@@ -169,7 +169,7 @@ func descriptorRequestSchema(spec command.Spec) *RequestSchema {
 
 func schemaEffects(effects []string) (mutation, createsResource bool) {
 	for _, effect := range effects {
-		kind, _, _ := strings.Cut(effect, ":")
+		kind, _, _ := command.ParseEffect(effect)
 		switch kind {
 		case "create":
 			mutation = true

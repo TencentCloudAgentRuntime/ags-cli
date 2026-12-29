@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,9 @@ func TestMobileADBDescriptor(t *testing.T) {
 	spec := module.Spec
 	if spec.ID != "instance.mobile.adb" || !spec.SupportsJSON {
 		t.Fatalf("spec = %#v", spec)
+	}
+	if !spec.LocalOnly || !slices.Equal(spec.Output.Effects, []string{"update:instance"}) || len(spec.Output.ConditionalEffects) != 0 {
+		t.Fatalf("ADB must use the local tunnel and declare its instance update: %+v", spec)
 	}
 	if spec.Args[0].Name != "instance-id" || !spec.Args[0].Required {
 		t.Fatalf("args = %#v", spec.Args)

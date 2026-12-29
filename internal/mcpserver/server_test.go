@@ -264,6 +264,13 @@ func TestCoreInputs(t *testing.T) {
 					t.Error("blank code")
 				}
 			case "instance.exec":
+				for _, key := range []string{"env", "command"} {
+					bad := maps.Clone(args)
+					bad[key] = []string{}
+					if got := run(p, bad); got != "INVALID_USAGE" {
+						t.Errorf("empty %s: got %s", key, got)
+					}
+				}
 				if run(p, map[string]any{"instance_id": "ins-abc", "command": []any{"echo", 42}}) != "INVALID_USAGE" {
 					t.Error("accepted numeric command argument")
 				}
@@ -1503,7 +1510,8 @@ func TestMCPIdentityUpdateEmptyTags(t *testing.T) {
 			{map[string]any{"tags": []string{}}, "INVALID_USAGE"},
 			{map[string]any{"tags": []string{""}}, "INVALID_USAGE"},
 			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}, "unknown_field": 123}, "INVALID_USAGE"},
-			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}}, "INVALID_TAG"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{}}, "INVALID_USAGE"},
+			{map[string]any{"workload_identity_id": "wi-1", "tags": []string{""}}, "INVALID_TAG"},
 		} {
 			if env := callTool(t, p, opts, tc.args); env.Failure == nil || env.Failure.Code != tc.code {
 				t.Errorf("args %#v: failure=%+v, want %s", tc.args, env.Failure, tc.code)
@@ -1545,7 +1553,8 @@ func TestMCPIdentityTagValidation(t *testing.T) {
 					{[]string{"env=prod", "team:runtime"}, "INVALID_TAG"},
 					{[]string{"=missing-key"}, "INVALID_TAG"},
 					{[]string{"  =missing"}, "INVALID_TAG"},
-					{[]string{}, "INVALID_TAG"},
+					{[]string{}, "INVALID_USAGE"},
+					{[]string{"novalue"}, "INVALID_TAG"},
 					{[]string{""}, "INVALID_TAG"},
 					{[]string{"", "env=prod"}, "INVALID_TAG"},
 					{[]string{"env=prod", " env =test"}, "DUPLICATE_TAG"},
@@ -1642,7 +1651,11 @@ func TestMCPIdentityFilterValidation(t *testing.T) {
 		})
 		for _, filters := range [][]string{{}, {""}, {"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
 			env := callTool(t, p, opts, map[string]any{"filter": filters})
-			if env.Failure == nil || env.Failure.Code != "INVALID_FILTER" || calls != 0 {
+			want := "INVALID_FILTER"
+			if len(filters) == 0 {
+				want = "INVALID_USAGE"
+			}
+			if env.Failure == nil || env.Failure.Code != want || calls != 0 {
 				t.Fatalf("invalid filters %q: calls=%d failure=%+v", filters, calls, env.Failure)
 			}
 		}

@@ -47,7 +47,7 @@ func BuildRequestFrom(spec command.Spec, positional, tail []string, dashPos int,
 	if err := cmd.Args(cmd, positional); err != nil {
 		return zero, err
 	}
-	req, err := buildRequest(cmd, spec, positional, true)
+	req, err := BuildRequest(cmd, spec, positional)
 	if err != nil {
 		return zero, err
 	}

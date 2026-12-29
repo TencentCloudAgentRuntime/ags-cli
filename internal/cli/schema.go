@@ -115,29 +115,36 @@ func globalFlagSchemas(root *cobra.Command) []FlagSchema {
 }
 
 func renderSchemaText(w io.Writer, s CommandSchema) {
-	fmt.Fprintf(w, "Command:         %s\n", s.Name)
-	fmt.Fprintf(w, "Summary:         %s\n", s.Summary)
+	width := len("SupportsRequest:")
+	if s.ConditionalCreatesResource {
+		width = len("ConditionalCreatesResource:")
+	}
+	field := func(name string, value any) {
+		fmt.Fprintf(w, "%-*s %v\n", width, name+":", value)
+	}
+	field("Command", s.Name)
+	field("Summary", s.Summary)
 	if len(s.Aliases) > 0 {
-		fmt.Fprintf(w, "Aliases:         %s\n", strings.Join(s.Aliases, ", "))
+		field("Aliases", strings.Join(s.Aliases, ", "))
 	}
 	if s.Kind != "" {
-		fmt.Fprintf(w, "Kind:            %s\n", s.Kind)
+		field("Kind", s.Kind)
 	}
 	if s.ResolvedFrom != "" {
-		fmt.Fprintf(w, "ResolvedFrom:    %s\n", s.ResolvedFrom)
+		field("ResolvedFrom", s.ResolvedFrom)
 	}
-	fmt.Fprintf(w, "Mutation:        %v\n", s.Mutation)
-	fmt.Fprintf(w, "CreatesResource: %v\n", s.CreatesResource)
+	field("Mutation", s.Mutation)
+	field("CreatesResource", s.CreatesResource)
 	if s.ConditionalCreatesResource {
-		fmt.Fprintln(w, "ConditionalCreatesResource: true")
+		field("ConditionalCreatesResource", s.ConditionalCreatesResource)
 	}
-	fmt.Fprintf(w, "Idempotency:     %s\n", s.Idempotency)
-	fmt.Fprintf(w, "Interactive:     %v\n", s.Interactive)
-	fmt.Fprintf(w, "RequiresAuth:    %v\n", s.RequiresAuth)
-	fmt.Fprintf(w, "SupportsJson:    %v\n", s.SupportsJson)
-	fmt.Fprintf(w, "SupportsNdjson:  %v\n", s.SupportsNdjson)
-	fmt.Fprintf(w, "SupportsJq:      %v\n", s.SupportsJq)
-	fmt.Fprintf(w, "SupportsRequest: %v\n", s.SupportsRequest)
+	field("Idempotency", s.Idempotency)
+	field("Interactive", s.Interactive)
+	field("RequiresAuth", s.RequiresAuth)
+	field("SupportsJson", s.SupportsJson)
+	field("SupportsNdjson", s.SupportsNdjson)
+	field("SupportsJq", s.SupportsJq)
+	field("SupportsRequest", s.SupportsRequest)
 	if len(s.Subcommands) > 0 {
 		fmt.Fprintln(w, "\nSubcommands:")
 		for _, subcommand := range s.Subcommands {

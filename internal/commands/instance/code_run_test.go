@@ -149,6 +149,19 @@ func TestRunCodeLocalValidationHappensBeforeTempOverlay(t *testing.T) {
 	}
 }
 
+func TestRunCodeEmptyFileFlag(t *testing.T) {
+	for _, tc := range []struct{ code, want string }{
+		{"", "MISSING_CODE"},
+		{"print(1)", "CONFLICTING_INPUTS"},
+	} {
+		req := command.Request{Stdin: strings.NewReader("")}
+		_, err := resolvePreflightCodeInput(req, command.Deps{}, codeOptions{Files: []string{""}, Code: tc.code})
+		if err == nil || output.ClassifyError(err).Failure.Code != tc.want {
+			t.Errorf("code=%q: got %v, want %s", tc.code, err, tc.want)
+		}
+	}
+}
+
 func TestRunCodeRejectsConflictingInputs(t *testing.T) {
 	setupConfig(t)
 	runtime, err := codeRunDef().Build(command.Deps{IO: testIO(), OverlayCreate: overlay.CloudCreate, OverlayDelete: overlay.CloudDelete})

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
@@ -185,12 +186,13 @@ func TestRequiredFlagSchema(t *testing.T) {
 			if def.Spec.Hidden {
 				continue
 			}
+			cmd, err := cmdtree.BuildCommand(def, command.Deps{})
+			if err != nil {
+				t.Fatalf("build %s: %v", def.Spec.ID, err)
+			}
 			schema := finalizeSchema(schemaFromDef(def))
 			for _, flag := range def.Spec.Flags {
 				if flag.Hidden {
-					if flag.Required {
-						t.Errorf("%s --%s: hidden flags cannot be required", schema.Name, flag.Name)
-					}
 					continue
 				}
 				i := slices.IndexFunc(schema.Flags, func(f FlagSchema) bool { return f.Name == flag.Name })
@@ -208,8 +210,14 @@ func TestRequiredFlagSchema(t *testing.T) {
 				}
 			}
 			for _, flag := range schema.Flags {
-				if flag.Required && (schema.SupportsRequest || !slices.Contains(schema.Failures, "MISSING_REQUIRED_FLAG")) {
+				if !flag.Required {
+					continue
+				}
+				if schema.SupportsRequest || !slices.Contains(schema.Failures, "MISSING_REQUIRED_FLAG") {
 					t.Errorf("%s --%s is required but SupportsRequest=%t Failures=%v", schema.Name, flag.Name, schema.SupportsRequest, schema.Failures)
+				}
+				if strings.Contains(flag.Description, "(required") || strings.Count(cmd.Flags().Lookup(flag.Name).Usage, "(required") != 1 {
+					t.Errorf("%s --%s: only help should mark the description as required, exactly once", schema.Name, flag.Name)
 				}
 			}
 		}

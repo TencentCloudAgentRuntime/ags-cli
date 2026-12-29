@@ -109,26 +109,6 @@ func (p Plan) decode(raw json.RawMessage) (map[string]any, error) {
 		return nil, err
 	}
 	if err := p.schema.Validate(validateArgs); err != nil {
-		// Probe the validation-only copy with all empty arrays filled. Only
-		// report the first flag's error if no other schema violation remains.
-		probe := validateArgs.(map[string]any)
-		var first *command.FlagSpec
-		for i := range p.Def.Spec.Flags {
-			f := &p.Def.Spec.Flags[i]
-			if f.EmptyArrayError == nil || f.Hidden {
-				continue
-			}
-			name := snake(f.Name)
-			if items, ok := args[name].([]any); ok && len(items) == 0 && p.schema.Schema().Properties[name] != nil {
-				probe[name] = []any{"k=v"}
-				if first == nil {
-					first = f
-				}
-			}
-		}
-		if first != nil && p.schema.Validate(probe) == nil {
-			return nil, first.EmptyArrayError(first.Name)
-		}
 		return nil, invalid("arguments do not match the tool schema: " + err.Error())
 	}
 	return args, nil

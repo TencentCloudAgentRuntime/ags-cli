@@ -3,6 +3,7 @@ package command
 import (
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
 )
@@ -43,5 +44,34 @@ func TestDepsSpinnerDefaultsToNoopEvenOnTTY(t *testing.T) {
 func TestWithDefaultsKeepsProcessStdinImplicit(t *testing.T) {
 	if got := (Deps{}).WithDefaults().WithDefaults(); got.Stdin != nil {
 		t.Fatal("repeated defaults exposed process stdin")
+	}
+}
+
+func TestCommandSpecProjectsRequiredFlags(t *testing.T) {
+	binding := APIBinding{Fields: []apimeta.FieldSpec{
+		{Name: "Name", Required: true, Inputs: []apimeta.InputSpec{{Flag: "name"}}},
+		{Name: "ID", Required: true, Inputs: []apimeta.InputSpec{{Flag: "id"}, {Positional: true, Name: "id"}}},
+		{Name: "Description", Inputs: []apimeta.InputSpec{{Flag: "description"}}},
+	}}
+	for _, disabled := range []bool{false, true} {
+		binding.DisableRequestFlag = disabled
+		flags := binding.CommandSpec().Flags
+		if len(flags) < 3 || flags[0].Required != disabled || flags[1].Required || flags[2].Required {
+			t.Errorf("DisableRequestFlag=%t: unexpected flags %+v", disabled, flags)
+		}
+	}
+}
+
+func TestParseEffect(t *testing.T) {
+	for _, raw := range []string{"create:*", "read:instance", "update:identity", "delete:tunnel"} {
+		kind, resource, ok := ParseEffect(raw)
+		if !ok || kind+":"+resource != raw || !ValidateEffects([]string{raw}) {
+			t.Errorf("rejected effect %q", raw)
+		}
+	}
+	for _, raw := range []string{"", "write:instance", "read", "create: ", ":tool"} {
+		if _, _, ok := ParseEffect(raw); ok || ValidateEffects([]string{"read:x", raw}) {
+			t.Errorf("accepted invalid effect %q", raw)
+		}
 	}
 }

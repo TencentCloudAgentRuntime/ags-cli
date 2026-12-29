@@ -187,8 +187,10 @@ func RegistryRefs(flag string, values []string) ([]map[string]any, error) {
 	return out, nil
 }
 
-// Tags converts repeated key=value flags; an empty list is an explicit [] that
-// clears custom tags on update.
-func Tags(values []string) ([]map[string]any, error) {
-	return apicli.ParseTagsOrClear("tags", values)
+// ParseTagsOrClear accepts a single blank value only on update.
+func ParseTagsOrClear(values []string, update bool) ([]map[string]any, error) {
+	if update && len(listOrClear(values)) == 0 {
+		return []map[string]any{}, nil
+	}
+	return apicli.ParseTags("tags", values)
 }

@@ -19,7 +19,6 @@ func createDef() command.Def {
 			if spec.Flags[i].Name == "initialize-configuration" {
 				// --role-arn, --subnet-id and --security-group-id fill this object.
 				spec.Flags[i].Usage = strings.TrimSuffix(spec.Flags[i].Usage, " (required)")
-				spec.Flags[i].Required = false
 			}
 		}
 		spec.Flags = append(spec.Flags, harnesscli.SpecFlags(false)...)

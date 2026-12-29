@@ -606,7 +606,7 @@ var errorDefinitions = map[string]errorDefinition{
 	},
 	"MISSING_REQUIRED_FLAG": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
-		Meaning: "A required flag or its corresponding request field is missing or empty.",
+		Meaning: "A required flag or request field was omitted, or the command rejected an empty value.",
 		Fix: []string{
 			"Check agr schema <command> or the command's --help for required flags.",
 			"Provide a non-empty value for the required flag or, when using --request, set the corresponding field in the JSON body.",

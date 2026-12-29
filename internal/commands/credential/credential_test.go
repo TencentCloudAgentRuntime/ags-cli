@@ -741,3 +741,26 @@ func TestMalformedPairsNeverCallControlPlane(t *testing.T) {
 		})
 	}
 }
+
+func TestOAuth2AcquireEmptyScopesNormalizesToEmptySlice(t *testing.T) {
+	fake := &fakeCP{resp: map[string]any{"SessionStatus": "SUCCEEDED"}}
+	rt, err := oauth2AcquireDef().Build(command.Deps{ControlPlane: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Handler.Run(t.Context(), command.Request{
+		Flags: map[string]command.FlagValue{
+			"workload-identity-token": {String: "tok", Changed: true},
+			"credential-provider-id":  {String: "agc-1", Changed: true},
+			"flow":                    {String: "AUTHORIZATION_CODE", Changed: true},
+			"scopes":                  {Strings: []string{""}, Changed: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes, ok := fake.request["Scopes"].([]string)
+	if !ok || scopes == nil || len(scopes) != 0 {
+		t.Fatalf("Scopes = %#v, want non-nil empty slice", fake.request["Scopes"])
+	}
+}

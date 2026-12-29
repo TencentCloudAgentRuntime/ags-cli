@@ -39,7 +39,7 @@ func TestRegistryMutationPolicy(t *testing.T) {
 		for d := range testRegistry(t).All() {
 			s := cmdschema.FromDef(d)
 			if effects := d.Spec.Output.ConditionalEffects; len(effects) > 0 {
-				if !policy.ValidEffects(effects) {
+				if !command.ValidateEffects(effects) {
 					t.Errorf("%s: invalid conditional effects %q", s.Name, effects)
 				}
 				if policy.Classify(d) != policy.AlwaysDenied && !policy.ExplicitlyReviewed(s.Name) {
@@ -48,6 +48,13 @@ func TestRegistryMutationPolicy(t *testing.T) {
 			}
 			if s.ConditionalCreatesResource && (!s.Mutation || s.CreatesResource) {
 				t.Errorf("%s: conditional creation requires Mutation=true and CreatesResource=false", s.Name)
+			}
+			if policy.Classify(d) != policy.AlwaysDenied {
+				changed := d
+				changed.Spec.Output.ConditionalEffects = append(slices.Clone(d.Spec.Output.ConditionalEffects), "delete:x")
+				if policy.Classify(changed) != policy.AlwaysDenied {
+					t.Errorf("%s: unreviewed conditional delete remains selectable", s.Name)
+				}
 			}
 			if s.Mutation && policy.ReadOnly(d) {
 				t.Errorf("%s: mutation classified as read-only", s.Name)
@@ -617,7 +624,7 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 			}
 			effects := d.Spec.Output.Effects
 			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && id == "instance.file.download"
-			if !emptyAllowed && !policy.ValidEffects(effects) {
+			if !emptyAllowed && !command.ValidateEffects(effects) {
 				t.Errorf("%s: invalid effects %q", id, effects)
 			}
 			if strings.HasSuffix(id, ".delete") && !slices.ContainsFunc(effects, func(e string) bool { return strings.HasPrefix(e, "delete:") }) {

@@ -62,12 +62,10 @@ A provider must be DISABLED before deletion.`,
 			params["Config"] = config
 			hasUpdate = true
 		}
-		if tags := req.Flags["tags"]; tags.Changed {
-			parsed, err := apicli.ParseTags("tags", tags.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Tags"] = parsed
+		if tags, changed, err := apicli.ParseTagFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Tags"] = tags
 			hasUpdate = true
 		}
 		if status := req.Flags["status"]; status.Changed {

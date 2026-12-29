@@ -166,6 +166,38 @@ func TestIdentityUpdateNoFields(t *testing.T) {
 	}
 }
 
+func TestIdentityEmptyReturnURLsNormalizeToEmptySlice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  command.Def
+		args []string
+	}{
+		{"update", updateDef(), []string{"wi-upd"}},
+		{"create", createDef(), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeCP{resp: map[string]any{"WorkloadIdentityId": "wi-1"}}
+			rt, err := tc.def.Build(command.Deps{ControlPlane: fake})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rt.Handler.Run(t.Context(), command.Request{
+				Args: tc.args,
+				Flags: map[string]command.FlagValue{
+					"allowed-oauth2-return-urls": {Strings: []string{""}, Changed: true},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			urls, ok := fake.request["AllowedOAuth2ReturnUrls"].([]string)
+			if !ok || urls == nil || len(urls) != 0 {
+				t.Fatalf("AllowedOAuth2ReturnUrls = %#v, want non-nil empty slice", fake.request["AllowedOAuth2ReturnUrls"])
+			}
+		})
+	}
+}
+
 // --- identity delete ---
 
 func TestIdentityDelete(t *testing.T) {

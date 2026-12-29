@@ -58,9 +58,9 @@ type Spec struct {
 	// Idempotency overrides the derived retry semantics. Empty means derive:
 	// "client_token" when the request accepts ClientToken, otherwise "none".
 	Idempotency string
-	// LocalMutation marks a command that changes local state, such as the CLI
-	// configuration file, without cloud credentials. Cloud-backed mutations
-	// declare Output.Effects instead, which also requires authentication.
+	// LocalMutation marks changes to local state such as configuration files
+	// or the tunnel store. Authentication depends independently on LocalOnly,
+	// the workflow source and the API binding.
 	LocalMutation bool
 	// LocalOnly marks a workflow that needs no cloud credentials.
 	LocalOnly bool
@@ -116,9 +116,6 @@ type FlagSpec struct {
 	Type      FlagType
 	Default   any
 	Required  bool
-	// EmptyArrayError supplies the parser's usage error when a typed input
-	// schema rejects an empty array before the command handler can run.
-	EmptyArrayError func(flag string) error `json:"-"`
 	// Hidden hides the flag from the Flags section of --help.
 	Hidden bool
 	// HideAliases also hides every alias from the Flags section, so a command

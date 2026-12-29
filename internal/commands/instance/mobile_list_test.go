@@ -3,10 +3,12 @@ package instance
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdschema"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
@@ -93,5 +95,14 @@ func TestMobileListReturnsListError(t *testing.T) {
 	_, err = runtime.Handler.Run(context.Background(), command.Request{})
 	if err == nil || !strings.Contains(err.Error(), "failed to list tunnels") {
 		t.Fatalf("error=%v, want list error", err)
+	}
+}
+
+func TestMobileListPruneEffects(t *testing.T) {
+	d := mobileListDef()
+	s := cmdschema.FromDef(d)
+	if !d.Spec.LocalOnly || !slices.Equal(d.Spec.Output.ConditionalEffects, []string{"delete:tunnel"}) ||
+		!s.Mutation || s.RequiresAuth || s.CreatesResource || s.ConditionalCreatesResource {
+		t.Fatalf("unexpected mobile list effects: %+v schema=%+v", d.Spec.Output, s)
 	}
 }

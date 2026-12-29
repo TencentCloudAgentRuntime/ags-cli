@@ -26,8 +26,8 @@ get the full token value.`,
 			"agr identity token create --identity-id wi-xxxx --user-id user-123 -o json",
 		},
 		Flags: []command.FlagSpec{
-			{Name: "identity-id", Usage: "Workload Identity ID (required)", Type: command.FlagString, Required: true},
-			{Name: "user-id", Usage: "User ID to bind (required)", Type: command.FlagString, Required: true},
+			{Name: "identity-id", Usage: "Workload Identity ID", Type: command.FlagString, Required: true},
+			{Name: "user-id", Usage: "User ID to bind", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
 		Output: command.OutputSpec{

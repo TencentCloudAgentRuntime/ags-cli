@@ -31,7 +31,7 @@ func callDef() command.Def {
 			{Name: "Action", Required: true, Description: "Tencent Cloud AGS action name."},
 		},
 		Flags: []command.FlagSpec{
-			{Name: "request", Usage: "Raw API request body as JSON, @file, or - for stdin (required)", Type: command.FlagString, Required: true},
+			{Name: "request", Usage: "Raw API request body as JSON, @file, or - for stdin", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
 		Output: command.OutputSpec{

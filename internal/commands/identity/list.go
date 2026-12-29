@@ -40,12 +40,10 @@ func listDef() command.Def {
 		if ids := req.Flags["identity-ids"]; ids.Changed {
 			params["WorkloadIdentityIds"] = apicli.SplitIDs(ids.String)
 		}
-		if filters := req.Flags["filter"]; filters.Changed {
-			parsed, err := apicli.ParseFilters("filter", filters.Strings)
-			if err != nil {
-				return nil, err
-			}
-			params["Filters"] = parsed
+		if filters, changed, err := apicli.ParseFilterFlag(req); err != nil {
+			return nil, err
+		} else if changed {
+			params["Filters"] = filters
 		}
 
 		data, err := cp.Call(ctx, "DescribeWorkloadIdentityList", params)
