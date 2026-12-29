@@ -1,6 +1,10 @@
 package harnesscli
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
+)
 
 // FailureCodes groups the failure codes this shared package can emit by the
 // helper area that produces them. Wrappers declare only the areas they reach,
@@ -35,7 +39,7 @@ func ModelRefFailureCodes() []string {
 
 // TagFailureCodes are the codes --tags reports; harness and model-provider both
 // expose the flag.
-func TagFailureCodes() []string { return []string{"DUPLICATE_TAG", "INVALID_TAG"} }
+func TagFailureCodes() []string { return apicli.TagFailureCodes() }
 
 // FileInputFailureCodes are the codes the @file reader reports (TextFlag).
 func FileInputFailureCodes() []string { return []string{"INVALID_FILE_INPUT"} }

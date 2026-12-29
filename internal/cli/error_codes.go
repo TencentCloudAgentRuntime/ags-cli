@@ -357,7 +357,7 @@ var errorDefinitions = map[string]errorDefinition{
 	"INVALID_FILTER": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "A filter flag was empty or malformed.",
-		Fix:     []string{"Provide a non-empty filter value, or omit the flag."},
+		Fix:     []string{"Use --filter name=value with a non-empty name. For a dedicated filter flag, provide a non-empty value or omit the flag."},
 	},
 	"INVALID_IDLE_TTL": {
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
@@ -516,8 +516,8 @@ var errorDefinitions = map[string]errorDefinition{
 		Kind: output.KindUsage, ExitCode: output.ExitUsage,
 		Meaning: "A tag was not in key=value form.",
 		Fix: []string{
-			"For agr harness create, agr harness update, agr model-provider create, or agr model-provider update, use --tags key=value, for example --tags env=prod.",
-			"On agr harness list or agr model-provider list, use --tag key=value, for example --tag env=prod.",
+			"Use --tags key=value for each tag, for example --tags env=prod.",
+			"For commands with a --tag filter, use --tag key=value, for example --tag env=prod.",
 		},
 	},
 	"INVALID_TIMEOUT": {

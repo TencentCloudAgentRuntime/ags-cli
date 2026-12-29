@@ -128,6 +128,9 @@ func renderSchemaText(w io.Writer, s CommandSchema) {
 	}
 	fmt.Fprintf(w, "Mutation:        %v\n", s.Mutation)
 	fmt.Fprintf(w, "CreatesResource: %v\n", s.CreatesResource)
+	if s.ConditionalCreatesResource {
+		fmt.Fprintln(w, "ConditionalCreatesResource: true")
+	}
 	fmt.Fprintf(w, "Idempotency:     %s\n", s.Idempotency)
 	fmt.Fprintf(w, "Interactive:     %v\n", s.Interactive)
 	fmt.Fprintf(w, "RequiresAuth:    %v\n", s.RequiresAuth)
@@ -158,7 +161,11 @@ func renderSchemaText(w io.Writer, s CommandSchema) {
 			if f.Shorthand != "" {
 				sh = fmt.Sprintf(" (-%s)", f.Shorthand)
 			}
-			fmt.Fprintf(w, "  --%s%s  %s\n", f.Name, sh, f.Type)
+			req := ""
+			if f.Required {
+				req = " (required)"
+			}
+			fmt.Fprintf(w, "  --%s%s  %s%s\n", f.Name, sh, f.Type, req)
 			if f.Description != "" {
 				fmt.Fprintf(w, "      %s\n", f.Description)
 			}
@@ -358,6 +365,9 @@ func finalizeSchema(schema CommandSchema) CommandSchema {
 	schema.Failures = appendUniqueStrings(schema.Failures, "INVALID_USAGE")
 	if hasValidatedRequiredArg(schema.Args) {
 		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_ARG")
+	}
+	if slices.ContainsFunc(schema.Flags, func(f FlagSchema) bool { return f.Required }) {
+		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_REQUIRED_FLAG")
 	}
 	if schema.RequiresAuth && !schema.AggregatesCloudFailures {
 		schema.Failures = appendUniqueStrings(schema.Failures, "MISSING_CLOUD_CREDENTIALS")

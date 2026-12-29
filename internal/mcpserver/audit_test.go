@@ -34,6 +34,23 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
+func TestRegistryMutationPolicy(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for d := range testRegistry(t).All() {
+			s := cmdschema.FromDef(d)
+			if effects := d.Spec.Output.ConditionalEffects; len(effects) > 0 && !policy.ValidEffects(effects) {
+				t.Errorf("%s: invalid conditional effects %q", s.Name, effects)
+			}
+			if s.ConditionalCreatesResource && (!s.Mutation || s.CreatesResource) {
+				t.Errorf("%s: conditional creation requires Mutation=true and CreatesResource=false", s.Name)
+			}
+			if s.Mutation && policy.ReadOnly(d) {
+				t.Errorf("%s: mutation classified as read-only", s.Name)
+			}
+		}
+	})
+}
+
 func eachSelectable(t *testing.T, check func(*testing.T, adapter.Plan)) {
 	t.Helper()
 	for d := range testRegistry(t).All() {
@@ -594,7 +611,7 @@ func TestAuditPolicyAndRisk(t *testing.T) {
 				continue
 			}
 			effects := d.Spec.Output.Effects
-			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && slices.Contains([]string{"instance.exec", "instance.code.run", "instance.file.download"}, id)
+			emptyAllowed := len(effects) == 0 && policy.Classify(d) == policy.AllowedDefault && id == "instance.file.download"
 			if !emptyAllowed && !policy.ValidEffects(effects) {
 				t.Errorf("%s: invalid effects %q", id, effects)
 			}

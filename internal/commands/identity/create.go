@@ -30,13 +30,14 @@ to obtain WorkloadAccessTokens and associate with CredentialProviders.`,
 		Flags: []command.FlagSpec{
 			{Name: "name", Shorthand: "n", Usage: "Identity name (max 128 chars)", Type: command.FlagString},
 			{Name: "allowed-oauth2-return-urls", Usage: "Allowed OAuth2 return URLs (repeatable)", Type: command.FlagStringArray},
-			{Name: "tags", Usage: "Tags in key=value format (repeatable)", Type: command.FlagStringArray},
+			apicli.TagFlag("Tags in key=value format (repeatable)"),
 		},
 		SupportsJSON: true,
 		Output: command.OutputSpec{
 			DataType: "CreateWorkloadIdentityResult",
 			Effects:  []string{"create:identity"},
 		},
+		Failures: apicli.TagFailureCodes(),
 	}
 	return apicli.Workflow(spec, identityGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{}
@@ -47,7 +48,11 @@ to obtain WorkloadAccessTokens and associate with CredentialProviders.`,
 			params["AllowedOAuth2ReturnUrls"] = urls.Strings
 		}
 		if tags := req.Flags["tags"]; tags.Changed {
-			params["Tags"] = apicli.Tags(tags.Strings)
+			parsed, err := apicli.ParseTags("tags", tags.Strings)
+			if err != nil {
+				return nil, err
+			}
+			params["Tags"] = parsed
 		}
 
 		data, err := cp.Call(ctx, "CreateWorkloadIdentity", params)

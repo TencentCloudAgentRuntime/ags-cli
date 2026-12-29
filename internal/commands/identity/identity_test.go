@@ -37,7 +37,7 @@ func TestIdentityCreate(t *testing.T) {
 		Flags: map[string]command.FlagValue{
 			"name":                       {String: "test-agent", Changed: true},
 			"allowed-oauth2-return-urls": {Strings: []string{"https://cb.example.com"}, Changed: true},
-			"tags":                       {Strings: []string{"env=prod", "team=ai"}, Changed: true},
+			"tags":                       {Strings: []string{" env =prod", "team=ai=2026"}, Changed: true},
 		},
 	})
 	if err != nil {
@@ -47,9 +47,10 @@ func TestIdentityCreate(t *testing.T) {
 	assertEqual(t, "Name", fake.request["Name"], "test-agent")
 	urls := fake.request["AllowedOAuth2ReturnUrls"].([]string)
 	assertEqual(t, "urls[0]", urls[0], "https://cb.example.com")
-	tags := fake.request["Tags"].([]map[string]string)
+	tags := fake.request["Tags"].([]map[string]any)
 	assertEqual(t, "tag count", fmt.Sprint(len(tags)), "2")
 	assertEqual(t, "tag[0].Key", tags[0]["Key"], "env")
+	assertEqual(t, "tag[1].Value", tags[1]["Value"], "ai=2026")
 	data := result.Data.(apivalue.Object)
 	assertEqual(t, "WorkloadIdentityId", data["WorkloadIdentityId"], "wi-abc")
 }

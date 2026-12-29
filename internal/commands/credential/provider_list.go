@@ -28,12 +28,13 @@ Supports filtering by provider IDs, type (via --filter type=AKSK), and tags.`,
 		},
 		Flags: []command.FlagSpec{
 			{Name: "provider-ids", Usage: "Filter by provider IDs (comma-separated)", Type: command.FlagString},
-			{Name: "filter", Usage: "Filter in name=value format (repeatable). Supported: type, tag-key, tag-value, tag:<key>", Type: command.FlagStringArray},
+			apicli.FilterFlag("Filter in name=value format (repeatable). Supported: type, tag-key, tag-value, tag:<key>"),
 			{Name: "limit", Usage: "Maximum results [0-100] (default 20)", Type: command.FlagInt, Default: 20},
 			{Name: "offset", Usage: "Pagination offset (default 0)", Type: command.FlagInt, Default: 0},
 		},
 		SupportsJSON: true,
 		Output:       command.OutputSpec{DataType: "CredentialProviderList", Effects: []string{"read:credential-provider"}},
+		Failures:     apicli.FilterFailureCodes(),
 	}
 	return apicli.Workflow(spec, providerGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{
@@ -44,7 +45,11 @@ Supports filtering by provider IDs, type (via --filter type=AKSK), and tags.`,
 			params["ProviderIds"] = apicli.SplitIDs(ids.String)
 		}
 		if filters := req.Flags["filter"]; filters.Changed {
-			params["Filters"] = apicli.Filters(filters.Strings)
+			parsed, err := apicli.ParseFilters("filter", filters.Strings)
+			if err != nil {
+				return nil, err
+			}
+			params["Filters"] = parsed
 		}
 
 		data, err := cp.Call(ctx, "DescribeCredentialProviderList", params)

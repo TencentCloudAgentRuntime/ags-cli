@@ -33,6 +33,17 @@ func TestReadOnly(t *testing.T) {
 	}
 }
 
+func TestReadOnlyRejectsConditionalEffects(t *testing.T) {
+	d := command.Def{Spec: command.Spec{ID: "instance.list", SupportsJSON: true}}
+	d.Spec.Output.Effects = []string{"read:instance"}
+	for _, effect := range []string{"create:instance", "read:tool"} {
+		d.Spec.Output.ConditionalEffects = []string{effect}
+		if ReadOnly(d) {
+			t.Errorf("read-only despite conditional effect %q", effect)
+		}
+	}
+}
+
 func TestClassify(t *testing.T) {
 	d := command.Def{Spec: command.Spec{ID: "new.command", SupportsJSON: true}}
 	for _, effects := range [][]string{nil, {""}, {"read:"}, {"read: "}, {"read"}, {"write:tool"}, {"read:tool", "bad"}} {

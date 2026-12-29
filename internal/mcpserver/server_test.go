@@ -88,6 +88,17 @@ func TestToolSnapshots(t *testing.T) {
 	})
 }
 
+func TestExecutionPlansRequireExistingInstance(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		for _, id := range []string{"instance.exec", "instance.code.run"} {
+			p := core(t, Options{Include: []string{id}})[0]
+			if p.Def.Spec.ID != id || p.CreatesResource || !slices.Contains(p.Tool.InputSchema.(*js.Schema).Required, "instance_id") {
+				t.Errorf("%s must use an existing instance, got %+v", id, p)
+			}
+		}
+	})
+}
+
 func TestExposure(t *testing.T) {
 	testchannel.Both(t, func(t *testing.T) {
 		got := []string{}
@@ -1490,13 +1501,22 @@ func TestMCPIdentityTagValidation(t *testing.T) {
 					return []byte(`{"Response":{"WorkloadIdentityId":"wi-review"}}`), nil
 				})
 				bad := maps.Clone(tc.base)
-				bad["tags"] = []string{"env=prod", "team:runtime"}
-				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
-					t.Fatalf("malformed tags: calls=%d failure=%+v", calls, env.Failure)
-				}
-				bad["tags"] = []string{"=missing-key"}
-				if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
-					t.Fatalf("empty key tag: calls=%d failure=%+v", calls, env.Failure)
+				for _, test := range []struct {
+					tags []string
+					code string
+				}{
+					{[]string{"env=prod", "team:runtime"}, "INVALID_TAG"},
+					{[]string{"=missing-key"}, "INVALID_TAG"},
+					{[]string{"  =missing"}, "INVALID_TAG"},
+					{[]string{}, "INVALID_TAG"},
+					{[]string{""}, "INVALID_TAG"},
+					{[]string{"", "env=prod"}, "INVALID_TAG"},
+					{[]string{"env=prod", " env =test"}, "DUPLICATE_TAG"},
+				} {
+					bad["tags"] = test.tags
+					if env := callTool(t, p, opts, bad); env.Failure == nil || env.Failure.Code != test.code || calls != 0 {
+						t.Errorf("tags %q: calls=%d failure=%+v, want %s", test.tags, calls, env.Failure, test.code)
+					}
 				}
 				good := maps.Clone(tc.base)
 				good["tags"] = []string{"env=prod", "team=runtime=2026"}
@@ -1575,20 +1595,21 @@ func TestMCPIdentityFilterValidation(t *testing.T) {
 			if err := json.Unmarshal(payload, &req); err != nil {
 				t.Fatal(err)
 			}
-			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 2 ||
+			if action != "DescribeWorkloadIdentityList" || len(req.Filters) != 3 ||
 				req.Filters[0].Name != "tag-key" || !slices.Equal(req.Filters[0].Values, []string{"env"}) ||
-				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) {
+				req.Filters[1].Name != "k" || !slices.Equal(req.Filters[1].Values, []string{"a=b"}) ||
+				req.Filters[2].Name != "tag:env" || !slices.Equal(req.Filters[2].Values, []string{""}) {
 				t.Fatalf("unexpected %s filters: %+v", action, req.Filters)
 			}
 			return []byte(`{"Response":{"WorkloadIdentitySet":[]}}`), nil
 		})
-		for _, filters := range [][]string{{"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
+		for _, filters := range [][]string{{}, {""}, {"tag-key:env"}, {"=AKSK"}, {"tag-key=env", "  =missing"}} {
 			env := callTool(t, p, opts, map[string]any{"filter": filters})
-			if env.Failure == nil || env.Failure.Code != "INVALID_USAGE" || calls != 0 {
+			if env.Failure == nil || env.Failure.Code != "INVALID_FILTER" || calls != 0 {
 				t.Fatalf("invalid filters %q: calls=%d failure=%+v", filters, calls, env.Failure)
 			}
 		}
-		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b"}})
+		env := callTool(t, p, opts, map[string]any{"filter": []string{"tag-key=env", "k=a=b", "tag:env="}})
 		if env.Failure != nil || calls != 1 {
 			t.Fatalf("valid filters: calls=%d failure=%+v", calls, env.Failure)
 		}

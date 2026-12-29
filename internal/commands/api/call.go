@@ -22,16 +22,22 @@ func callDef() command.Def {
 		Path:  []string{"api", "call"},
 		Use:   "call <Action>",
 		Short: "Send a raw API request",
+		Examples: []string{
+			"Example - Send inline JSON:\n  agr api call DescribeSandboxInstanceList --request '{}' -o json",
+			"Example - Read JSON from a file:\n  agr api call DescribeSandboxInstanceList --request @req.json",
+			"Example - Read JSON from stdin:\n  agr api call DescribeSandboxInstanceList --request -",
+		},
 		Args: []command.ArgSpec{
 			{Name: "Action", Required: true, Description: "Tencent Cloud AGS action name."},
 		},
 		Flags: []command.FlagSpec{
-			{Name: "request", Usage: "Raw API request body as JSON, @file, or - for stdin (required)", Type: command.FlagString},
+			{Name: "request", Usage: "Raw API request body as JSON, @file, or - for stdin (required)", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
 		Output: command.OutputSpec{
-			DataType:    "RawAPIResponse",
-			Description: "Raw control-plane API response.",
+			DataType:           "RawAPIResponse",
+			ConditionalEffects: []string{"create:*", "update:*", "delete:*"},
+			Description:        "Raw control-plane API response.",
 		},
 		Failures: []string{"MISSING_ACTION", "MISSING_REQUIRED_FLAG", "INVALID_REQUEST_JSON", "INVALID_REQUEST_INPUT"},
 	}

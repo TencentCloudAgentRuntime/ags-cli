@@ -732,7 +732,7 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command
 			return req, err
 		}
 		if flag.Required && !value.Changed {
-			return req, output.NewUsageError("INVALID_USAGE",
+			return req, output.NewUsageError("MISSING_REQUIRED_FLAG",
 				fmt.Sprintf("required flag --%s not set", flag.Name),
 				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
 		}

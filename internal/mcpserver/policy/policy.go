@@ -150,7 +150,7 @@ func Classify(d command.Def) Tier {
 }
 
 func ReadOnly(d command.Def) bool {
-	if d.Spec.LocalMutation || Classify(d) == AlwaysDenied || !ValidEffects(d.Spec.Output.Effects) {
+	if d.Spec.LocalMutation || len(d.Spec.Output.ConditionalEffects) > 0 || Classify(d) == AlwaysDenied || !ValidEffects(d.Spec.Output.Effects) {
 		return false
 	}
 	for _, e := range d.Spec.Output.Effects {

@@ -45,6 +45,30 @@ func TestSchemaLeafCommandsDeclareUsageFailures(t *testing.T) {
 	}
 }
 
+func TestAPICallRequiredInputs(t *testing.T) {
+	const action = "DescribeSandboxInstanceList"
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{nil, "MISSING_REQUIRED_ARG"},
+		{[]string{"--request", "{}"}, "MISSING_ACTION"},
+		{[]string{action}, "MISSING_REQUIRED_FLAG"},
+		{[]string{action, "--request", ""}, "MISSING_REQUIRED_FLAG"},
+	} {
+		args := append([]string{"api", "call"}, tc.args...)
+		result := runSchemaCLI(t, jsonArgs(args...)...)
+		failure := decodeFailure(t, result).Failure
+		if result.exitCode != output.ExitUsage || failure.Code != tc.code || failure.Kind != output.KindUsage {
+			t.Errorf("%q: exit=%d failure=%+v, want usage %s", args, result.exitCode, failure, tc.code)
+		}
+	}
+	result := runSchemaCLI(t, "schema", "api.call", "-o", "text")
+	if result.exitCode != 0 || !strings.Contains(string(result.stdout), "--request  string (required)") || !strings.Contains(string(result.stdout), "ConditionalCreatesResource: true") {
+		t.Errorf("api.call text schema: %s, stderr=%s", result.stdout, result.stderr)
+	}
+}
+
 func TestSchemaSupportsDryRunMatchesFlagPresence(t *testing.T) {
 	testchannel.Isolated(t, testSchemaSupportsDryRunMatchesFlagPresence)
 }

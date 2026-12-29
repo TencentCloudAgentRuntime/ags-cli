@@ -56,8 +56,10 @@ Examples:
 		SupportsNDJSON: true,
 		Failures:       []string{"MISSING_INSTANCE", "REMOTE_COMMAND_FAILED", "INVALID_ENV", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "MISSING_COMMAND_SEPARATOR", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT"},
 		Output: command.OutputSpec{
-			DataType:    "ExecResult",
-			Description: "Shell command execution result.",
+			Effects:            []string{"update:instance"},
+			ConditionalEffects: []string{"create:instance", "delete:instance"},
+			DataType:           "ExecResult",
+			Description:        "Shell command execution result.",
 		},
 	}
 	return command.Def{

@@ -54,8 +54,10 @@ Supported languages: python (default), javascript, typescript, r, java, bash`,
 		SupportsNDJSON: true,
 		Failures:       []string{"MISSING_INSTANCE", "REMOTE_CODE_FAILED", "CONFLICTING_INPUTS", "MISSING_CODE", "UNSUPPORTED_LANGUAGE", "CONFLICTING_FLAGS", "INVALID_CLEANUP", "MISSING_REQUIRED_FLAG", "NDJSON_REQUIRES_STREAM", "STREAM_JSON_CONFLICT"},
 		Output: command.OutputSpec{
-			DataType:    "RunResult",
-			Description: "Code execution result.",
+			Effects:            []string{"update:instance"},
+			ConditionalEffects: []string{"create:instance", "delete:instance"},
+			DataType:           "RunResult",
+			Description:        "Code execution result.",
 		},
 	}
 	return command.Def{

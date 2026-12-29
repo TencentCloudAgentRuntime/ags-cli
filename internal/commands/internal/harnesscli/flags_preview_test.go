@@ -107,8 +107,11 @@ func TestTags(t *testing.T) {
 	if err != nil || len(tags) != 3 || tags[1]["Value"] != "a=b" || tags[2]["Value"] != "" {
 		t.Fatalf("tags=%v err=%v", tags, err)
 	}
-	if tags, err := Tags([]string{""}); err != nil || len(tags) != 0 {
+	if tags, err := Tags([]string{""}); err != nil || tags == nil || len(tags) != 0 {
 		t.Fatalf("'' clears tags: %v %v", tags, err)
+	}
+	if _, err := Tags([]string{"", "env=prod"}); usageCode(t, err) != "INVALID_TAG" {
+		t.Fatalf("blank tag mixed with a real tag: %v", err)
 	}
 	for value, code := range map[string]string{"novalue": "INVALID_TAG", "=x": "INVALID_TAG"} {
 		if _, err := Tags([]string{value}); usageCode(t, err) != code {

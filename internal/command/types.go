@@ -116,6 +116,9 @@ type FlagSpec struct {
 	Type      FlagType
 	Default   any
 	Required  bool
+	// EmptyArrayError supplies the parser's usage error when a typed input
+	// schema rejects an empty array before the command handler can run.
+	EmptyArrayError func(flag string) error `json:"-"`
 	// Hidden hides the flag from the Flags section of --help.
 	Hidden bool
 	// HideAliases also hides every alias from the Flags section, so a command
@@ -154,9 +157,14 @@ type FlagSpec struct {
 type OutputSpec struct {
 	DataType    string
 	Description string
-	// Effects lists resource mutations such as creating or deleting instances.
-	// The JSON envelope exposes these so automation can reason about side effects.
+	// Effects lists unconditional effects as "<kind>:<resource>", e.g.
+	// "read:tool" or "create:instance". It drives Mutation, CreatesResource
+	// and RequiresAuth in the command schema.
 	Effects []string
+	// ConditionalEffects uses the same grammar for argument-dependent effects.
+	// This metadata contributes to Mutation, ConditionalCreatesResource and
+	// RequiresAuth, never CreatesResource. It does not record runtime effects.
+	ConditionalEffects []string
 }
 
 // FlagValue is the runtime value captured from one parsed Cobra flag.

@@ -37,14 +37,14 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			{Name: "type", Shorthand: "t", Usage: "Provider type (required): AKSK, SecretMultiUser, OAuth2", Type: command.FlagString, Required: true, Values: []string{"AKSK", "SecretMultiUser", "OAuth2"}},
 			{Name: "description", Usage: "Description (max 256 chars)", Type: command.FlagString},
 			{Name: "provider-config", Usage: "Provider config as JSON array of {Key,Value} or @file", Type: command.FlagString, Format: "json", Examples: []string{`[{"Key":"client_id","Value":"xxx"},{"Key":"client_secret","Value":"yyy"}]`}},
-			{Name: "tags", Usage: "Tags in key=value format (repeatable)", Type: command.FlagStringArray},
+			apicli.TagFlag("Tags in key=value format (repeatable)"),
 		},
 		SupportsJSON: true,
 		Output: command.OutputSpec{
 			DataType: "CreateCredentialProviderResult",
 			Effects:  []string{"create:credential-provider"},
 		},
-		Failures: []string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
+		Failures: append([]string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"}, apicli.TagFailureCodes()...),
 	}
 	return apicli.Workflow(spec, providerGroups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {
 		params := map[string]any{
@@ -62,7 +62,11 @@ Config is a JSON array of {Key, Value} pairs. Required config keys depend on typ
 			params["Config"] = config
 		}
 		if tags := req.Flags["tags"]; tags.Changed {
-			params["Tags"] = apicli.Tags(tags.Strings)
+			parsed, err := apicli.ParseTags("tags", tags.Strings)
+			if err != nil {
+				return nil, err
+			}
+			params["Tags"] = parsed
 		}
 
 		data, err := cp.Call(ctx, "CreateCredentialProvider", params)

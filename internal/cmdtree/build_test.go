@@ -72,7 +72,7 @@ func TestBuildCommandMissingRequiredFlag(t *testing.T) {
 	err = cmd.ExecuteContext(t.Context())
 	var usage *output.CLIError
 	if !errors.As(err, &usage) || usage.ExitCode != output.ExitUsage || usage.Failure == nil ||
-		usage.Failure.Code != "INVALID_USAGE" || !strings.Contains(usage.Failure.Message, "--provider-id") {
+		usage.Failure.Code != "MISSING_REQUIRED_FLAG" || !strings.Contains(usage.Failure.Message, "--provider-id") {
 		t.Fatalf("missing flag error = %#v", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -189,23 +190,5 @@ func RegistryRefs(flag string, values []string) ([]map[string]any, error) {
 // Tags converts repeated key=value flags; an empty list is an explicit [] that
 // clears custom tags on update.
 func Tags(values []string) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(values))
-	seen := map[string]bool{}
-	for _, value := range values {
-		if strings.TrimSpace(value) == "" {
-			continue
-		}
-		key, tagValue, ok := strings.Cut(value, "=")
-		key = strings.TrimSpace(key)
-		if !ok || key == "" {
-			return nil, output.NewUsageError("INVALID_TAG",
-				fmt.Sprintf("--tags %q must be key=value", value), "Example: --tags env=prod --tags team=agents")
-		}
-		if seen[key] {
-			return nil, output.NewUsageError("DUPLICATE_TAG", fmt.Sprintf("tag key %q is repeated", key), "Pass each tag key once.")
-		}
-		seen[key] = true
-		out = append(out, map[string]any{"Key": key, "Value": tagValue})
-	}
-	return out, nil
+	return apicli.ParseTagsOrClear("tags", values)
 }

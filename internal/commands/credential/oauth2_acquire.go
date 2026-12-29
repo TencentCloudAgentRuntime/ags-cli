@@ -44,7 +44,7 @@ TENCENTCLOUD_TOKEN, or auth.token in the configuration file.`,
 			{Name: "session-uri", Usage: "Existing session URI to poll status", Type: command.FlagString},
 		},
 		SupportsJSON: true,
-		Output:       command.OutputSpec{DataType: "AcquireOAuth2Result"},
+		Output:       command.OutputSpec{DataType: "AcquireOAuth2Result", ConditionalEffects: []string{"create:oauth2-auth"}},
 		Failures:     []string{"INVALID_JSON_FLAG", "INVALID_REQUEST_INPUT"},
 	}
 	return apicli.Workflow(spec, oauth2Groups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {

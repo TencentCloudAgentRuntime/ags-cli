@@ -30,6 +30,7 @@ has been received. This finalizes the session so AccessToken can be obtained.`,
 			{Name: "user-id", Usage: "Current logged-in user ID (required)", Type: command.FlagString, Required: true},
 		},
 		SupportsJSON: true,
+		Output:       command.OutputSpec{Effects: []string{"update:oauth2-auth"}},
 		Failures:     []string{"INVALID_REQUEST_INPUT"},
 	}
 	return apicli.Workflow(spec, oauth2Groups(), func(ctx context.Context, req command.Request, cp command.ControlPlane) (*command.Result, error) {

@@ -35,9 +35,12 @@
             "Type": "string"
           }
         ],
+        "ConditionalCreatesResource": true,
         "CreatesResource": false,
         "Examples": [
-          "agr api call DescribeSandboxInstanceList"
+          "agr api call DescribeSandboxInstanceList --request '{}' -o json",
+          "agr api call DescribeSandboxInstanceList --request @req.json",
+          "agr api call DescribeSandboxInstanceList --request -"
         ],
         "Failures": [
           "MISSING_ACTION",
@@ -54,13 +57,14 @@
           {
             "Description": "Raw API request body as JSON, @file, or - for stdin (required)",
             "Name": "request",
+            "Required": true,
             "Type": "string"
           }
         ],
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "api.call",
         "Output": "RawAPIResponse",
         "RequestSchema": null,
@@ -468,6 +472,7 @@
         "SupportsRequest": false
       },
       {
+        "ConditionalCreatesResource": true,
         "CreatesResource": false,
         "Examples": [
           "agr credential oauth2 acquire --workload-identity-token eyJ... --credential-provider-id agc-xxx --flow AUTHORIZATION_CODE --scopes read:user --return-url https://example.com/cb --custom-parameters '[{\"Key\":\"prompt\",\"Value\":\"consent\"}]'",
@@ -477,6 +482,7 @@
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -485,16 +491,19 @@
           {
             "Description": "WorkloadIdentityToken (required)",
             "Name": "workload-identity-token",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "OAuth2 CredentialProvider ID (required)",
             "Name": "credential-provider-id",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "OAuth2 flow: AUTHORIZATION_CODE (required)",
             "Name": "flow",
+            "Required": true,
             "Type": "string",
             "Values": [
               "AUTHORIZATION_CODE"
@@ -538,7 +547,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "credential.oauth2.acquire",
         "Output": "AcquireOAuth2Result",
         "RequestSchema": null,
@@ -558,6 +567,7 @@
         "Failures": [
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -566,18 +576,20 @@
           {
             "Description": "OAuth2 session URI (required)",
             "Name": "session-uri",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "Current logged-in user ID (required)",
             "Name": "user-id",
+            "Required": true,
             "Type": "string"
           }
         ],
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "credential.oauth2.complete",
         "RequestSchema": null,
         "RequiresAuth": true,
@@ -627,7 +639,10 @@
         "Failures": [
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
+          "DUPLICATE_TAG",
+          "INVALID_TAG",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -636,12 +651,14 @@
           {
             "Description": "Provider name (required, max 128 chars)",
             "Name": "name",
+            "Required": true,
             "Shorthand": "n",
             "Type": "string"
           },
           {
             "Description": "Provider type (required): AKSK, SecretMultiUser, OAuth2",
             "Name": "type",
+            "Required": true,
             "Shorthand": "t",
             "Type": "string",
             "Values": [
@@ -762,6 +779,7 @@
           "agr credential provider list --filter type=OAuth2 -o json"
         ],
         "Failures": [
+          "INVALID_FILTER",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -824,6 +842,8 @@
           "NO_UPDATE_FIELDS",
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
+          "DUPLICATE_TAG",
+          "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -914,6 +934,7 @@
         "Failures": [
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -922,11 +943,13 @@
           {
             "Description": "SecretMultiUser provider ID (required)",
             "Name": "credential-provider-id",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "User ID (required)",
             "Name": "user-id",
+            "Required": true,
             "Type": "string"
           },
           {
@@ -958,6 +981,7 @@
         "Failures": [
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -966,16 +990,19 @@
           {
             "Description": "SecretMultiUser provider ID (required)",
             "Name": "credential-provider-id",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "WorkloadIdentityToken (required)",
             "Name": "workload-identity-token",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "Secret scope (required, max 128 bytes)",
             "Name": "scope",
+            "Required": true,
             "Type": "string"
           }
         ],
@@ -1002,7 +1029,9 @@
           "agr credential secret list --credential-provider-id agc-xxx --filter scope=read:user"
         ],
         "Failures": [
+          "INVALID_FILTER",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -1011,6 +1040,7 @@
           {
             "Description": "SecretMultiUser provider ID (required)",
             "Name": "credential-provider-id",
+            "Required": true,
             "Type": "string"
           },
           {
@@ -1064,6 +1094,7 @@
           "INVALID_JSON_FLAG",
           "INVALID_REQUEST_INPUT",
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -1072,11 +1103,13 @@
           {
             "Description": "SecretMultiUser provider ID (required)",
             "Name": "credential-provider-id",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "User ID (required, max 128 bytes)",
             "Name": "user-id",
+            "Required": true,
             "Type": "string"
           },
           {
@@ -1092,6 +1125,7 @@
           {
             "Description": "Secret scope (required, max 128 bytes)",
             "Name": "scope",
+            "Required": true,
             "Type": "string"
           },
           {
@@ -4242,6 +4276,8 @@
           "agr identity create --name my-agent --tags env=prod -o json"
         ],
         "Failures": [
+          "DUPLICATE_TAG",
+          "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -4356,6 +4392,7 @@
           "agr identity list --filter tag-key=env -o json"
         ],
         "Failures": [
+          "INVALID_FILTER",
           "INVALID_USAGE",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
@@ -4433,6 +4470,7 @@
         ],
         "Failures": [
           "INVALID_USAGE",
+          "MISSING_REQUIRED_FLAG",
           "MISSING_CLOUD_CREDENTIALS",
           "INVALID_JQ_EXPRESSION",
           "NDJSON_REQUIRES_STREAM"
@@ -4441,11 +4479,13 @@
           {
             "Description": "Workload Identity ID (required)",
             "Name": "identity-id",
+            "Required": true,
             "Type": "string"
           },
           {
             "Description": "User ID to bind (required)",
             "Name": "user-id",
+            "Required": true,
             "Type": "string"
           }
         ],
@@ -4479,6 +4519,8 @@
         ],
         "Failures": [
           "NO_UPDATE_FIELDS",
+          "DUPLICATE_TAG",
+          "INVALID_TAG",
           "INVALID_USAGE",
           "MISSING_REQUIRED_ARG",
           "MISSING_CLOUD_CREDENTIALS",
@@ -4548,7 +4590,7 @@
         "Idempotency": "local_config",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "init",
         "RequestSchema": null,
         "RequiresAuth": false,
@@ -4706,6 +4748,7 @@
             "Type": "string"
           }
         ],
+        "ConditionalCreatesResource": true,
         "CreatesResource": false,
         "Examples": [
           "agr instance code run ins-xxxx -c \"print('Hello')\"",
@@ -4801,7 +4844,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.code.run",
         "Output": "RunResult",
         "RequestSchema": null,
@@ -5355,6 +5398,7 @@
             "Variadic": true
           }
         ],
+        "ConditionalCreatesResource": true,
         "CreatesResource": false,
         "Examples": [
           "agr instance exec ins-xxxx -- ls -la",
@@ -5437,7 +5481,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.exec",
         "Output": "ExecResult",
         "RequestSchema": null,
@@ -5956,7 +6000,7 @@
         "Idempotency": "none",
         "Interactive": false,
         "Kind": "command",
-        "Mutation": false,
+        "Mutation": true,
         "Name": "instance.mobile.adb",
         "Output": "MobileADBResult",
         "RequestSchema": null,
@@ -12024,6 +12068,7 @@
           {
             "Description": "New tool name (required)",
             "Name": "tool-name",
+            "Required": true,
             "Shorthand": "n",
             "Type": "string"
           },

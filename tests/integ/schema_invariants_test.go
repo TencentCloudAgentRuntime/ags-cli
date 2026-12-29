@@ -40,8 +40,9 @@ type schemaPropertySnapshot struct {
 }
 
 type schemaFlagSnapshot struct {
-	Name string `json:"Name"`
-	Type string `json:"Type"`
+	Required bool   `json:"Required"`
+	Name     string `json:"Name"`
+	Type     string `json:"Type"`
 }
 
 // apiDescriptorFieldExclusions supplements mapping.excluded for API request
@@ -381,8 +382,20 @@ func testSchemaRegistryInvariants(t *testing.T) {
 		}
 		if descriptor.Source == command.SourceWorkflow || hasAPI {
 			wantAuth := !descriptor.Spec.LocalOnly
-			if descriptor.Spec.LocalOnly && (hasAPI || len(descriptor.Spec.Output.Effects) > 0) {
-				t.Errorf("descriptor %q: local workflow declares cloud operations", descriptor.Spec.ID)
+			// ADB runs through an existing local tunnel and can change the
+			// instance without using the authenticated control plane.
+			var localEffects []string
+			if descriptor.Spec.ID == "instance.mobile.adb" {
+				localEffects = []string{"update:instance"}
+				if !descriptor.Spec.LocalOnly {
+					t.Error("instance.mobile.adb must stay local-only")
+				}
+			}
+			if descriptor.Spec.LocalOnly {
+				out := descriptor.Spec.Output
+				if hasAPI || len(out.ConditionalEffects) > 0 || !slices.Equal(out.Effects, localEffects) {
+					t.Errorf("descriptor %q: local workflow requires no API, effects %q and no conditional effects, got API=%t effects=%q conditional=%q", descriptor.Spec.ID, localEffects, hasAPI, out.Effects, out.ConditionalEffects)
+				}
 			}
 			if schema.RequiresAuth != wantAuth {
 				t.Errorf("schema %q: RequiresAuth = %t, want %t", descriptor.Spec.ID, schema.RequiresAuth, wantAuth)
@@ -490,6 +503,9 @@ func checkDescriptorFlagInvariants(t *testing.T, descriptor command.Def, schema 
 		if !ok {
 			t.Errorf("schema %q: missing descriptor flag %q", descriptor.Spec.ID, descriptorFlag.Name)
 			continue
+		}
+		if flag.Required != descriptorFlag.Required {
+			t.Errorf("schema %q flag %q: Required = %t, want %t", descriptor.Spec.ID, flag.Name, flag.Required, descriptorFlag.Required)
 		}
 		wantType := descriptorFlagType(descriptorFlag.Type)
 		if jsonFlags[descriptorFlag.Name] {
