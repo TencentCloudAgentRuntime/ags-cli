@@ -200,6 +200,9 @@ type Result struct {
 	Effects  []output.Effect
 	Failure  *output.Failure
 	ExitCode int
+	// ConfirmedEffectError marks a failure normalized by invocation after
+	// an accepted mutation. Its recovery guidance supersedes generic fixes.
+	ConfirmedEffectError bool `json:"-"`
 	// Cause carries a local failure to diagnostics even when output was streamed.
 	// Remote program exit codes alone do not have a cause.
 	Cause error `json:"-"`

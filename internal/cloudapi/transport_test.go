@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
+
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 )
 
@@ -76,6 +78,44 @@ func TestJSONTransportNeverResendsBusinessFailure(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatal("cancelled request reached server")
+	}
+}
+
+type authFailureTransport struct{ cancel context.CancelFunc }
+
+func (tr authFailureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	const body = `{"Response":{"Error":{"Code":"AuthFailure.SignatureFailure","Message":"invalid signature"},"RequestId":"req-auth"}}`
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       &cancelOnClose{Reader: strings.NewReader(body), cancel: tr.cancel},
+	}, nil
+}
+
+type cancelOnClose struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnClose) Close() error {
+	b.cancel()
+	return nil
+}
+
+func TestCallPreservesServiceErrorOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	caller, err := New("id", "key", "region", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller.client.WithHttpTransport(authFailureTransport{cancel})
+	_, err = caller.Call(ctx, "DescribeSandboxInstance", []byte(`{}`))
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	if ctx.Err() == nil || !errors.As(err, &sdkErr) || sdkErr.GetCode() != "AuthFailure.SignatureFailure" || sdkErr.GetRequestId() != "req-auth" {
+		t.Fatalf("ctx=%v, Call error=%v", ctx.Err(), err)
 	}
 }
 

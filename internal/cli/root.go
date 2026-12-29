@@ -474,12 +474,16 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 	return ""
 }
 
-func reportStdoutFailure(cmdID string, updateCh <-chan *updatecheck.Result) int {
+func reportStdoutFailure(cmdID string, effects []output.Effect, updateCh <-chan *updatecheck.Result) int {
 	failure := sanitizeFailure(&output.Failure{
 		Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
 		Message: "Failed to write command output.",
 		Details: map[string]any{"Path": "stdout"},
 	})
+	if len(effects) > 0 {
+		failure.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
+		writeConfirmedEffects(effects)
+	}
 	output.CheckFailure(cmdID, failure)
 	writeFailureText(ios.ErrOut, failure)
 	printUpdateNotice(updateCh)
@@ -490,19 +494,14 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 	debugError(err)
 	var writeErr *stdoutWriteError
 	if errors.As(err, &writeErr) {
-		return reportStdoutFailure(cmdID, updateCh)
+		return reportStdoutFailure(cmdID, writeErr.effects, updateCh)
 	}
 	var envDone *envelopeAlreadyWritten
 	if errors.As(err, &envDone) {
 		printUpdateNotice(updateCh)
 		return envDone.code
 	}
-	var cliErr *output.CLIError
-	if sanitized, ok := err.(*sanitizedCLIError); ok {
-		cliErr = sanitized.CLIError
-	} else {
-		cliErr = ClassifyCLIError(err)
-	}
+	cliErr := sanitizedOrClassifyCLIError(err)
 	if cliErr != nil && cliErr.Failure != nil && cliErr.Failure.Code == "INVALID_USAGE" {
 		if hint := commandSpecificUsageHint(cmd, err); hint != "" {
 			cliErr.Failure.Hint = hint
@@ -513,11 +512,15 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 		errorJQ := jqExpr
 		if cliErr.Failure.Code == "INVALID_JQ_EXPRESSION" {
 			errorJQ = ""
+			var evalErr *jqErrorWithEffects
+			if errors.As(err, &evalErr) {
+				env.Meta.Effects = evalErr.effects
+			}
 		}
 		renderErr := renderEnvelope(ios.Out, env, errorJQ)
 		var jqErr *output.JQError
 		if errors.As(renderErr, &jqErr) {
-			cliErr = ClassifyCLIError(jqUsageError(jqErr))
+			cliErr = jqUsageError(jqErr)
 			jqEnv := output.NewFailedEnvelope(cmdID, cliErr.Failure, config.GetBackend(), 0)
 			renderErr = renderEnvelope(ios.Out, jqEnv, "")
 		}
@@ -525,7 +528,7 @@ func renderCommandError(cmd *cobra.Command, cmdID string, err error, updateCh <-
 			debugError(renderErr)
 			var outputErr *output.OutputWriteError
 			if errors.As(renderErr, &outputErr) {
-				return reportStdoutFailure(cmdID, updateCh)
+				return reportStdoutFailure(cmdID, env.Meta.Effects, updateCh)
 			}
 			failure := ClassifyCLIError(renderErr).Failure
 			output.CheckFailure(cmdID, failure)

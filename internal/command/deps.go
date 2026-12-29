@@ -154,19 +154,24 @@ func (d Deps) Redactor() redact.Redactor {
 	return redact.New(d.RedactScope, secrets...)
 }
 
+// ClassifyRaw exposes unredacted diagnostics only for decisions made before
+// redaction. Never return them to callers or mutate a classifier's result.
+func (d Deps) ClassifyRaw(err error) *output.CLIError {
+	if d.ClassifyError != nil {
+		if classified := d.ClassifyError(err); classified != nil {
+			return classified
+		}
+	}
+	cfg := d.Config
+	if cfg == nil && d.InputSource == request.InlineOnly {
+		cfg = &config.Config{}
+	}
+	return client.ClassifyErrorWithConfig(err, cfg)
+}
+
 // Classify applies the request's redaction policy after any custom classifier.
 func (d Deps) Classify(err error) *output.CLIError {
-	var classified *output.CLIError
-	if d.ClassifyError != nil {
-		classified = d.ClassifyError(err)
-	}
-	if classified == nil {
-		cfg := d.Config
-		if cfg == nil && d.InputSource == request.InlineOnly {
-			cfg = &config.Config{}
-		}
-		classified = client.ClassifyErrorWithConfig(err, cfg)
-	}
+	classified := d.ClassifyRaw(err)
 	if classified == nil {
 		return classified
 	}

@@ -94,12 +94,16 @@ func debugError(err error) {
 	if done, ok := err.(*envelopeAlreadyWritten); ok {
 		err = done.cause
 	}
-	sanitized, ok := err.(*sanitizedCLIError)
-	if ok {
-		err = sanitized.CLIError
+	sanitized := unwrapSanitizedCLIError(err)
+	if sanitized != nil {
+		err = sanitized
 	}
 	defer debugTunnelLog(err)
-	var nodes []error
+	type node struct {
+		err       error
+		sanitized bool
+	}
+	var nodes []node
 	remaining := 32
 	var visit func(error)
 	visit = func(current error) {
@@ -107,7 +111,13 @@ func debugError(err error) {
 			return
 		}
 		remaining--
-		nodes = append(nodes, current)
+		jqErr, ok := current.(*output.JQError)
+		protected := ok && jqErr.Protected
+		nodes = append(nodes, node{current, protected || len(nodes) == 0 && sanitized != nil})
+		if protected {
+			// The static replacement already includes the entire synthetic cause.
+			return
+		}
 		switch wrapped := current.(type) {
 		case interface{ Unwrap() []error }:
 			for _, child := range wrapped.Unwrap() {
@@ -127,9 +137,10 @@ func debugError(err error) {
 	limit := (diagnosticLimit-len("Debug: error=\n")-(len(nodes)-1)*len(separator))/len(nodes) - len(" [truncated]")
 	var parts []string
 	var fullParts []string
-	for i, current := range nodes {
+	for _, n := range nodes {
+		current := n.err
 		message := current.Error()
-		if i != 0 || sanitized == nil {
+		if !n.sanitized {
 			message = redactSensitive(message)
 		}
 		if message != "" && !strings.Contains(strings.Join(fullParts, "\n"), message) {

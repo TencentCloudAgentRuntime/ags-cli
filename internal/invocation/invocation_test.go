@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -265,5 +266,206 @@ func TestRunFailureFallbacks(t *testing.T) {
 				t.Error("expected a sanitized failure and fix without changing the shared error")
 			}
 		})
+	}
+}
+
+func mutationDef(raw *command.Result, err error) command.Def {
+	return command.Def{
+		Spec: command.Spec{ID: "instance.create", Idempotency: "client_token"},
+		Build: func(command.Deps) (command.Runtime, error) {
+			return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				return raw, err
+			})}, nil
+		},
+	}
+}
+
+func TestConfirmedEffectOutcome(t *testing.T) {
+	for _, preserve := range []bool{false, true} {
+		t.Run(fmt.Sprintf("preserve=%t", preserve), func(t *testing.T) {
+			raw := &command.Result{
+				Data: "ins-1", Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}},
+				Warnings: []string{"warning REDA"}, MetaExtra: map[string]any{"url": "REDA"},
+				Text: func(io.Writer) {}, TextErr: func(io.Writer) error { return nil },
+			}
+			shared := &output.CLIError{Failure: &output.Failure{
+				Kind: output.KindNetwork, Code: "NETWORK_ERROR", Retryable: true,
+				Message: "failed REDA", Details: map[string]any{"Operation": "REDA"},
+				Hint: "Retry with --client-token", Fix: "agr doctor",
+			}}
+			opts := Options{PreserveCause: preserve, Globals: command.Globals{Token: "REDA"}, Override: func(d *command.Deps) {
+				d.ClassifyError = func(error) *output.CLIError { return shared }
+			}}
+			cause := errors.New("raw REDA")
+			def := mutationDef(raw, cause)
+			result, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
+			if err != nil || result == nil || result.Text != nil || result.TextErr != nil || result.ExitCode != output.ExitNetwork {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if preserve {
+				if !errors.Is(result.Cause, cause) {
+					t.Fatalf("missing original cause: %v", result.Cause)
+				}
+			} else {
+				var clean *output.CLIError
+				if !errors.As(result.Cause, &clean) || clean.Failure != result.Failure || clean.ExitCode != result.ExitCode || errors.Unwrap(clean) != nil {
+					t.Fatalf("unexpected embedded cause: %#v", result.Cause)
+				}
+			}
+			got := Run(t.Context(), def, command.Request{}, opts)
+			if got.Result != raw || got.ExitCode != result.ExitCode {
+				t.Fatalf("outcome=%+v", got)
+			}
+			for _, env := range []*output.Envelope{BuildEnvelope(def, result, 0), got.Envelope} {
+				if env.Status != "failed" || env.Data != raw.Data || !slices.Equal(env.Meta.Effects, raw.Effects) ||
+					!slices.Contains(env.Warnings, "warning [REDACTED]") || env.Meta.Extra["url"] != "[REDACTED]" {
+					t.Fatalf("lost mutation or diagnostics: %+v meta=%+v", env, env.Meta)
+				}
+				f := env.Failure
+				if f == nil || f.Code != "NETWORK_ERROR" || f.Retryable || f.Message != "failed [REDACTED]" || f.Details["Operation"] != "[REDACTED]" ||
+					f.Fix != "" || f.Hint != "The operation was accepted. Inspect Meta.Effects or the returned resource ID and check the remote state before retrying." {
+					t.Fatalf("unsafe failure: %+v", f)
+				}
+			}
+			if raw.Text == nil || raw.TextErr == nil || raw.Failure != nil || raw.Cause != nil || raw.ExitCode != 0 || raw.Warnings[0] != "warning REDA" || raw.MetaExtra["url"] != "REDA" ||
+				!shared.Failure.Retryable || shared.Failure.Fix != "agr doctor" || shared.Failure.Details["Operation"] != "REDA" {
+				t.Fatal("modified handler or classifier owned data")
+			}
+		})
+	}
+}
+
+func TestConfirmedEffectRedaction(t *testing.T) {
+	for _, tc := range []struct {
+		name, secret string
+		dynamic      bool
+	}{
+		{"configured", "dep-1", false},
+		{"registered", "dep-1", true},
+		{"non-idempotent", "REDA", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := output.Effect{Kind: tc.secret, Resource: tc.secret, Id: tc.secret}
+			raw := &command.Result{Effects: []output.Effect{original}}
+			opts := Options{Config: &config.Config{}}
+			if !tc.dynamic {
+				opts.Config.Auth.SecretKey = tc.secret
+			}
+			def := command.Def{Spec: command.Spec{ID: "deployment.delete"}, Build: func(command.Deps) (command.Runtime, error) {
+				return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
+					if tc.dynamic {
+						redact.Register(ctx, tc.secret)
+					}
+					return raw, output.NewCLIError(&output.Failure{Code: "WAIT_TIMEOUT", Kind: output.KindTimeout})
+				})}, nil
+			}}
+			result, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
+			if err != nil || result == nil {
+				t.Fatalf("Execute: %+v, %v", result, err)
+			}
+			outcome := Run(t.Context(), def, command.Request{}, opts)
+			want := []output.Effect{{Kind: "[REDACTED]", Resource: "[REDACTED]", Id: "[REDACTED]"}}
+			for _, env := range []*output.Envelope{BuildEnvelope(def, result, 0), outcome.Envelope} {
+				if env.Status != "failed" || env.Meta == nil || !slices.Equal(env.Meta.Effects, want) {
+					t.Fatalf("unexpected confirmed effects: %+v", env.Meta)
+				}
+				env.Meta.Effects[0].Id = "changed"
+				if raw.Effects[0] != original {
+					t.Fatalf("modified or aliased handler effects: %+v", raw.Effects)
+				}
+			}
+		})
+	}
+}
+
+func TestConfirmedEffectCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		code, kind, want string
+	}{
+		{"DNS_ERROR", output.KindNetwork, "CANCELED"},
+		{"NETWORK_ERROR", output.KindGenericError, "CANCELED"},
+		{"ClientError.NetworkError", output.KindGenericError, "CANCELED"},
+		{"WAIT_TIMEOUT", output.KindTimeout, "WAIT_TIMEOUT"},
+		{"WAIT_FAILED", output.KindGenericError, "WAIT_FAILED"},
+		{"WAIT_PREEMPTED", output.KindConflict, "WAIT_PREEMPTED"},
+		{"AuthFailure.SignatureFailure", output.KindAuthOrPermission, "AuthFailure.SignatureFailure"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			raw := &command.Result{Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}}}
+			const hint = "Inspect the resource with agr instance get ins-1."
+			shared := &output.CLIError{Failure: &output.Failure{
+				Code: tc.code, Kind: tc.kind, Retryable: true, Hint: hint,
+				Details: map[string]any{"Operation": "GetInstance", "ResourceId": "REDA"},
+			}}
+			cause := errors.New("classified by override")
+			opts := Options{Globals: command.Globals{Token: "REDA"}, Override: func(d *command.Deps) {
+				d.ClassifyError = func(err error) *output.CLIError {
+					if errors.Is(err, cause) {
+						return shared
+					}
+					return nil
+				}
+			}}
+			def := mutationDef(raw, cause)
+			result, err := Execute(ctx, def, opts, func() (command.Request, error) { return command.Request{}, nil })
+			if err != nil || result == nil {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			out := Run(ctx, def, command.Request{}, opts)
+			for _, f := range []*output.Failure{result.Failure, out.Envelope.Failure} {
+				if f == nil || f.Code != tc.want || f.Retryable || f.Details["Operation"] != "GetInstance" || f.Details["ResourceId"] != "[REDACTED]" {
+					t.Fatalf("unexpected classification: %+v", f)
+				}
+				if strings.HasPrefix(tc.code, "WAIT_") && f.Hint != hint {
+					t.Fatalf("lost waiter hint: %+v", f)
+				}
+			}
+			if result.ExitCode != output.ExitCodeForKind(result.Failure.Kind) || out.ExitCode != result.ExitCode || shared.Failure.Fix != "" {
+				t.Fatalf("exit=%d outcome=%+v shared=%+v", result.ExitCode, out, shared.Failure)
+			}
+		})
+	}
+}
+
+func TestConfirmedEffectNormalizationExclusions(t *testing.T) {
+	effects := []output.Effect{{Kind: "delete", Resource: "instance", Id: "ins-1"}}
+	for _, raw := range []*command.Result{
+		nil,
+		{Data: "unconfirmed"},
+		{Effects: effects, StreamDone: true},
+		{Effects: effects, Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess}},
+	} {
+		cause := output.NewAuthError("AUTH_FAILED", "unhandled REDA", "")
+		def := mutationDef(raw, cause)
+		opts := Options{Globals: command.Globals{Token: "REDA"}}
+		result, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })
+		if err == nil || err.Error() != "unhandled [REDACTED]" || result != nil && (raw == nil || len(raw.Effects) == 0) {
+			t.Fatalf("raw=%+v result=%+v err=%v", raw, result, err)
+		}
+		if raw != nil && len(raw.Effects) > 0 && (result == nil || result.StreamDone != raw.StreamDone || raw.Failure != nil && result.Failure.Code != raw.Failure.Code) {
+			t.Fatalf("changed handler outcome: %+v", result)
+		}
+		got := Run(t.Context(), def, command.Request{}, opts)
+		if got.Result != raw || got.Envelope.Failure.Message != "unhandled [REDACTED]" || got.Envelope.Data != nil || len(got.Envelope.Meta.Effects) != 0 {
+			t.Fatalf("unexpected normalization: %+v", got.Envelope)
+		}
+	}
+}
+
+func TestExecuteAndRenderPreservesCommandFailure(t *testing.T) {
+	raw := &command.Result{Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}}}
+	cause := &output.CLIError{Failure: &output.Failure{Code: "WAIT_FAILED", Kind: output.KindGenericError}, ExitCode: 17}
+	rendered := false
+	renderer := command.RendererFunc(func(context.Context, *command.Result) error {
+		rendered = true
+		return io.ErrClosedPipe
+	})
+	result, err := ExecuteAndRender(t.Context(), mutationDef(raw, cause), Options{}, func() (command.Request, error) {
+		return command.Request{}, nil
+	}, renderer)
+	if !rendered || err != nil || result.Failure.Code != "WAIT_FAILED" || result.ExitCode != cause.ExitCode {
+		t.Fatalf("rendered=%t result=%+v err=%v", rendered, result, err)
 	}
 }

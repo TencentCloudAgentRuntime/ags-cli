@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
+	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 	tchttp "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/http"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
 )
@@ -152,6 +154,11 @@ func (c *Caller) Call(ctx context.Context, action string, request []byte) ([]byt
 	req.SetHeader(map[string]string{"User-Agent": userAgent})
 	resp := &wireResponse{}
 	if err := c.client.Send(req, resp); err != nil {
+		// A service response can arrive just as the caller cancels.
+		var sdkErr *sdkerrors.TencentCloudSDKError
+		if errors.As(err, &sdkErr) && sdkErr.GetCode() != "" && !strings.HasPrefix(sdkErr.GetCode(), "ClientError.") {
+			return nil, err
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

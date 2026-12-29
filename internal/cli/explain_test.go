@@ -129,12 +129,12 @@ func testExplainRegisteredCodesMetadata(t *testing.T) {
 			fixContains: "outcome",
 		},
 		{
-			code: "WAIT_TIMEOUT", kind: output.KindTimeout, exit: output.ExitTimeout, retryable: true,
+			code: "WAIT_TIMEOUT", kind: output.KindTimeout, exit: output.ExitTimeout, retryable: false,
 			fixContains: "--wait",
-			meaning:     "Polling a resource did not reach the awaited state before the wait budget expired. Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed.",
+			meaning:     "Polling a resource did not reach the awaited state before the wait budget expired. For mutating commands with --wait, Failure.Retryable is false; when returned, Data and Meta.Effects preserve the confirmed resource, and Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed (plus command-specific identifiers such as HarnessId when present). For read-only get --wait commands, Failure.Retryable is true.",
 			fix: []string{
-				"Check the resource with its get or list command, for example agr instance get <instance-id> or agr instance list. Add --wait where the status command supports it.",
-				"Confirm that the original request created no resource before re-submitting it.",
+				"Check the resource with its get or list command, for example agr instance get <instance-id> --wait or agr instance list, using Data, Meta.Effects, or Failure.Details.ResourceId.",
+				"Do not re-submit a create or mutation command until you confirm the remote resource state.",
 			},
 			references: []commandReference{
 				{path: "instance get", flags: []string{"wait"}},

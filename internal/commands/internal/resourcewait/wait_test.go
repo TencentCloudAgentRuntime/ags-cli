@@ -1028,3 +1028,72 @@ func TestWaitForInstanceTerminalStatusAfterThrottle(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTimeoutRetryability(t *testing.T) {
+	for _, tc := range []struct {
+		op        Operation
+		retryable bool
+	}{
+		{OperationGet, true},
+		{OperationCreate, false},
+		{OperationFork, false},
+		{OperationUpdate, false},
+		{OperationPause, false},
+		{OperationResume, false},
+		{OperationDelete, false},
+		{OperationPublish, false},
+	} {
+		t.Run(string(tc.op), func(t *testing.T) {
+			err := waitContextError(t.Context(), "instance", "ins-1", Policy{Operation: tc.op}, "PENDING", 1, time.Now())
+			var cliErr *output.CLIError
+			if !errors.As(err, &cliErr) || cliErr.Failure.Code != "WAIT_TIMEOUT" || cliErr.Failure.Retryable != tc.retryable {
+				t.Fatalf("expected WAIT_TIMEOUT with retryable=%t, got %+v", tc.retryable, cliErr)
+			}
+		})
+	}
+}
+
+func TestWaitForToolDeleteConcurrentCancellation(t *testing.T) {
+	authErr := sdkerrors.NewTencentCloudSDKError("AuthFailure.SignatureFailure", "invalid signature", "req-auth")
+	for _, tc := range []struct {
+		name     string
+		pollErr  error
+		wantCode string
+	}{
+		{"auth", authErr, "AuthFailure.SignatureFailure"},
+		{"joined-auth", errors.Join(authErr, context.Canceled), "AuthFailure.SignatureFailure"},
+		{"transport", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "network down", ""), "CANCELED"},
+		{"parse-json", sdkerrors.NewTencentCloudSDKError("ClientError.ParseJsonError", "unexpected EOF", ""), "CANCELED"},
+		{"wrapped-context", fmt.Errorf("poll: %w", context.Canceled), "CANCELED"},
+		{"throttled", sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", ""), "CANCELED"},
+		{"not-found", output.NewNotFoundError("TOOL_NOT_FOUND", "missing", ""), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			options := testOptions()
+			options.IsNotFound = isNotFoundError
+			_, err := WaitForToolWithPolicy(ctx, "sdt-1", func(context.Context, string) (apivalue.Object, error) {
+				cancel()
+				return nil, tc.pollErr
+			}, ToolPolicy(OperationDelete), options)
+			if tc.wantCode == "" {
+				if err != nil {
+					t.Fatalf("confirmed deletion failed: %v", err)
+				}
+				return
+			}
+			got := output.ClassifyError(err)
+			if got == nil || got.Failure.Code != tc.wantCode {
+				t.Fatalf("got %+v, want %s", got, tc.wantCode)
+			}
+			if tc.wantCode == "CANCELED" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("lost cancellation: %v", err)
+				}
+			} else if got.ExitCode != output.ExitAuthOrPermission || got.Failure.Details["RequestId"] != "req-auth" {
+				t.Fatalf("exit=%d failure=%+v", got.ExitCode, got.Failure)
+			}
+		})
+	}
+}

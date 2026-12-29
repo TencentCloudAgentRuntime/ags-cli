@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
@@ -134,20 +136,22 @@ func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.P
 		// Cancellation can race with a completed side effect or interrupt a
 		// batch. Keep the command's summary, warnings and effects in that case.
 		hasResult := env != nil && (env.Status == "partial" || env.Data != nil || env.Meta != nil && len(env.Meta.Effects) > 0)
-		if ctx.Err() != nil && !hasResult {
-			// The SDK may translate a canceled RPC into a transport error. Keep
-			// the observed boundary when normalizing it to the context outcome.
-			var details map[string]any
-			if err != nil {
-				details = deps.Classify(err).Failure.Details
-			}
-			err = output.WithContext(ctx.Err(), details)
-		}
+		var canceledDetails map[string]any
+		ctxErr := ctx.Err()
 		if errors.Is(context.Cause(ctx), errBudget) {
 			err = fsguard.TooLarge()
+		} else if ctxErr != nil && !hasResult && (err == nil || client.IsContextOrTransportError(err) || interruptedRemoteExecution(err)) {
+			// Carry the original details into the fresh cancellation failure.
+			if err != nil {
+				canceledDetails = toolFailure(deps, err).Details
+			}
+			err = ctxErr
 		}
 		if err != nil {
-			failure := deps.Classify(err).Failure
+			failure := toolFailure(deps, err)
+			if canceledDetails != nil {
+				failure.Details = canceledDetails
+			}
 			id := p.Def.Spec.ID
 			// Protocol-only rejections are declared by mcp.serve. Keep the
 			// target visible without changing the CLI's business failure sets.
@@ -184,9 +188,6 @@ func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.P
 		if data, ok := env.Data.(map[string]any); ok && content != nil {
 			data["Content"] = content
 		}
-		if env.Meta != nil && len(env.Meta.Effects) > 0 {
-			env.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
-		}
 		result, err := toolResult(env)
 		if err != nil {
 			return nil, err
@@ -215,6 +216,24 @@ func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.P
 	}
 }
 
+// toolFailure returns a private failure for toolAdvice and adjustRetry.
+// Invocation errors are already redacted, and redaction is not idempotent.
+func toolFailure(deps command.Deps, err error) *output.Failure {
+	if adapter.IsSanitizedError(err) {
+		f := *deps.ClassifyRaw(err).Failure
+		return &f
+	}
+	return deps.Classify(err).Failure
+}
+
+// A sandbox transport can close after submission without returning a typed
+// network error. Preserve the cancellation and the warning against retrying.
+func interruptedRemoteExecution(err error) bool {
+	var e *output.CLIError
+	return errors.As(err, &e) && e.Failure != nil && e.Failure.SDKCode() == "" &&
+		e.Failure.Code == "INTERNAL_ERROR" && e.Failure.Details["Stage"] == "remote_execute"
+}
+
 func oversizedResponse(p adapter.Plan, env *output.Envelope, failure *output.Failure, r redact.Redactor) *output.Envelope {
 	failure.Retryable = false
 	if p.Def.Spec.ID == "instance.file.download" {
@@ -232,22 +251,11 @@ func oversizedResponse(p adapter.Plan, env *output.Envelope, failure *output.Fai
 		summary.Meta.Extra["OriginalFailureCode"] = r.RedactString(env.Failure.Code)
 	}
 	if env.Meta != nil && len(env.Meta.Effects) > 0 {
-		summary.Meta.Effects = sanitizeEffects(env.Meta.Effects, r)
+		// Invocation already sanitized the effects. Redaction is not idempotent.
+		summary.Meta.Effects = slices.Clone(env.Meta.Effects)
 	}
 	output.FinalizeEnvelope(summary)
 	return summary
-}
-
-func sanitizeEffects(effects []output.Effect, r redact.Redactor) []output.Effect {
-	clean := make([]output.Effect, len(effects))
-	for i, effect := range effects {
-		clean[i] = output.Effect{
-			Kind:     r.RedactString(effect.Kind),
-			Resource: r.RedactString(effect.Resource),
-			Id:       r.RedactString(effect.Id),
-		}
-	}
-	return clean
 }
 
 func cliAdvice(s string) bool {

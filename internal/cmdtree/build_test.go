@@ -926,3 +926,86 @@ func TestArgsValidatorMissingRequiredArg(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildCommandWaitFailureSurvivesBrokenStdout(t *testing.T) {
+	ios, _, _, _ := iostreams.Test()
+	reader, writer := io.Pipe()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ios.Out = writer
+	rendered := false
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Build = func(d command.Deps) (command.Runtime, error) {
+		return command.Runtime{
+			Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				return &command.Result{
+					Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}},
+				}, output.NewCLIError(&output.Failure{Code: "WAIT_TIMEOUT", Kind: output.KindTimeout})
+			}),
+			Renderer: command.RendererFunc(func(_ context.Context, result *command.Result) error {
+				_, err := io.WriteString(d.IO.Out, result.Effects[0].Id)
+				rendered = errors.Is(err, io.ErrClosedPipe)
+				return err
+			}),
+		}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{IO: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	err = cmd.ExecuteContext(t.Context())
+	var cliErr *output.CLIError
+	if !rendered || !errors.As(err, &cliErr) || cliErr.Failure.Code != "WAIT_TIMEOUT" || cliErr.ExitCode != output.ExitTimeout {
+		t.Fatalf("rendered=%t, error=%#v", rendered, err)
+	}
+}
+
+func TestBuildCommandFailedWaitLeavesStdoutEmpty(t *testing.T) {
+	ios, _, stdout, _ := iostreams.Test()
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{
+			Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+				return &command.Result{
+					Data:    map[string]any{"InstanceId": "ins-1", "Status": "STARTING"},
+					Effects: []output.Effect{{Kind: "create", Resource: "instance", Id: "ins-1"}},
+					Text:    func(w io.Writer) { _, _ = io.WriteString(w, "Instance created: ins-1\n") },
+				}, output.NewCLIError(&output.Failure{Code: "WAIT_FAILED", Kind: output.KindGenericError})
+			}),
+		}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{IO: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	err = cmd.ExecuteContext(t.Context())
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.Failure.Code != "WAIT_FAILED" || cliErr.ExitCode != output.ExitGenericError || stdout.Len() != 0 {
+		t.Fatalf("stdout=%q error=%#v", stdout, err)
+	}
+}
+
+func TestBuildCommandFailureCannotExitSuccessfully(t *testing.T) {
+	def := simpleModule("probe", []string{"probe"}, nil)
+	def.Build = func(command.Deps) (command.Runtime, error) {
+		return command.Runtime{Handler: command.HandlerFunc(func(context.Context, command.Request) (*command.Result, error) {
+			return &command.Result{Failure: &output.Failure{Code: "INTERNAL_ERROR", Kind: output.KindSuccess}}, nil
+		})}, nil
+	}
+	cmd, err := BuildCommand(def, command.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{})
+	err = cmd.ExecuteContext(t.Context())
+	var cliErr *output.CLIError
+	if !errors.As(err, &cliErr) || cliErr.ExitCode != output.ExitGenericError {
+		t.Fatalf("error=%#v", err)
+	}
+}

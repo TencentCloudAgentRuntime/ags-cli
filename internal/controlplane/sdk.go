@@ -150,7 +150,7 @@ func (s *SDK) invoke(ctx context.Context, action string, request map[string]any)
 		if errors.As(err, &initErr) {
 			return nil, err
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && client.IsContextOrTransportError(err) {
 			err = ctx.Err()
 		} else {
 			err = fmt.Errorf("api call %s: %w", action, err)

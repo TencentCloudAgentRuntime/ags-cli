@@ -153,6 +153,23 @@ func TestMCPFailureChannels(t *testing.T) {
 	}
 }
 
+func TestMCPJQErrorRedactedOnce(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{`mcp -o json --jq error("REDA") --secret-key REDA`, "[REDACTED]"},
+		{`mcp --help -o json --jq error("REDA") --secret-key REDA`, "[REDACTED]"},
+		{`mcp serve --help -o json --jq error("REDA") --secret-key REDA`, "[REDACTED]"},
+		{`mcp --help -o json --jq error("GetTools") --secret-id Get --secret-key Tools`, "Get[REDACTED]"},
+		{`mcp --unknown -o json --jq error("REDA") --secret-key REDA`, "[REDACTED]"},
+	} {
+		res := runSchemaCLI(t, strings.Fields(tc.args)...)
+		stderr := string(res.stderr)
+		if res.exitCode != 2 || len(res.stdout) != 0 || !strings.Contains(stderr, "Code: INVALID_JQ_EXPRESSION\n") ||
+			!strings.Contains(stderr, "error: "+tc.want+"\n") || strings.Contains(stderr, "[[REDACTED]CTED]") {
+			t.Errorf("%s: exit=%d stdout=%q stderr=%q", tc.args, res.exitCode, res.stdout, stderr)
+		}
+	}
+}
+
 func TestMCPHelpTopicUsesJSONDefault(t *testing.T) {
 	for _, args := range []string{"help mcp", "help mcp serve"} {
 		res := runSchemaCLIWithEnv(t, t.TempDir(), []string{"AGR_OUTPUT=json"}, strings.Fields(args)...)

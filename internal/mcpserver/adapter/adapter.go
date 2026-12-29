@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,18 @@ func (p Plan) decode(raw json.RawMessage) (map[string]any, error) {
 	return args, nil
 }
 
+type sanitizedError struct{ err error }
+
+func (e sanitizedError) Error() string { return e.err.Error() }
+func (e sanitizedError) Unwrap() error { return e.err }
+
+// IsSanitizedError distinguishes invocation diagnostics from adapter validation
+// errors that still need the request's redaction policy.
+func IsSanitizedError(err error) bool {
+	var sanitized sanitizedError
+	return errors.As(err, &sanitized)
+}
+
 func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Options, guard *fsguard.Guard) (*output.Envelope, error) {
 	args, err := p.decode(raw)
 	if err != nil {
@@ -195,41 +208,43 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 		return nil, invalid(err.Error())
 	}
 	opts.InputSource = request.InlineOnly
+	opts.PreserveCause = false // MCP must only receive sanitized invocation errors.
 	start := time.Now()
 	result, err := invocation.Execute(ctx, def, opts, func() (command.Request, error) { return req, nil })
 	if err != nil {
-		if result == nil || len(result.Effects) == 0 {
-			return nil, err
-		}
-		failure := output.ClassifyError(err).Failure
-		if ctx.Err() != nil {
-			failure = output.ClassifyError(output.WithContext(ctx.Err(), failure.Details)).Failure
-		}
-		failure.Retryable = false
-		failure.Fix = ""
+		return nil, sanitizedError{err: err}
+	}
+	if result == nil {
+		return nil, invalid("missing command result")
+	}
+	if failure := result.Failure; failure != nil && len(result.Effects) > 0 {
 		switch spec.ID {
 		case "instance.create":
+			failure.Fix = ""
 			if p.HasGet {
 				failure.Hint = "The instance was created. Check its status with agr_instance_get using the returned InstanceId before retrying."
 			} else {
 				failure.Hint = "The instance was created. Check the returned InstanceId via the CLI or console before retrying."
 			}
 		case "tool.create", "tool.fork":
+			failure.Fix = ""
 			if p.HasToolGet {
 				failure.Hint = "The tool was created. Check its status with agr_tool_get using the returned ToolId before retrying."
 			} else {
 				failure.Hint = "The tool was created. Check the returned ToolId via the CLI or console before retrying."
 			}
 		default:
-			failure.Hint = "The operation was accepted. Inspect Meta.Effects or the resource ID and check the remote state before retrying."
+			switch failure.Code {
+			case "WAIT_TIMEOUT", "WAIT_FAILED", "WAIT_PREEMPTED":
+				if strings.Contains(failure.Hint, "agr ") {
+					failure.Fix = ""
+					failure.Hint = "The operation was accepted. Inspect Meta.Effects or the resource ID and check the remote state before retrying."
+				}
+			}
 		}
-		result.Failure = failure
-	}
-	if result == nil {
-		return nil, invalid("missing command result")
 	}
 	if result.Failure == nil && result.Cause != nil {
-		return nil, result.Cause
+		return nil, sanitizedError{err: result.Cause}
 	}
 	env := invocation.BuildEnvelope(def, result, time.Since(start).Milliseconds())
 	output.FinalizeEnvelope(env)

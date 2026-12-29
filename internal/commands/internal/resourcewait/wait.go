@@ -359,11 +359,13 @@ func waitFor[T any](
 		attempts++
 		resource, err := get(waitCtx, resourceID)
 		if err != nil {
-			if waitCtx.Err() != nil {
-				return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
-			}
 			if policy.NotFoundIsSuccess && options.IsNotFound != nil && options.IsNotFound(err) {
 				return zero, nil
+			}
+			// Cancellation can surface as a transport error, but a definitive
+			// response from the service still determines the outcome.
+			if waitCtx.Err() != nil && client.IsContextOrTransportError(err) {
+				return zero, waitContextError(ctx, resourceType, resourceID, policy, lastStatus, attempts, startedAt)
 			}
 			// Read-only status queries can hit transient API throttling when
 			// multiple --wait callers run concurrently. Back off and retry
@@ -680,7 +682,7 @@ func waitContextError(
 		Kind:      output.KindTimeout,
 		Message:   fmt.Sprintf("timed out waiting for %s %s %s", resourceType, resourceID, policy.Operation),
 		Hint:      hint,
-		Retryable: true,
+		Retryable: policy.Operation == OperationGet,
 		Details:   waitDetails(resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt),
 	})
 }

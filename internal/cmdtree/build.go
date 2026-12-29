@@ -3,6 +3,7 @@
 package cmdtree
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -278,10 +279,7 @@ func buildLeaf(module command.Def, base command.Deps) (*cobra.Command, error) {
 			return exitError(result.ExitCode, result.Cause)
 		}
 		if result.Failure != nil {
-			code := result.ExitCode
-			if code == 0 {
-				code = output.ExitCodeForKind(result.Failure.Kind)
-			}
+			code := cmp.Or(result.ExitCode, output.ExitCodeForKind(result.Failure.Kind), output.ExitGenericError)
 			return &output.CLIError{Failure: result.Failure, ExitCode: code, Cause: result.Cause}
 		}
 		return exitError(result.ExitCode, result.Cause)
@@ -885,7 +883,7 @@ func defaultRender(deps command.Deps, result *command.Result) error {
 		result.Text(deps.IO.Out)
 		return nil
 	}
-	if result.Data != nil {
+	if result.Data != nil && result.Failure == nil {
 		enc := json.NewEncoder(deps.IO.Out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result.Data)

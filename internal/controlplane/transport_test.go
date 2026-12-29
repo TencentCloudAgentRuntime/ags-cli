@@ -149,6 +149,44 @@ func TestSignedErrorsAndCancellation(t *testing.T) {
 	}
 }
 
+type cancelOnCloseTransport struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (tr cancelOnCloseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := tr.RoundTripper.RoundTrip(req)
+	if err == nil {
+		resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: tr.cancel}
+	}
+	return resp, err
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnClose) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func TestSDKPreservesServiceErrorOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	signedServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"Response":{"Error":{"Code":"AuthFailure.SignatureFailure","Message":"invalid signature"},"RequestId":"req-auth"}}`)
+	})
+	http.DefaultTransport = cancelOnCloseTransport{http.DefaultTransport, cancel}
+	_, err := (&SDK{}).Call(ctx, "DescribeDeployment", map[string]any{"DeploymentId": "dpl-unit"})
+	var cliErr *output.CLIError
+	if ctx.Err() == nil || !errors.As(err, &cliErr) || cliErr.ExitCode != output.ExitAuthOrPermission ||
+		cliErr.Failure.Code != "AuthFailure.SignatureFailure" || cliErr.Failure.Details["RequestId"] != "req-auth" {
+		t.Fatalf("ctx=%v, Call error=%v (%+v)", ctx.Err(), err, cliErr)
+	}
+}
+
 func TestSDKMissingCredentialsBeforeDispatch(t *testing.T) {
 	cfg := config.Get()
 	auth := cfg.Auth

@@ -929,11 +929,11 @@ var errorDefinitions = map[string]errorDefinition{
 		Fix:     []string{"Add --publish, or drop --wait."},
 	},
 	"WAIT_TIMEOUT": {
-		Kind: output.KindTimeout, ExitCode: output.ExitTimeout, Retryable: true,
-		Meaning: "Polling a resource did not reach the awaited state before the wait budget expired. Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed.",
+		Kind: output.KindTimeout, ExitCode: output.ExitTimeout, Retryable: false,
+		Meaning: "Polling a resource did not reach the awaited state before the wait budget expired. For mutating commands with --wait, Failure.Retryable is false; when returned, Data and Meta.Effects preserve the confirmed resource, and Failure.Details carries ResourceType, ResourceId, Operation, LastStatus, Attempts and Elapsed (plus command-specific identifiers such as HarnessId when present). For read-only get --wait commands, Failure.Retryable is true.",
 		Fix: []string{
-			"Check the resource with its get or list command, for example agr instance get <instance-id> or agr instance list. Add --wait where the status command supports it.",
-			"Confirm that the original request created no resource before re-submitting it.",
+			"Check the resource with its get or list command, for example agr instance get <instance-id> --wait or agr instance list, using Data, Meta.Effects, or Failure.Details.ResourceId.",
+			"Do not re-submit a create or mutation command until you confirm the remote resource state.",
 		},
 	},
 	"WEB_READY_FAILED": {
