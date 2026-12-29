@@ -30,16 +30,18 @@ func lookupDef() command.Def {
 		if req.Flags["request"].Changed && len(req.Args) > 0 {
 			return nil, output.NewUsageError("REQUEST_ARG_CONFLICT", "--request cannot be combined with positional instance IDs", "Pass instance IDs as positional arguments, or include InstanceIds in --request.")
 		}
+		if len(req.Args) > 0 {
+			if err := validateIDs(req.Args, "INVALID_USAGE"); err != nil {
+				return nil, err
+			}
+		}
 		request, err := call.Builder.Build(req)
 		if err != nil {
 			return nil, err
 		}
-		failureCode := "INVALID_REQUEST_JSON"
 		if len(req.Args) > 0 {
 			request["InstanceIds"] = slices.Clone(req.Args)
-			failureCode = "INVALID_USAGE"
-		}
-		if err := validateIDs(request["InstanceIds"], failureCode); err != nil {
+		} else if err := validateIDs(request["InstanceIds"], "INVALID_REQUEST_JSON"); err != nil {
 			return nil, err
 		}
 		result, err := call.Executor.Execute(ctx, request)

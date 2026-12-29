@@ -98,6 +98,8 @@ func TestInstanceLookupInvalidInputsStayLocal(t *testing.T) {
 	}{
 		{"missing IDs", "", "MISSING_REQUIRED_ARG", nil},
 		{"empty ID", "", "INVALID_USAGE", []string{""}},
+		{"blank ID", "", "INVALID_USAGE", []string{"   "}},
+		{"empty second ID", "", "INVALID_USAGE", []string{"ins-a", ""}},
 		{"whitespace ID", "", "INVALID_USAGE", []string{" ins-a"}},
 		{"long ID", "", "INVALID_USAGE", []string{strings.Repeat("a", 65)}},
 		{"too many positionals", "", "INVALID_USAGE", tooMany},
@@ -126,13 +128,32 @@ func TestInstanceLookupInvalidInputsStayLocal(t *testing.T) {
 			}
 			var envelope struct {
 				Status  string
-				Failure struct{ Code, Kind string }
+				Failure struct {
+					Code, Kind, Message, Hint string
+				}
 			}
 			if err := json.Unmarshal(out, &envelope); err != nil {
 				t.Fatal(err)
 			}
 			if envelope.Status != "failed" || envelope.Failure.Kind != "usage" || envelope.Failure.Code != tc.code {
 				t.Fatalf("invalid usage result: %s", out)
+			}
+			switch tc.name {
+			case "empty ID", "blank ID", "whitespace ID":
+				if !strings.Contains(envelope.Failure.Message, "InstanceIds[0]") {
+					t.Fatalf("message=%q, want InstanceIds[0]", envelope.Failure.Message)
+				}
+			case "empty second ID":
+				if !strings.Contains(envelope.Failure.Message, "InstanceIds[1]") {
+					t.Fatalf("message=%q, want InstanceIds[1]", envelope.Failure.Message)
+				}
+			}
+			if tc.name == "empty ID" || tc.name == "blank ID" || tc.name == "whitespace ID" || tc.name == "empty second ID" {
+				for _, text := range []string{envelope.Failure.Message, envelope.Failure.Hint} {
+					if strings.Contains(text, "--instance-ids") || strings.Contains(text, "omit the flag") {
+						t.Fatalf("message=%q hint=%q must not mention --instance-ids or omit the flag", envelope.Failure.Message, envelope.Failure.Hint)
+					}
+				}
 			}
 			requireFailureCode(t, schemaForCommand(t, "instance.lookup"), envelope.Failure.Code)
 			if calls.Load() != 0 {

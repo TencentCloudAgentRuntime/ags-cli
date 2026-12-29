@@ -126,6 +126,9 @@ func defaultStringArray(_ FieldContext, inputs FieldInputs) (any, bool, error) {
 			continue
 		}
 		if len(in.Values) == 0 || slices.ContainsFunc(in.Values, func(v string) bool { return strings.TrimSpace(v) == "" }) {
+			if in.Positional {
+				return nil, false, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for %s.", flag))
+			}
 			return nil, false, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("--%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for --%s or omit the flag.", flag))
 		}
 		if values == nil {
