@@ -21,6 +21,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
 )
@@ -141,7 +142,7 @@ func init() {
 		if canonicalCommandID(cmd) == "pre-cache-image-task.list" && errors.As(err, &invalid) {
 			switch invalid.GetFlag().Name {
 			case "offset", "limit":
-				return output.NewUsageError("INVALID_PAGINATION", err.Error(), "Use an integer offset >= 0 and a limit from 1 to 100.").WithCause(err)
+				return output.NewError(failure.InvalidPagination, err.Error(), "Use an integer offset >= 0 and a limit from 1 to 100.").WithCause(err)
 			}
 		}
 		var cliErr *output.CLIError
@@ -188,20 +189,20 @@ func preflight(err *output.CLIError) *output.CLIError {
 func persistentPreRun(cmd *cobra.Command, _ []string) error {
 	jqPreflightErr = nil
 	if jqExpr != "" && !hasExplicitJSONOutput(cmd) {
-		return preflight(output.NewUsageError("JQ_REQUIRES_JSON", "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'."))
+		return preflight(output.NewError(failure.JQRequiresJSON, "--jq can only be used with explicit -o json", "Add -o json, for example: agr status -o json --jq '.Data'."))
 	}
 	// Groups delegate to Help, which renders filter errors under the help ID.
 	// The root and all leaves must validate the filter before running.
 	if cmd == rootCmd || !cmd.HasSubCommands() {
 		compiled, err := output.CompileJQ(jqExpr)
 		if err != nil {
-			jqPreflightErr = preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", err.Error(), jqCompileHint).WithCause(err))
+			jqPreflightErr = preflight(output.NewError(failure.InvalidJQExpression, err.Error(), jqCompileHint).WithCause(err))
 			return jqPreflightErr
 		}
 		compiledJQExpr, compiledJQ = jqExpr, compiled
 	}
 	if generateSkeleton && !supportsSkeleton(canonicalCommandID(cmd)) {
-		return preflight(output.NewUsageError("SKELETON_UNSUPPORTED", "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json"))
+		return preflight(output.NewError(failure.SkeletonUnsupported, "--generate-skeleton is only supported for request-based commands", "Run: agr schema -o json"))
 	}
 	if effectiveOutput() == "ndjson" && !isNDJSONAllowedCommand(cmd) {
 		return invalidNDJSONOutputError(cmd)
@@ -251,7 +252,7 @@ func findHelpTopic(root *cobra.Command, topics []string) (*cobra.Command, error)
 		return target, nil
 	}
 	hint := fmt.Sprintf("Run '%s --help' to see available commands.", root.CommandPath())
-	return nil, output.NewUsageError("INVALID_USAGE",
+	return nil, output.NewError(failure.InvalidUsage,
 		fmt.Sprintf("Unknown help topic [%s]", strings.Join(topics, " ")), hint)
 }
 
@@ -442,7 +443,7 @@ func classifyWithUsage(err error) *output.CLIError {
 		return output.ClassifyError(err)
 	}
 	if cliErr.ExitCode == output.ExitGenericError && isCobraUsageError(err) {
-		cliErr = output.NewUsageError("INVALID_USAGE", err.Error(), "Run 'agr --help' or 'agr schema -o json' to inspect valid commands and flags.").WithCause(err)
+		cliErr = output.NewError(failure.InvalidUsage, err.Error(), "Run 'agr --help' or 'agr schema -o json' to inspect valid commands and flags.").WithCause(err)
 	}
 	return cliErr
 }
@@ -475,17 +476,15 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 }
 
 func reportStdoutFailure(cmdID string, effects []output.Effect, updateCh <-chan *updatecheck.Result) int {
-	failure := sanitizeFailure(&output.Failure{
-		Code: "INTERNAL_ERROR", Kind: output.KindGenericError,
-		Message: "Failed to write command output.",
-		Details: map[string]any{"Path": "stdout"},
-	})
+	f := output.NewFailure(failure.InternalError, "Failed to write command output.", "")
+	f.Details = map[string]any{"Path": "stdout"}
+	f = sanitizeFailure(f)
 	if len(effects) > 0 {
-		failure.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
+		f.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
 		writeConfirmedEffects(effects)
 	}
-	output.CheckFailure(cmdID, failure)
-	writeFailureText(ios.ErrOut, failure)
+	output.CheckFailure(cmdID, f)
+	writeFailureText(ios.ErrOut, f)
 	printUpdateNotice(updateCh)
 	return output.ExitGenericError
 }
@@ -968,14 +967,12 @@ func applyRawGlobalArgs(raw rawArgs) {
 
 func invalidNDJSONOutputError(cmd *cobra.Command) *output.CLIError {
 	if !commandSupportsJSON(canonicalCommandID(cmd)) {
-		return output.NewUsageError(
-			"UNSUPPORTED_OUTPUT",
+		return output.NewError(failure.UnsupportedOutput,
 			"this command does not support -o json or -o ndjson",
 			"Use text output for this command, or run 'agr schema -o json' for machine-readable command metadata.",
 		)
 	}
-	return output.NewUsageError(
-		"NDJSON_REQUIRES_STREAM",
+	return output.NewError(failure.NDJSONRequiresStream,
 		"-o ndjson is only supported by streaming commands",
 		"Use -o json for a single envelope. Streaming commands include 'instance code run --stream' and 'instance exec --stream'; 'agr schema -o json' lists SupportsNdjson per command.",
 	)
@@ -1057,7 +1054,7 @@ func initConfig() {
 	// ~/.agr/config.toml, so they do not read it at all.
 	if !execConfigSkipDiskRead {
 		if err := configInitLoader(); err != nil {
-			configInitErr = preflight(output.NewUsageError("CONFIG_INIT_FAILED", err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err))
+			configInitErr = preflight(output.NewError(failure.ConfigInitFailed, err.Error(), "Fix the config file path or TOML syntax, then rerun the command.").WithCause(err))
 		}
 	}
 
@@ -1081,8 +1078,7 @@ func initConfig() {
 	}
 	configuredOutput = config.GetOutput()
 	if outputFmt == "" && configuredOutput == "ndjson" {
-		configCommandErr = preflight(output.NewUsageError(
-			"INVALID_CONFIG",
+		configCommandErr = preflight(output.NewError(failure.InvalidConfig,
 			"ndjson is only supported for streaming when passed explicitly with -o ndjson",
 			"Set output to 'text' or 'json' in config/env, or use explicit -o ndjson with 'instance code run --stream' or 'instance exec --stream'.",
 		))

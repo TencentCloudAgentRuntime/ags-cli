@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -74,7 +75,7 @@ func parseTool(value string) (recordID, versionID string, err error) {
 	value = strings.TrimPrefix(strings.TrimSpace(value), harnesscli.MarketRegistry+"/")
 	parts := strings.Split(value, "/")
 	if len(parts) > 2 || parts[0] == "" || (len(parts) == 2 && parts[1] == "") {
-		return "", "", output.NewUsageError("INVALID_TOOL_REFERENCE", "tool must be <record-id> or <record-id>/<version-id>",
+		return "", "", output.NewError(failure.InvalidToolReference, "tool must be <record-id> or <record-id>/<version-id>",
 			"Find IDs with 'agr harness tool list'.")
 	}
 	if len(parts) == 2 {

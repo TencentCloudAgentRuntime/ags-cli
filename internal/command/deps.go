@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -36,10 +37,10 @@ type Globals struct {
 // ValidateStream checks the output modes shared by exec and code run.
 func (g Globals) ValidateStream(stream bool) error {
 	if g.IsNDJSON && !stream {
-		return output.NewUsageError("NDJSON_REQUIRES_STREAM", "-o ndjson can only be used with --stream", "Add --stream, or use -o json for a single envelope.")
+		return output.NewError(failure.NDJSONRequiresStream, "-o ndjson can only be used with --stream", "Add --stream, or use -o json for a single envelope.")
 	}
 	if g.IsJSON && stream {
-		return output.NewUsageError("STREAM_JSON_CONFLICT", "--stream cannot be used with -o json", "Use -o ndjson for machine-readable stream events, or remove --stream to get a JSON envelope.")
+		return output.NewError(failure.StreamJSONConflict, "--stream cannot be used with -o json", "Use -o ndjson for machine-readable stream events, or remove --stream to get a JSON envelope.")
 	}
 	return nil
 }

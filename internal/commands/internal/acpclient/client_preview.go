@@ -15,6 +15,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -122,7 +123,7 @@ func Classify(err error, hint string) error {
 		classified.Failure.Hint = hint
 		return classified
 	}
-	return output.NewCLIError(&output.Failure{Code: "ACP_UNREACHABLE", Kind: output.KindNetwork, Message: err.Error(), Hint: hint, Retryable: true}).WithCause(err)
+	return output.NewError(failure.ACPUnreachable, err.Error(), hint).WithCause(err)
 }
 
 // CancelAndClose attempts to cancel a turn before releasing its connection.

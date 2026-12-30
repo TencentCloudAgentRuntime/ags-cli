@@ -113,7 +113,9 @@ func TestListAllRetriesRateLimit(t *testing.T) {
 
 func TestListAllCancelsOtherPagesAndPreservesFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		original := output.NewAuthError("UnauthorizedOperation", "permission denied", "Check your permissions.")
+		original := output.NewCLIError(&output.Failure{
+			Code: "UnauthorizedOperation", Kind: output.KindAuthOrPermission, Message: "permission denied", Hint: "Check your permissions.",
+		})
 		original.Failure.Details = map[string]any{"RequestId": "failed-request"}
 		started, canceled := make(chan struct{}), make(chan struct{})
 		cp := &listTestControlPlane{

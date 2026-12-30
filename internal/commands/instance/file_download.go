@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -64,7 +65,7 @@ func runDownload(ctx context.Context, req command.Request, deps command.Deps) (*
 		return nil, err
 	}
 	if localPath == "-" && deps.Globals.IsJSON {
-		return nil, output.NewUsageError("STDOUT_CONFLICT",
+		return nil, output.NewError(failure.StdoutConflict,
 			"cannot use -o json with stdout download (-)",
 			"Use a file path instead of - when using -o json.")
 	}
@@ -82,7 +83,7 @@ func writeDownloadResult(reader io.Reader, size int64, remotePath, localPath str
 	}
 	f, err := os.Create(localPath)
 	if err != nil {
-		return nil, output.NewUsageError("INVALID_LOCAL_PATH", fmt.Sprintf("failed to create local file: %v", err), "Ensure the destination path is writable.").WithCause(err)
+		return nil, output.NewError(failure.InvalidLocalPath, fmt.Sprintf("failed to create local file: %v", err), "Ensure the destination path is writable.").WithCause(err)
 	}
 	defer func() { _ = f.Close() }()
 	n, err := io.Copy(f, reader)

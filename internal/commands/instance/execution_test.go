@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -50,7 +51,7 @@ func TestExecutionFailureWithFailedCleanup(t *testing.T) {
 					IO:            streams,
 					OverlayCreate: func(context.Context, string, string) (string, error) { return "ins-test", nil },
 					OverlayDelete: func(context.Context, string) error {
-						return output.NewAuthError("UnauthorizedOperation", "cleanup denied", "")
+						return output.NewCLIError(&output.Failure{Code: "UnauthorizedOperation", Kind: output.KindAuthOrPermission, Message: "cleanup denied"})
 					},
 					Sandbox: func(context.Context, string) (*sandbox.Clients, error) {
 						return &sandbox.Clients{Commands: dp, Code: dp}, nil
@@ -122,7 +123,7 @@ func TestInvocationExecutionFailures(t *testing.T) {
 						}
 						d.Sandbox = func(context.Context, string) (*sandbox.Clients, error) {
 							if reason == "auth" {
-								return nil, output.NewAuthError(wantCode, "denied", "")
+								return nil, output.NewError(failure.MissingCloudCredentials, "denied", "")
 							}
 							return &sandbox.Clients{Commands: dp, Code: dp}, nil
 						}
@@ -183,7 +184,7 @@ func TestExecCapturedCredentials(t *testing.T) {
 						if err != nil || credential != token {
 							t.Fatalf("missing mock credential: %v", err)
 						}
-						return nil, output.NewAuthError("AUTH_FAILED", "denied "+credential, "")
+						return nil, output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "denied " + credential})
 					}
 				}
 				req := command.Request{Args: []string{"ins-test", "false"}, DashPos: 1, Flags: map[string]command.FlagValue{"stream": {Bool: true}}}

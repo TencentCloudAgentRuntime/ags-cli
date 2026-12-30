@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -75,7 +76,7 @@ func ApplySpecShortcuts(req command.Request, request map[string]any, update bool
 			return err
 		}
 		if len(providers) == 0 {
-			return output.NewUsageError("MISSING_MODEL", "--model needs at least one value", "Example: --model mp-a1b2c3d4:hy3")
+			return output.NewError(failure.MissingModel, "--model needs at least one value", "Example: --model mp-a1b2c3d4:hy3")
 		}
 		request["ModelProviders"] = providers
 		refs = parsed
@@ -100,7 +101,7 @@ func ApplySpecShortcuts(req command.Request, request map[string]any, update bool
 	if Changed(req, "session-space-id") {
 		space := strings.TrimSpace(String(req, "session-space-id"))
 		if space == "" && !update {
-			return output.NewUsageError("INVALID_SESSION_SPACE", "--session-space-id cannot be empty on create", "Omit the flag to create without a session space.")
+			return output.NewError(failure.InvalidSessionSpace, "--session-space-id cannot be empty on create", "Omit the flag to create without a session space.")
 		}
 		request["SessionConfiguration"] = map[string]any{"SessionSpaceId": space}
 	}
@@ -117,7 +118,7 @@ func ApplySpecShortcuts(req command.Request, request map[string]any, update bool
 	}
 	if ok {
 		if len(servers) == 0 && !update {
-			return output.NewUsageError("INVALID_MCP", "--mcp '' cannot be used on create", "Omit --mcp to create without MCP servers.")
+			return output.NewError(failure.InvalidMCP, "--mcp '' cannot be used on create", "Omit --mcp to create without MCP servers.")
 		}
 		request["MCPServers"] = servers
 	}
@@ -155,11 +156,11 @@ func BuildCreateRequest(ctx context.Context, req command.Request, env Env) (map[
 		return nil, err
 	}
 	if _, ok := request["ModelProviders"]; !ok {
-		return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "--model is required",
+		return nil, output.NewError(failure.MissingRequiredFlag, "--model is required",
 			"Provide --model <model-provider-id>:<model-id>. List providers with 'agr model-provider list'.")
 	}
 	if _, ok := request["DefaultModel"]; !ok {
-		return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "--default-model is required when more than one --model is selected",
+		return nil, output.NewError(failure.MissingRequiredFlag, "--default-model is required when more than one --model is selected",
 			"Provide --default-model <model-provider-id>:<model-id> naming one of the --model values.")
 	}
 	if err := mergeInitialization(req, request); err != nil {
@@ -169,7 +170,7 @@ func BuildCreateRequest(ctx context.Context, req command.Request, env Env) (map[
 }
 
 func missingInitialization(flag, field string) error {
-	return output.NewUsageError("MISSING_REQUIRED_FLAG", flag+" is required",
+	return output.NewError(failure.MissingRequiredFlag, flag+" is required",
 		fmt.Sprintf("Provide %s, or set %s in --initialize-configuration.", flag, field))
 }
 
@@ -180,19 +181,19 @@ func missingInitialization(flag, field string) error {
 func mergeInitialization(req command.Request, request map[string]any) error {
 	init, _ := request["InitializeConfiguration"].(map[string]any)
 	if init == nil {
-		return output.NewUsageError("INVALID_JSON_FLAG", "--initialize-configuration must be a JSON object", `Example: {"SandboxTool":{"RoleArn":"<arn>"}}`)
+		return output.NewError(failure.InvalidJSONFlag, "--initialize-configuration must be a JSON object", `Example: {"SandboxTool":{"RoleArn":"<arn>"}}`)
 	}
 	// Validate the original value before merging: the final wire validator
 	// cannot see malformed fields that the shortcuts have already replaced.
 	catalog := apimeta.ForChannel(apimeta.Preview)
 	if err := catalog.ValidateRequest("CreateHarness", map[string]any{"InitializeConfiguration": init}); err != nil {
-		return output.NewUsageError("INVALID_JSON_FLAG", err.Error(), "Provide --initialize-configuration matching the installed API contract.")
+		return output.NewError(failure.InvalidJSONFlag, err.Error(), "Provide --initialize-configuration matching the installed API contract.")
 	}
 	tool := childObject(init, "SandboxTool")
 	if Changed(req, "role-arn") {
 		arn := strings.TrimSpace(String(req, "role-arn"))
 		if existing, _ := tool["RoleArn"].(string); existing != "" && existing != arn {
-			return output.NewUsageError("ROLE_ARN_CONFLICT", "--role-arn differs from SandboxTool.RoleArn in --initialize-configuration",
+			return output.NewError(failure.RoleARNConflict, "--role-arn differs from SandboxTool.RoleArn in --initialize-configuration",
 				"Set the role in one place.")
 		}
 		tool["RoleArn"] = arn
@@ -202,7 +203,7 @@ func mergeInitialization(req command.Request, request map[string]any) error {
 	}
 	network := childObject(tool, "NetworkConfiguration")
 	if mode, ok := network["NetworkMode"].(string); ok && mode != "VPC" {
-		return output.NewUsageError("INVALID_NETWORK_MODE", fmt.Sprintf("NetworkMode %q is not supported", mode),
+		return output.NewError(failure.InvalidNetworkMode, fmt.Sprintf("NetworkMode %q is not supported", mode),
 			"Managed harnesses run in VPC mode only; omit NetworkMode or set it to VPC.")
 	}
 	vpc := childObject(network, "VpcConfig")
@@ -210,7 +211,7 @@ func mergeInitialization(req command.Request, request map[string]any) error {
 		if Changed(req, item.flag) {
 			values := nonEmpty(Strings(req, item.flag))
 			if existing := StringList(vpc[item.field]); len(existing) > 0 && !slices.Equal(existing, values) {
-				return output.NewUsageError("NETWORK_CONFLICT", fmt.Sprintf("--%s differs from VpcConfig.%s in --initialize-configuration", item.flag, item.field),
+				return output.NewError(failure.NetworkConflict, fmt.Sprintf("--%s differs from VpcConfig.%s in --initialize-configuration", item.flag, item.field),
 					"Set the VPC network in one place.")
 			}
 			vpc[item.field] = values
@@ -243,7 +244,7 @@ func nonEmpty(values []string) []string {
 }
 
 func missingEngineVersion(ctx context.Context, env Env, engine string) error {
-	err := output.NewUsageError("MISSING_REQUIRED_FLAG", "--engine-version is required",
+	err := output.NewError(failure.MissingRequiredFlag, "--engine-version is required",
 		"List available versions with 'agr harness engine list'.")
 	engines, listErr := env.Client.Engines(ctx)
 	if listErr != nil {
@@ -298,7 +299,7 @@ func BuildUpdateRequest(req command.Request, env Env) (map[string]any, error) {
 		return nil, err
 	}
 	if len(request) <= 1 {
-		return nil, output.NewUsageError("NOTHING_TO_UPDATE", "no changes were specified",
+		return nil, output.NewError(failure.NothingToUpdate, "no changes were specified",
 			"Pass at least one flag, for example: agr harness update <harness-id> --system-prompt @prompt.md")
 	}
 	return request, nil

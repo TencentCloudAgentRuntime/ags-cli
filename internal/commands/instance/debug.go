@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
@@ -122,10 +123,10 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 	toolName := req.Flags["tool-name"].String
 
 	if toolID != "" && toolName != "" {
-		return nil, output.NewUsageError("CONFLICTING_FLAGS", "cannot specify both --tool-id and --tool-name", "Provide either --tool-id or --tool-name.")
+		return nil, output.NewError(failure.ConflictingFlags, "cannot specify both --tool-id and --tool-name", "Provide either --tool-id or --tool-name.")
 	}
 	if toolID == "" && toolName == "" {
-		return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "must specify either --tool-id or --tool-name/-t", "Provide --tool-id for a tool ID or --tool-name for a tool name.")
+		return nil, output.NewError(failure.MissingRequiredFlag, "must specify either --tool-id or --tool-name/-t", "Provide --tool-id for a tool ID or --tool-name for a tool name.")
 	}
 
 	// Resolve tool-name to tool-id via DescribeSandboxToolList.
@@ -141,7 +142,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		}
 		id := resolveToolIDFromList(resp, toolName)
 		if id == "" {
-			return nil, output.NewNotFoundError("TOOL_NOT_FOUND", fmt.Sprintf("tool not found: %s", toolName), "Run 'agr tool list' to find available tools.")
+			return nil, output.NewError(failure.ToolNotFound, fmt.Sprintf("tool not found: %s", toolName), "Run 'agr tool list' to find available tools.")
 		}
 		sourceToolID = id
 	}
@@ -154,8 +155,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 		return nil, err
 	}
 	if strings.TrimSpace(sourceTool.String("RoleArn")) == "" {
-		return nil, output.NewUsageError(
-			"DEBUG_ROLE_ARN_REQUIRED",
+		return nil, output.NewError(failure.DebugRoleARNRequired,
 			"source tool must have RoleArn to add the envd image mount",
 			"Use a source tool with RoleArn configured because image storage mounts require it.",
 		)
@@ -186,8 +186,7 @@ func runDebug(ctx context.Context, req command.Request, deps command.Deps) (*com
 			}
 			var parsed any
 			if err := json.Unmarshal(data, &parsed); err != nil {
-				return nil, output.NewUsageError(
-					"INVALID_JSON_FLAG",
+				return nil, output.NewError(failure.InvalidJSONFlag,
 					fmt.Sprintf("invalid JSON for --%s: %v", flagDef.flag, err),
 					fmt.Sprintf("Provide a valid JSON value for --%s, @file, or - for stdin.", flagDef.flag),
 				)
@@ -332,13 +331,9 @@ func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string)
 				message += ": " + reason
 				details["StatusReason"] = reason
 			}
-			return nil, output.NewCLIError(&output.Failure{
-				Code:    "WAIT_FAILED",
-				Kind:    output.KindGenericError,
-				Message: message,
-				Details: details,
-				Hint:    debugCleanupHint,
-			})
+			cliErr := output.NewError(failure.WaitFailed, message, debugCleanupHint)
+			cliErr.Failure.Details = details
+			return nil, cliErr
 		}
 		if err := waitBeforeRetry(waitCtx); err != nil {
 			return nil, fmt.Errorf("timed out waiting for debug tool %s to become ready: %w", toolID, err)
@@ -508,8 +503,7 @@ func validateDebugMountAvailable(value any) error {
 			continue
 		}
 		if strings.EqualFold(mount.String("Name"), envdMountName) || mount.String("MountPath") == envdMountPath {
-			return output.NewUsageError(
-				"DEBUG_MOUNT_CONFLICT",
+			return output.NewError(failure.DebugMountConflict,
 				"source tool already uses the debug mount name or path",
 				"Choose a source tool that does not define mount name envd or mount path /envd.",
 			)

@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/acpclient"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -138,7 +139,7 @@ func nonPositiveRevision(value any, resource string) error {
 }
 
 func revisionUsageError(message, resource string) error {
-	return output.NewUsageError("INVALID_REVISION", message,
+	return output.NewError(failure.InvalidRevision, message,
 		fmt.Sprintf("Use a revision number from 'agr %[1]s revision list <%[1]s-id>'.", resource))
 }
 

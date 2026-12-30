@@ -15,6 +15,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
@@ -27,11 +28,8 @@ const allPageLimit = 100
 func listDef() command.Def {
 	api := apicli.BindingFor("instance.list")
 	spec := api.CommandSpec()
-	spec.Output = command.OutputSpec{
-		DataType:    "InstanceList",
-		Description: "Instance list with normalized items and pagination metadata.",
-		Effects:     []string{"read:instance"},
-	}
+	spec.Output.DataType = "InstanceList"
+	spec.Output.Description = "Instance list with normalized items and pagination metadata."
 	spec.Failures = []string{"INVALID_PAGINATION"}
 	spec.Long += "\n\nUse --all to fetch every page in the current configured region."
 	spec.Examples = append(spec.Examples, "agr instance list --all")
@@ -78,31 +76,31 @@ func listDef() command.Def {
 func validateRequest(req command.Request) error {
 	offset := req.Flags["offset"].Int
 	if offset < 0 {
-		return output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--offset must be >= 0 (got %d)", offset), "Use a non-negative pagination offset.")
+		return output.NewError(failure.InvalidPagination, fmt.Sprintf("--offset must be >= 0 (got %d)", offset), "Use a non-negative pagination offset.")
 	}
 	if limitChanged(req) {
 		limit := req.Flags["limit"].Int
 		if limit < 0 {
-			return output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--limit must be >= 0 (got %d)", limit), "Use a non-negative pagination limit.")
+			return output.NewError(failure.InvalidPagination, fmt.Sprintf("--limit must be >= 0 (got %d)", limit), "Use a non-negative pagination limit.")
 		}
 	}
 	if req.Flags["all"].Bool && paginationFlagsChanged(req) {
-		return output.NewUsageError("INVALID_PAGINATION", "--all cannot be combined with pagination flags", "Use either --all for the complete list, or pagination flags for one page.")
+		return output.NewError(failure.InvalidPagination, "--all cannot be combined with pagination flags", "Use either --all for the complete list, or pagination flags for one page.")
 	}
 	return nil
 }
 
 func validatePaginationRequest(request map[string]any) error {
 	if maxResults, ok := integerRequestValue(request["MaxResults"]); ok && (maxResults < 0 || maxResults > 100) {
-		return output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--max-results/MaxResults must be between 0 and 100 (got %d)", maxResults), "Use a token pagination page size no greater than 100.")
+		return output.NewError(failure.InvalidPagination, fmt.Sprintf("--max-results/MaxResults must be between 0 and 100 (got %d)", maxResults), "Use a token pagination page size no greater than 100.")
 	}
 	offsetMode := requestHasAny(request, "Offset", "Limit")
 	tokenMode := requestHasAny(request, "MaxResults", "NextToken", "NeedTotalCount")
 	if offsetMode && tokenMode {
-		return output.NewUsageError("INVALID_PAGINATION", "offset pagination cannot be combined with token pagination", "Use --offset/--limit or --max-results/--next-token/--need-total-count, not both.")
+		return output.NewError(failure.InvalidPagination, "offset pagination cannot be combined with token pagination", "Use --offset/--limit or --max-results/--next-token/--need-total-count, not both.")
 	}
 	if _, needTotalCount := request["NeedTotalCount"]; needTotalCount && !requestHasAny(request, "MaxResults", "NextToken") {
-		return output.NewUsageError("INVALID_PAGINATION", "NeedTotalCount requires token pagination", "Include MaxResults or NextToken when requesting NeedTotalCount.")
+		return output.NewError(failure.InvalidPagination, "NeedTotalCount requires token pagination", "Include MaxResults or NextToken when requesting NeedTotalCount.")
 	}
 	return nil
 }

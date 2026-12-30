@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-go-sdk/tool/filesystem"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -74,12 +75,11 @@ func Upload(ctx context.Context, req command.Request, deps command.Deps, instanc
 	if user.retryAsRoot(ctx, err) {
 		switch {
 		case consumed.overflow:
-			err = output.NewCLIError(&output.Failure{
-				Code: "FILE_AUTH_FAILED", Kind: output.KindAuthOrPermission,
-				Message: "Sandbox user 'user' is missing and input exceeded the 4 MiB replay limit. Retry with --user root or a local file path.",
-				Fix:     "Provide --user root or upload from a local file path.",
-				Details: map[string]any{"HTTPStatus": http.StatusUnauthorized},
-			}).WithCause(err)
+			cliErr := output.NewError(failure.FileAuthFailed,
+				"Sandbox user 'user' is missing and input exceeded the 4 MiB replay limit. Retry with --user root or a local file path.", "")
+			cliErr.Failure.Fix = "Provide --user root or upload from a local file path."
+			cliErr.Failure.Details = map[string]any{"HTTPStatus": http.StatusUnauthorized}
+			err = cliErr.WithCause(err)
 		case rewind != nil:
 			if _, err := rewind.Seek(start, io.SeekStart); err != nil {
 				return nil, fmt.Errorf("failed to rewind local file: %w", err)

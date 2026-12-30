@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -91,7 +92,7 @@ func TestFailureEnvelopeEncodingError(t *testing.T) {
 		ios.Out, ios.ErrOut = &stdout, &stderr
 		outputFmt = "json"
 		// Inject after sanitization, which normally drops unencodable details.
-		err := output.NewUsageError("INVALID_USAGE", "bad input", "")
+		err := output.NewError(failure.InvalidUsage, "bad input", "")
 		err.Failure.Details = map[string]any{"invalid": make(chan int)}
 		for _, expr := range []string{"", "."} {
 			jqExpr = expr

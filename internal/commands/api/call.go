@@ -9,6 +9,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/controlplane"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -59,11 +60,11 @@ func callDef() command.Def {
 				Handler: command.HandlerFunc(func(ctx context.Context, req command.Request) (*command.Result, error) {
 					action := req.ArgValues["Action"]
 					if strings.TrimSpace(action) == "" {
-						return nil, output.NewUsageError("MISSING_ACTION", "agr api call requires an <Action> argument", "Run: agr api call <Action> --request '{\"...\":\"...\"}'.")
+						return nil, output.NewError(failure.MissingAction, "agr api call requires an <Action> argument", "Run: agr api call <Action> --request '{\"...\":\"...\"}'.")
 					}
 					flag := req.Flags["request"]
 					if !flag.Changed || strings.TrimSpace(flag.String) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", "--request is required for 'agr api call'", "Provide a JSON object via --request, --request @file, or --request -.")
+						return nil, output.NewError(failure.MissingRequiredFlag, "--request is required for 'agr api call'", "Provide a JSON object via --request, --request @file, or --request -.")
 					}
 					raw, err := req.InputSource.ReadFlagFrom(flag.String, req.Stdin)
 					if err != nil {
@@ -71,10 +72,10 @@ func callDef() command.Def {
 					}
 					var probe map[string]any
 					if err := json.Unmarshal(raw, &probe); err != nil {
-						return nil, output.NewUsageError("INVALID_REQUEST_JSON", fmt.Sprintf("invalid JSON in --request: %v", err), "Provide a valid JSON object as --request.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
+						return nil, output.NewError(failure.InvalidRequestJSON, fmt.Sprintf("invalid JSON in --request: %v", err), "Provide a valid JSON object as --request.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
 					}
 					if probe == nil {
-						return nil, output.NewUsageError("INVALID_REQUEST_JSON", "--request must be a JSON object", "The top-level value must be a JSON object, not an array or scalar.")
+						return nil, output.NewError(failure.InvalidRequestJSON, "--request must be a JSON object", "The top-level value must be a JSON object, not an array or scalar.")
 					}
 					callResult := &RawCallResult{
 						Response: probe,

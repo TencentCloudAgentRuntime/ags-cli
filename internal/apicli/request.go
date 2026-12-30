@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli/parsers"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
@@ -51,16 +52,14 @@ func (JSONRequestSource) Read(req command.Request) (map[string]any, bool, error)
 	}
 	var decoded any
 	if err := requestio.DecodeJSON(raw, &decoded); err != nil {
-		return nil, false, output.NewUsageError(
-			"INVALID_REQUEST_JSON",
+		return nil, false, output.NewError(failure.InvalidRequestJSON,
 			fmt.Sprintf("invalid JSON in --request: %v", err),
 			"Provide a valid JSON object as --request.",
 		).WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": "request"}))
 	}
 	out, ok := decoded.(map[string]any)
 	if !ok {
-		return nil, false, output.NewUsageError(
-			"INVALID_REQUEST_JSON",
+		return nil, false, output.NewError(failure.InvalidRequestJSON,
 			"--request must be a JSON object",
 			"The top-level value must be a JSON object, not an array or scalar.",
 		)
@@ -112,7 +111,7 @@ func (b *RequestBuilder) Build(req command.Request) (map[string]any, error) {
 			// Raw request mode still honors positional required args so commands
 			// like "tool update <id> --request {...}" keep their CLI ergonomics.
 			if conflict := requestConflict(req); conflict != "" {
-				return nil, output.NewUsageError("REQUEST_FLAG_CONFLICT",
+				return nil, output.NewError(failure.RequestFlagConflict,
 					fmt.Sprintf("--request cannot be combined with %s", conflict),
 					"Use --request for the complete request body, or use individual flags.")
 			}
@@ -230,7 +229,7 @@ func mergePositionals(raw map[string]any, fields []FieldSpec, req command.Reques
 			}
 			if conflict {
 				// Positionals explicitly confirm the target resource.
-				return output.NewUsageError("REQUEST_ARG_CONFLICT",
+				return output.NewError(failure.RequestArgConflict,
 					fmt.Sprintf("%s in --request does not match positional %s", field.Name, input.Name),
 					fmt.Sprintf("Use the same %s in the request JSON and positional argument, or omit it from --request.", field.Name))
 			}
@@ -279,22 +278,19 @@ func missingRequiredFieldError(field FieldSpec, allowRequest bool) *output.CLIEr
 	}
 	arg := requiredPositionalName(field)
 	if arg != "" {
-		return output.NewUsageError(
-			"MISSING_REQUIRED_ARG",
+		return output.NewError(failure.MissingRequiredArg,
 			fmt.Sprintf("missing required argument %s", arg),
 			hint(arg),
 		)
 	}
 	flag := requiredFlagName(field)
 	if flag != "" {
-		return output.NewUsageError(
-			"MISSING_REQUIRED_FLAG",
+		return output.NewError(failure.MissingRequiredFlag,
 			fmt.Sprintf("%s is required", flag),
 			hint(flag),
 		)
 	}
-	return output.NewUsageError(
-		"MISSING_REQUIRED_FLAG",
+	return output.NewError(failure.MissingRequiredFlag,
 		fmt.Sprintf("%s is required", field.Name),
 		hint(field.Name),
 	)

@@ -1,9 +1,21 @@
 [
   {
     "op": "add",
+    "path": "/groups/model-provider",
+    "value": {
+      "aliases": [
+        "mp"
+      ]
+    }
+  },
+  {
+    "op": "add",
     "path": "/actions/CreateVolume",
     "value": {
       "command": "volume.create",
+      "effects": [
+        "create:volume"
+      ],
       "request": "CreateVolumeRequest",
       "response": "CreateVolumeResponse",
       "status": "mapped"
@@ -14,6 +26,12 @@
     "path": "/actions/DescribeVolumeList",
     "value": {
       "command": "volume.list",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:volume"
+      ],
       "request": "DescribeVolumeListRequest",
       "response": "DescribeVolumeListResponse",
       "status": "mapped",
@@ -42,6 +60,9 @@
     "path": "/actions/UpdateVolume",
     "value": {
       "command": "volume.update",
+      "effects": [
+        "update:volume"
+      ],
       "request": "UpdateVolumeRequest",
       "response": "UpdateVolumeResponse",
       "status": "mapped"
@@ -52,6 +73,13 @@
     "path": "/actions/DeleteVolume",
     "value": {
       "command": "volume.delete",
+      "aliases": [
+        "rm",
+        "del"
+      ],
+      "effects": [
+        "delete:volume"
+      ],
       "request": "DeleteVolumeRequest",
       "response": "DeleteVolumeResponse",
       "status": "mapped"
@@ -62,6 +90,9 @@
     "path": "/actions/CreateVolumeTemplate",
     "value": {
       "command": "volume-template.create",
+      "effects": [
+        "create:volume-template"
+      ],
       "request": "CreateVolumeTemplateRequest",
       "response": "CreateVolumeTemplateResponse",
       "status": "mapped"
@@ -72,6 +103,12 @@
     "path": "/actions/DescribeVolumeTemplateList",
     "value": {
       "command": "volume-template.list",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:volume-template"
+      ],
       "request": "DescribeVolumeTemplateListRequest",
       "response": "DescribeVolumeTemplateListResponse",
       "status": "mapped",
@@ -100,6 +137,9 @@
     "path": "/actions/UpdateVolumeTemplate",
     "value": {
       "command": "volume-template.update",
+      "effects": [
+        "update:volume-template"
+      ],
       "request": "UpdateVolumeTemplateRequest",
       "response": "UpdateVolumeTemplateResponse",
       "status": "mapped"
@@ -110,6 +150,13 @@
     "path": "/actions/DeleteVolumeTemplate",
     "value": {
       "command": "volume-template.delete",
+      "aliases": [
+        "rm",
+        "del"
+      ],
+      "effects": [
+        "delete:volume-template"
+      ],
       "request": "DeleteVolumeTemplateRequest",
       "response": "DeleteVolumeTemplateResponse",
       "status": "mapped"
@@ -120,6 +167,12 @@
     "path": "/actions/DescribeHarnessEngineList",
     "value": {
       "command": "harness.engine.list",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:harness-engine"
+      ],
       "request": "DescribeHarnessEngineListRequest",
       "response": "DescribeHarnessEngineListResponse",
       "status": "mapped"
@@ -130,6 +183,11 @@
     "path": "/actions/CreateHarness",
     "value": {
       "command": "harness.create",
+      "effects": [
+        "create:harness",
+        "create:harness-revision",
+        "update:harness-revision"
+      ],
       "request": "CreateHarnessRequest",
       "response": "CreateHarnessResponse",
       "status": "mapped",
@@ -200,6 +258,10 @@
     "path": "/actions/DescribeHarness",
     "value": {
       "command": "harness.get",
+      "use": "get <harness-id>",
+      "effects": [
+        "read:harness"
+      ],
       "request": "DescribeHarnessRequest",
       "response": "DescribeHarnessResponse",
       "status": "mapped",
@@ -215,6 +277,12 @@
     "path": "/actions/DescribeHarnessList",
     "value": {
       "command": "harness.list",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:harness"
+      ],
       "request": "DescribeHarnessListRequest",
       "response": "DescribeHarnessListResponse",
       "status": "mapped",
@@ -251,6 +319,10 @@
     "path": "/actions/ModifyHarness",
     "value": {
       "command": "harness.update",
+      "use": "update <harness-id>",
+      "effects": [
+        "update:harness"
+      ],
       "request": "ModifyHarnessRequest",
       "response": "ModifyHarnessResponse",
       "status": "mapped",
@@ -316,6 +388,15 @@
     "path": "/actions/DeleteHarness",
     "value": {
       "command": "harness.delete",
+      "use": "delete <harness-id>",
+      "aliases": [
+        "rm",
+        "del"
+      ],
+      "effects": [
+        "delete:harness",
+        "delete:deployment"
+      ],
       "request": "DeleteHarnessRequest",
       "response": "DeleteHarnessResponse",
       "status": "mapped",
@@ -331,6 +412,10 @@
     "path": "/actions/CreateHarnessRevision",
     "value": {
       "command": "harness.revision.create",
+      "use": "create <harness-id>",
+      "effects": [
+        "create:harness-revision"
+      ],
       "request": "CreateHarnessRevisionRequest",
       "response": "CreateHarnessRevisionResponse",
       "status": "mapped",
@@ -354,6 +439,10 @@
     "path": "/actions/DescribeHarnessRevision",
     "value": {
       "command": "harness.revision.get",
+      "use": "get <harness-id> <revision>",
+      "effects": [
+        "read:harness-revision"
+      ],
       "request": "DescribeHarnessRevisionRequest",
       "response": "DescribeHarnessRevisionResponse",
       "status": "mapped",
@@ -372,6 +461,13 @@
     "path": "/actions/DescribeHarnessRevisionList",
     "value": {
       "command": "harness.revision.list",
+      "use": "list <harness-id>",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:harness-revision"
+      ],
       "request": "DescribeHarnessRevisionListRequest",
       "response": "DescribeHarnessRevisionListResponse",
       "status": "mapped",
@@ -403,6 +499,10 @@
     "path": "/actions/PublishHarnessRevision",
     "value": {
       "command": "harness.revision.publish",
+      "use": "publish <harness-id> <revision>",
+      "effects": [
+        "update:harness-revision"
+      ],
       "request": "PublishHarnessRevisionRequest",
       "response": "PublishHarnessRevisionResponse",
       "status": "mapped",
@@ -421,6 +521,10 @@
     "path": "/actions/CreateModelProvider",
     "value": {
       "command": "model-provider.create",
+      "effects": [
+        "create:model-provider",
+        "create:model-provider-revision"
+      ],
       "request": "CreateModelProviderRequest",
       "response": "CreateModelProviderResponse",
       "status": "mapped",
@@ -450,6 +554,10 @@
     "path": "/actions/DescribeModelProvider",
     "value": {
       "command": "model-provider.get",
+      "use": "get <model-provider-id>",
+      "effects": [
+        "read:model-provider"
+      ],
       "request": "DescribeModelProviderRequest",
       "response": "DescribeModelProviderResponse",
       "status": "mapped",
@@ -465,6 +573,12 @@
     "path": "/actions/DescribeModelProviderList",
     "value": {
       "command": "model-provider.list",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:model-provider"
+      ],
       "request": "DescribeModelProviderListRequest",
       "response": "DescribeModelProviderListResponse",
       "status": "mapped",
@@ -501,6 +615,11 @@
     "path": "/actions/ModifyModelProvider",
     "value": {
       "command": "model-provider.update",
+      "use": "update <model-provider-id>",
+      "effects": [
+        "update:model-provider",
+        "create:model-provider-revision"
+      ],
       "request": "ModifyModelProviderRequest",
       "response": "ModifyModelProviderResponse",
       "status": "mapped",
@@ -533,6 +652,14 @@
     "path": "/actions/DeleteModelProvider",
     "value": {
       "command": "model-provider.delete",
+      "use": "delete <model-provider-id>",
+      "aliases": [
+        "rm",
+        "del"
+      ],
+      "effects": [
+        "delete:model-provider"
+      ],
       "request": "DeleteModelProviderRequest",
       "response": "DeleteModelProviderResponse",
       "status": "mapped",
@@ -548,6 +675,10 @@
     "path": "/actions/DescribeModelProviderRevision",
     "value": {
       "command": "model-provider.revision.get",
+      "use": "get <model-provider-id> <revision>",
+      "effects": [
+        "read:model-provider-revision"
+      ],
       "request": "DescribeModelProviderRevisionRequest",
       "response": "DescribeModelProviderRevisionResponse",
       "status": "mapped",
@@ -566,6 +697,13 @@
     "path": "/actions/DescribeModelProviderRevisionList",
     "value": {
       "command": "model-provider.revision.list",
+      "use": "list <model-provider-id>",
+      "aliases": [
+        "ls"
+      ],
+      "effects": [
+        "read:model-provider-revision"
+      ],
       "request": "DescribeModelProviderRevisionListRequest",
       "response": "DescribeModelProviderRevisionListResponse",
       "status": "mapped",

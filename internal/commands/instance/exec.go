@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/overlay"
@@ -86,8 +87,7 @@ func runExec(ctx context.Context, req command.Request, deps command.Deps) (*comm
 
 	instanceArgs, remoteArgs := splitExecArgs(req.Args, req.DashPos)
 	if len(remoteArgs) == 0 {
-		return nil, output.NewUsageError(
-			"MISSING_COMMAND_SEPARATOR",
+		return nil, output.NewError(failure.MissingCommandSeparator,
 			"usage: agr instance exec [<instance-id>|--create-temp-instance ...] -- <command> [args...]",
 			"Use '--' to separate the remote command from flags.",
 		)
@@ -300,7 +300,7 @@ func parseExecEnv(values []string) (map[string]string, error) {
 	for _, env := range values {
 		parts := strings.SplitN(env, "=", 2)
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
-			return nil, output.NewUsageError("INVALID_ENV", fmt.Sprintf("invalid environment variable format: %s (expected KEY=VALUE, key must be non-empty)", env), "Use --env KEY=VALUE.")
+			return nil, output.NewError(failure.InvalidEnv, fmt.Sprintf("invalid environment variable format: %s (expected KEY=VALUE, key must be non-empty)", env), "Use --env KEY=VALUE.")
 		}
 		envs[strings.TrimSpace(parts[0])] = parts[1]
 	}

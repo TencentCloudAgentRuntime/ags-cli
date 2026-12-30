@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -42,7 +43,7 @@ func providerGetDef() command.Def {
 			provider, _ = set[0].(map[string]any)
 		}
 		if provider == nil {
-			return nil, output.NewNotFoundError("PROVIDER_NOT_FOUND",
+			return nil, output.NewError(failure.ProviderNotFound,
 				fmt.Sprintf("provider %s not found", providerID),
 				"Verify the provider ID with: agr credential provider list")
 		}

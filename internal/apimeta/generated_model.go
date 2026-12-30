@@ -724,14 +724,14 @@ var sharedObject = [...]Object{
 }
 
 var sharedBinding = [...]Binding{
-	{ID: "apikey.create", Action: "CreateAPIKey", Use: "create", Short: "Create a new API key", Output: "API key create response.", Fields: []FieldSpec{
+	{ID: "apikey.create", Action: "CreateAPIKey", Use: "create", Short: "Create a new API key", Output: "API key create response.", Effects: []string{"create:apikey"}, Fields: []FieldSpec{
 		{Name: "Name", Parser: "common.default_string", Inputs: []InputSpec{
 			{Name: "name", Flag: "name", Shorthand: "n", Usage: "Name for the API key (required)", Type: "string"},
 		}},
 	}},
 	{ID: "apikey.delete", Action: "DeleteAPIKey", Use: "delete <key-id>", Short: "Delete an API key", Aliases: []string{"rm", "del"}, Args: []ArgSpec{
 		{Name: "key-id", Description: "API key ID.", Required: true},
-	}, Output: "API key delete response.", Fields: []FieldSpec{
+	}, Output: "API key delete response.", Effects: []string{"delete:apikey"}, Fields: []FieldSpec{
 		{Name: "KeyId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 			{Name: "key-id", Positional: true},
 		}},
@@ -1000,10 +1000,10 @@ var sharedBinding = [...]Binding{
 				{Name: "limit", Flag: "limit", Usage: "每页条数，省略或传 0 时取 100；非零取值范围 1–500。", Type: "int"},
 			}},
 		}},
-	{ID: "instance.delete", Action: "StopSandboxInstance", Use: "delete <instance-id> [instance-id...]", Short: "Delete instances",
+	{ID: "instance.delete", Action: "StopSandboxInstance", Use: "delete <instance-id>", Short: "Delete instances",
 		Long: "Delete one or more sandbox instances. When stdin is a TTY, deletion requires confirmation and defaults to cancel. Use --yes (-y) to skip confirmation. With --non-interactive or non-TTY stdin, deletion proceeds without prompting.", Aliases: []string{"rm", "del"}, Args: []ArgSpec{
-			{Name: "instance-id", Description: "Sandbox instance ID.", Required: true, Repeatable: true},
-		}, Output: "Instance stop response.", Fields: []FieldSpec{
+			{Name: "instance-id", Description: "Sandbox instance ID.", Required: true},
+		}, Output: "Instance stop response.", Effects: []string{"delete:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "instance-id", Positional: true},
 			}},
@@ -1081,7 +1081,7 @@ var sharedBinding = [...]Binding{
 	{ID: "instance.pause", Action: "PauseSandboxInstance", Use: "pause <instance-id>", Short: "Pause instance",
 		Long: "Pause a sandbox instance. Use --memory to preserve process and memory state; omit it to use the service default.", Examples: []string{"agr instance pause ins-xxxx", "agr instance pause ins-xxxx --memory"}, Args: []ArgSpec{
 			{Name: "instance-id", Description: "Sandbox instance ID.", Required: true},
-		}, Output: "Instance pause response.", Fields: []FieldSpec{
+		}, Output: "Instance pause response.", Effects: []string{"update:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "instance-id", Positional: true},
 			}},
@@ -1092,7 +1092,7 @@ var sharedBinding = [...]Binding{
 	{ID: "instance.resume", Action: "ResumeSandboxInstance", Use: "resume <instance-id>", Short: "Resume instance",
 		Long: "Resume a paused sandbox instance, optionally setting the automatic recycle timeout.", Examples: []string{"agr instance resume ins-xxxx", "agr instance resume ins-xxxx --timeout 10m"}, Args: []ArgSpec{
 			{Name: "instance-id", Description: "Sandbox instance ID.", Required: true},
-		}, Output: "Instance resume response.", Fields: []FieldSpec{
+		}, Output: "Instance resume response.", Effects: []string{"update:instance"}, Fields: []FieldSpec{
 			{Name: "InstanceId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "instance-id", Positional: true},
 			}},
@@ -1258,7 +1258,7 @@ var sharedBinding = [...]Binding{
 			"Example - Pre-cache an image volume:\n  agr pre-cache-image-task create --image nginx:latest --image-registry-type personal --pre-cache-type image_volume -o json",
 			"Example - Query the image volume by its returned ID:\n  agr pre-cache-image-task get --pre-cache-type image_volume --pre-cache-image-id pcvol-example -o json",
 			"Example - Pre-cache from a private registry:\n  agr pre-cache-image-task create --image registry.example.com/app:v1 --image-registry-type custom --image-registry-config @registry.json -o json",
-		}, Output: "Image pre-cache task create response.", Fields: []FieldSpec{
+		}, Output: "Image pre-cache task create response.", Effects: []string{"create:pre-cache-image-task"}, Fields: []FieldSpec{
 			{Name: "Image", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 				{Name: "image", Flag: "image", Usage: "Image reference: repository:tag, repository@sha256:<64-digit digest>, or repository:tag@sha256:<64-digit digest>. (required)", SchemaUsage: "Image reference: repository:tag, repository@sha256:<64-digit digest>, or repository:tag@sha256:<64-digit digest>.", Type: "string"},
 			}},
@@ -1912,9 +1912,9 @@ var sharedBinding = [...]Binding{
 				{Name: "metadata", Flag: "metadata", Usage: "Complete session metadata as a JSON array, @file, or - for stdin. [] clears all metadata.", Format: "[{\"Name\":\"<name>\",\"Value\":\"<value>\"}]", Fields: []string{"Name: metadata name", "Value: metadata value"}, Type: "string"},
 			}},
 		}},
-	{ID: "tool.delete", Action: "DeleteSandboxTool", Use: "delete <tool-id> [tool-id...]", Short: "Delete sandbox tools", Aliases: []string{"rm", "del"}, Args: []ArgSpec{
-		{Name: "tool-id", Description: "Sandbox tool ID.", Required: true, Repeatable: true},
-	}, Output: "Sandbox tool delete response.", Fields: []FieldSpec{
+	{ID: "tool.delete", Action: "DeleteSandboxTool", Use: "delete <tool-id>", Short: "Delete sandbox tools", Aliases: []string{"rm", "del"}, Args: []ArgSpec{
+		{Name: "tool-id", Description: "Sandbox tool ID.", Required: true},
+	}, Output: "Sandbox tool delete response.", Effects: []string{"delete:tool"}, Fields: []FieldSpec{
 		{Name: "ToolId", Required: true, Parser: "common.default_string", Inputs: []InputSpec{
 			{Name: "tool-id", Positional: true},
 		}},

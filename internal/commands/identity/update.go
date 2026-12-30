@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -50,7 +51,7 @@ func updateDef() command.Def {
 			hasUpdate = true
 		}
 		if !hasUpdate {
-			return nil, output.NewUsageError("NO_UPDATE_FIELDS", "at least one field must be specified", "Provide --name, --allowed-oauth2-return-urls, or --tags.")
+			return nil, output.NewError(failure.NoUpdateFields, "at least one field must be specified", "Provide --name, --allowed-oauth2-return-urls, or --tags.")
 		}
 		_, err := cp.Call(ctx, "UpdateWorkloadIdentity", params)
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -94,7 +95,7 @@ func RejectWithRequest(req command.Request, shortcuts ...string) error {
 		return nil
 	}
 	if name := ChangedAny(req, shortcuts...); name != "" {
-		return output.NewUsageError("REQUEST_FLAG_CONFLICT",
+		return output.NewError(failure.RequestFlagConflict,
 			fmt.Sprintf("--request cannot be combined with --%s", name),
 			"Use --request for the complete request body, or use individual flags.")
 	}
@@ -113,7 +114,7 @@ func ParseModelRef(flag, value string) (ModelRef, error) {
 	provider, model, ok := strings.Cut(strings.TrimSpace(value), ":")
 	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
 	if !ok || provider == "" || model == "" {
-		return ModelRef{}, output.NewUsageError("INVALID_MODEL_REFERENCE",
+		return ModelRef{}, output.NewError(failure.InvalidModelReference,
 			fmt.Sprintf("--%s %q must be <model-provider-id>:<model-id>", flag, value),
 			fmt.Sprintf("Example: --%s mp-a1b2c3d4:hy3. List registered models with 'agr model-provider get <model-provider-id>'.", flag))
 	}
@@ -135,7 +136,7 @@ func ModelProviders(values []string) ([]map[string]any, []ModelRef, error) {
 			order = append(order, ref.ProviderID)
 		}
 		if slices.Contains(models[ref.ProviderID], ref.Model) {
-			return nil, nil, output.NewUsageError("DUPLICATE_MODEL_REFERENCE",
+			return nil, nil, output.NewError(failure.DuplicateModelReference,
 				fmt.Sprintf("--model %s is repeated", value), "Pass each provider/model pair once.")
 		}
 		models[ref.ProviderID] = append(models[ref.ProviderID], ref.Model)
@@ -157,7 +158,7 @@ func DefaultModel(req command.Request, refs []ModelRef) (map[string]any, bool, e
 			return nil, false, err
 		}
 		if len(refs) > 0 && !slices.Contains(refs, ref) {
-			return nil, false, output.NewUsageError("DEFAULT_MODEL_NOT_SELECTED",
+			return nil, false, output.NewError(failure.DefaultModelNotSelected,
 				fmt.Sprintf("--default-model %s is not one of the --model values", String(req, "default-model")),
 				"Add it with --model, or choose one of the selected models.")
 		}
@@ -176,7 +177,7 @@ func RegistryRefs(flag string, values []string) ([]map[string]any, error) {
 	for _, value := range values {
 		parts := strings.Split(strings.TrimSpace(value), "/")
 		if len(parts) != 3 || slices.Contains(parts, "") {
-			return nil, output.NewUsageError("INVALID_REGISTRY_REFERENCE",
+			return nil, output.NewError(failure.InvalidRegistryReference,
 				fmt.Sprintf("--%s %q must be <registry-id>/<record-id>/<version-id>", flag, value),
 				fmt.Sprintf("Example: --%s MARKETPLACE/rec-0123abcd/rv-0123abcd. Find versions with 'agr registry record version list'.", flag))
 		}

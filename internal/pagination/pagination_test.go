@@ -407,7 +407,9 @@ func TestFetchAllProbeFailureIsReturnedDirectly(t *testing.T) {
 
 func TestFetchAllCancelsSiblingsAndReturnsFirstError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		root := output.NewAuthError("UnauthorizedOperation", "permission denied", "Check permissions for this project.")
+		root := output.NewCLIError(&output.Failure{
+			Code: "UnauthorizedOperation", Kind: output.KindAuthOrPermission, Message: "permission denied", Hint: "Check permissions for this project.",
+		})
 		root.Failure.Details = map[string]any{"RequestId": "req-denied"}
 		siblingStarted := make(chan struct{})
 		var siblingCanceled atomic.Bool

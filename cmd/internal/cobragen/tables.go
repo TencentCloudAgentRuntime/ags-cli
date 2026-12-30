@@ -72,10 +72,17 @@ func project(contract *patch.Contract) (*tables, error) {
 			return nil, fmt.Errorf("duplicate command %s", cmd.ID)
 		}
 		t.commands[cmd.ID] = cmd
-		for _, g := range groupSpecsForCommand(strings.Split(cmd.ID, ".")) {
-			id := strings.Join(g.Path, ".")
-			t.groups[id] = apimeta.Group{ID: id, Spec: g}
+	}
+	for id, path := range contract.Mapping.MappedGroups() {
+		h := contract.Help.Groups[id]
+		g := apimeta.GroupSpec{Path: path, Use: path[len(path)-1], Short: h.Short, Long: h.Long, Examples: h.Examples}
+		if g.Short == "" {
+			g.Short = "Manage " + g.Use
 		}
+		if mapping := contract.Mapping.Groups[id]; mapping != nil {
+			g.Aliases = mapping.Aliases
+		}
+		t.groups[id] = apimeta.Group{ID: id, Spec: g}
 	}
 	return t, nil
 }

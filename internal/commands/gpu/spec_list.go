@@ -6,6 +6,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -33,7 +34,7 @@ func validateExactMatch(request map[string]any) error {
 	if count == 0 || count == len(fields) {
 		return nil
 	}
-	return output.NewUsageError("INVALID_REQUEST_JSON",
+	return output.NewError(failure.InvalidRequestJSON,
 		"GPUType, CPU, Memory, and GPUNum must all be supplied or omitted together.",
 		"Use --gpu-type 5090d --cpu 32 --memory 96 --gpu-num 1 for an exact match, or omit all four filters.")
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -18,7 +19,7 @@ func TestMCPStartupChecksFailureBeforeRendering(t *testing.T) {
 	t.Cleanup(func() { ios, previewEnvErr = oldIO, oldErr })
 	var stderr bytes.Buffer
 	ios = &iostreams.IOStreams{ErrOut: &stderr}
-	previewEnvErr = output.NewUsageError("PORT_IN_USE", "unexpected startup error", "")
+	previewEnvErr = output.NewError(failure.PortInUse, "unexpected startup error", "")
 	defer func() {
 		if got := fmt.Sprint(recover()); !strings.Contains(got, "mcp.serve emitted undeclared failure PORT_IN_USE") || stderr.Len() != 0 {
 			t.Fatalf("strict check = %q, stderr = %q", got, stderr.String())

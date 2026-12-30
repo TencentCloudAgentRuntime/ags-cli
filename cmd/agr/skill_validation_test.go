@@ -2,9 +2,6 @@ package main
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"maps"
 	"math"
@@ -13,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -23,6 +19,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
@@ -1160,52 +1157,11 @@ func validateExplainTarget(code string) error {
 	if clouderror.HasExact(code) || strings.HasPrefix(upper, "DATA_PLANE_") {
 		return nil
 	}
-	codes, err := skillCLIExplainCodes()
-	if err != nil {
-		return err
-	}
-	if !codes[upper] {
+	if !failure.Has(failure.Code(upper)) {
 		return fmt.Errorf("unknown explain target %q", code)
 	}
 	return nil
 }
-
-// The CLI registry is private. Read just its keys once, including explain-only codes.
-var skillCLIExplainCodes = sync.OnceValues(func() (map[string]bool, error) {
-	path := filepath.Join("..", "..", "internal", "cli", "error_codes.go")
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, fmt.Errorf("read CLI explain codes: %w", err)
-	}
-	for node := range ast.Preorder(file) {
-		spec, ok := node.(*ast.ValueSpec)
-		if !ok || len(spec.Names) != 1 || spec.Names[0].Name != "errorDefinitions" || len(spec.Values) != 1 {
-			continue
-		}
-		registry, ok := spec.Values[0].(*ast.CompositeLit)
-		if !ok {
-			break
-		}
-		codes := make(map[string]bool, len(registry.Elts))
-		for _, elem := range registry.Elts {
-			entry, ok := elem.(*ast.KeyValueExpr)
-			if !ok {
-				return nil, fmt.Errorf("unexpected entry in CLI errorDefinitions")
-			}
-			key, ok := entry.Key.(*ast.BasicLit)
-			if !ok || key.Kind != token.STRING {
-				return nil, fmt.Errorf("expected string literal key in CLI errorDefinitions")
-			}
-			code, err := strconv.Unquote(key.Value)
-			if err != nil {
-				return nil, err
-			}
-			codes[code] = true
-		}
-		return codes, nil
-	}
-	return nil, fmt.Errorf("cannot find CLI errorDefinitions in %s", path)
-})
 
 func validateFlagToken(root, cmd *cobra.Command, args []string, idx int) (int, error) {
 	tok := args[idx]

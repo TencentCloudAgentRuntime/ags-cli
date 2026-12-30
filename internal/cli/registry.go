@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -104,7 +105,7 @@ func configureRegistryCommand(cmd *cobra.Command, module command.Def) error {
 	cmd.RunE = Wrap(spec.ID, func(cmd *cobra.Command, args []string) (*CmdResult, error) {
 		if generateSkeleton {
 			if requestValue, _ := cmd.Flags().GetString("request"); requestValue != "" {
-				return nil, output.NewUsageError("REQUEST_FLAG_CONFLICT", "--generate-skeleton cannot be used with --request", "Use one input mode.")
+				return nil, output.NewError(failure.RequestFlagConflict, "--generate-skeleton cannot be used with --request", "Use one input mode.")
 			}
 			return skeletonResult(spec.ID)
 		}

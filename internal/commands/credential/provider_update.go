@@ -7,6 +7,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -74,7 +75,7 @@ A provider must be DISABLED before deletion.`,
 		}
 
 		if !hasUpdate {
-			return nil, output.NewUsageError("NO_UPDATE_FIELDS", "at least one field must be specified to update", "Provide --name, --description, --provider-config, --tags, or --status.")
+			return nil, output.NewError(failure.NoUpdateFields, "at least one field must be specified to update", "Provide --name, --description, --provider-config, --tags, or --status.")
 		}
 
 		_, err := cp.Call(ctx, "UpdateCredentialProvider", params)

@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/updatecheck"
 	"github.com/spf13/cobra"
@@ -40,12 +41,9 @@ func init() {
 func updateFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	latest, err := updatecheck.FetchLatestVersion()
 	if err != nil {
-		return nil, output.NewCLIError(&output.Failure{
-			Code:    "UPDATE_CHECK_FAILED",
-			Kind:    output.KindGenericError,
-			Message: fmt.Sprintf("failed to check for updates: %v", err),
-			Hint:    "Check your network connection and try again.",
-		})
+		return nil, output.NewError(failure.UpdateCheckFailed,
+			fmt.Sprintf("failed to check for updates: %v", err),
+			"Check your network connection and try again.")
 	}
 
 	version, _, _ := resolvedVersionInfo()

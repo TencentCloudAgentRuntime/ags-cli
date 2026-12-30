@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	requestio "github.com/TencentCloudAgentRuntime/ags-cli/internal/request"
 )
@@ -113,7 +114,7 @@ func defaultInt(ctx FieldContext, inputs FieldInputs) (any, bool, error) {
 func ParsePositionalInt(name, raw string) (int, error) {
 	value, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, output.NewUsageError("INVALID_POSITIONAL_ARG", fmt.Sprintf("%s must be an integer, got %q", name, raw), "").WithCause(err)
+		return 0, output.NewError(failure.InvalidPositionalArg, fmt.Sprintf("%s must be an integer, got %q", name, raw), "").WithCause(err)
 	}
 	return value, nil
 }
@@ -127,9 +128,9 @@ func defaultStringArray(_ FieldContext, inputs FieldInputs) (any, bool, error) {
 		}
 		if len(in.Values) == 0 || slices.ContainsFunc(in.Values, func(v string) bool { return strings.TrimSpace(v) == "" }) {
 			if in.Positional {
-				return nil, false, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for %s.", flag))
+				return nil, false, output.NewError(failure.InvalidUsage, fmt.Sprintf("%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for %s.", flag))
 			}
-			return nil, false, output.NewUsageError("INVALID_USAGE", fmt.Sprintf("--%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for --%s or omit the flag.", flag))
+			return nil, false, output.NewError(failure.InvalidUsage, fmt.Sprintf("--%s cannot contain empty values", flag), fmt.Sprintf("Provide non-empty values for --%s or omit the flag.", flag))
 		}
 		if values == nil {
 			values = in.Values
@@ -161,8 +162,7 @@ func parseJSONValue(ctx FieldContext, flag, value string, target any) error {
 		return err
 	}
 	if err := requestio.DecodeJSON(data, target); err != nil {
-		return output.NewUsageError(
-			"INVALID_JSON_FLAG",
+		return output.NewError(failure.InvalidJSONFlag,
 			fmt.Sprintf("invalid JSON for --%s: %v", flag, err),
 			fmt.Sprintf("Provide a valid JSON value for --%s, @file, or - for stdin.", flag),
 		).WithCause(output.WithContext(err, map[string]any{"Stage": "request_parse", "Field": flag}))
@@ -177,17 +177,17 @@ func readJSONFlagValue(ctx FieldContext, flag, value string) ([]byte, error) {
 	switch {
 	case value == "-":
 		if ctx.Stdin == nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", "stdin is not available for JSON flag value", "Provide inline JSON or @file.")
+			return nil, output.NewError(failure.InvalidRequestInput, "stdin is not available for JSON flag value", "Provide inline JSON or @file.")
 		}
 		data, err := io.ReadAll(ctx.Stdin)
 		if err != nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", fmt.Sprintf("failed to read JSON flag from stdin: %v", err), "Provide valid JSON via stdin, inline JSON, or @file.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flag, "Path": "stdin"}))
+			return nil, output.NewError(failure.InvalidRequestInput, fmt.Sprintf("failed to read JSON flag from stdin: %v", err), "Provide valid JSON via stdin, inline JSON, or @file.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flag, "Path": "stdin"}))
 		}
 		return data, nil
 	case strings.HasPrefix(value, "@"):
 		data, err := os.ReadFile(strings.TrimPrefix(value, "@"))
 		if err != nil {
-			return nil, output.NewUsageError("INVALID_REQUEST_INPUT", fmt.Sprintf("failed to read JSON flag file %s: %v", strings.TrimPrefix(value, "@"), err), "Check that the file exists and is readable.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flag}))
+			return nil, output.NewError(failure.InvalidRequestInput, fmt.Sprintf("failed to read JSON flag file %s: %v", strings.TrimPrefix(value, "@"), err), "Check that the file exists and is readable.").WithCause(output.WithContext(err, map[string]any{"Stage": "request_input", "Field": flag}))
 		}
 		return data, nil
 	default:

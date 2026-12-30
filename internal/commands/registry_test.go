@@ -1,12 +1,15 @@
 package commands
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/testchannel"
 )
 
 func TestRegistryIncludesAllKnownCommandModules(t *testing.T) {
@@ -81,6 +84,72 @@ func TestRegistryIncludesAllKnownCommandModules(t *testing.T) {
 	for id := range catalog.CommandIDs() {
 		if _, ok := registry.Lookup(id); !ok {
 			t.Fatalf("registry missing mapped %s", id)
+		}
+	}
+}
+
+type workflowEffect struct{ id, effect string }
+
+func checkMappedEffects(binding apimeta.Binding, output command.OutputSpec, extras map[workflowEffect]string) error {
+	for _, effect := range binding.Effects {
+		if !slices.Contains(output.Effects, effect) {
+			return fmt.Errorf("%s drops mapped effect %q", binding.ID, effect)
+		}
+	}
+	seen := map[string]bool{}
+	for _, effect := range output.Effects {
+		if seen[effect] {
+			return fmt.Errorf("%s repeats effect %q", binding.ID, effect)
+		}
+		seen[effect] = true
+		if slices.Contains(binding.Effects, effect) {
+			continue
+		}
+		key := workflowEffect{binding.ID, effect}
+		if strings.TrimSpace(extras[key]) == "" {
+			return fmt.Errorf("%s adds undocumented effect %q", binding.ID, effect)
+		}
+		delete(extras, key)
+	}
+	return nil
+}
+
+func TestRegistryPreservesMappedEffectsAndAliases(t *testing.T) {
+	testchannel.Both(t, func(t *testing.T) {
+		registry, err := Registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		extras := map[workflowEffect]string{}
+		if apimeta.ActiveChannel() == apimeta.Preview {
+			extras[workflowEffect{"harness.revision.create", "update:harness-revision"}] = "--publish publishes the newly created revision"
+		}
+		catalog := apimeta.Get()
+		for def := range registry.All() {
+			if binding, ok := catalog.Binding(def.Spec.ID); ok {
+				if !slices.Equal(def.Spec.Aliases, binding.Aliases) {
+					t.Errorf("%s aliases = %q, want mapped aliases %q", binding.ID, def.Spec.Aliases, binding.Aliases)
+				}
+				if err := checkMappedEffects(binding, def.Spec.Output, extras); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		for key, reason := range extras {
+			t.Errorf("stale workflow effect %s %q: %s", key.id, key.effect, reason)
+		}
+	})
+}
+
+func TestMappedEffectsRejectDrift(t *testing.T) {
+	for _, tc := range []struct{ mapped, actual []string }{
+		{[]string{"read:item", "delete:item"}, []string{"read:item"}},
+		{[]string{"read:item"}, []string{"read:item", "delete:item"}},
+		{[]string{"read:item"}, []string{"read:item", "read:item"}},
+	} {
+		binding := apimeta.Binding{ID: "item.get", Effects: tc.mapped}
+		if err := checkMappedEffects(binding, command.OutputSpec{Effects: tc.actual}, nil); err == nil {
+			t.Errorf("accepted mapped %v vs actual %v", tc.mapped, tc.actual)
 		}
 	}
 }

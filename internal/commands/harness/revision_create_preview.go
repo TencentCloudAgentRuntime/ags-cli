@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/harnesscli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -31,7 +32,7 @@ func revisionCreateDef() command.Def {
 
 func runRevisionCreate(ctx context.Context, req command.Request, env harnesscli.Env) (*command.Result, error) {
 	if resourcewait.Requested(req) && !harnesscli.Bool(req, "publish") {
-		return nil, output.NewUsageError("WAIT_REQUIRES_PUBLISH", "--wait requires --publish",
+		return nil, output.NewError(failure.WaitRequiresPublish, "--wait requires --publish",
 			"A new revision is UNPUBLISHED immediately; add --publish to publish and wait.")
 	}
 	request, err := env.Builder.Build(harnesscli.WithoutFlags(req, "publish", "wait"))

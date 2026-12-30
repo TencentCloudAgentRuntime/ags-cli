@@ -123,7 +123,7 @@ func TestBuildCommandScopesHandlerAndRenderer(t *testing.T) {
 					t.Fatal("renderer did not receive scoped diagnostics")
 				}
 				redact.Register(ctx, "renderer-token")
-				return output.NewAuthError("AUTH_FAILED", "handler-token renderer-token", "")
+				return output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "handler-token renderer-token"})
 			}),
 		}, nil
 	}
@@ -1038,6 +1038,22 @@ func TestBuildCommandFailureCannotExitSuccessfully(t *testing.T) {
 	var cliErr *output.CLIError
 	if !errors.As(err, &cliErr) || cliErr.ExitCode != output.ExitGenericError {
 		t.Fatalf("error=%#v", err)
+	}
+}
+
+func TestRepeatableArgsRequireWorkflow(t *testing.T) {
+	d := command.Def{
+		Spec: command.Spec{ID: "test", Path: []string{"test"},
+			Args:   []command.ArgSpec{{Name: "id", Repeatable: true}},
+			Output: command.OutputSpec{DataType: "Result"}},
+		API: &command.APIBinding{}, Source: command.SourceAPICli,
+	}
+	if err := validateDef(d); err == nil || !strings.Contains(err.Error(), "cannot be repeatable") {
+		t.Fatalf("generated definition: %v", err)
+	}
+	d.Source = command.SourceMixedAPI
+	if err := validateDef(d); err != nil {
+		t.Fatalf("mixed definition: %v", err)
 	}
 }
 

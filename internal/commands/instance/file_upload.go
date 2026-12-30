@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -86,17 +87,17 @@ func runUpload(ctx context.Context, req command.Request, deps command.Deps) (*co
 func uploadReader(localPath string, stdin io.Reader) (io.Reader, int64, func(), error) {
 	if localPath == "-" {
 		if stdin == nil {
-			return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", "stdin is unavailable", "Provide an existing local file path or pipe data to stdin.")
+			return nil, 0, func() {}, output.NewError(failure.InvalidLocalPath, "stdin is unavailable", "Provide an existing local file path or pipe data to stdin.")
 		}
 		return stdin, -1, func() {}, nil
 	}
 	info, err := os.Stat(localPath)
 	if err != nil {
-		return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", fmt.Sprintf("failed to stat local file: %v", err), "Provide an existing local file path or use - for stdin.").WithCause(err)
+		return nil, 0, func() {}, output.NewError(failure.InvalidLocalPath, fmt.Sprintf("failed to stat local file: %v", err), "Provide an existing local file path or use - for stdin.").WithCause(err)
 	}
 	f, err := os.Open(localPath)
 	if err != nil {
-		return nil, 0, func() {}, output.NewUsageError("INVALID_LOCAL_PATH", fmt.Sprintf("failed to open local file: %v", err), "Ensure the local file exists and is readable.").WithCause(err)
+		return nil, 0, func() {}, output.NewError(failure.InvalidLocalPath, fmt.Sprintf("failed to open local file: %v", err), "Ensure the local file exists and is readable.").WithCause(err)
 	}
 	return f, info.Size(), func() { _ = f.Close() }, nil
 }

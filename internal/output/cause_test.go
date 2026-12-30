@@ -19,7 +19,7 @@ func TestClassificationPreservesCause(t *testing.T) {
 
 func TestWrappedClassificationPreservesContextWithoutCycles(t *testing.T) {
 	cause := context.DeadlineExceeded
-	original := NewConflictError("CUSTOM", "public message", "hint").WithCause(cause)
+	original := NewCLIError(&Failure{Code: "CUSTOM", Kind: KindConflict, Message: "public message", Hint: "hint"}).WithCause(cause)
 	original.ExitCode = 7
 	original.Failure.Details = map[string]any{"RequestId": "req-1"}
 	wrapped := fmt.Errorf("opening connection: %w", original)

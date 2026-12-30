@@ -28,7 +28,7 @@ var _ = Describe("validation helpers", func() {
 
 	It("sorts map keys and detects not found errors", func() {
 		Expect(sortedKeys(map[string]bool{"b": true, "a": true})).To(Equal([]string{"a", "b"}))
-		Expect(isNotFoundCLIError(output.NewNotFoundError("NOPE", "missing", "hint"))).To(BeTrue())
+		Expect(isNotFoundCLIError(output.NewCLIError(&output.Failure{Code: "NOPE", Kind: output.KindNotFound, Message: "missing", Hint: "hint"}))).To(BeTrue())
 		Expect(isNotFoundCLIError(fmt.Errorf("other"))).To(BeFalse())
 	})
 })

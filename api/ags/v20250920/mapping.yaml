@@ -4,7 +4,7 @@
 # (api.json + api.patch.json) and AGR CLI resource commands.
 #
 # Status invariants (every action in the effective API MUST appear here):
-#   - mapped:               exposed as a stable resource command.
+#   - mapped:               exposed as a resource command with explicit effects.
 #   - raw_only:             reachable only via `agr api call <Action>`.
 #                           A reason is required.
 #   - deferred_with_reason: intentionally not exposed yet.
@@ -25,15 +25,27 @@
 
 api_version: "v20250920"
 
+groups:
+  apikey:
+    aliases: ["ak", "key"]
+  instance:
+    aliases: ["i"]
+  pre-cache-image-task:
+    aliases: ["pre_cache_image_task"]
+  tool:
+    aliases: ["t"]
+
 actions:
   DescribeGPUResourceGroups:
     command: gpu.group.list
+    effects: ["read:gpu-resource-group"]
     request: DescribeGPUResourceGroupsRequest
     response: DescribeGPUResourceGroupsResponse
     status: mapped
 
   DescribeGPUResources:
     command: gpu.resource.list
+    effects: ["read:gpu-resource"]
     request: DescribeGPUResourcesRequest
     response: DescribeGPUResourcesResponse
     status: mapped
@@ -45,12 +57,15 @@ actions:
 
   DescribeGPUResourceSpecs:
     command: gpu.spec.list
+    effects: ["read:gpu-spec"]
     request: DescribeGPUResourceSpecsRequest
     response: DescribeGPUResourceSpecsResponse
     status: mapped
 
   ModifyGPUResourceGroup:
     command: gpu.group.rename
+    use: "rename <resource-group-id> --name <name>"
+    effects: ["update:gpu-resource-group"]
     request: ModifyGPUResourceGroupRequest
     response: ModifyGPUResourceGroupResponse
     status: mapped
@@ -60,6 +75,8 @@ actions:
 
   DeleteGPUResourceGroup:
     command: gpu.group.delete
+    use: "delete <resource-group-id>"
+    effects: ["delete:gpu-resource-group"]
     request: DeleteGPUResourceGroupRequest
     response: DeleteGPUResourceGroupResponse
     status: mapped
@@ -69,6 +86,7 @@ actions:
 
   DescribeEventCenterEvents:
     command: event.list
+    effects: ["read:event"]
     request: DescribeEventCenterEventsRequest
     response: DescribeEventCenterEventsResponse
     status: mapped
@@ -81,6 +99,7 @@ actions:
 
   CreateDeployment:
     command: deployment.create
+    effects: ["create:deployment"]
     request: CreateDeploymentRequest
     response: CreateDeploymentResponse
     status: mapped
@@ -104,6 +123,8 @@ actions:
 
   DeleteDeployment:
     command: deployment.delete
+    use: "delete <deployment-id>"
+    effects: ["delete:deployment"]
     request: DeleteDeploymentRequest
     response: DeleteDeploymentResponse
     status: mapped
@@ -113,6 +134,8 @@ actions:
 
   DescribeDeployment:
     command: deployment.get
+    use: "get <deployment-id>"
+    effects: ["read:deployment"]
     request: DescribeDeploymentRequest
     response: DescribeDeploymentResponse
     status: mapped
@@ -122,6 +145,7 @@ actions:
 
   DescribeDeploymentList:
     command: deployment.list
+    effects: ["read:deployment"]
     request: DescribeDeploymentListRequest
     response: DescribeDeploymentListResponse
     status: mapped
@@ -141,6 +165,8 @@ actions:
 
   ModifyDeployment:
     command: deployment.update
+    use: "update <deployment-id>"
+    effects: ["update:deployment"]
     request: ModifyDeploymentRequest
     response: ModifyDeploymentResponse
     status: mapped
@@ -162,6 +188,8 @@ actions:
 
   StartSandboxInstance:
     command: instance.create
+    aliases: ["c"]
+    effects: ["create:instance"]
     request: StartSandboxInstanceRequest
     response: StartSandboxInstanceResponse
     status: mapped
@@ -197,12 +225,16 @@ actions:
   # Beta compatibility warning is retained in help; no preview overlay is needed.
   CreateSandboxSnapshot:
     command: instance.snapshot.create
+    effects: ["create:snapshot"]
     request: CreateSandboxSnapshotRequest
     response: CreateSandboxSnapshotResponse
     status: mapped
 
   DeleteSandboxSnapshot:
     command: instance.snapshot.delete
+    use: "delete <snapshot-id>"
+    aliases: ["rm", "del"]
+    effects: ["delete:snapshot"]
     request: DeleteSandboxSnapshotRequest
     response: DeleteSandboxSnapshotResponse
     status: mapped
@@ -212,6 +244,8 @@ actions:
 
   DescribeSandboxSnapshotList:
     command: instance.snapshot.list
+    aliases: ["ls"]
+    effects: ["read:snapshot"]
     request: DescribeSandboxSnapshotListRequest
     response: DescribeSandboxSnapshotListResponse
     status: mapped
@@ -223,6 +257,7 @@ actions:
 
   DescribeSandboxInstances:
     command: instance.lookup
+    effects: ["read:instance"]
     request: DescribeSandboxInstancesRequest
     response: DescribeSandboxInstancesResponse
     status: mapped
@@ -233,6 +268,8 @@ actions:
 
   DescribeSandboxInstanceList:
     command: instance.list
+    aliases: ["ls"]
+    effects: ["read:instance"]
     request: DescribeSandboxInstanceListRequest
     response: DescribeSandboxInstanceListResponse
     status: mapped
@@ -256,6 +293,8 @@ actions:
 
   UpdateSandboxInstance:
     command: instance.update
+    use: "update <instance-id>"
+    effects: ["update:instance"]
     request: UpdateSandboxInstanceRequest
     response: UpdateSandboxInstanceResponse
     status: mapped
@@ -269,6 +308,8 @@ actions:
 
   PauseSandboxInstance:
     command: instance.pause
+    use: "pause <instance-id>"
+    effects: ["update:instance"]
     request: PauseSandboxInstanceRequest
     response: PauseSandboxInstanceResponse
     status: mapped
@@ -278,6 +319,8 @@ actions:
 
   ResumeSandboxInstance:
     command: instance.resume
+    use: "resume <instance-id>"
+    effects: ["update:instance"]
     request: ResumeSandboxInstanceRequest
     response: ResumeSandboxInstanceResponse
     status: mapped
@@ -287,6 +330,9 @@ actions:
 
   StopSandboxInstance:
     command: instance.delete
+    use: "delete <instance-id>"
+    aliases: ["rm", "del"]
+    effects: ["delete:instance"]
     request: StopSandboxInstanceRequest
     response: StopSandboxInstanceResponse
     status: mapped
@@ -306,6 +352,7 @@ actions:
 
   CreateSandboxTool:
     command: tool.create
+    effects: ["create:tool"]
     request: CreateSandboxToolRequest
     response: CreateSandboxToolResponse
     status: mapped
@@ -347,6 +394,8 @@ actions:
 
   DescribeSandboxToolList:
     command: tool.list
+    aliases: ["ls"]
+    effects: ["read:tool"]
     request: DescribeSandboxToolListRequest
     response: DescribeSandboxToolListResponse
     status: mapped
@@ -370,6 +419,8 @@ actions:
 
   UpdateSandboxTool:
     command: tool.update
+    use: "update <tool-id>"
+    effects: ["update:tool"]
     request: UpdateSandboxToolRequest
     response: UpdateSandboxToolResponse
     status: mapped
@@ -397,6 +448,9 @@ actions:
 
   DeleteSandboxTool:
     command: tool.delete
+    use: "delete <tool-id>"
+    aliases: ["rm", "del"]
+    effects: ["delete:tool"]
     request: DeleteSandboxToolRequest
     response: DeleteSandboxToolResponse
     status: mapped
@@ -406,6 +460,7 @@ actions:
 
   CreateAPIKey:
     command: apikey.create
+    effects: ["create:apikey"]
     request: CreateAPIKeyRequest
     response: CreateAPIKeyResponse
     status: mapped
@@ -419,12 +474,17 @@ actions:
 
   DescribeAPIKeyList:
     command: apikey.list
+    aliases: ["ls"]
+    effects: ["read:apikey"]
     request: DescribeAPIKeyListRequest
     response: DescribeAPIKeyListResponse
     status: mapped
 
   DeleteAPIKey:
     command: apikey.delete
+    use: "delete <key-id>"
+    aliases: ["rm", "del"]
+    effects: ["delete:apikey"]
     request: DeleteAPIKeyRequest
     response: DeleteAPIKeyResponse
     status: mapped
@@ -434,6 +494,8 @@ actions:
 
   CreatePreCacheImageTask:
     command: pre-cache-image-task.create
+    use: "create --image <image> --image-registry-type <type>"
+    effects: ["create:pre-cache-image-task"]
     request: CreatePreCacheImageTaskRequest
     response: CreatePreCacheImageTaskResponse
     status: mapped
@@ -451,6 +513,7 @@ actions:
 
   DescribePreCacheImageList:
     command: pre-cache-image-task.list
+    effects: ["read:pre-cache-image-task"]
     request: DescribePreCacheImageListRequest
     response: DescribePreCacheImageListResponse
     status: mapped
@@ -474,6 +537,8 @@ actions:
 
   DescribePreCacheImageTask:
     command: pre-cache-image-task.get
+    use: "get [image-digest] [flags]"
+    effects: ["read:pre-cache-image-task"]
     request: DescribePreCacheImageTaskRequest
     response: DescribePreCacheImageTaskResponse
     status: mapped
@@ -484,12 +549,16 @@ actions:
 
   CreatePreCacheImageCleanupPolicy:
     command: pre-cache-image-cleanup-policy.create
+    use: "create --name <name> --idle-ttl <ttl>"
+    effects: ["create:pre-cache-image-cleanup-policy"]
     request: CreatePreCacheImageCleanupPolicyRequest
     response: CreatePreCacheImageCleanupPolicyResponse
     status: mapped
 
   DeletePreCacheImageCleanupPolicy:
     command: pre-cache-image-cleanup-policy.delete
+    use: "delete <cleanup-policy-id>"
+    effects: ["delete:pre-cache-image-cleanup-policy"]
     request: DeletePreCacheImageCleanupPolicyRequest
     response: DeletePreCacheImageCleanupPolicyResponse
     status: mapped
@@ -499,6 +568,7 @@ actions:
 
   DescribePreCacheImageCleanupPolicyList:
     command: pre-cache-image-cleanup-policy.list
+    effects: ["read:pre-cache-image-cleanup-policy"]
     request: DescribePreCacheImageCleanupPolicyListRequest
     response: DescribePreCacheImageCleanupPolicyListResponse
     status: mapped
@@ -516,6 +586,8 @@ actions:
 
   UpdatePreCacheImageCleanupPolicy:
     command: pre-cache-image-cleanup-policy.update
+    use: "update <cleanup-policy-id>"
+    effects: ["update:pre-cache-image-cleanup-policy"]
     request: UpdatePreCacheImageCleanupPolicyRequest
     response: UpdatePreCacheImageCleanupPolicyResponse
     status: mapped
@@ -525,16 +597,19 @@ actions:
 
   ApproveRegistryRecord:
     command: registry.record.approve
+    effects: ["update:registry-record-version"]
     request: ApproveRegistryRecordRequest
     response: ApproveRegistryRecordResponse
     status: mapped
   CancelRegistryRecord:
     command: registry.record.cancel
+    effects: ["update:registry-record-version"]
     request: CancelRegistryRecordRequest
     response: CancelRegistryRecordResponse
     status: mapped
   CreateRegistry:
     command: registry.create
+    effects: ["create:registry"]
     request: CreateRegistryRequest
     response: CreateRegistryResponse
     status: mapped
@@ -545,6 +620,7 @@ actions:
           type: json
   CreateRegistryRecord:
     command: registry.record.create
+    effects: ["create:registry-record", "create:registry-record-version"]
     request: CreateRegistryRecordRequest
     response: CreateRegistryRecordResponse
     status: mapped
@@ -575,11 +651,13 @@ actions:
           type: json
   DeleteRegistry:
     command: registry.delete
+    effects: ["delete:registry"]
     request: DeleteRegistryRequest
     response: DeleteRegistryResponse
     status: mapped
   DeleteRegistryRecord:
     command: registry.record.delete
+    effects: ["delete:registry-record"]
     request: DeleteRegistryRecordRequest
     response: DeleteRegistryRecordResponse
     status: mapped
@@ -588,11 +666,13 @@ actions:
         allow_empty: true
   DescribeRegistry:
     command: registry.get
+    effects: ["read:registry"]
     request: DescribeRegistryRequest
     response: DescribeRegistryResponse
     status: mapped
   DescribeRegistryAuditLogList:
     command: registry.audit-log.list
+    effects: ["read:registry-audit-log"]
     request: DescribeRegistryAuditLogListRequest
     response: DescribeRegistryAuditLogListResponse
     status: mapped
@@ -607,6 +687,7 @@ actions:
           type: int
   DescribeRegistryList:
     command: registry.list
+    effects: ["read:registry"]
     request: DescribeRegistryListRequest
     response: DescribeRegistryListResponse
     status: mapped
@@ -625,11 +706,13 @@ actions:
           type: json
   DescribeRegistryRecord:
     command: registry.record.get
+    effects: ["read:registry-record"]
     request: DescribeRegistryRecordRequest
     response: DescribeRegistryRecordResponse
     status: mapped
   DescribeRegistryRecordList:
     command: registry.record.list
+    effects: ["read:registry-record"]
     request: DescribeRegistryRecordListRequest
     response: DescribeRegistryRecordListResponse
     status: mapped
@@ -648,6 +731,7 @@ actions:
           type: json
   DescribeRegistryRecordVersionList:
     command: registry.record.version.list
+    effects: ["read:registry-record-version"]
     request: DescribeRegistryRecordVersionListRequest
     response: DescribeRegistryRecordVersionListResponse
     status: mapped
@@ -666,31 +750,37 @@ actions:
           type: json
   GetSkillPackageDownloadURL:
     command: registry.skill-package.download-url
+    effects: ["read:registry-skill-package"]
     request: GetSkillPackageDownloadURLRequest
     response: GetSkillPackageDownloadURLResponse
     status: mapped
   GetSkillPackageUploadURL:
     command: registry.skill-package.upload-url
+    effects: ["update:registry-skill-package"]
     request: GetSkillPackageUploadURLRequest
     response: GetSkillPackageUploadURLResponse
     status: mapped
   PreviewRegistryRecord:
     command: registry.record.preview
+    effects: ["read:registry-record"]
     request: PreviewRegistryRecordRequest
     response: PreviewRegistryRecordResponse
     status: mapped
   RejectRegistryRecord:
     command: registry.record.reject
+    effects: ["update:registry-record-version"]
     request: RejectRegistryRecordRequest
     response: RejectRegistryRecordResponse
     status: mapped
   SyncRegistryRecord:
     command: registry.record.sync
+    effects: ["update:registry-record", "create:registry-record-version"]
     request: SyncRegistryRecordRequest
     response: SyncRegistryRecordResponse
     status: mapped
   UpdateRegistry:
     command: registry.update
+    effects: ["update:registry"]
     request: UpdateRegistryRequest
     response: UpdateRegistryResponse
     status: mapped
@@ -699,6 +789,7 @@ actions:
         allow_empty: true
   UpdateRegistryRecord:
     command: registry.record.update
+    effects: ["update:registry-record", "create:registry-record-version"]
     request: UpdateRegistryRecordRequest
     response: UpdateRegistryRecordResponse
     status: mapped
@@ -735,6 +826,7 @@ actions:
         allow_empty: true
   CreateSessionSpace:
     command: session.space.create
+    effects: ["create:session-space"]
     request: CreateSessionSpaceRequest
     response: CreateSessionSpaceResponse
     status: mapped
@@ -745,16 +837,21 @@ actions:
           type: json
   DeleteSessionSpace:
     command: session.space.delete
+    aliases: ["rm", "del"]
+    effects: ["delete:session-space"]
     request: DeleteSessionSpaceRequest
     response: DeleteSessionSpaceResponse
     status: mapped
   DescribeSessionSpace:
     command: session.space.get
+    effects: ["read:session-space"]
     request: DescribeSessionSpaceRequest
     response: DescribeSessionSpaceResponse
     status: mapped
   DescribeSessionSpaces:
     command: session.space.list
+    aliases: ["ls"]
+    effects: ["read:session-space"]
     request: DescribeSessionSpacesRequest
     response: DescribeSessionSpacesResponse
     status: mapped
@@ -765,11 +862,13 @@ actions:
           type: json
   ModifySessionSpace:
     command: session.space.update
+    effects: ["update:session-space"]
     request: ModifySessionSpaceRequest
     response: ModifySessionSpaceResponse
     status: mapped
   CreateSession:
     command: session.create
+    effects: ["create:session"]
     request: CreateSessionRequest
     response: CreateSessionResponse
     status: mapped
@@ -784,16 +883,21 @@ actions:
           type: json
   DeleteSession:
     command: session.delete
+    aliases: ["rm", "del"]
+    effects: ["delete:session"]
     request: DeleteSessionRequest
     response: DeleteSessionResponse
     status: mapped
   DescribeSession:
     command: session.get
+    effects: ["read:session"]
     request: DescribeSessionRequest
     response: DescribeSessionResponse
     status: mapped
   DescribeSessions:
     command: session.list
+    aliases: ["ls"]
+    effects: ["read:session"]
     request: DescribeSessionsRequest
     response: DescribeSessionsResponse
     status: mapped
@@ -812,6 +916,7 @@ actions:
           type: json
   ModifySession:
     command: session.update
+    effects: ["update:session"]
     request: ModifySessionRequest
     response: ModifySessionResponse
     status: mapped
@@ -822,6 +927,7 @@ actions:
           type: json
   AppendEvent:
     command: session.event.append
+    effects: ["create:event"]
     request: AppendEventRequest
     response: AppendEventResponse
     status: mapped
@@ -832,6 +938,8 @@ actions:
           type: json
   DescribeEvents:
     command: session.event.list
+    aliases: ["ls"]
+    effects: ["read:event"]
     request: DescribeEventsRequest
     response: DescribeEventsResponse
     status: mapped

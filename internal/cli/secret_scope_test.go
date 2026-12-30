@@ -16,6 +16,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
@@ -185,7 +186,7 @@ func TestDebugLogFlushRunsBeforeSecretScopeClose(t *testing.T) {
 					fmt.Fprint(ios.ErrOut, "trailing "+token[:12])
 					fmt.Fprint(ios.ErrOut, token[12:])
 					if mode == "wrapped-error" {
-						return nil, output.NewUsageError("INVALID_USAGE", "outer", "").WithCause(errors.New("inner " + token + " detail"))
+						return nil, output.NewError(failure.InvalidUsage, "outer", "").WithCause(errors.New("inner " + token + " detail"))
 					}
 					return &command.Result{}, nil
 				})
@@ -261,7 +262,7 @@ func TestExecuteSanitizesDiagnosticsOnce(t *testing.T) {
 			withFreshCLI(t, func() {
 				run, stderr := installScopeCommand(t, func(ctx context.Context, _ command.Request) (*command.Result, error) {
 					redact.Register(ctx, "REDA")
-					err := output.NewUsageError("INVALID_USAGE", "failed REDA", "")
+					err := output.NewError(failure.InvalidUsage, "failed REDA", "")
 					if route == "handler-error" {
 						return nil, err.WithCause(errors.New("cause REDA"))
 					}
@@ -370,7 +371,7 @@ func TestJQErrorRedactionWithoutEffects(t *testing.T) {
 				})
 				err = run(rootCmd, nil)
 			case "fallback":
-				err = output.NewUsageError("INVALID_USAGE", "failed REDA", "")
+				err = output.NewError(failure.InvalidUsage, "failed REDA", "")
 			case "unprotected":
 				err = classifyEnvelopeRenderError(&output.JQError{Phase: output.JQPhaseEval, Err: errors.New("failed REDA")})
 				want = "--jq evaluation error: failed [REDACTED]"

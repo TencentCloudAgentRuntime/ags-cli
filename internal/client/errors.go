@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/clouderror"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -70,7 +71,7 @@ func ClassifyCloudErrorWithConfig(err error, cfg *config.Config) (result error) 
 	}
 	family, _, _ := strings.Cut(code, ".")
 	if family != "LimitExceeded" && (strings.Contains(code, "DuplicatedClientToken") || strings.Contains(code, "ClientTokenConflict")) {
-		return newCloudCLIError(output.KindConflict, "CLIENT_TOKEN_CONFLICT", msg,
+		return newCloudCLIError(output.KindConflict, string(failure.ClientTokenConflict), msg,
 			"This token may have been used already. Use a different --client-token or omit it for a new instance.", "agr explain CLIENT_TOKEN_CONFLICT", false, requestID)
 	}
 

@@ -15,6 +15,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -62,8 +63,7 @@ func cleanupPolicyDef(api command.APIBinding) command.Def {
 			}
 		}
 		if api.Spec.ID == "pre-cache-image-cleanup-policy.update" && !hasUpdateField(request) {
-			return nil, output.NewUsageError(
-				"MISSING_REQUIRED_FLAG",
+			return nil, output.NewError(failure.MissingRequiredFlag,
 				"at least one of --name, --registry-host, --repo-pattern, --idle-ttl, or --enabled must be specified",
 				"Provide at least one field to update, or include it in --request.",
 			)
@@ -80,12 +80,9 @@ func cleanupPolicyDef(api command.APIBinding) command.Def {
 		case "pre-cache-image-cleanup-policy.create", "pre-cache-image-cleanup-policy.update":
 			policy := response.Object("CleanupPolicy")
 			if policy == nil || policy.String("CleanupPolicyId") == "" {
-				return nil, output.NewCLIError(&output.Failure{
-					Code:    "INTERNAL_ERROR",
-					Kind:    output.KindGenericError,
-					Message: "cleanup policy response is missing CleanupPolicyId",
-					Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-				})
+				return nil, output.NewError(failure.InternalError,
+					"cleanup policy response is missing CleanupPolicyId",
+					"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 			}
 			kind := "create"
 			if api.Spec.ID == "pre-cache-image-cleanup-policy.update" {
@@ -109,12 +106,9 @@ func cleanupPolicyDef(api command.APIBinding) command.Def {
 			result.Text = func(w io.Writer) { renderPolicyList(w, policies, *total) }
 		case "pre-cache-image-cleanup-policy.delete":
 			if response.String("RequestId") == "" {
-				return nil, output.NewCLIError(&output.Failure{
-					Code:    "INTERNAL_ERROR",
-					Kind:    output.KindGenericError,
-					Message: "cleanup policy delete response is missing RequestId",
-					Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-				})
+				return nil, output.NewError(failure.InternalError,
+					"cleanup policy delete response is missing RequestId",
+					"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 			}
 			id, _ := request["CleanupPolicyId"].(string)
 			result.Effects = append(result.Effects, output.Effect{Kind: "delete", Resource: resource, Id: id})
@@ -125,12 +119,9 @@ func cleanupPolicyDef(api command.APIBinding) command.Def {
 }
 
 func invalidPolicyListResponse(reason string) error {
-	return output.NewCLIError(&output.Failure{
-		Code:    "INTERNAL_ERROR",
-		Kind:    output.KindGenericError,
-		Message: "invalid cleanup policy list response: " + reason,
-		Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-	})
+	return output.NewError(failure.InternalError,
+		"invalid cleanup policy list response: "+reason,
+		"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 }
 
 func validateIdleTTL(value any) error {
@@ -145,8 +136,7 @@ func validateIdleTTL(value any) error {
 	if ok {
 		display = strconv.Quote(ttl)
 	}
-	return output.NewUsageError(
-		"INVALID_IDLE_TTL",
+	return output.NewError(failure.InvalidIdleTTL,
 		fmt.Sprintf("IdleTTL %s must be a positive integer followed by one unit: m, h, or d", display),
 		"Use a value such as --idle-ttl 30m, --idle-ttl 12h, or --idle-ttl 3d.",
 	)

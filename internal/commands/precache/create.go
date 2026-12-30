@@ -12,7 +12,6 @@ import (
 func createDef() command.Def {
 	api := apicli.BindingFor("pre-cache-image-task.create")
 	spec := api.CommandSpec()
-	spec.Output.Effects = []string{"create:pre-cache-image-task"}
 	spec.RequestPropertyEnums = map[string][]string{"ImageRegistryType": {"enterprise", "personal", "custom"}}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		apiReq, err := call.Builder.Build(req)

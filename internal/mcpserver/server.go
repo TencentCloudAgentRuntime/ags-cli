@@ -19,6 +19,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/adapter"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
@@ -103,7 +104,7 @@ func ServeStdio(ctx context.Context, reg *command.Registry, o Options) error {
 }
 
 func startupError(err error) error {
-	return output.NewUsageError("INVALID_USAGE", err.Error(), "Run agr mcp serve --help for supported options.")
+	return output.NewError(failure.InvalidUsage, err.Error(), "Run agr mcp serve --help for supported options.")
 }
 
 func toolHandler(lifetime context.Context, info *mcp.Implementation, p adapter.Plan, base invocation.Options, g *fsguard.Guard) mcp.ToolHandler {
@@ -298,34 +299,24 @@ func toolAdvice(p adapter.Plan, clientToken string, f *output.Failure) {
 		f.Hint = strings.TrimSuffix(f.Hint, " Run '"+f.Fix+"'.")
 		f.Fix = ""
 	}
-	if f.Code == "FILE_AUTH_FAILED" && f.Fix == "" && (strings.TrimSpace(f.Hint) == "" || cliAdvice(f.Hint)) {
-		f.Hint = "Pass an existing sandbox account in the user parameter, or verify the sandbox access token."
-	} else if cliAdvice(f.Hint) {
-		switch f.Code {
-		case "WAIT_TIMEOUT":
-			f.Hint = "The operation may still be running. Check the current resource status before retrying."
-		case "WAIT_FAILED":
-			f.Hint = "Inspect Failure.Details.LastStatus and StatusReason before retrying."
-		case "WAIT_PREEMPTED":
-			f.Hint = "Another operation changed the resource state. Check its current status before retrying."
-		case "ResourceInUse":
+	code := failure.Code(f.Code)
+	def, _ := failure.Lookup(code)
+	switch {
+	case code == failure.PartialDeleteFailed:
+		f.Fix = ""
+		f.Retryable = false
+		f.Hint = def.ToolHint
+	case code == failure.FileAuthFailed && f.Fix == "" && (strings.TrimSpace(f.Hint) == "" || cliAdvice(f.Hint)):
+		f.Hint = def.ToolHint
+	case cliAdvice(f.Hint):
+		switch {
+		case f.Code == "ResourceInUse":
 			f.Hint = "Check which resources still reference this resource and remove those references before retrying."
-		case "LOCAL_FILE_ACCESS_DISABLED":
-			f.Hint = "Use inline transfer or ask the server operator to authorize a local directory."
-		case "CLIENT_TOKEN_CONFLICT":
-			f.Hint = "Use a different client_token only for a new operation."
-		case "REMOTE_CODE_FAILED":
-			f.Hint = "Inspect Data.Error in the tool result."
-		case "REMOTE_COMMAND_FAILED":
-			f.Hint = "Inspect Data.ExitCode, Data.Stdout, and Data.Stderr in the tool result."
+		case code != failure.FileAuthFailed && def.ToolHint != "":
+			f.Hint = def.ToolHint
 		default:
 			f.Hint = withoutCLI(f.Code, f.Hint)
 		}
-	}
-	if f.Code == "PARTIAL_DELETE_FAILED" {
-		f.Fix = ""
-		f.Retryable = false
-		f.Hint = "Some deletions may already have been accepted before waiting failed. Inspect Warnings and check remote resource status for Data.FailedIds before retrying."
 	}
 	if !p.ClientTokenIdempotent || !f.Retryable || forkSourceLookup(p, f) {
 		return

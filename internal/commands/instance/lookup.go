@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -28,10 +29,10 @@ func lookupDef() command.Def {
 	spec.Failures = []string{"INVALID_USAGE", "MISSING_REQUIRED_ARG", "INVALID_REQUEST_INPUT", "INTERNAL_ERROR"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		if req.Flags["request"].Changed && len(req.Args) > 0 {
-			return nil, output.NewUsageError("REQUEST_ARG_CONFLICT", "--request cannot be combined with positional instance IDs", "Pass instance IDs as positional arguments, or include InstanceIds in --request.")
+			return nil, output.NewError(failure.RequestArgConflict, "--request cannot be combined with positional instance IDs", "Pass instance IDs as positional arguments, or include InstanceIds in --request.")
 		}
 		if len(req.Args) > 0 {
-			if err := validateIDs(req.Args, "INVALID_USAGE"); err != nil {
+			if err := validateIDs(req.Args, failure.InvalidUsage); err != nil {
 				return nil, err
 			}
 		}
@@ -41,7 +42,7 @@ func lookupDef() command.Def {
 		}
 		if len(req.Args) > 0 {
 			request["InstanceIds"] = slices.Clone(req.Args)
-		} else if err := validateIDs(request["InstanceIds"], "INVALID_REQUEST_JSON"); err != nil {
+		} else if err := validateIDs(request["InstanceIds"], failure.InvalidRequestJSON); err != nil {
 			return nil, err
 		}
 		result, err := call.Executor.Execute(ctx, request)
@@ -69,9 +70,9 @@ func lookupDef() command.Def {
 	})
 }
 
-func validateIDs(value any, failureCode string) error {
+func validateIDs(value any, failureCode failure.Code) error {
 	invalid := func(message string) error {
-		return output.NewUsageError(failureCode, message, "Provide 1 to 100 instance IDs, each non-empty, at most 64 bytes, and without surrounding whitespace.")
+		return output.NewError(failureCode, message, "Provide 1 to 100 instance IDs, each non-empty, at most 64 bytes, and without surrounding whitespace.")
 	}
 	var ids []string
 	if err := apivalue.Project(value, &ids); err != nil {

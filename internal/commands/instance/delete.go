@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -35,8 +36,6 @@ func deleteDef() command.Def {
 	api := apicli.BindingFor("instance.delete")
 	spec := api.CommandSpec()
 	spec.Use = "delete <instance-id> [instance-id...]"
-	spec.Short = "Delete instances"
-	spec.Aliases = []string{"rm", "del"}
 	spec.Args = []command.ArgSpec{
 		{Name: "instance-id", Required: true, Repeatable: true, Description: "Sandbox instance ID."},
 	}
@@ -63,11 +62,8 @@ func deleteDef() command.Def {
 			Workflow:  true,
 		},
 	)
-	spec.Output = command.OutputSpec{
-		DataType:    "DeleteResult",
-		Description: "Delete result with workflow-level handling.",
-		Effects:     []string{"delete:instance"},
-	}
+	spec.Output.DataType = "DeleteResult"
+	spec.Output.Description = "Delete result with workflow-level handling."
 	spec.Failures = []string{"MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"}
 	spec.AggregatesCloudFailures = true
 
@@ -87,7 +83,7 @@ func deleteDef() command.Def {
 				var ids []string
 				if req.HasRequest() {
 					if len(req.Args) > 1 {
-						return nil, output.NewUsageError("REQUEST_FLAG_CONFLICT", "--request only supports a single instance id", "Use --request for one InstanceId at a time, or pass multiple positional arguments without --request.")
+						return nil, output.NewError(failure.RequestFlagConflict, "--request only supports a single instance id", "Use --request for one InstanceId at a time, or pass multiple positional arguments without --request.")
 					}
 					apiReq, err := builder.Build(req)
 					if err != nil {
@@ -95,7 +91,7 @@ func deleteDef() command.Def {
 					}
 					instanceID, _ := apiReq["InstanceId"].(string)
 					if strings.TrimSpace(instanceID) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing instance id", "Provide <instance-id>.")
+						return nil, output.NewError(failure.MissingRequiredArg, "missing instance id", "Provide <instance-id>.")
 					}
 					ids = []string{instanceID}
 				} else {
@@ -201,12 +197,9 @@ func resultFromSummary(summary Summary, warnings []string, errOut io.Writer) *co
 		},
 	}
 	if summary.Failed > 0 {
-		result.Failure = &output.Failure{
-			Code:    "PARTIAL_DELETE_FAILED",
-			Kind:    output.KindPartialSuccess,
-			Message: "failed to delete one or more instances",
-			Hint:    "Inspect Data.FailedIds and retry failed instance IDs.",
-		}
+		result.Failure = output.NewFailure(failure.PartialDeleteFailed,
+			"failed to delete one or more instances",
+			"Inspect Data.FailedIds and retry failed instance IDs.")
 		result.ExitCode = output.ExitPartialSuccess
 	}
 	return result

@@ -8,6 +8,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -64,17 +65,17 @@ func MCPServers(req command.Request) (servers []map[string]any, ok bool, err err
 		return nil, false, nil
 	}
 	if Changed(req, "mcp-servers") {
-		return nil, false, output.NewUsageError("FLAG_CONFLICT", "--mcp, --mcp-header and --mcp-credential cannot be combined with --mcp-servers",
+		return nil, false, output.NewError(failure.FlagConflict, "--mcp, --mcp-header and --mcp-credential cannot be combined with --mcp-servers",
 			"Use either the --mcp shortcuts or a complete --mcp-servers JSON array.")
 	}
 	if !Changed(req, "mcp") {
-		return nil, false, output.NewUsageError("MISSING_REQUIRED_FLAG", "--mcp-header and --mcp-credential require --mcp",
+		return nil, false, output.NewError(failure.MissingRequiredFlag, "--mcp-header and --mcp-credential require --mcp",
 			"Declare the server with --mcp <name>=<source>, then attach headers or a credential to that name.")
 	}
 	values := listOrClear(Strings(req, "mcp"))
 	if len(values) == 0 {
 		if ChangedAny(req, "mcp-header", "mcp-credential") != "" {
-			return nil, false, output.NewUsageError("FLAG_CONFLICT", "--mcp '' removes all MCP servers and cannot take headers or credentials", "Drop --mcp-header and --mcp-credential.")
+			return nil, false, output.NewError(failure.FlagConflict, "--mcp '' removes all MCP servers and cannot take headers or credentials", "Drop --mcp-header and --mcp-credential.")
 		}
 		return []map[string]any{}, true, nil
 	}
@@ -88,16 +89,16 @@ func MCPServers(req command.Request) (servers []map[string]any, ok bool, err err
 			return nil, false, invalidMCP(fmt.Sprintf("--mcp %q must be <name>=<registry-id>/<record-id>/<version-id> or <name>=<https-url>", value))
 		}
 		if !mcpNamePattern.MatchString(name) {
-			return nil, false, output.NewUsageError("INVALID_MCP_NAME", fmt.Sprintf("MCP name %q is invalid", name),
+			return nil, false, output.NewError(failure.InvalidMCPName, fmt.Sprintf("MCP name %q is invalid", name),
 				"Use 1-32 ASCII letters, digits, '_' or '-'; the pi and dsh engines reject other names when an instance starts.")
 		}
 		if _, exists := byName[name]; exists {
-			return nil, false, output.NewUsageError("DUPLICATE_MCP_NAME", fmt.Sprintf("MCP name %q is used more than once", name), "Give every --mcp server a unique name.")
+			return nil, false, output.NewError(failure.DuplicateMCPName, fmt.Sprintf("MCP name %q is used more than once", name), "Give every --mcp server a unique name.")
 		}
 		// pi maps '-' to '_' in tool prefixes, so these names collide at startup.
 		folded := strings.ReplaceAll(name, "-", "_")
 		if other, exists := foldedNames[folded]; exists {
-			return nil, false, output.NewUsageError("DUPLICATE_MCP_NAME", fmt.Sprintf("MCP names %q and %q collide because '-' and '_' are treated alike", other, name), "Rename one of the --mcp servers.")
+			return nil, false, output.NewError(failure.DuplicateMCPName, fmt.Sprintf("MCP names %q and %q collide because '-' and '_' are treated alike", other, name), "Rename one of the --mcp servers.")
 		}
 		foldedNames[folded] = name
 		parsed, err := mcpSource(strings.TrimSpace(source), value)
@@ -138,14 +139,14 @@ func mcpSource(source, original string) (map[string]any, error) {
 }
 
 func invalidMCP(message string) error {
-	return output.NewUsageError("INVALID_MCP", message,
+	return output.NewError(failure.InvalidMCP, message,
 		"Example: --mcp docs=MARKETPLACE/rec-0123abcd/rv-0123abcd. Find official MCP servers with 'agr harness tool list --type mcp'.")
 }
 
 func serverFor(byName map[string]map[string]any, flag, name string) (map[string]any, error) {
 	server, ok := byName[name]
 	if !ok {
-		return nil, output.NewUsageError("UNKNOWN_MCP_NAME", fmt.Sprintf("--%s names an MCP server that no --mcp declares", flag),
+		return nil, output.NewError(failure.UnknownMCPName, fmt.Sprintf("--%s names an MCP server that no --mcp declares", flag),
 			"Use the name given before '=' in --mcp.")
 	}
 	return server, nil
@@ -158,7 +159,7 @@ func attachHeaders(byName map[string]map[string]any, values []string) error {
 		header, headerValue, okValue := strings.Cut(rest, "=")
 		name, header = strings.TrimSpace(name), strings.TrimSpace(header)
 		if !okName || !okValue || name == "" || header == "" {
-			return output.NewUsageError("INVALID_MCP_HEADER", "--mcp-header must be <name>:<Header>=<value>",
+			return output.NewError(failure.InvalidMCPHeader, "--mcp-header must be <name>:<Header>=<value>",
 				"Example: --mcp-header github:Authorization='Bearer ${credential}'")
 		}
 		server, err := serverFor(byName, "mcp-header", name)
@@ -166,14 +167,14 @@ func attachHeaders(byName map[string]map[string]any, values []string) error {
 			return err
 		}
 		if !headerNamePattern.MatchString(header) {
-			return output.NewUsageError("INVALID_MCP_HEADER", "--mcp-header contains an invalid HTTP header name", "Use letters, digits and '-', such as Authorization or X-Api-Key.")
+			return output.NewError(failure.InvalidMCPHeader, "--mcp-header contains an invalid HTTP header name", "Use letters, digits and '-', such as Authorization or X-Api-Key.")
 		}
 		if strings.ContainsAny(headerValue, "\r\n\x00") {
-			return output.NewUsageError("INVALID_MCP_HEADER", fmt.Sprintf("header %q value contains a line break or NUL", header), "Remove control characters from the value.")
+			return output.NewError(failure.InvalidMCPHeader, fmt.Sprintf("header %q value contains a line break or NUL", header), "Remove control characters from the value.")
 		}
 		key := name + "\x00" + strings.ToLower(header)
 		if seen[key] {
-			return output.NewUsageError("INVALID_MCP_HEADER", fmt.Sprintf("header %q is set more than once for MCP server %q", header, name), "Header names are case-insensitive; set each once.")
+			return output.NewError(failure.InvalidMCPHeader, fmt.Sprintf("header %q is set more than once for MCP server %q", header, name), "Header names are case-insensitive; set each once.")
 		}
 		seen[key] = true
 		headers, _ := server["Headers"].([]map[string]any)
@@ -188,7 +189,7 @@ func attachCredentials(byName map[string]map[string]any, values []string) error 
 		name = strings.TrimSpace(name)
 		parts := strings.Split(strings.TrimSpace(ref), "/")
 		if !found || name == "" || len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
-			return output.NewUsageError("INVALID_MCP_CREDENTIAL", fmt.Sprintf("--mcp-credential %q must be <name>=<credential-provider-id>/<user-id>/<scope>", value),
+			return output.NewError(failure.InvalidMCPCredential, fmt.Sprintf("--mcp-credential %q must be <name>=<credential-provider-id>/<user-id>/<scope>", value),
 				"Create a SecretMultiUser provider with 'agr credential provider create --type SecretMultiUser' and store the secret with 'agr credential secret set --scope <scope>'.")
 		}
 		server, err := serverFor(byName, "mcp-credential", name)
@@ -196,7 +197,7 @@ func attachCredentials(byName map[string]map[string]any, values []string) error 
 			return err
 		}
 		if _, exists := server["Credential"]; exists {
-			return output.NewUsageError("INVALID_MCP_CREDENTIAL", fmt.Sprintf("MCP server %q has more than one --mcp-credential", name), "Each MCP server takes one credential.")
+			return output.NewError(failure.InvalidMCPCredential, fmt.Sprintf("MCP server %q has more than one --mcp-credential", name), "Each MCP server takes one credential.")
 		}
 		server["Credential"] = map[string]any{"CredentialProviderId": parts[0], "UserId": parts[1], "Scope": parts[2]}
 	}
@@ -217,10 +218,10 @@ func checkCredentialUse(server map[string]any) error {
 	_, hasCredential := server["Credential"]
 	switch {
 	case used && !hasCredential:
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", fmt.Sprintf("MCP server %q uses ${credential} without --mcp-credential", name),
+		return output.NewError(failure.MissingRequiredFlag, fmt.Sprintf("MCP server %q uses ${credential} without --mcp-credential", name),
 			fmt.Sprintf("Add --mcp-credential %s=<credential-provider-id>/<user-id>/<scope>.", name))
 	case hasCredential && !used:
-		return output.NewUsageError("UNUSED_MCP_CREDENTIAL", fmt.Sprintf("MCP server %q has a credential but no --mcp-header uses ${credential}", name),
+		return output.NewError(failure.UnusedMCPCredential, fmt.Sprintf("MCP server %q has a credential but no --mcp-header uses ${credential}", name),
 			fmt.Sprintf("Add a header such as --mcp-header %s:Authorization='Bearer ${credential}'; Registry default headers never receive the credential.", name))
 	}
 	return nil

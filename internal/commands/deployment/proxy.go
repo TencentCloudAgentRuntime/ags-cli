@@ -17,6 +17,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/deploymenttoken"
 	dataplaneproxy "github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/proxy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -100,7 +101,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp co
 	portSpec := positional(req, "port", 1)
 	localPort, remotePort, err := parsePortSpec(portSpec)
 	if err != nil {
-		return nil, output.NewUsageError("INVALID_PORT", fmt.Sprintf("invalid port specification: %v", err), "Use [local-port:]remote-port with values between 1 and 65535.")
+		return nil, output.NewError(failure.InvalidPort, fmt.Sprintf("invalid port specification: %v", err), "Use [local-port:]remote-port with values between 1 and 65535.")
 	}
 	address := req.Flags["address"].String
 	if address == "" {
@@ -123,8 +124,7 @@ func runProxy(ctx context.Context, req command.Request, deps command.Deps, cp co
 	affinityID := req.Flags["affinity-id"].String
 	affinityHeader, affinityEnabled := deploymentAffinity(deployment)
 	if affinityID != "" && !affinityEnabled {
-		return nil, output.NewUsageError(
-			"AFFINITY_DISABLED",
+		return nil, output.NewError(failure.AffinityDisabled,
 			fmt.Sprintf("deployment %s does not enable affinity", deploymentID),
 			"Remove --affinity-id or enable affinity when creating the Deployment.",
 		)

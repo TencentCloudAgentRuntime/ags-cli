@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -53,19 +54,19 @@ func validatePaginationRequest(request map[string]any) error {
 	}
 	if hasOffset {
 		if n, ok := paginationInteger(offset); !ok || n < 0 {
-			return output.NewUsageError("INVALID_PAGINATION", "Offset must be a non-negative integer", "Use --offset 0 for the first page.")
+			return output.NewError(failure.InvalidPagination, "Offset must be a non-negative integer", "Use --offset 0 for the first page.")
 		}
 	}
 	if hasLimit {
 		if n, ok := paginationInteger(limit); !ok || n < 1 || n > 100 {
-			return output.NewUsageError("INVALID_PAGINATION", "Limit must be an integer between 1 and 100", "Use --limit 20 or omit Limit.")
+			return output.NewError(failure.InvalidPagination, "Limit must be an integer between 1 and 100", "Use --limit 20 or omit Limit.")
 		}
 	}
 	_, hasMaxResults := request["MaxResults"]
 	next, hasNextToken := request["NextToken"]
 	// The service accepts an empty NextToken alongside standard pagination.
 	if hasMaxResults || (hasNextToken && next != "") {
-		return output.NewUsageError("INVALID_PAGINATION", "standard and cursor pagination are mutually exclusive", "Choose --offset and --limit or --max-results and --next-token.")
+		return output.NewError(failure.InvalidPagination, "standard and cursor pagination are mutually exclusive", "Choose --offset and --limit or --max-results and --next-token.")
 	}
 	return nil
 }

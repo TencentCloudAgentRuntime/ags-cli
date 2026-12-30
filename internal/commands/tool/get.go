@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -52,7 +53,7 @@ func getDef() command.Def {
 						toolID = req.Args[0]
 					}
 					if strings.TrimSpace(toolID) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing tool id", "Provide <tool-id>.")
+						return nil, output.NewError(failure.MissingRequiredArg, "missing tool id", "Provide <tool-id>.")
 					}
 					var tool apivalue.Object
 					var err error

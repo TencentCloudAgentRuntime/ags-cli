@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -194,7 +195,7 @@ func TestDeleteRejectsRequestWithMultipleInstances(t *testing.T) {
 }
 
 func TestIsNotFoundWithoutClassifier(t *testing.T) {
-	if isNotFound(nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "missing", "hint")) {
+	if isNotFound(nil, output.NewError(failure.InstanceNotFound, "missing", "hint")) {
 		t.Fatalf("isNotFound should require a classifier")
 	}
 }
@@ -220,7 +221,7 @@ type fakeDeleteControlPlane struct {
 func (f *fakeDeleteControlPlane) DeleteInstance(_ context.Context, instanceID string) error {
 	f.events = append(f.events, "delete:"+instanceID)
 	if f.notFound[instanceID] {
-		return output.NewNotFoundError("INSTANCE_NOT_FOUND", "missing", "hint")
+		return output.NewError(failure.InstanceNotFound, "missing", "hint")
 	}
 	if err := f.fail[instanceID]; err != nil {
 		return err

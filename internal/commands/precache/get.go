@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -57,7 +58,7 @@ func validateSelector(req map[string]any) error {
 	}
 	hint := "Use --pre-cache-image-id pcimg-example or --pre-cache-type image_volume --pre-cache-image-id pcvol-example. For lookup by image, supply <image-digest> with --image and --image-registry-type instead of an ID."
 	if hasID && hasTriple {
-		return output.NewUsageError("CONFLICTING_INPUTS", "task ID and image triple are mutually exclusive", hint)
+		return output.NewError(failure.ConflictingInputs, "task ID and image triple are mutually exclusive", hint)
 	}
 	if hasID {
 		text, ok := id.(string)
@@ -67,5 +68,5 @@ func validateSelector(req map[string]any) error {
 	} else if completeTriple {
 		return nil
 	}
-	return output.NewUsageError("MISSING_REQUIRED_INPUT", "provide a non-empty task ID or a complete image triple", hint)
+	return output.NewError(failure.MissingRequiredInput, "provide a non-empty task ID or a complete image triple", hint)
 }

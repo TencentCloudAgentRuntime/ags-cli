@@ -12,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -229,6 +230,14 @@ func attachChild(parent *cobra.Command, child *cobra.Command, siblings map[strin
 func validateDef(desc command.Def) error {
 	if err := validateSpec(desc.Spec); err != nil {
 		return err
+	}
+	if desc.Source == command.SourceAPICli {
+		// The generated request builder binds one value per positional field.
+		for _, arg := range desc.Spec.Args {
+			if arg.Repeatable {
+				return fmt.Errorf("%s: generated API argument %q cannot be repeatable", desc.Spec.ID, arg.Name)
+			}
+		}
 	}
 	for _, flag := range desc.Spec.Flags {
 		if flag.Required && flag.Hidden {
@@ -754,7 +763,7 @@ func BuildRequest(cmd *cobra.Command, spec command.Spec, args []string) (command
 			return req, err
 		}
 		if flag.Required && !value.Changed {
-			return req, output.NewUsageError("MISSING_REQUIRED_FLAG",
+			return req, output.NewError(failure.MissingRequiredFlag,
 				fmt.Sprintf("required flag --%s not set", flag.Name),
 				fmt.Sprintf("Run 'agr %s --help' to see the required flags.", strings.Join(spec.Path, " ")))
 		}
@@ -792,8 +801,7 @@ func readFlagValue(flags *pflag.FlagSet, spec command.FlagSpec) (command.FlagVal
 		// A second spelling only conflicts when the command asks for it; by
 		// default the first set spelling wins.
 		if spec.RejectAliasConflicts {
-			return out, output.NewUsageError(
-				"CONFLICTING_FLAGS",
+			return out, output.NewError(failure.ConflictingFlags,
 				fmt.Sprintf("cannot combine --%s with --%s", setName, name),
 				fmt.Sprintf("Use either --%s or --%s.", setName, name),
 			)
@@ -896,14 +904,14 @@ func missingRequiredArgsError(spec command.Spec, names []string, required, got i
 	}
 	hint := fmt.Sprintf("Run 'agr %s --help' to see the required arguments.", strings.Join(spec.Path, " "))
 	if len(display) == 0 {
-		return output.NewUsageError("MISSING_REQUIRED_ARG",
+		return output.NewError(failure.MissingRequiredArg,
 			fmt.Sprintf("%s requires at least %d arg(s), got %d", spec.ID, required, got), hint)
 	}
 	label := "argument"
 	if len(display) > 1 {
 		label = "arguments"
 	}
-	return output.NewUsageError("MISSING_REQUIRED_ARG",
+	return output.NewError(failure.MissingRequiredArg,
 		fmt.Sprintf("missing required %s %s", label, strings.Join(display, ", ")), hint)
 }
 
@@ -931,7 +939,7 @@ func exitError(code int, cause error) error {
 		return nil
 	}
 	return &output.CLIError{
-		Failure:  &output.Failure{Code: "COMMAND_FAILED", Kind: output.KindGenericError, Message: "command failed"},
+		Failure:  output.NewFailure(failure.CommandFailed, "command failed", ""),
 		ExitCode: code,
 		Cause:    cause,
 	}

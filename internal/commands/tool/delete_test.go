@@ -12,6 +12,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
@@ -55,7 +56,7 @@ func (f *fakeDeleteControlPlane) DeleteTool(_ context.Context, toolID string) er
 func (f *fakeDeleteControlPlane) GetTool(_ context.Context, toolID string) (apivalue.Object, error) {
 	f.events = append(f.events, "get:"+toolID)
 	if f.notFoundOnGet[toolID] {
-		return nil, output.NewNotFoundError("TOOL_NOT_FOUND", "missing", "hint")
+		return nil, output.NewError(failure.ToolNotFound, "missing", "hint")
 	}
 	if err := f.getErr[toolID]; err != nil {
 		return nil, err

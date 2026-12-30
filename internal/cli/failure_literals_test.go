@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 )
 
 const cliModule = "github.com/TencentCloudAgentRuntime/ags-cli"
@@ -37,7 +39,7 @@ func TestFailureLiteralsRegistered(t *testing.T) {
 	covered := map[string]bool{}
 	var ignored []string
 	for _, target := range []string{"", other} {
-		audit := auditFailureCodes(t, "../..", target, []codeSource{sdkPassthrough})
+		audit := auditFailureCodes(t, "../..", target, []codeSource{sdkPassthrough}, true)
 		for _, err := range audit.errors {
 			t.Error(err)
 		}
@@ -67,7 +69,7 @@ func TestCloudCodesRequireSDKProvenance(t *testing.T) {
 }
 
 func checkFailureLiteral(code string) error {
-	if def, ok := errorDefinitions[code]; !ok || def.ExplainOnly {
+	if _, ok := failure.LookupEmittable(failure.Code(code)); !ok {
 		return fmt.Errorf("unregistered CLI failure %q", code)
 	}
 	data := explainCodeData(code)
@@ -79,7 +81,7 @@ func checkFailureLiteral(code string) error {
 
 // Use one type universe for the entire module. In particular, imports and
 // methods in different packages must refer to the same objects.
-func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *failureAudit {
+func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource, forbidLegacy bool) *failureAudit {
 	t.Helper()
 	// Load dependency source too, so the guard does not depend on x/tools
 	// decoding export data from a newer Go compiler.
@@ -93,7 +95,8 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		t.Fatal(err)
 	}
 	a := &failureAudit{
-		fset: cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
+		forbidLegacy: forbidLegacy,
+		fset:         cfg.Fset, counts: map[string]int{}, allowed: map[codeSource]bool{},
 		writes: map[*types.Var][]codeExpr{}, unsafe: map[*types.Var]bool{},
 		params: map[*types.Var]codeParam{}, uses: map[types.Object][]funcUse{},
 		seenTypes:          map[types.Type]bool{},
@@ -101,7 +104,8 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		instantiatedIfaces: map[*types.TypeName][]*types.Interface{},
 		instances:          map[types.Object][][]types.Type{},
 		genericUses:        map[types.Object][]genericUse{},
-		visited:            map[codeParam]bool{}, resolved: map[*types.Var]bool{},
+		visited:            map[traceKey[codeParam]]bool{},
+		resolved:           map[traceKey[*types.Var]]bool{},
 	}
 	for _, src := range allow {
 		a.allowed[src] = false
@@ -110,8 +114,17 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 		if len(p.Errors) > 0 || p.IllTyped {
 			t.Fatalf("load %s: %v", p.PkgPath, p.Errors)
 		}
+		if p.PkgPath == cliModule+"/internal/failure" {
+			a.codeType = p.Types.Scope().Lookup("Code").Type()
+		}
 		if p.PkgPath == cliModule+"/internal/output" {
-			a.failure = p.Types.Scope().Lookup("Failure").Type()
+			scope := p.Types.Scope()
+			a.typedConstructors = map[*types.Func]bool{
+				scope.Lookup("NewFailure").(*types.Func):       true,
+				scope.Lookup("NewError").(*types.Func):         true,
+				scope.Lookup("NewErrorWithKind").(*types.Func): true,
+			}
+			a.failure = scope.Lookup("Failure").Type()
 			st := a.failure.Underlying().(*types.Struct)
 			for i := 0; i < st.NumFields(); i++ {
 				f := st.Field(i)
@@ -137,7 +150,7 @@ func auditFailureCodes(t *testing.T, dir, target string, allow []codeSource) *fa
 	// Starting at the field itself discovers every constructor (including new
 	// ones), then follows only parameters that actually feed that field.
 	for _, expr := range a.sinks {
-		a.resolve(expr)
+		a.resolve(expr, true)
 	}
 	for src, used := range a.allowed {
 		if !used {
@@ -158,16 +171,26 @@ type codeParam struct {
 	index int
 }
 
+// A raw Failure and a typed constructor may share the same upstream value.
+// Auditing one path must never suppress the other.
+type traceKey[T comparable] struct {
+	target   T
+	allowSDK bool
+}
+
 type funcUse struct {
 	codeExpr
-	followed map[int]bool // several implementations can reach the same interface call
+	followed map[traceKey[int]]bool // several implementations can reach the same interface call
 	parent   ast.Node
 	offset   int // explicit receiver in a method expression
 }
 
 type failureAudit struct {
+	forbidLegacy       bool
 	fset               *token.FileSet
 	failure            types.Type
+	codeType           types.Type
+	typedConstructors  map[*types.Func]bool
 	field              *types.Var
 	index              int
 	files, ignored     []string
@@ -182,8 +205,8 @@ type failureAudit struct {
 	unsafe             map[*types.Var]bool
 	params             map[*types.Var]codeParam
 	uses               map[types.Object][]funcUse
-	visited            map[codeParam]bool
-	resolved           map[*types.Var]bool
+	visited            map[traceKey[codeParam]]bool
+	resolved           map[traceKey[*types.Var]]bool
 	allowed            map[codeSource]bool
 	counts             map[string]int
 	errors             []error
@@ -667,14 +690,16 @@ func (a *failureAudit) implements(fn, method *types.Func, u funcUse) bool {
 	return false
 }
 
-func (a *failureAudit) follow(p codeParam) {
-	if a.visited[p] {
+func (a *failureAudit) follow(p codeParam, allowSDK bool) {
+	key := traceKey[codeParam]{p, allowSDK}
+	if a.visited[key] {
 		return
 	}
-	a.visited[p] = true
+	a.visited[key] = true
 	// An interface call selects a different *types.Func. Follow the matching
 	// interface slot for direct and promoted implementations.
 	if fn, ok := p.fn.(*types.Func); ok && fn.Signature().Recv() != nil {
+		slot := traceKey[int]{p.index, allowSDK}
 		for obj, uses := range a.uses {
 			method, ok := obj.(*types.Func)
 			if !ok || method.Name() != fn.Name() || method.Signature().Recv() == nil {
@@ -683,29 +708,29 @@ func (a *failureAudit) follow(p codeParam) {
 			if types.IsInterface(method.Signature().Recv().Type()) {
 				for i := range uses {
 					u := &uses[i]
-					if !u.followed[p.index] && a.implements(fn, method, *u) {
+					if !u.followed[slot] && a.implements(fn, method, *u) {
 						if u.followed == nil {
-							u.followed = make(map[int]bool)
+							u.followed = make(map[traceKey[int]]bool)
 						}
-						u.followed[p.index] = true
-						a.followUse(p.index, *u)
+						u.followed[slot] = true
+						a.followUse(p.index, *u, allowSDK)
 					}
 				}
 			}
 		}
 	}
 	for _, u := range a.uses[p.fn] {
-		a.followUse(p.index, u)
+		a.followUse(p.index, u, allowSDK)
 	}
 }
 
-func (a *failureAudit) followUse(index int, u funcUse) {
+func (a *failureAudit) followUse(index int, u funcUse, allowSDK bool) {
 	i := index + u.offset
 	var alias ast.Expr
 	switch x := u.parent.(type) {
 	case *ast.CallExpr:
 		if x.Fun == u.Expr && i < len(x.Args) {
-			a.resolve(codeExpr{x.Args[i], u.info, u.caller})
+			a.resolve(codeExpr{x.Args[i], u.info, u.caller}, allowSDK)
 			return
 		}
 	case *ast.AssignStmt:
@@ -719,7 +744,7 @@ func (a *failureAudit) followUse(index int, u funcUse) {
 	}
 	if id, ok := alias.(*ast.Ident); ok {
 		if v, ok := u.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] && len(a.writes[v]) == 1 {
-			a.follow(codeParam{v, i})
+			a.follow(codeParam{v, i}, allowSDK)
 			return
 		}
 	}
@@ -728,11 +753,44 @@ func (a *failureAudit) followUse(index int, u funcUse) {
 
 func local(v *types.Var) bool { return v.Pkg() != nil && v.Parent() != v.Pkg().Scope() }
 
-func (a *failureAudit) resolve(e codeExpr) {
+// go/types assigns the destination type to untyped literals and constants
+// in conversions and calls. Check the declaration too, so Code("...") and
+// NewError("...", ...) cannot masquerade as constants declared in internal/failure.
+func (a *failureAudit) isCodeConstant(e codeExpr) bool {
+	if !types.Identical(e.info.TypeOf(e.Expr), a.codeType) {
+		return false
+	}
+	id, _ := e.Expr.(*ast.Ident)
+	if sel, ok := e.Expr.(*ast.SelectorExpr); ok {
+		id = sel.Sel
+	}
+	if id == nil {
+		return false
+	}
+	c, ok := e.info.ObjectOf(id).(*types.Const)
+	return ok && c.Pkg() != nil && c.Pkg().Path() == cliModule+"/internal/failure" && types.Identical(c.Type(), a.codeType)
+}
+
+func (a *failureAudit) resolve(e codeExpr, allowSDK bool) {
 	e.Expr = ast.Unparen(e.Expr)
+	if a.typedConstructors[e.caller] || types.Identical(e.info.TypeOf(e.Expr), a.codeType) {
+		allowSDK = false
+	}
+	// Follow string-preserving conversions in typed constructors in both
+	// directions. Other conversions (for example from []byte) can change
+	// the value and must remain unresolved.
+	if call, ok := e.Expr.(*ast.CallExpr); ok && len(call.Args) == 1 && e.info.Types[call.Fun].IsType() &&
+		types.Identical(e.info.TypeOf(call).Underlying(), types.Typ[types.String]) &&
+		types.Identical(e.info.TypeOf(call.Args[0]).Underlying(), types.Typ[types.String]) {
+		a.resolve(codeExpr{call.Args[0], e.info, e.caller}, allowSDK)
+		return
+	}
 	if v := e.info.Types[e.Expr].Value; v != nil && v.Kind() == constant.String {
 		code := constant.StringVal(v)
 		a.counts[code]++
+		if a.forbidLegacy && !a.isCodeConstant(e) {
+			a.errors = append(a.errors, fmt.Errorf("%s: bare string failure code %q; use a failure.Code constant from internal/failure", a.fset.Position(e.Pos()), code))
+		}
 		if err := checkFailureLiteral(code); err != nil {
 			a.errors = append(a.errors, fmt.Errorf("%s: %w", a.fset.Position(e.Pos()), err))
 		}
@@ -740,28 +798,29 @@ func (a *failureAudit) resolve(e codeExpr) {
 	}
 	if id, ok := e.Expr.(*ast.Ident); ok {
 		if v, ok := e.info.ObjectOf(id).(*types.Var); ok && local(v) && !a.unsafe[v] {
-			if done, seen := a.resolved[v]; seen {
+			key := traceKey[*types.Var]{v, allowSDK}
+			if done, seen := a.resolved[key]; seen {
 				if !done {
 					a.reject(e)
 				}
 				return
 			}
-			a.resolved[v] = false
+			a.resolved[key] = false
 			param, isParam := a.params[v]
 			if isParam {
-				a.follow(param)
+				a.follow(param, allowSDK)
 			}
 			if !isParam && len(a.writes[v]) == 0 {
 				a.reject(e)
 			}
 			for _, w := range a.writes[v] {
-				a.resolve(w)
+				a.resolve(w, allowSDK)
 			}
-			a.resolved[v] = true
+			a.resolved[key] = true
 			return
 		}
 	}
-	if call, ok := e.Expr.(*ast.CallExpr); ok && e.caller != nil {
+	if call, ok := e.Expr.(*ast.CallExpr); ok && allowSDK && e.caller != nil {
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			if fn, ok := e.info.ObjectOf(sel.Sel).(*types.Func); ok {
 				src := codeSource{e.caller.FullName(), fn.FullName()}
@@ -777,15 +836,33 @@ func (a *failureAudit) resolve(e codeExpr) {
 
 func fixtureAudit(t *testing.T, sources map[string]string, allow ...codeSource) *failureAudit {
 	t.Helper()
+	return fixtureAuditWithLegacyGuard(t, sources, false, allow...)
+}
+
+func fixtureAuditWithLegacyGuard(t *testing.T, sources map[string]string, forbidLegacy bool, allow ...codeSource) *failureAudit {
+	t.Helper()
 	dir := t.TempDir()
 	sources["go.mod"] = "module " + cliModule + "\n\ngo 1.25.0\n"
+	sources["internal/failure/code.go"] = `package failure
+ type Code string
+ const InvalidUsage Code = "INVALID_USAGE"
+ `
 	sources["internal/output/output.go"] = `package output
+ import "` + cliModule + `/internal/failure"
  type Failure struct{ sdkCode string; Code string }
  type CLIError struct{}
  func (*CLIError) Error() string { return "" }
  func NewCLIError(f *Failure) *CLIError { return &CLIError{} }
+ type Code = failure.Code
+ const BadCode Code = "UNREGISTERED"
+ func NewFailure(code Code, msg, hint string) *Failure { return &Failure{Code:string(code)} }
+ func NewError(code Code, msg, hint string) *CLIError { return NewCLIError(NewFailure(code, msg, hint)) }
+ func NewErrorWithKind(code Code, kind string) *CLIError { return NewError(code, "", "") }
  func NewUsageError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
- func NewAuthError(code,msg,hint string) *CLIError { return NewUsageError(code,msg,hint) }
+ func NewAuthError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
+ func NewNotFoundError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
+ func NewConflictError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
+ func NewRemoteExecutionError(code,msg,hint string) *CLIError { return NewCLIError(&Failure{Code:code}) }
  const ProbeCode = "UNREGISTERED"
  const Suffix = "REGISTERED"
  `
@@ -798,7 +875,69 @@ func fixtureAudit(t *testing.T, sources map[string]string, allow ...codeSource) 
 			t.Fatal(err)
 		}
 	}
-	return auditFailureCodes(t, dir, "", allow)
+	return auditFailureCodes(t, dir, "", allow, forbidLegacy)
+}
+
+func TestFailureCodeAuditRejectsBareCodesThroughAliases(t *testing.T) {
+	for _, tc := range []struct{ name, alias, body string }{
+		{"direct", "", `output.NewUsageError("INVALID_USAGE", "", "")`},
+		{"import alias", "out", `out.NewUsageError("INVALID_USAGE", "", "")`},
+		{"dot import", ".", `NewUsageError("INVALID_USAGE", "", "")`},
+		{"function value", "", `fn := output.NewUsageError; fn("INVALID_USAGE", "", "")`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`package sample
+import %s "%s/internal/output"
+func emit() { %s }
+`, tc.alias, cliModule, tc.body)
+			a := fixtureAuditWithLegacyGuard(t, map[string]string{"sample.go": src}, true)
+			if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `bare string failure code "INVALID_USAGE"`) {
+				t.Fatalf("audit errors: %v", a.errors)
+			}
+		})
+	}
+}
+
+func TestFailureCodeAuditRequiresCodeConstants(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		reject     bool
+	}{
+		{"literal", `_ = &output.Failure{Code: "INVALID_USAGE"}`, true},
+		{"string conversion", `_ = &output.Failure{Code: string("INVALID_USAGE")}`, true},
+		{"nested conversion", `_ = &output.Failure{Code: string(failure.Code("INVALID_USAGE"))}`, true},
+		{"converted constructor argument", `_ = output.NewError(failure.Code("INVALID_USAGE"), "", "")`, true},
+		{"implicit conversion", `_ = output.NewError("INVALID_USAGE", "", "")`, true},
+		{"untyped constant", `const c = "INVALID_USAGE"; _ = output.NewError(c, "", "")`, true},
+		{"typed local constant", `const local failure.Code = "INVALID_USAGE"; _ = output.NewError(local, "", "")`, true},
+		{"converted local constant", `const local = failure.Code("INVALID_USAGE"); _ = output.NewError(local, "", "")`, true},
+		{"helper", `emit("INVALID_USAGE")`, true},
+		{"typed field", `_ = &output.Failure{Code: string(failure.InvalidUsage)}`, false},
+		{"local constant in field", `const local failure.Code = "INVALID_USAGE"; _ = &output.Failure{Code: string(local)}`, true},
+		{"typed failure", `_ = output.NewFailure(failure.InvalidUsage, "", "")`, false},
+		{"typed constructor", `_ = output.NewError(failure.InvalidUsage, "", "")`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := `package sample
+import "` + cliModule + `/internal/output"
+import "` + cliModule + `/internal/failure"
+var _ = failure.InvalidUsage
+func emit(c string) { _ = &output.Failure{Code: c} }
+func probe() { ` + tc.body + ` }
+`
+			a := fixtureAuditWithLegacyGuard(t, map[string]string{"sample.go": src}, true)
+			if a.counts["INVALID_USAGE"] != 1 {
+				t.Fatalf("expected one emitter, got %v", a.counts)
+			}
+			if tc.reject {
+				if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), `bare string failure code "INVALID_USAGE"; use a failure.Code constant from internal/failure`) {
+					t.Fatalf("expected bare string rejection, got %v", a.errors)
+				}
+			} else if len(a.errors) != 0 {
+				t.Fatalf("typed constant rejected: %v", a.errors)
+			}
+		})
+	}
 }
 
 func TestFailureCodeAudit(t *testing.T) {
@@ -818,6 +957,11 @@ func TestFailureCodeAudit(t *testing.T) {
 		{"local constant", `const c=out.ProbeCode; out.NewUsageError(c,"","")`, unregistered},
 		{"dot import", `NewUsageError(ProbeCode,"","")`, unregistered},
 		{"typed conversion", `type Code string; const c Code=out.ProbeCode; out.NewUsageError(string(c),"","")`, unregistered},
+		{"typed constructor constant", `out.NewError(out.BadCode, "", "")`, unregistered},
+		{"typed constructor dynamic", `code:=out.Code(dynamic()); out.NewError(code, "", "")`, unresolved},
+		{"typed constructor forwarded", `s:=out.ProbeCode; out.NewErrorWithKind(out.Code(s),"usage")`, unregistered},
+		{"typed constructor valid", `s:="INVALID_USAGE"; out.NewError(out.Code(s), "", "")`, ""},
+		{"typed constructor bytes", `b:=[]byte("INVALID_USAGE"); b[0]='Z'; out.NewError(out.Code(b), "", "")`, unresolved},
 		{"concatenation", `out.NewUsageError("UN"+out.ProbeCode[2:],"","")`, unresolved},
 		{"constant concatenation", `out.NewUsageError("UN"+out.Suffix,"","")`, unregistered},
 		{"cross package forwarding", `helper.Forward("message",out.ProbeCode)`, unregistered},
@@ -871,6 +1015,49 @@ func TestFailureCodeAudit(t *testing.T) {
 			}
 			if tc.want == "" || len(audit.errors) != 1 || !strings.Contains(audit.errors[0].Error(), tc.want) {
 				t.Fatalf("got %v, want %q", audit.errors, tc.want)
+			}
+		})
+	}
+}
+
+func TestFailureCodeAuditSDKPassthrough(t *testing.T) {
+	allow := codeSource{sdkPassthrough.caller, "(*" + cliModule + "/internal/client.sdkError).GetCode"}
+	for _, tc := range []struct {
+		name, body string
+		reject     bool
+	}{
+		{"raw", ``, false},
+		{"failure", `output.NewFailure(failure.Code(sdkErr.GetCode()), "", "")`, true},
+		{"direct", `output.NewError(failure.Code(sdkErr.GetCode()), "", "")`, true},
+		{"helper", `forward(sdkErr.GetCode())`, true},
+		{"closure", `emit := func(s string) { output.NewErrorWithKind(failure.Code(s), "usage") }; emit(sdkErr.GetCode())`, true},
+		{"shared variable", `s := sdkErr.GetCode(); _ = &output.Failure{Code:s}; output.NewError(failure.Code(s), "", "")`, true},
+		{"shared interface call", `var e interface{ emit(string) } = emitter{}; e.emit(sdkErr.GetCode())`, true},
+		{"conversion only", `_ = &output.Failure{Code:string(failure.Code(sdkErr.GetCode()))}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := `package client
+import "` + cliModule + `/internal/output"
+import "` + cliModule + `/internal/failure"
+type sdkError struct{}
+func (*sdkError) GetCode() string { return "" }
+func forward(s string) { output.NewError(failure.Code(s), "", "") }
+type emitter struct{}
+func (emitter) emit(s string) {
+	_ = &output.Failure{Code:s}
+	_ = &output.Failure{Code:string(failure.Code(s))}
+}
+func ClassifyCloudErrorWithConfig(sdkErr *sdkError) {
+	_ = &output.Failure{Code:sdkErr.GetCode()}
+	` + tc.body + `
+}`
+			a := fixtureAudit(t, map[string]string{"internal/client/errors.go": src}, allow)
+			if tc.reject {
+				if len(a.errors) != 1 || !strings.Contains(a.errors[0].Error(), "failure code not statically resolvable") {
+					t.Fatalf("expected rejection of typed SDK code, got %v", a.errors)
+				}
+			} else if len(a.errors) != 0 {
+				t.Fatalf("raw SDK code rejected: %v", a.errors)
 			}
 		})
 	}

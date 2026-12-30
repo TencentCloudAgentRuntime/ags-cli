@@ -14,6 +14,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/mobileadb"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -114,12 +115,12 @@ func runConnect(ctx context.Context, req command.Request, deps command.Deps, rt 
 
 	port := req.Flags["port"].Int
 	if port < 0 || port > 65535 {
-		return nil, output.NewUsageError("INVALID_PORT", "--port must be between 0 and 65535", "Use a valid port number (1-65535) or 0 for auto-assign.")
+		return nil, output.NewError(failure.InvalidPort, "--port must be between 0 and 65535", "Use a valid port number (1-65535) or 0 for auto-assign.")
 	}
 
 	adbPath, err := rt.RequireADB()
 	if err != nil {
-		return nil, output.NewUsageError("ADB_NOT_FOUND", err.Error(), "Install Android SDK Platform-Tools or set ADB_PATH to a valid adb binary.")
+		return nil, output.NewError(failure.ADBNotFound, err.Error(), "Install Android SDK Platform-Tools or set ADB_PATH to a valid adb binary.")
 	}
 	if err := rt.ValidateConfig(); err != nil {
 		return nil, err

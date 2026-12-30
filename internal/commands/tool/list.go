@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/sandboxconfig"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/toolcopy"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/textview"
 )
@@ -18,11 +19,8 @@ import (
 func listDef() command.Def {
 	api := apicli.BindingFor("tool.list")
 	spec := api.CommandSpec()
-	spec.Output = command.OutputSpec{
-		DataType:    "ToolList",
-		Description: "Tool list with normalized items and pagination metadata.",
-		Effects:     []string{"read:tool"},
-	}
+	spec.Output.DataType = "ToolList"
+	spec.Output.Description = "Tool list with normalized items and pagination metadata."
 	spec.Failures = []string{"INVALID_PAGINATION"}
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		if !req.HasRequest() {
@@ -51,12 +49,12 @@ func listDef() command.Def {
 func validateRequest(req command.Request) error {
 	offset := req.Flags["offset"].Int
 	if offset < 0 {
-		return output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--offset must be >= 0 (got %d)", offset), "Use a non-negative pagination offset.")
+		return output.NewError(failure.InvalidPagination, fmt.Sprintf("--offset must be >= 0 (got %d)", offset), "Use a non-negative pagination offset.")
 	}
 	if limitChanged(req) {
 		limit := req.Flags["limit"].Int
 		if limit < 0 {
-			return output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--limit must be >= 0 (got %d)", limit), "Use a non-negative pagination limit.")
+			return output.NewError(failure.InvalidPagination, fmt.Sprintf("--limit must be >= 0 (got %d)", limit), "Use a non-negative pagination limit.")
 		}
 	}
 	return nil

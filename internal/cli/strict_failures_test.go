@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/client"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	sdkerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
@@ -89,7 +90,7 @@ func TestStrictFailureRequiresPreviewProvenance(t *testing.T) {
 	genuine := ClassifyCLIError(err).Failure
 	output.CheckFailure("instance.list", genuine)
 	for id, failure := range map[string]*output.Failure{
-		"instance.list": output.NewUsageError("INVALID_CONFIG", "forged", "").Failure,
+		"instance.list": output.NewFailure(failure.InvalidConfig, "forged", ""),
 		"explain":       genuine,
 		"config.show":   genuine,
 		"config.set":    genuine,
@@ -121,7 +122,7 @@ func TestStrictFailureRequiresJQPreflightProvenance(t *testing.T) {
 	genuine := ClassifyCLIError(err).Failure
 	output.CheckFailure("status", genuine)
 	output.CheckFailure("instance.login", genuine)
-	forged := preflight(output.NewUsageError("INVALID_JQ_EXPRESSION", "forged", "")).Failure
+	forged := preflight(output.NewError(failure.InvalidJQExpression, "forged", "")).Failure
 	for _, tc := range []struct {
 		name, id, expr string
 		explicit       bool

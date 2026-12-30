@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -25,7 +26,7 @@ func ResolveChannel(getenv func(string) string) (apimeta.Channel, error) {
 	}
 	enabled, err := strconv.ParseBool(value)
 	if err != nil {
-		return apimeta.Stable, preflight(output.NewUsageError("INVALID_CONFIG", "Invalid boolean value for AGR_UNSTABLE_PREVIEW.", "Set AGR_UNSTABLE_PREVIEW=0 or AGR_UNSTABLE_PREVIEW=1."))
+		return apimeta.Stable, preflight(output.NewError(failure.InvalidConfig, "Invalid boolean value for AGR_UNSTABLE_PREVIEW.", "Set AGR_UNSTABLE_PREVIEW=0 or AGR_UNSTABLE_PREVIEW=1."))
 	}
 	if enabled {
 		return apimeta.Preview, nil

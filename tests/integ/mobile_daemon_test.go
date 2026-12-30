@@ -168,7 +168,7 @@ func TestDaemonChild(t *testing.T) {
 					return "", fmt.Errorf("child endpoint = %q, want %q", config.GetCloudEndpoint(), want)
 				}
 				if mode == "classified" {
-					err := output.NewConflictError("CUSTOM_CHILD", "child classified failure", "child hint")
+					err := output.NewCLIError(&output.Failure{Code: "CUSTOM_CHILD", Kind: output.KindConflict, Message: "child classified failure", Hint: "child hint"})
 					err.ExitCode = 7
 					err.Failure.Details = map[string]any{"RequestId": "req-child", "access_token": "child-private-token", "URL": "https://user:proxy-password@example.test/?Signature=signed-value"}
 					return "", err

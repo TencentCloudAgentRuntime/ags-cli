@@ -4,54 +4,45 @@ import (
 	"context"
 	"errors"
 	"net"
+
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 )
 
 // Exit codes per agr.v1 CLI contract.
 const (
-	ExitSuccess          = 0
-	ExitGenericError     = 1
-	ExitUsage            = 2
-	ExitAuthOrPermission = 4
-	ExitRemoteExecFailed = 255
+	ExitSuccess          = failure.ExitSuccess
+	ExitGenericError     = failure.ExitGenericError
+	ExitUsage            = failure.ExitUsage
+	ExitAuthOrPermission = failure.ExitAuthOrPermission
+	ExitRemoteExecFailed = failure.ExitRemoteExecFailed
 
 	// Detailed failure kinds still collapse to the coarse shell exit code above.
-	ExitNotFound       = ExitGenericError
-	ExitConflict       = ExitGenericError
-	ExitRateLimit      = ExitGenericError
-	ExitTimeout        = ExitGenericError
-	ExitNetwork        = ExitGenericError
-	ExitPartialSuccess = ExitGenericError
+	ExitNotFound       = failure.ExitNotFound
+	ExitConflict       = failure.ExitConflict
+	ExitRateLimit      = failure.ExitRateLimit
+	ExitTimeout        = failure.ExitTimeout
+	ExitNetwork        = failure.ExitNetwork
+	ExitPartialSuccess = failure.ExitPartialSuccess
 )
 
 // Failure kinds.
 const (
-	KindSuccess          = "success"
-	KindGenericError     = "error"
-	KindUsage            = "usage"
-	KindNotFound         = "not_found"
-	KindAuthOrPermission = "auth"
-	KindConflict         = "conflict"
-	KindRateLimit        = "rate_limit"
-	KindTimeout          = "timeout"
-	KindNetwork          = "network"
-	KindPartialSuccess   = "partial"
-	KindRemoteExecFailed = "remote_execution_failed"
+	KindSuccess          = failure.KindSuccess
+	KindGenericError     = failure.KindGenericError
+	KindUsage            = failure.KindUsage
+	KindNotFound         = failure.KindNotFound
+	KindAuthOrPermission = failure.KindAuthOrPermission
+	KindConflict         = failure.KindConflict
+	KindRateLimit        = failure.KindRateLimit
+	KindTimeout          = failure.KindTimeout
+	KindNetwork          = failure.KindNetwork
+	KindPartialSuccess   = failure.KindPartialSuccess
+	KindRemoteExecFailed = failure.KindRemoteExecFailed
 )
 
 // ExitCodeForKind maps a detailed failure kind to the coarse shell exit code.
 func ExitCodeForKind(kind string) int {
-	switch kind {
-	case KindSuccess:
-		return ExitSuccess
-	case KindUsage:
-		return ExitUsage
-	case KindAuthOrPermission:
-		return ExitAuthOrPermission
-	case KindRemoteExecFailed:
-		return ExitRemoteExecFailed
-	default:
-		return ExitGenericError
-	}
+	return failure.ExitCodeForKind(kind)
 }
 
 // CLIError is a structured error that carries failure info and exit code.
@@ -82,29 +73,33 @@ func NewCLIError(f *Failure) *CLIError {
 	return &CLIError{Failure: f, ExitCode: ExitCodeForKind(f.Kind)}
 }
 
-// NewUsageError creates a usage error (exit 2).
-func NewUsageError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindUsage, Message: message, Hint: hint})
+// NewFailure constructs a failure with its registered kind and retry policy.
+// An unknown or explanation-only code is a programming error.
+func NewFailure(code failure.Code, message, hint string) *Failure {
+	def := mustEmittable(code)
+	return &Failure{Code: string(code), Kind: def.Kind, Message: message, Hint: hint, Retryable: def.Retryable}
 }
 
-// NewNotFoundError creates a not-found error (exit 1, Kind=not_found).
-func NewNotFoundError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindNotFound, Message: message, Hint: hint})
+// NewError wraps a registered failure with the exit code for its kind.
+func NewError(code failure.Code, message, hint string) *CLIError {
+	return NewCLIError(NewFailure(code, message, hint))
 }
 
-// NewAuthError creates an auth/permission error (exit 4).
-func NewAuthError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindAuthOrPermission, Message: message, Hint: hint})
+// NewErrorWithKind requires a registered default or alternate kind.
+func NewErrorWithKind(code failure.Code, kind, message, hint string) *CLIError {
+	def := mustEmittable(code)
+	if !def.AllowsKind(kind) {
+		panic("unexpected failure kind " + kind + " for " + string(code))
+	}
+	return NewCLIError(&Failure{Code: string(code), Kind: kind, Message: message, Hint: hint, Retryable: def.Retryable})
 }
 
-// NewConflictError creates a conflict error (exit 1, Kind=conflict).
-func NewConflictError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindConflict, Message: message, Hint: hint})
-}
-
-// NewRemoteExecutionError creates a remote execution failure (exit 255).
-func NewRemoteExecutionError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindRemoteExecFailed, Message: message, Hint: hint})
+func mustEmittable(code failure.Code) failure.Definition {
+	def, ok := failure.LookupEmittable(code)
+	if !ok {
+		panic("unregistered or explain-only failure code: " + string(code))
+	}
+	return def
 }
 
 // ClassifyError translates a Go error into a CLIError.
@@ -121,20 +116,26 @@ func ClassifyError(err error) (result *CLIError) {
 
 	msg := err.Error()
 	if errors.Is(err, context.DeadlineExceeded) {
-		return NewCLIError(&Failure{Code: "TIMEOUT", Kind: KindTimeout, Message: msg, Hint: "Safe to retry. Run the same command again after a brief wait.", Retryable: true})
+		return NewError(failure.Timeout, msg, "Safe to retry. Run the same command again after a brief wait.")
 	}
 	if errors.Is(err, context.Canceled) {
-		return NewCLIError(&Failure{Code: "CANCELED", Kind: KindGenericError, Message: msg, Hint: "Run the command again if the cancellation was unexpected."})
+		return NewError(failure.Canceled, msg, "Run the command again if the cancellation was unexpected.")
 	}
 
+	// Transport errors are retryable here even though their registry defaults
+	// account for operations that may already have taken effect.
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return NewCLIError(&Failure{Code: "DNS_ERROR", Kind: KindNetwork, Message: msg, Hint: "Check network connectivity and DNS settings, then retry.", Retryable: true})
+		cliErr = NewError(failure.DNSError, msg, "Check network connectivity and DNS settings, then retry.")
+		cliErr.Failure.Retryable = true
+		return cliErr
 	}
 	var netErr *net.OpError
 	if errors.As(err, &netErr) {
-		return NewCLIError(&Failure{Code: "NETWORK_ERROR", Kind: KindNetwork, Message: msg, Hint: "Check network connectivity, then retry.", Retryable: true})
+		cliErr = NewError(failure.NetworkError, msg, "Check network connectivity, then retry.")
+		cliErr.Failure.Retryable = true
+		return cliErr
 	}
 
-	return NewCLIError(&Failure{Code: "INTERNAL_ERROR", Kind: KindGenericError, Message: "internal error", Hint: "Run 'agr doctor'. If the problem persists, rerun with --debug and share stderr diagnostics."})
+	return NewError(failure.InternalError, "internal error", "Run 'agr doctor'. If the problem persists, rerun with --debug and share stderr diagnostics.")
 }

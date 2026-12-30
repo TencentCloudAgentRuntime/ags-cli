@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -423,13 +424,13 @@ func (e *HTTPError) Error() string {
 
 // CLIError classifies the response for structured CLI output.
 func (e *HTTPError) CLIError(hint string) *output.CLIError {
-	kind, code := output.KindNetwork, "ACP_HTTP_ERROR"
+	code := failure.ACPHTTPError
 	switch e.Status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		kind, code = output.KindAuthOrPermission, "ACP_AUTH_FAILED"
+		code = failure.ACPAuthFailed
 		hint = "The Deployment token was rejected. Check AcquireDeploymentToken permission and the data-plane domain (--domain)."
 	case http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusGatewayTimeout:
-		code = "ACP_UNAVAILABLE"
+		code = failure.ACPUnavailable
 	}
 	details := map[string]any{"HTTPStatus": e.Status, "Operation": e.Operation}
 	if e.PlatformCode != "" {
@@ -438,7 +439,9 @@ func (e *HTTPError) CLIError(hint string) *output.CLIError {
 	if e.RequestID != "" {
 		details["PlatformRequestId"] = e.RequestID
 	}
-	return output.NewCLIError(&output.Failure{Code: code, Kind: kind, Message: e.Error(), Hint: hint, Retryable: kind == output.KindNetwork, Details: details}).WithCause(e)
+	cliErr := output.NewError(code, e.Error(), hint)
+	cliErr.Failure.Details = details
+	return cliErr.WithCause(e)
 }
 
 // httpError keeps only the status and a bounded, parsed body; the platform

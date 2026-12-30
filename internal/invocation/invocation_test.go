@@ -13,6 +13,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apimeta"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/config"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -73,7 +74,7 @@ func TestRunClassifiesBuildAndHandlerErrors(t *testing.T) {
 	for _, buildFails := range []bool{true, false} {
 		var scope redact.SecretScope
 		def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
-			err := output.NewUsageError("REQUEST_FLAG_CONFLICT", "secret-flag", "fix")
+			err := output.NewError(failure.RequestFlagConflict, "secret-flag", "fix")
 			if buildFails {
 				return command.Runtime{}, err
 			}
@@ -97,7 +98,7 @@ func TestRunDistinguishesPartialAndFailed(t *testing.T) {
 		{"partial", command.Result{ExitCode: 1, Data: "some"}, "partial"},
 		{"no-data", command.Result{ExitCode: 1}, "failed"},
 		{"stream", command.Result{ExitCode: 1, StreamDone: true, Data: "some"}, "failed"},
-		{"cause", command.Result{ExitCode: 1, Data: "some", Cause: output.NewAuthError("AUTH_FAILED", "sensitive", "")}, "failed"},
+		{"cause", command.Result{ExitCode: 1, Data: "some", Cause: output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "sensitive"})}, "failed"},
 		{"partial-failure", command.Result{ExitCode: 1, Data: "some", Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess, Message: "sensitive"}}, "partial"},
 		{"stream-partial-failure", command.Result{ExitCode: 1, StreamDone: true, Data: "some", Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess, Message: "sensitive"}}, "failed"},
 		{"failure", command.Result{ExitCode: 1, Data: "some", Failure: &output.Failure{Code: "REMOTE_COMMAND_FAILED", Kind: output.KindRemoteExecFailed, Message: "sensitive"}}, "failed"},
@@ -127,7 +128,7 @@ func TestInvocationDiagnosticBoundaries(t *testing.T) {
 				var scope redact.SecretScope
 				defer scope.Close()
 				ctx := redact.WithScope(t.Context(), &scope)
-				raw := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+				raw := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + token})
 				wrapped := fmt.Errorf("auth: %w", raw)
 				def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(d command.Deps) (command.Runtime, error) {
 					return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
@@ -207,7 +208,7 @@ func TestOnlyExecuteAndRenderUsesRuntimeRenderer(t *testing.T) {
 
 func TestExecutePreserveCauseControlsErrorChain(t *testing.T) {
 	const token = "preserve-cause-dynamic-token"
-	raw := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+	raw := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + token})
 	wrapped := fmt.Errorf("invoke: %w", raw)
 	def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(command.Deps) (command.Runtime, error) {
 		return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
@@ -238,7 +239,7 @@ func TestExecutePreserveCauseControlsErrorChain(t *testing.T) {
 
 func TestRunFailureFallbacks(t *testing.T) {
 	const token = "invocation-fallback-token"
-	shared := output.NewAuthError("AUTH_FAILED", "rejected "+token, "")
+	shared := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + token})
 	shared.ExitCode = output.ExitUsage // A custom classifier can override the kind.
 	for _, tc := range []struct {
 		name string
@@ -437,7 +438,7 @@ func TestConfirmedEffectNormalizationExclusions(t *testing.T) {
 		{Effects: effects, StreamDone: true},
 		{Effects: effects, Failure: &output.Failure{Code: "PARTIAL_DELETE_FAILED", Kind: output.KindPartialSuccess}},
 	} {
-		cause := output.NewAuthError("AUTH_FAILED", "unhandled REDA", "")
+		cause := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "unhandled REDA"})
 		def := mutationDef(raw, cause)
 		opts := Options{Globals: command.Globals{Token: "REDA"}}
 		result, err := Execute(t.Context(), def, opts, func() (command.Request, error) { return command.Request{}, nil })

@@ -10,6 +10,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -19,11 +20,8 @@ func updateDef() command.Def {
 	waitFlag := resourcewait.Flag()
 	waitFlag.Usage = "Wait for tool status ACTIVE or ISOLATED. Read back updated fields to verify the update."
 	spec.Flags = append(spec.Flags, waitFlag)
-	spec.Output = command.OutputSpec{
-		DataType:    "UpdateSandboxToolResponse",
-		Description: "Sandbox tool update response.",
-		Effects:     []string{"update:tool"},
-	}
+	spec.Output.DataType = "UpdateSandboxToolResponse"
+	spec.Output.Description = "Sandbox tool update response."
 	spec.Failures = append([]string{"MISSING_REQUIRED_FLAG", "TOOL_NOT_FOUND"}, resourcewait.StatusFailureCodes()...)
 	return apicli.Handle(api, spec, func(ctx context.Context, req command.Request, call apicli.Invocation) (*command.Result, error) {
 		deps := call.Deps
@@ -36,7 +34,7 @@ func updateDef() command.Def {
 			return nil, err
 		}
 		if !rawRequest && len(apiReq) <= 1 {
-			return nil, output.NewUsageError("MISSING_REQUIRED_FLAG", toolUpdateRequiredFlagMessage(api), "Provide at least one field to update.")
+			return nil, output.NewError(failure.MissingRequiredFlag, toolUpdateRequiredFlagMessage(api), "Provide at least one field to update.")
 		}
 		wait := resourcewait.Requested(req)
 		getter := deps.Tools
@@ -114,8 +112,7 @@ func validateStorageMounts(request map[string]any, rawRequest bool) error {
 		}
 		for _, field := range []string{"MountPath", "ReadOnly"} {
 			if fieldValue, present := mount[field]; present && fieldValue != nil {
-				return output.NewUsageError(
-					"INVALID_REQUEST_JSON",
+				return output.NewError(failure.InvalidRequestJSON,
 					fmt.Sprintf("StorageMounts[%d].%s cannot be changed by tool update", index, field),
 					fmt.Sprintf("Omit %s from %s to keep the tool's mount configuration.", field, mountInput),
 				)

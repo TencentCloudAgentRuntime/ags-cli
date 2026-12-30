@@ -9,6 +9,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/commands/internal/resourcewait"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/redact"
 )
@@ -53,11 +54,8 @@ func deleteDef() command.Def {
 			Workflow:  true,
 		},
 	)
-	spec.Output = command.OutputSpec{
-		DataType:    "DeleteData",
-		Description: "Delete result with multi-tool handling.",
-		Effects:     []string{"delete:tool"},
-	}
+	spec.Output.DataType = "DeleteData"
+	spec.Output.Description = "Delete result with multi-tool handling."
 	spec.Failures = []string{"MISSING_REQUIRED_ARG", "REQUEST_FLAG_CONFLICT", "PARTIAL_DELETE_FAILED"}
 
 	return apicli.Mixed(api, spec, func(deps command.Deps) (command.Runtime, error) {
@@ -76,7 +74,7 @@ func deleteDef() command.Def {
 				var ids []string
 				if req.HasRequest() {
 					if len(req.Args) > 1 {
-						return nil, output.NewUsageError("REQUEST_FLAG_CONFLICT", "--request only supports a single tool id", "Use --request for one ToolId at a time, or pass multiple positional arguments without --request.")
+						return nil, output.NewError(failure.RequestFlagConflict, "--request only supports a single tool id", "Use --request for one ToolId at a time, or pass multiple positional arguments without --request.")
 					}
 					apiReq, err := builder.Build(req)
 					if err != nil {
@@ -84,7 +82,7 @@ func deleteDef() command.Def {
 					}
 					toolID, _ := apiReq["ToolId"].(string)
 					if strings.TrimSpace(toolID) == "" {
-						return nil, output.NewUsageError("MISSING_REQUIRED_ARG", "missing tool id", "Provide <tool-id>.")
+						return nil, output.NewError(failure.MissingRequiredArg, "missing tool id", "Provide <tool-id>.")
 					}
 					ids = []string{toolID}
 				} else {
@@ -188,12 +186,9 @@ func resultFromSummary(summary Summary, warnings []string, errOut io.Writer, r r
 		},
 	}
 	if summary.Failed > 0 {
-		result.Failure = &output.Failure{
-			Code:    "PARTIAL_DELETE_FAILED",
-			Kind:    output.KindPartialSuccess,
-			Message: "failed to delete one or more tools",
-			Hint:    "Inspect Data.FailedIds and retry failed tool IDs.",
-		}
+		result.Failure = output.NewFailure(failure.PartialDeleteFailed,
+			"failed to delete one or more tools",
+			"Inspect Data.FailedIds and retry failed tool IDs.")
 		result.ExitCode = output.ExitPartialSuccess
 	}
 	return result

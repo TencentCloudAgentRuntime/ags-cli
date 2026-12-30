@@ -10,6 +10,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/cmdtree"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/invocation"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/fsguard"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/mcpserver/policy"
@@ -34,7 +35,7 @@ func searchBuilder(defs []command.Def) func(command.Deps) (command.Runtime, erro
 }
 
 func invalid(msg string) error {
-	return output.NewUsageError("INVALID_USAGE", msg, "Check the tool input schema.")
+	return output.NewError(failure.InvalidUsage, msg, "Check the tool input schema.")
 }
 
 // json.Number has string kind, so the schema validator would accept it as
@@ -134,7 +135,7 @@ func (p Plan) Run(ctx context.Context, raw json.RawMessage, opts invocation.Opti
 	def := p.Def
 	spec := def.Spec
 	if policy.Delete(def) && args["confirm"] != true && (p.schema.Schema().Properties["dry_run"] == nil || args["dry_run"] != true) {
-		return nil, output.NewUsageError("CONFIRMATION_REQUIRED", "deletion requires confirm: true", "Preview the operation with dry_run if supported.")
+		return nil, output.NewError(failure.ConfirmationRequired, "deletion requires confirm: true", "Preview the operation with dry_run if supported.")
 	}
 	var positional, tail []string
 	dash := -1

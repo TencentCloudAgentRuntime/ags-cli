@@ -20,7 +20,7 @@ func TestMappedCallPreservesClassifiedCauseAndContext(t *testing.T) {
 	config.SetSecretID("fake")
 	config.SetSecretKey("fake")
 	cause := sdkerrors.NewTencentCloudSDKError("AuthFailure.Test", "denied", "req-test")
-	original := output.NewConflictError("CUSTOM", "classified", "hint").WithCause(cause)
+	original := output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindConflict, Message: "classified", Hint: "hint"}).WithCause(cause)
 	sdk := &SDK{RawSender: func(context.Context, string, string, []byte) ([]byte, error) {
 		return nil, fmt.Errorf("transport operation: %w", original)
 	}}

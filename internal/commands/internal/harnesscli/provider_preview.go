@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
 
@@ -58,7 +59,7 @@ func BuildProviderRequest(req command.Request, env Env, update bool) (map[string
 		return nil, err
 	}
 	if update && len(request) <= 1 {
-		return nil, output.NewUsageError("NOTHING_TO_UPDATE", "no changes were specified",
+		return nil, output.NewError(failure.NothingToUpdate, "no changes were specified",
 			"Pass at least one flag, for example: agr model-provider update <model-provider-id> --model hy3 --model hy3-lite")
 	}
 	return request, nil
@@ -71,10 +72,10 @@ func ApplyProviderShortcuts(req command.Request, request map[string]any, update 
 	}
 	baseURL, tokenHub := Changed(req, "base-url"), Changed(req, "tokenhub-api-key-id")
 	if baseURL && tokenHub {
-		return output.NewUsageError("FLAG_CONFLICT", "--base-url and --tokenhub-api-key-id cannot be combined", "Choose exactly one model source.")
+		return output.NewError(failure.FlagConflict, "--base-url and --tokenhub-api-key-id cannot be combined", "Choose exactly one model source.")
 	}
 	if name := ChangedAny(req, credentialFlags...); name != "" && !baseURL {
-		return output.NewUsageError("FLAG_CONFLICT", fmt.Sprintf("--%s requires --base-url", name), "Credentials apply only to an OpenAI-compatible source.")
+		return output.NewError(failure.FlagConflict, fmt.Sprintf("--%s requires --base-url", name), "Credentials apply only to an OpenAI-compatible source.")
 	}
 	switch {
 	case baseURL:
@@ -84,7 +85,7 @@ func ApplyProviderShortcuts(req command.Request, request map[string]any, update 
 			for flag, field := range map[string]string{"credential-provider-id": "CredentialProviderId", "credential-user-id": "UserId", "credential-scope": "Scope"} {
 				value := strings.TrimSpace(String(req, flag))
 				if value == "" {
-					return output.NewUsageError("MISSING_REQUIRED_FLAG", fmt.Sprintf("--%s is required with a credential", flag),
+					return output.NewError(failure.MissingRequiredFlag, fmt.Sprintf("--%s is required with a credential", flag),
 						"Provide --credential-provider-id, --credential-user-id and --credential-scope together.")
 				}
 				credential[field] = value
@@ -95,11 +96,11 @@ func ApplyProviderShortcuts(req command.Request, request map[string]any, update 
 	case tokenHub:
 		request["Source"] = map[string]any{"TokenHub": map[string]any{"ApiKeyId": strings.TrimSpace(String(req, "tokenhub-api-key-id"))}}
 	case !update:
-		return output.NewUsageError("MISSING_REQUIRED_FLAG", "a model source is required",
+		return output.NewError(failure.MissingRequiredFlag, "a model source is required",
 			"Provide --tokenhub-api-key-id <id>, or --base-url <url> for an OpenAI-compatible service.")
 	}
 	if Changed(req, "model") && Changed(req, "models") {
-		return output.NewUsageError("FLAG_CONFLICT", "--model and --models cannot be combined", "Use --model for simple models or --models for full capabilities.")
+		return output.NewError(failure.FlagConflict, "--model and --models cannot be combined", "Use --model for simple models or --models for full capabilities.")
 	}
 	if Changed(req, "model") {
 		models, err := RegisteredModels(Strings(req, "model"))

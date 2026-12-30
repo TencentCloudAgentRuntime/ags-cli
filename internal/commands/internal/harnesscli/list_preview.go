@@ -11,6 +11,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apicli"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/pagination"
 )
@@ -71,12 +72,12 @@ func List(ctx context.Context, req command.Request, env Env, opts ListOptions) (
 		return nil, err
 	}
 	if a, b := opts.Exclusive[0], opts.Exclusive[1]; a != "" && Changed(req, a) && Changed(req, b) {
-		return nil, output.NewUsageError("FLAG_CONFLICT", fmt.Sprintf("--%s and --%s cannot be combined", a, b), "Use an exact name or a substring, not both.")
+		return nil, output.NewError(failure.FlagConflict, fmt.Sprintf("--%s and --%s cannot be combined", a, b), "Use an exact name or a substring, not both.")
 	}
 	all := Bool(req, "all")
 	if all {
 		if name := ChangedAny(req, "offset", "limit"); name != "" {
-			return nil, output.NewUsageError("INVALID_PAGINATION", fmt.Sprintf("--all cannot be combined with --%s", name), "Use --all for every page, or --offset/--limit for one page.")
+			return nil, output.NewError(failure.InvalidPagination, fmt.Sprintf("--all cannot be combined with --%s", name), "Use --all for every page, or --offset/--limit for one page.")
 		}
 	}
 	request, err := env.Builder.Build(WithoutFlags(req, shortcuts...))
@@ -174,7 +175,7 @@ func mergeFilters(req command.Request, request map[string]any, shortcuts []Filte
 		}
 		value := strings.TrimSpace(String(req, shortcut.Flag))
 		if value == "" {
-			return output.NewUsageError("INVALID_FILTER", fmt.Sprintf("--%s cannot be empty", shortcut.Flag), "Omit the flag to skip this filter.")
+			return output.NewError(failure.InvalidFilter, fmt.Sprintf("--%s cannot be empty", shortcut.Flag), "Omit the flag to skip this filter.")
 		}
 		if err := add(shortcut.Filter, value); err != nil {
 			return err
@@ -202,6 +203,6 @@ func mergeFilters(req command.Request, request map[string]any, shortcuts []Filte
 }
 
 func duplicateFilter(name string) error {
-	return output.NewUsageError("DUPLICATE_FILTER", fmt.Sprintf("filter %q is set more than once", name),
+	return output.NewError(failure.DuplicateFilter, fmt.Sprintf("filter %q is set more than once", name),
 		"Set each filter once, either with its shortcut flag or in --filters.")
 }

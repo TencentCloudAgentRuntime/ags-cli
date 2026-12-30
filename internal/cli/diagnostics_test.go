@@ -13,13 +13,6 @@ var _ = Describe("diagnostic helpers", func() {
 		Expect(collectConfigWarnings("warn")).To(Equal([]string{"warn"}))
 	})
 
-	It("requires non-empty values", func() {
-		Expect(requireNonEmptyValue("x", "field", "CODE", "hint")).To(Succeed())
-		err := requireNonEmptyValue("  ", "field", "CODE", "hint")
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("field is required"))
-	})
-
 	It("describes config issues", func() {
 		Expect(describeConfigIssue(fmt.Errorf("invalid output format: yaml")).Name).To(Equal("output"))
 		Expect(describeConfigIssue(fmt.Errorf("ndjson is only supported for streaming")).Name).To(Equal("output"))
