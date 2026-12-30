@@ -34,13 +34,9 @@ func readFlagFrom(flagName, value string, stdin io.Reader) ([]byte, error) {
 		}
 		details := map[string]any{"Stage": "request_input", "Field": flagName, "Path": "stdin"}
 		if stdin == nil {
-			return nil, output.NewCLIError(&output.Failure{
-				Code:    string(failure.InvalidRequestInput),
-				Kind:    output.KindUsage,
-				Message: fmt.Sprintf("stdin is not available for --%s", flagName),
-				Hint:    hint,
-				Details: details,
-			})
+			cliErr := output.NewError(failure.InvalidRequestInput, fmt.Sprintf("stdin is not available for --%s", flagName), hint)
+			cliErr.Failure.Details = details
+			return nil, cliErr
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {

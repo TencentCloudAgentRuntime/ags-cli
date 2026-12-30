@@ -15,7 +15,7 @@ import (
 
 func TestWrappedCLIErrorTakesPriorityOverSDKCause(t *testing.T) {
 	cause := sdkerrors.NewTencentCloudSDKError("AuthFailure.Test", "SDK message", "req-sdk")
-	original := output.NewConflictError("CUSTOM", "public message", "hint").WithCause(cause)
+	original := output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindConflict, Message: "public message", Hint: "hint"}).WithCause(cause)
 	original.Failure.Details = map[string]any{"RequestId": "req-custom"}
 	original.ExitCode = 7
 	wrapped := fmt.Errorf("operation context: %w", original)
@@ -58,7 +58,7 @@ func TestClassifyErrorNil(t *testing.T) {
 }
 
 func TestClassifyErrorAlreadyCLIError(t *testing.T) {
-	original := output.NewNotFoundError("TEST_NOT_FOUND", "not found", "hint")
+	original := output.NewCLIError(&output.Failure{Code: "TEST_NOT_FOUND", Kind: output.KindNotFound, Message: "not found", Hint: "hint"})
 	result := ClassifyError(original)
 	if result == nil {
 		t.Fatal("expected non-nil result")
@@ -73,7 +73,7 @@ func TestClassifyErrorAlreadyCLIError(t *testing.T) {
 
 func TestClassifySharedCLIError(t *testing.T) {
 	cause := errors.New("denied")
-	shared := output.NewAuthError("AUTH_FAILED", "authentication failed", "").WithCause(cause)
+	shared := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "authentication failed"}).WithCause(cause)
 	wrapped := fmt.Errorf("request: %w", shared)
 	var wg sync.WaitGroup
 	for _, err := range []error{shared, wrapped} {
@@ -323,7 +323,7 @@ func TestIsContextOrTransportError(t *testing.T) {
 		{"no-failure", &output.CLIError{}, false},
 		{"auth", authErr, false},
 		{"joined-auth", errors.Join(authErr, context.Canceled), false},
-		{"joined-cli", errors.Join(context.DeadlineExceeded, output.NewAuthError("AUTH_FAILED", "denied", "")), false},
+		{"joined-cli", errors.Join(context.DeadlineExceeded, output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "denied"})), false},
 		{"sdk-network", sdkerrors.NewTencentCloudSDKError("ClientError.NetworkError", "network down", ""), true},
 		{"sdk-parse-json", sdkerrors.NewTencentCloudSDKError("ClientError.ParseJsonError", "unexpected EOF", ""), true},
 		{"network", &net.OpError{Op: "dial", Err: errors.New("network down")}, true},

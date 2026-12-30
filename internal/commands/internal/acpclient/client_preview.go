@@ -123,7 +123,7 @@ func Classify(err error, hint string) error {
 		classified.Failure.Hint = hint
 		return classified
 	}
-	return output.NewCLIError(&output.Failure{Code: string(failure.ACPUnreachable), Kind: output.KindNetwork, Message: err.Error(), Hint: hint, Retryable: true}).WithCause(err)
+	return output.NewError(failure.ACPUnreachable, err.Error(), hint).WithCause(err)
 }
 
 // CancelAndClose attempts to cancel a turn before releasing its connection.

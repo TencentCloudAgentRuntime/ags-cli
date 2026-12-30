@@ -166,13 +166,8 @@ func classifyDoctorError(err error) *output.CLIError {
 		msg += " " + strings.ToLower(cliErr.Failure.Message)
 	}
 	if isNetworkProbeMessage(msg) {
-		return output.NewCLIError(&output.Failure{
-			Code:      string(failure.NetworkError),
-			Kind:      output.KindNetwork,
-			Message:   err.Error(),
-			Hint:      "Check network connectivity and DNS settings, then retry.",
-			Retryable: true,
-		})
+		cliErr = output.NewError(failure.NetworkError, err.Error(), "Check network connectivity and DNS settings, then retry.")
+		cliErr.Failure.Retryable = true
 	}
 	return cliErr
 }

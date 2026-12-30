@@ -41,12 +41,9 @@ func init() {
 func updateFn(cmd *cobra.Command, args []string) (*CmdResult, error) {
 	latest, err := updatecheck.FetchLatestVersion()
 	if err != nil {
-		return nil, output.NewCLIError(&output.Failure{
-			Code:    string(failure.UpdateCheckFailed),
-			Kind:    output.KindGenericError,
-			Message: fmt.Sprintf("failed to check for updates: %v", err),
-			Hint:    "Check your network connection and try again.",
-		})
+		return nil, output.NewError(failure.UpdateCheckFailed,
+			fmt.Sprintf("failed to check for updates: %v", err),
+			"Check your network connection and try again.")
 	}
 
 	version, _, _ := resolvedVersionInfo()

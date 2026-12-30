@@ -50,15 +50,12 @@ func classifyFileError(err error) error {
 	if !unauthorized {
 		return err
 	}
-	failure := &output.Failure{
-		Code: string(failure.FileAuthFailed), Kind: output.KindAuthOrPermission,
-		Message: "Sandbox file authentication failed (HTTP 401).",
-		Fix:     "Check the sandbox access token and the selected user.",
-		Details: map[string]any{"HTTPStatus": http.StatusUnauthorized},
-	}
+	f := output.NewFailure(failure.FileAuthFailed, "Sandbox file authentication failed (HTTP 401).", "")
+	f.Fix = "Check the sandbox access token and the selected user."
+	f.Details = map[string]any{"HTTPStatus": http.StatusUnauthorized}
 	if sandbox.IsUnknownDefaultUserBody([]byte(body)) {
-		failure.Message = sandbox.UnknownDefaultUserMessage
-		failure.Fix = "Select an existing sandbox account with --user."
+		f.Message = sandbox.UnknownDefaultUserMessage
+		f.Fix = "Select an existing sandbox account with --user."
 	}
-	return output.NewCLIError(failure).WithCause(err)
+	return output.NewCLIError(f).WithCause(err)
 }

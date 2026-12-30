@@ -77,12 +77,9 @@ func createDef() command.Def {
 }
 
 func missingToolIDError() error {
-	return output.NewCLIError(&output.Failure{
-		Code:    string(failure.InternalError),
-		Kind:    output.KindGenericError,
-		Message: "the create response did not include a tool id",
-		Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-	})
+	return output.NewError(failure.InternalError,
+		"the create response did not include a tool id",
+		"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 }
 
 // applyCreateResultText enriches the command result with text rendering and

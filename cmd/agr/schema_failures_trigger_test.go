@@ -33,6 +33,7 @@ import (
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/adbtunnel"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/sandbox"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/dataplane/tunnelstore"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/iostreams"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 )
@@ -1617,7 +1618,7 @@ var stableFailureTriggers = map[string]failureTrigger{
 	}},
 	"INSTANCE_NOT_FOUND": {command: "instance.get", run: func(t *testing.T) string {
 		cp := invariantInstanceControlPlane{instance: func(context.Context, string) (apivalue.Object, error) {
-			return nil, output.NewNotFoundError("INSTANCE_NOT_FOUND", "resource not found: ins-invariant", "List resources to find an available ID.")
+			return nil, output.NewError(failure.InstanceNotFound, "resource not found: ins-invariant", "List resources to find an available ID.")
 		}}
 		return runModuleFailure(t, registeredDef(t, "instance.get"), command.Deps{Instances: cp}, moduleCommandRequest("instance.get", []string{"ins-invariant"}, nil))
 	}},

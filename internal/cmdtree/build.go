@@ -939,7 +939,7 @@ func exitError(code int, cause error) error {
 		return nil
 	}
 	return &output.CLIError{
-		Failure:  &output.Failure{Code: string(failure.CommandFailed), Kind: output.KindGenericError, Message: "command failed"},
+		Failure:  output.NewFailure(failure.CommandFailed, "command failed", ""),
 		ExitCode: code,
 		Cause:    cause,
 	}

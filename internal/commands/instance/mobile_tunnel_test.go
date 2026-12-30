@@ -71,6 +71,9 @@ func TestProbeFailureClassification(t *testing.T) {
 			if got.Failure.Kind != tc.kind || got.Failure.Code != tc.code || got.ExitCode != tc.exit || !errors.Is(got, tc.cause) {
 				t.Fatalf("classification=%#v failure=%#v", got, got.Failure)
 			}
+			if tc.name == "handshake" && got.Failure.Retryable {
+				t.Fatal("unexpected retryable handshake failure")
+			}
 			if tc.name == "handshake" && (got.Failure.Details["HTTPStatus"] != 502 || got.Failure.Details["Stage"] != "websocket_handshake") {
 				t.Fatalf("details=%#v", got.Failure.Details)
 			}

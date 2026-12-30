@@ -161,7 +161,7 @@ func TestNewDepsBindsSecretScope(t *testing.T) {
 				t.Fatalf("missing credential from captured deployment service: %v", err)
 			}
 			for _, suffix := range []string{"", "-cache", "-sandbox", "-deployment", "-refresh", "-captured"} {
-				cause := output.NewAuthError("AUTH_FAILED", "rejected dynamic-"+id+suffix, "")
+				cause := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected dynamic-" + id + suffix})
 				got := deps.Classify(fmt.Errorf("auth: %w", cause))
 				if got.Error() != "rejected [REDACTED]" || got.Cause != nil {
 					t.Errorf("direct service %q returned an unsafe diagnostic", suffix)
@@ -267,7 +267,7 @@ func TestTokenServiceOverrides(t *testing.T) {
 				if err != nil || value != token {
 					t.Fatalf("missing service token: %v", err)
 				}
-				return output.NewAuthError("AUTH_FAILED", "rejected "+value, "")
+				return output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + value})
 			}
 			def := command.Def{Spec: command.Spec{ID: "probe"}, Build: func(d command.Deps) (command.Runtime, error) {
 				return command.Runtime{Handler: command.HandlerFunc(func(ctx context.Context, _ command.Request) (*command.Result, error) {
@@ -340,7 +340,7 @@ func TestConcurrentExecuteSecretScopes(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					cause := output.NewAuthError("AUTH_FAILED", token, "")
+					cause := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: token})
 					if d.Classify(cause).Failure.Message != "[REDACTED]" {
 						t.Error("classifier missed service token")
 					}

@@ -68,12 +68,9 @@ func snapshotDef(api command.APIBinding) command.Def {
 		case "instance.snapshot.create":
 			snapshot := response.Object("Snapshot")
 			if snapshot == nil || snapshot.String("SnapshotId") == "" {
-				return nil, output.NewCLIError(&output.Failure{
-					Code:    string(failure.InternalError),
-					Kind:    output.KindGenericError,
-					Message: "snapshot response is missing SnapshotId",
-					Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-				})
+				return nil, output.NewError(failure.InternalError,
+					"snapshot response is missing SnapshotId",
+					"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 			}
 			result.Effects = append(result.Effects, output.Effect{Kind: "create", Resource: "snapshot", Id: snapshot.String("SnapshotId")})
 			result.Text = func(w io.Writer) { renderSnapshot(w, snapshot) }

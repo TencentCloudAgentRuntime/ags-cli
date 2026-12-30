@@ -22,10 +22,10 @@ var _ = Describe("Exit codes", func() {
 	})
 
 	It("constructs structured errors", func() {
-		Expect(NewUsageError("BAD", "bad", "hint").ExitCode).To(Equal(2))
-		Expect(NewAuthError("AUTH", "auth", "hint").ExitCode).To(Equal(4))
-		Expect(NewConflictError("CONFLICT", "conflict", "hint").ExitCode).To(Equal(1))
-		Expect(NewRemoteExecutionError("REMOTE", "remote", "hint").ExitCode).To(Equal(255))
+		Expect(NewCLIError(&Failure{Code: "BAD", Kind: KindUsage, Message: "bad", Hint: "hint"}).ExitCode).To(Equal(2))
+		Expect(NewCLIError(&Failure{Code: "AUTH", Kind: KindAuthOrPermission, Message: "auth", Hint: "hint"}).ExitCode).To(Equal(4))
+		Expect(NewCLIError(&Failure{Code: "CONFLICT", Kind: KindConflict, Message: "conflict", Hint: "hint"}).ExitCode).To(Equal(1))
+		Expect(NewCLIError(&Failure{Code: "REMOTE", Kind: KindRemoteExecFailed, Message: "remote", Hint: "hint"}).ExitCode).To(Equal(255))
 	})
 
 	It("uses registered defaults and preserves classification-specific retries", func() {
@@ -58,13 +58,14 @@ var _ = Describe("Exit codes", func() {
 
 	It("rejects unregistered and explain-only codes", func() {
 		for _, code := range []failure.Code{"UNKNOWN_TEST_CODE", failure.AuthFailed, failure.Success} {
+			Expect(func() { _ = NewFailure(code, "", "") }).To(Panic())
 			Expect(func() { _ = NewError(code, "", "") }).To(Panic())
 			Expect(func() { _ = NewErrorWithKind(code, KindAuthOrPermission, "", "") }).To(Panic())
 		}
 	})
 
 	It("preserves existing CLI errors", func() {
-		orig := NewUsageError("BAD", "bad", "hint")
+		orig := NewCLIError(&Failure{Code: "BAD", Kind: KindUsage, Message: "bad", Hint: "hint"})
 		got := ClassifyError(orig)
 		Expect(got).To(BeIdenticalTo(orig))
 		Expect(errors.Is(orig, got)).To(BeTrue())

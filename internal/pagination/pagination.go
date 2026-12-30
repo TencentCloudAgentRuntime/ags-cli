@@ -421,13 +421,10 @@ func paginationLimitError[T any](opts Options[T], pagesFetched, itemsFetched int
 	if opts.FilterHint != "" {
 		details["FilterHint"] = opts.FilterHint
 	}
-	return output.NewCLIError(&output.Failure{
-		Code:    string(failure.InvalidPagination),
-		Kind:    output.KindUsage,
-		Message: message,
-		Hint:    cmp.Or(opts.FilterHint, "Narrow the query with filter flags, or paginate with --offset and --limit."),
-		Details: details,
-	})
+	cliErr := output.NewError(failure.InvalidPagination, message,
+		cmp.Or(opts.FilterHint, "Narrow the query with filter flags, or paginate with --offset and --limit."))
+	cliErr.Failure.Details = details
+	return cliErr
 }
 
 func fetchWithRetry[T any](ctx context.Context, offset, limit int, fetch FetchPageFunc[T], opts Options[T]) (Page[T], error) {

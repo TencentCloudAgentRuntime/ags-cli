@@ -14,6 +14,7 @@ import (
 
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/apivalue"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/command"
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/observe"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/progress"
@@ -406,7 +407,7 @@ func TestWaitForToolDeleteTreatsOnlyNotFoundAsSuccess(t *testing.T) {
 			context.Background(),
 			"tool-1",
 			func(context.Context, string) (apivalue.Object, error) {
-				return nil, output.NewNotFoundError("TOOL_NOT_FOUND", "missing", "hint")
+				return nil, output.NewError(failure.ToolNotFound, "missing", "hint")
 			},
 			ToolPolicy(OperationDelete),
 			options,
@@ -491,7 +492,7 @@ func TestWaitForDeploymentDeleteTreatsNotFoundAsSuccess(t *testing.T) {
 			if calls == 1 {
 				return apivalue.Object{"Status": status}, nil
 			}
-			return nil, output.NewNotFoundError("DEPLOYMENT_NOT_FOUND", "missing", "hint")
+			return nil, output.NewCLIError(&output.Failure{Code: "DEPLOYMENT_NOT_FOUND", Kind: output.KindNotFound, Message: "missing", Hint: "hint"})
 		},
 		options,
 	)
@@ -1066,7 +1067,7 @@ func TestWaitForToolDeleteConcurrentCancellation(t *testing.T) {
 		{"parse-json", sdkerrors.NewTencentCloudSDKError("ClientError.ParseJsonError", "unexpected EOF", ""), "CANCELED"},
 		{"wrapped-context", fmt.Errorf("poll: %w", context.Canceled), "CANCELED"},
 		{"throttled", sdkerrors.NewTencentCloudSDKError("RequestLimitExceeded", "busy", ""), "CANCELED"},
-		{"not-found", output.NewNotFoundError("TOOL_NOT_FOUND", "missing", ""), ""},
+		{"not-found", output.NewError(failure.ToolNotFound, "missing", ""), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

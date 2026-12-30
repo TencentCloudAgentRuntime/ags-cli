@@ -240,7 +240,7 @@ func (cp rejectingSecretPlane) Call(_ context.Context, action string, params map
 	if action == "SetManagedSecret" {
 		field = "Secret"
 	}
-	return nil, output.NewAuthError("AUTH_FAILED", "rejected "+params[field].(string), "")
+	return nil, output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + params[field].(string)})
 }
 
 func TestSecretSetRedactsRejectedValue(t *testing.T) {
@@ -304,7 +304,7 @@ func TestReturnedCredentialRedactsRendererError(t *testing.T) {
 				if got != value {
 					t.Fatal("credential missing from command data")
 				}
-				return output.NewAuthError("AUTH_FAILED", "rejected "+got, "")
+				return output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "rejected " + got})
 			})
 			deps := command.Deps{ControlPlane: cp}
 			_, err := invocation.ExecuteAndRender(t.Context(), tc.def, invocation.FromDeps(deps), func() (command.Request, error) { return req, nil }, renderer)
@@ -367,7 +367,7 @@ func TestExecuteSecretGetRedaction(t *testing.T) {
 
 func TestConcurrentExecutePreservesSharedFailure(t *testing.T) {
 	def := secretGetDef()
-	shared := output.NewAuthError("AUTH_FAILED", "denied", "")
+	shared := output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "denied"})
 	opts := invocation.Options{
 		Override: func(d *command.Deps) { d.ControlPlane = rejectingSecretPlane{err: shared} },
 	}

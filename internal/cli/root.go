@@ -476,17 +476,15 @@ func commandSpecificUsageHint(cmd *cobra.Command, err error) string {
 }
 
 func reportStdoutFailure(cmdID string, effects []output.Effect, updateCh <-chan *updatecheck.Result) int {
-	failure := sanitizeFailure(&output.Failure{
-		Code: string(failure.InternalError), Kind: output.KindGenericError,
-		Message: "Failed to write command output.",
-		Details: map[string]any{"Path": "stdout"},
-	})
+	f := output.NewFailure(failure.InternalError, "Failed to write command output.", "")
+	f.Details = map[string]any{"Path": "stdout"}
+	f = sanitizeFailure(f)
 	if len(effects) > 0 {
-		failure.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
+		f.Hint = "One or more mutations were accepted before stdout write failed. Inspect the confirmed effects and verify remote state before retrying."
 		writeConfirmedEffects(effects)
 	}
-	output.CheckFailure(cmdID, failure)
-	writeFailureText(ios.ErrOut, failure)
+	output.CheckFailure(cmdID, f)
+	writeFailureText(ios.ErrOut, f)
 	printUpdateNotice(updateCh)
 	return output.ExitGenericError
 }

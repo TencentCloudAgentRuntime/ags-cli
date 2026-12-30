@@ -205,7 +205,8 @@ func mustAtoi(s string) int {
 func classifyTunnelError(err error, cfg *config.Config) error {
 	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" {
-		return output.NewCLIError(&output.Failure{Code: string(failure.TunnelError), Kind: output.KindGenericError, Message: err.Error(), Hint: "Inspect the reported tunnel operation; use --debug for the underlying cause."}).WithCause(err)
+		return output.NewError(failure.TunnelError, err.Error(),
+			"Inspect the reported tunnel operation; use --debug for the underlying cause.").WithCause(err)
 	}
 	return classified
 }
@@ -217,13 +218,12 @@ func classifyProbeError(err error, cfg *config.Config) error {
 	}
 	classified := client.ClassifyErrorWithConfig(err, cfg)
 	if classified.Failure.Code == "INTERNAL_ERROR" && (handshake.HTTPStatus == http.StatusUnauthorized || handshake.HTTPStatus == http.StatusForbidden) {
-		classified = output.NewCLIError(&output.Failure{Code: string(failure.TunnelAuthFailed), Kind: output.KindAuthOrPermission, Message: err.Error(), Hint: "Check the tunnel access token and permissions, then reconnect."}).WithCause(err)
+		classified = output.NewError(failure.TunnelAuthFailed, err.Error(),
+			"Check the tunnel access token and permissions, then reconnect.").WithCause(err)
 	}
 	if classified.Failure.Code == "INTERNAL_ERROR" {
-		classified = output.NewCLIError(&output.Failure{
-			Code: string(failure.NetworkError), Kind: output.KindNetwork, Message: err.Error(),
-			Hint: "Check the tunnel endpoint, network, and access token. Inspect Failure.Details.HTTPStatus when present.",
-		}).WithCause(err)
+		classified = output.NewError(failure.NetworkError, err.Error(),
+			"Check the tunnel endpoint, network, and access token. Inspect Failure.Details.HTTPStatus when present.").WithCause(err)
 	}
 	failure := *classified.Failure
 	failure.Details = maps.Clone(classified.Failure.Details)

@@ -172,21 +172,16 @@ func classifySessionError(err error) error {
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
 		code := strings.ToUpper(strings.ReplaceAll(connectErr.Code().String(), " ", "_"))
-		return output.NewCLIError(&output.Failure{
-			Code:    string(failure.DataPlaneSessionError),
-			Kind:    output.KindGenericError,
-			Message: "data-plane PTY session failed: " + connectErr.Error(),
-			Hint:    "This error came from the envd data-plane session. Rerun with --debug and share stderr diagnostics if it persists.",
-			Details: map[string]any{"ConnectCode": code},
-		}).WithCause(err)
+		cliErr := output.NewError(failure.DataPlaneSessionError,
+			"data-plane PTY session failed: "+connectErr.Error(),
+			"This error came from the envd data-plane session. Rerun with --debug and share stderr diagnostics if it persists.")
+		cliErr.Failure.Details = map[string]any{"ConnectCode": code}
+		return cliErr.WithCause(err)
 	}
 
-	return output.NewCLIError(&output.Failure{
-		Code:    string(failure.DataPlaneSessionError),
-		Kind:    output.KindGenericError,
-		Message: "data-plane PTY session failed: " + msg,
-		Hint:    "Rerun with --debug and share stderr diagnostics if the problem persists.",
-	}).WithCause(err)
+	return output.NewError(failure.DataPlaneSessionError,
+		"data-plane PTY session failed: "+msg,
+		"Rerun with --debug and share stderr diagnostics if the problem persists.").WithCause(err)
 }
 
 func validateRunning(instanceID string, value any) error {

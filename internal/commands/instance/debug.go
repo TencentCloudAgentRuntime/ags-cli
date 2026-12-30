@@ -331,13 +331,9 @@ func waitForToolReady(ctx context.Context, cp command.ToolGetter, toolID string)
 				message += ": " + reason
 				details["StatusReason"] = reason
 			}
-			return nil, output.NewCLIError(&output.Failure{
-				Code:    string(failure.WaitFailed),
-				Kind:    output.KindGenericError,
-				Message: message,
-				Details: details,
-				Hint:    debugCleanupHint,
-			})
+			cliErr := output.NewError(failure.WaitFailed, message, debugCleanupHint)
+			cliErr.Failure.Details = details
+			return nil, cliErr
 		}
 		if err := waitBeforeRetry(waitCtx); err != nil {
 			return nil, fmt.Errorf("timed out waiting for debug tool %s to become ready: %w", toolID, err)

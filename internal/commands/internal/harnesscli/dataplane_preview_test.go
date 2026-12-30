@@ -136,7 +136,9 @@ func TestPrepareEndpointFailureAndCancellationJoinPeer(t *testing.T) {
 			}
 			started, stopped := make(chan string, 2), make(chan struct{}, 2)
 			peerStarted := make(chan struct{})
-			failure := output.NewAuthError("PREPARE_DENIED", "permission denied", "Check the permission.")
+			failure := output.NewCLIError(&output.Failure{
+				Code: "PREPARE_DENIED", Kind: output.KindAuthOrPermission, Message: "permission denied", Hint: "Check the permission.",
+			})
 			plane := &preparePlane{before: func(ctx context.Context, action string) error {
 				if action == "DescribeHarness" {
 					return nil

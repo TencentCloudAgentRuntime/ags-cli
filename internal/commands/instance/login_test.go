@@ -201,7 +201,7 @@ func TestSessionClassificationRetainsCause(t *testing.T) {
 		}
 	}
 	cause := connect.NewError(connect.CodeInternal, errors.New("stream closed"))
-	original := output.NewConflictError("CUSTOM", "public failure", "hint").WithCause(cause)
+	original := output.NewCLIError(&output.Failure{Code: "CUSTOM", Kind: output.KindConflict, Message: "public failure", Hint: "hint"}).WithCause(cause)
 	got := classifySessionError(original).(*output.CLIError)
 	if got.Failure.Code != "CUSTOM" || !errors.Is(got, cause) {
 		t.Fatal("existing classification overwritten")

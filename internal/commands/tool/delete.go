@@ -186,12 +186,9 @@ func resultFromSummary(summary Summary, warnings []string, errOut io.Writer, r r
 		},
 	}
 	if summary.Failed > 0 {
-		result.Failure = &output.Failure{
-			Code:    string(failure.PartialDeleteFailed),
-			Kind:    output.KindPartialSuccess,
-			Message: "failed to delete one or more tools",
-			Hint:    "Inspect Data.FailedIds and retry failed tool IDs.",
-		}
+		result.Failure = output.NewFailure(failure.PartialDeleteFailed,
+			"failed to delete one or more tools",
+			"Inspect Data.FailedIds and retry failed tool IDs.")
 		result.ExitCode = output.ExitPartialSuccess
 	}
 	return result

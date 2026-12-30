@@ -158,11 +158,9 @@ func runWeb(ctx context.Context, client harnesscli.Client, deps command.Deps, re
 		if !noOpen {
 			if err := openBrowser(webURL.String()); err != nil {
 				// Launcher errors can contain the full command and credential URL.
-				return nil, output.NewCLIError(&output.Failure{
-					Code: string(failure.BrowserOpenFailed), Kind: output.KindGenericError,
-					Message: "Could not start the browser on this machine",
-					Hint:    fmt.Sprintf("Run 'agr harness web %s --no-open --show-token -o text', then copy AccessURL to your browser.", harnessID),
-				})
+				return nil, output.NewError(failure.BrowserOpenFailed,
+					"Could not start the browser on this machine",
+					fmt.Sprintf("Run 'agr harness web %s --no-open --show-token -o text', then copy AccessURL to your browser.", harnessID))
 			}
 			data["Opened"] = true
 		}

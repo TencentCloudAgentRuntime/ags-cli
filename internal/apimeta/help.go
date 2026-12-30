@@ -68,8 +68,8 @@ func ValidateMetadataValue(path string, value any) error {
 	case nil:
 		return fmt.Errorf("%s must not be null", path)
 	case map[string]any:
-		for key, child := range v {
-			if err := ValidateMetadataValue(path+"."+key, child); err != nil {
+		for _, key := range sortedMetadataKeys(v) {
+			if err := ValidateMetadataValue(path+"."+key, v[key]); err != nil {
 				return err
 			}
 		}
@@ -81,6 +81,15 @@ func ValidateMetadataValue(path string, value any) error {
 		}
 	}
 	return nil
+}
+
+func sortedMetadataKeys(obj map[string]any) []string {
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // ValidateExactJSONKeys enforces exact case-sensitive struct field names before
@@ -104,12 +113,7 @@ func ValidateExactJSONKeys(path string, value any, typ reflect.Type) error {
 			}
 			fields[tag] = f.Type
 		}
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
+		for _, k := range sortedMetadataKeys(obj) {
 			ft, ok := fields[k]
 			next := k
 			if path != "" {
@@ -127,12 +131,7 @@ func ValidateExactJSONKeys(path string, value any, typ reflect.Type) error {
 		if !ok {
 			return nil
 		}
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
+		for _, k := range sortedMetadataKeys(obj) {
 			next := k
 			if path != "" {
 				next = path + "." + k

@@ -12,6 +12,19 @@ import (
 	"testing"
 )
 
+func TestValidateMetadataValueReportsFirstNullInKeyOrder(t *testing.T) {
+	value := map[string]any{
+		"z": nil,
+		"a": []any{map[string]any{"y": nil, "b": nil}},
+	}
+	const want = "help.a[0].b must not be null"
+	for range 32 {
+		if err := ValidateMetadataValue("help", value); err == nil || err.Error() != want {
+			t.Fatalf("ValidateMetadataValue() = %v, want %q", err, want)
+		}
+	}
+}
+
 func checkSorted[T any](t *testing.T, rows []*T, key func(*T) string) {
 	t.Helper()
 	previous := ""

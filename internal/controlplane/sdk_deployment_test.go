@@ -45,8 +45,8 @@ func TestSDKDeploymentWorkflowCapabilities(t *testing.T) {
 		t.Fatal("deployment token was not registered in the caller's scope")
 	}
 
-	exact := output.NewNotFoundError("ResourceNotFound.Deployment", "missing", "hint")
-	other := output.NewNotFoundError("ResourceNotFound.SandboxTool", "missing", "hint")
+	exact := output.NewCLIError(&output.Failure{Code: "ResourceNotFound.Deployment", Kind: output.KindNotFound, Message: "missing", Hint: "hint"})
+	other := output.NewCLIError(&output.Failure{Code: "ResourceNotFound.SandboxTool", Kind: output.KindNotFound, Message: "missing", Hint: "hint"})
 	if !sdk.IsDeploymentNotFound(exact) || sdk.IsDeploymentNotFound(other) || sdk.IsDeploymentNotFound(errors.New("ResourceNotFound.Deployment")) {
 		t.Fatal("IsDeploymentNotFound must match only the structured exact API code")
 	}

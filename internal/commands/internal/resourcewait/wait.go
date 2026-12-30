@@ -673,14 +673,11 @@ func waitContextError(
 	if policy.TimeoutHint != nil {
 		hint = policy.TimeoutHint(resourceID)
 	}
-	return output.NewCLIError(&output.Failure{
-		Code:      string(failure.WaitTimeout),
-		Kind:      output.KindTimeout,
-		Message:   fmt.Sprintf("timed out waiting for %s %s %s", resourceType, resourceID, policy.Operation),
-		Hint:      hint,
-		Retryable: policy.Operation == OperationGet,
-		Details:   waitDetails(resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt),
-	})
+	cliErr := output.NewError(failure.WaitTimeout,
+		fmt.Sprintf("timed out waiting for %s %s %s", resourceType, resourceID, policy.Operation), hint)
+	cliErr.Failure.Retryable = policy.Operation == OperationGet
+	cliErr.Failure.Details = waitDetails(resourceType, resourceID, policy.Operation, lastStatus, attempts, startedAt)
+	return cliErr
 }
 
 func waitDetails(

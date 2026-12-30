@@ -8,7 +8,7 @@ import (
 )
 
 func TestBoundaryContextPreservesClassification(t *testing.T) {
-	original := NewUsageError("BAD_INPUT", "bad input", "check input")
+	original := NewCLIError(&Failure{Code: "BAD_INPUT", Kind: KindUsage, Message: "bad input", Hint: "check input"})
 	original.Failure.Details = map[string]any{"Stage": "parse"}
 	cause := WithContext(original, map[string]any{"Stage": "outer", "Path": "input.json"})
 	got := ClassifyError(cause)

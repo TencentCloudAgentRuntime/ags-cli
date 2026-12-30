@@ -185,7 +185,9 @@ func runPrompt(ctx context.Context, req command.Request, deps command.Deps, clie
 	if promptErr != nil {
 		cliErr := rpcFailure(failure.PromptFailed, session.Err(promptErr), "The turn outcome is unknown and was not resent. Inspect the session or send the next prompt explicitly.")
 		if errors.Is(signalCtx.Err(), context.DeadlineExceeded) {
-			cliErr = output.NewCLIError(&output.Failure{Code: string(failure.PromptTimeout), Kind: output.KindTimeout, Message: fmt.Sprintf("no reply within %s; %s; the turn outcome is unknown", timeout, cancelNote), Hint: "Raise --timeout, or continue with --session-id and --affinity-id."})
+			cliErr = output.NewError(failure.PromptTimeout,
+				fmt.Sprintf("no reply within %s; %s; the turn outcome is unknown", timeout, cancelNote),
+				"Raise --timeout, or continue with --session-id and --affinity-id.")
 		}
 		cliErr.Failure.Details = data
 		if mode == renderNDJSON {
@@ -235,7 +237,7 @@ func connectFailure(err error, harnessID string) error {
 }
 
 func rpcFailure(code failure.Code, err error, hint string) *output.CLIError {
-	return output.NewCLIError(&output.Failure{Code: string(code), Kind: output.KindGenericError, Message: err.Error(), Hint: hint})
+	return output.NewError(code, err.Error(), hint)
 }
 
 type renderMode int

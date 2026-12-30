@@ -123,7 +123,7 @@ func TestBuildCommandScopesHandlerAndRenderer(t *testing.T) {
 					t.Fatal("renderer did not receive scoped diagnostics")
 				}
 				redact.Register(ctx, "renderer-token")
-				return output.NewAuthError("AUTH_FAILED", "handler-token renderer-token", "")
+				return output.NewCLIError(&output.Failure{Code: "AUTH_FAILED", Kind: output.KindAuthOrPermission, Message: "handler-token renderer-token"})
 			}),
 		}, nil
 	}

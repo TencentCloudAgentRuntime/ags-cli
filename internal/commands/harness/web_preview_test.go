@@ -238,7 +238,9 @@ func TestWebReadFailureAndCancellationJoinPeer(t *testing.T) {
 			defer cancel()
 			started, stopped := make(chan string, 2), make(chan struct{}, 2)
 			peerStarted := make(chan struct{})
-			failure := output.NewAuthError("READ_DENIED", "read denied", "Check the read permission.")
+			failure := output.NewCLIError(&output.Failure{
+				Code: "READ_DENIED", Kind: output.KindAuthOrPermission, Message: "read denied", Hint: "Check the read permission.",
+			})
 			plane := &webPlane{beforeRead: func(ctx context.Context, action string) error {
 				started <- action
 				defer func() { stopped <- struct{}{} }()

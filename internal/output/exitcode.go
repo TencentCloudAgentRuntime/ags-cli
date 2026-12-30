@@ -73,11 +73,16 @@ func NewCLIError(f *Failure) *CLIError {
 	return &CLIError{Failure: f, ExitCode: ExitCodeForKind(f.Kind)}
 }
 
-// NewError constructs a failure with its registered kind and retry policy.
+// NewFailure constructs a failure with its registered kind and retry policy.
 // An unknown or explanation-only code is a programming error.
-func NewError(code failure.Code, message, hint string) *CLIError {
+func NewFailure(code failure.Code, message, hint string) *Failure {
 	def := mustEmittable(code)
-	return NewCLIError(&Failure{Code: string(code), Kind: def.Kind, Message: message, Hint: hint, Retryable: def.Retryable})
+	return &Failure{Code: string(code), Kind: def.Kind, Message: message, Hint: hint, Retryable: def.Retryable}
+}
+
+// NewError wraps a registered failure with the exit code for its kind.
+func NewError(code failure.Code, message, hint string) *CLIError {
+	return NewCLIError(NewFailure(code, message, hint))
 }
 
 // NewErrorWithKind requires a registered default or alternate kind.
@@ -95,31 +100,6 @@ func mustEmittable(code failure.Code) failure.Definition {
 		panic("unregistered or explain-only failure code: " + string(code))
 	}
 	return def
-}
-
-// NewUsageError creates a usage error (exit 2).
-func NewUsageError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindUsage, Message: message, Hint: hint})
-}
-
-// NewNotFoundError creates a not-found error (exit 1, Kind=not_found).
-func NewNotFoundError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindNotFound, Message: message, Hint: hint})
-}
-
-// NewAuthError creates an auth/permission error (exit 4).
-func NewAuthError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindAuthOrPermission, Message: message, Hint: hint})
-}
-
-// NewConflictError creates a conflict error (exit 1, Kind=conflict).
-func NewConflictError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindConflict, Message: message, Hint: hint})
-}
-
-// NewRemoteExecutionError creates a remote execution failure (exit 255).
-func NewRemoteExecutionError(code, message, hint string) *CLIError {
-	return NewCLIError(&Failure{Code: code, Kind: KindRemoteExecFailed, Message: message, Hint: hint})
 }
 
 // ClassifyError translates a Go error into a CLIError.

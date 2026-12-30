@@ -662,7 +662,9 @@ func TestListListAllRetriesRateLimitedPage(t *testing.T) {
 }
 
 func TestListListAllPreservesPageError(t *testing.T) {
-	original := output.NewNotFoundError("ResourceNotFound.SandboxInstance", "instance disappeared", "Check the instance ID.")
+	original := output.NewCLIError(&output.Failure{
+		Code: "ResourceNotFound.SandboxInstance", Kind: output.KindNotFound, Message: "instance disappeared", Hint: "Check the instance ID.",
+	})
 	original.Failure.Details = map[string]any{"RequestId": "failed-request"}
 	cp := &fakeListMixedControlPlane{responsesByOffset: map[int]instancePageFunc{
 		0: instancePage(0, 100, 101, 0),

@@ -282,11 +282,9 @@ func (s *SDK) AcquireInstanceToken(ctx context.Context, id string) (string, erro
 	}
 	accessToken, ok := response["Token"].(string)
 	if !ok || strings.TrimSpace(accessToken) == "" {
-		return "", output.NewCLIError(&output.Failure{
-			Code: string(failure.InternalError), Kind: output.KindGenericError,
-			Message: "AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
-			Hint:    "Check the instance authentication mode and control-plane endpoint.",
-		})
+		return "", output.NewError(failure.InternalError,
+			"AcquireSandboxInstanceToken returned a missing, empty or invalid Token",
+			"Check the instance authentication mode and control-plane endpoint.")
 	}
 	return accessToken, nil
 }

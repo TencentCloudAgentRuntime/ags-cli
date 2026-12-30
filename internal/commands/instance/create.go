@@ -78,12 +78,9 @@ func createDef() command.Def {
 		}
 		if response.Object("Instance") == nil || response.Object("Instance").String("InstanceId") == "" {
 			sp.Stop("✗", "Failed to create instance")
-			return nil, output.NewCLIError(&output.Failure{
-				Code:    string(failure.InternalError),
-				Kind:    output.KindGenericError,
-				Message: "no instance returned from API",
-				Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-			})
+			return nil, output.NewError(failure.InternalError,
+				"no instance returned from API",
+				"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 		}
 		sp.Stop("✓", "Instance created")
 		mutationResult := instanceCreateResult(response, result)
@@ -114,12 +111,9 @@ func createDef() command.Def {
 }
 
 func missingInstanceIDError() error {
-	return output.NewCLIError(&output.Failure{
-		Code:    string(failure.InternalError),
-		Kind:    output.KindGenericError,
-		Message: "the create response did not include an instance id",
-		Hint:    "Rerun with --debug. If the issue persists, inspect the control-plane response.",
-	})
+	return output.NewError(failure.InternalError,
+		"the create response did not include an instance id",
+		"Rerun with --debug. If the issue persists, inspect the control-plane response.")
 }
 
 func validateToolSelection(req command.Request) error {

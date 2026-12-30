@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/TencentCloudAgentRuntime/ags-cli/internal/failure"
 	"github.com/TencentCloudAgentRuntime/ags-cli/internal/output"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -11,7 +12,7 @@ var _ = Describe("doctorFailure", func() {
 		err := doctorFailure([]DoctorCheck{{
 			Name:    "ConfigFile",
 			Status:  "error",
-			Failure: output.NewUsageError("DOCTOR_CHECKS_FAILED", "bad config", "fix config").Failure,
+			Failure: output.NewFailure(failure.DoctorChecksFailed, "bad config", "fix config"),
 		}})
 		Expect(err).NotTo(BeNil())
 		Expect(err.ExitCode).To(Equal(output.ExitUsage))
@@ -63,7 +64,7 @@ var _ = Describe("doctorFailure", func() {
 		err := doctorFailure([]DoctorCheck{{
 			Name:    "SecretId",
 			Status:  "error",
-			Failure: output.NewAuthError("MISSING_CLOUD_CREDENTIALS", "SecretId is not configured", "init").Failure,
+			Failure: output.NewFailure(failure.MissingCloudCredentials, "SecretId is not configured", "init"),
 		}})
 		Expect(err).NotTo(BeNil())
 		Expect(err.ExitCode).To(Equal(output.ExitAuthOrPermission))
